@@ -359,28 +359,16 @@ export function Expanding({
   useLayoutEffect(() => {
     if (pin !== null) {
       pinned.current = true
-      const clocked = resize === 'gentle'
-      const hold = (): void => {
-        'worklet'
-        held.value = pin
-        if (!clocked) return
-        // Held on a running clock, which the ease then carries on: one of its
-        // own would count its first frame short where that frame is a slow one.
-        const clock = { duration: enterMs, easing: Easing.linear }
-        held.value = steadyTiming(pin, clock)
-        gone.value = 0
-        gone.value = steadyTiming(1, clock)
-      }
       if (Platform.OS === 'web') {
         // On the page's one thread the view is drawn at it early in the next
         // frame, before what asks for that frame after it.
-        hold()
+        held.value = pin
         requestAnimationFrame(handOver)
         return
       }
       scheduleOnUI(() => {
         'worklet'
-        hold()
+        held.value = pin
         // By the next frame the view is drawn at it.
         requestAnimationFrame(() => {
           scheduleOnRN(handOver)
@@ -395,6 +383,18 @@ export function Expanding({
     if (height === undefined) rest()
     else ease(height)
     // Only a pin that comes or goes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pin])
+  // Pinned, a `gentle` one is held on a running clock, begun with those of the
+  // rows the same change moves (in an effect, as theirs are). The ease carries
+  // it on: one of its own would count a slow first frame short.
+  useEffect(() => {
+    if (pin === null || resize !== 'gentle') return
+    const clock = { duration: enterMs, easing: Easing.linear }
+    held.value = steadyTiming(pin, clock)
+    gone.value = 0
+    gone.value = steadyTiming(1, clock)
+    // Only a pin that comes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pin])
   // A change that left the height as it was is over too: a scroll after it

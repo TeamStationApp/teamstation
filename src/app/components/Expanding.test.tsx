@@ -592,6 +592,35 @@ describe('a view with its own clock, or that eases its own height', function () 
         expect(seen).greaterThan(3)
       })
 
+    it('keeps pace with a row that comes back as the list gets shorter', async function () {
+      const back = (key: string, row: boolean): React.ReactElement => (
+        <>
+          {row && (
+            <Expanding testID="row" open appear gentle>
+              <Text>Row</Text>
+            </Expanding>
+          )}
+          <Expanding testID="list" open resize="gentle" resizeOn={key}>
+            <Text>{key}</Text>
+          </Expanding>
+        </>
+      )
+      await draw(back('one', false))
+      layOut('list', 80)
+      await wait(ENTER_MS * 2)
+      act(() => {
+        root!.render(<ThemeProvider>{back('none', true)}</ThemeProvider>)
+      })
+      layOut('row', 64)
+      layOut('list', 16)
+      let seen = 0
+      for (const until = Date.now() + ENTER_MS * 2; Date.now() < until;) {
+        await wait(4)
+        if (together()) seen++
+      }
+      expect(seen).greaterThan(3)
+    })
+
     for (const before of [0, 1, 2])
       it(`keeps pace with it on a page that draws slow frames, laid out after ${before} of them`, async function () {
         let clock: FrameClock | undefined
