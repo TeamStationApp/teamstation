@@ -44,11 +44,11 @@ import { Button, TextWidthButton } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { TimePicker } from '../components/EventScheduleFields'
 import { GroupEmblem } from '../components/GroupEmblem'
-import { KEYBOARD_GAP } from '../components/keyboardGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEnd, PagedListStart } from '../components/PagedListEnd'
 import { usePageScroll } from '../components/pageScroll'
 import { PillButton, PillTabs } from '../components/PillTabs'
+import { scrollPageToKeyboard } from '../components/revealAboveKeyboard'
 import { useSceneShown } from '../components/sceneShown'
 import { StickySectionLayout } from '../components/StickySectionLayout'
 import { TickerText } from '../components/TickerText'
@@ -368,6 +368,7 @@ export function UmpireScheduleScreen({
   const [priorDivisions, setPriorDivisions] = useState(false)
   const [timePicker, setTimePicker] = useState<'from' | 'to'>()
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const scrollToKeyboard = useMemo(() => scrollPageToKeyboard(scroll), [])
   const readerMoved = useRef(false)
   const [tableY, setTableY] = useState<number>()
   const [firstY, setFirstY] = useState<number>()
@@ -684,17 +685,9 @@ export function UmpireScheduleScreen({
     types: schedule?.noteTypes ?? [],
     editable: schedule?.isAdmin === true,
     onFocus: input => {
-      if (Platform.OS === 'android') {
-        showAcross(input)
-        return
-      }
-      if (Platform.OS !== 'ios') return
-      scroll.current?.scrollResponderScrollNativeHandleToKeyboard(
-        input,
-        KEYBOARD_GAP,
-        true
-      )
+      if (Platform.OS === 'android') showAcross(input)
     },
+    scrollToKeyboard,
     onSaved: (cell, value) => {
       list.update(cell.game, g => ({
         ...g,
