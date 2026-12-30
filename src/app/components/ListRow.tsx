@@ -73,6 +73,11 @@ export interface ListRowProps {
   emblemUri?: string | null
   /** A face is a circle; everything else is a soft square. */
   emblemShape?: 'rounded' | 'circle'
+  /**
+   * A status, at the row's upper right, before the chevron. In a person's row
+   * with nothing under the name, a badge that does not fit beside the name
+   * goes under it instead; in any other row the name is cut short to fit.
+   */
   badgeLabel?: string
   badgeTone?: BadgeTone
   /**
@@ -151,6 +156,68 @@ export function ListRow(props: ListRowProps): React.ReactElement {
     />
   )
 
+  const badgeWraps =
+    props.person != null &&
+    badgeLabel != null &&
+    subtitle == null &&
+    props.detail == null &&
+    props.detailContent == null
+  const name = (
+    <MutedText
+      muted={muted}
+      fades={fades}
+      color={theme.primaryTextColor}
+      style={[
+        styles.title,
+        props.keepTitle === true && styles.keptTitle,
+        badgeWraps && styles.nameColumn
+      ]}
+      numberOfLines={props.titleNumberOfLines ?? 1}
+    >
+      {title}
+    </MutedText>
+  )
+  const number = trailing != null && (
+    <Text style={styles.trailing} numberOfLines={1}>
+      {trailing}
+    </Text>
+  )
+  // `Badge` keeps itself to the top of whatever holds it.
+  const badge = badgeLabel != null && (
+    <Badge label={badgeLabel} tone={badgeTone} />
+  )
+  const words = (
+    <>
+      {name}
+      {subtitle != null && (
+        <MutedText
+          muted={muted}
+          fades={fades}
+          color={theme.secondaryTextColor}
+          id={subtitleID}
+          style={styles.subtitle}
+          numberOfLines={subtitleNumberOfLines}
+        >
+          {subtitle}
+        </MutedText>
+      )}
+      {props.detail != null && (
+        <MutedText
+          muted={muted}
+          fades={fades}
+          color={theme.secondaryTextColor}
+          style={styles.subtitle}
+          numberOfLines={1}
+          testID={props.detailTestID}
+        >
+          {props.detail}
+        </MutedText>
+      )}
+      {props.detailContent}
+      {badgeWraps && number}
+    </>
+  )
+
   const content = (
     <>
       {props.leading ??
@@ -168,53 +235,28 @@ export function ListRow(props: ListRowProps): React.ReactElement {
             />
           )
         ))}
-      <View style={props.keepTitle === true ? styles.keptText : styles.text}>
-        <MutedText
-          muted={muted}
-          fades={fades}
-          color={theme.primaryTextColor}
-          style={[styles.title, props.keepTitle === true && styles.keptTitle]}
-          numberOfLines={props.titleNumberOfLines ?? 1}
-        >
-          {title}
-        </MutedText>
-        {subtitle != null && (
-          <MutedText
-            muted={muted}
-            fades={fades}
-            color={theme.secondaryTextColor}
-            id={subtitleID}
-            style={styles.subtitle}
-            numberOfLines={subtitleNumberOfLines}
-          >
-            {subtitle}
-          </MutedText>
+      <View
+        style={
+          badgeWraps
+            ? styles.wrapping
+            : props.keepTitle === true
+              ? styles.keptText
+              : styles.text
+        }
+      >
+        {/* A person's name keeps this one place whatever else the row says:
+            a name drawn anew under a finger loses the press on it. */}
+        {props.person == null ? (
+          words
+        ) : (
+          <View style={badgeWraps ? styles.nameLine : styles.lines}>
+            {words}
+          </View>
         )}
-        {props.detail != null && (
-          <MutedText
-            muted={muted}
-            fades={fades}
-            color={theme.secondaryTextColor}
-            style={styles.subtitle}
-            numberOfLines={1}
-            testID={props.detailTestID}
-          >
-            {props.detail}
-          </MutedText>
-        )}
-        {props.detailContent}
+        {badgeWraps && badge}
       </View>
-      {trailing != null && (
-        <Text style={styles.trailing} numberOfLines={1}>
-          {trailing}
-        </Text>
-      )}
-      {/* Badge sits at its parent's start; held here, it centres on the row. */}
-      {badgeLabel != null && (
-        <View>
-          <Badge label={badgeLabel} tone={badgeTone} />
-        </View>
-      )}
+      {!badgeWraps && number}
+      {!badgeWraps && badge}
       {toggle ? (
         <View
           style={styles.passive}
@@ -331,6 +373,46 @@ export const getListRowStyles = cacheStyles((theme: Theme) => ({
     minWidth: 0,
     gap: theme.rem(0.125)
   },
+  // A person's name over what is under it, spaced as in `text`.
+  lines: { gap: theme.rem(0.125) },
+  // A person's name and badge, as tall as the row's content: the badge goes to
+  // a second line exactly when the two and the gap are wider than the box.
+  wrapping: {
+    flex: 1,
+    minWidth: 0,
+    alignSelf: 'stretch',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignContent: 'stretch',
+    columnGap: theme.rem(theme.spaceMdRem),
+    rowGap: theme.rem(0.25)
+  },
+  // Asks for the name's whole width, so the box can tell whether both fit,
+  // and grows, which keeps a badge beside it at the right edge. An `auto`
+  // basis and no shrink: Yoga, in the apps, takes a box's one child that both
+  // grows and shrinks as 0 wide, whatever its basis, and the badge would never
+  // go under the name. `maxWidth` holds a longer name to the box.
+  // `space-between` keeps a number at the right edge, as nothing in it grows.
+  nameLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'center',
+    justifyContent: 'space-between',
+    gap: theme.rem(theme.spaceMdRem),
+    flexGrow: 1,
+    flexShrink: 0,
+    flexBasis: 'auto',
+    minWidth: 0,
+    maxWidth: '100%'
+  },
+  // Never grows: React Native's Yoga would then measure the line as wide as
+  // the box, and even a short name's badge would go under it.
+  nameColumn: {
+    flexGrow: 0,
+    flexShrink: 1,
+    flexBasis: 'auto',
+    minWidth: 0
+  },
   // Grow, shrink and basis set apart, with no `flex`: beside `flex`, Yoga in
   // the apps reads an `auto` basis as 0 and the title gets only what is left.
   // Whole up to half the row: past that, at the largest text sizes, the title
@@ -358,6 +440,8 @@ export const getListRowStyles = cacheStyles((theme: Theme) => ({
   },
   trailing: {
     width: theme.rem(2.75),
+    // In a browser a text gives way too, and the number would be cut.
+    flexShrink: 0,
     textAlign: 'right',
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.9375),
