@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act, useState } from 'react'
+import React, { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
 
@@ -29,13 +29,56 @@ describe('spreadsheet umpire notes', () => {
   )
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
   let writes: unknown[]
-  function Grid({
-    scope = 'league',
-    editable = true
+  type Cell = ReturnType<typeof useUmpireNoteEditor>['cell']
+  let rowDraws = 0
+  const Row = React.memo(function Row({
+    game,
+    cell
   }: {
+    game: UmpireGameRow
+    cell: Cell
+  }): React.ReactElement {
+    rowDraws++
+    return (
+      <div>
+        {types.map(t => (
+          <div key={t.id}>{cell(game, t)}</div>
+        ))}
+      </div>
+    )
+  })
+  /** Rows that are handed their new cells a commit late, as Legend List's are. */
+  function LateRows(props: {
+    games: UmpireGameRow[]
+    cell: Cell
+  }): React.ReactElement {
+    const { games, cell } = props
+    const [held, setHeld] = useState(props)
+    useEffect(() => {
+      setHeld({ games, cell })
+    }, [games, cell])
+    return (
+      <>
+        {held.games.map(g => (
+          <Row key={g.id} game={g} cell={held.cell} />
+        ))}
+      </>
+    )
+  }
+  interface GridProps {
     scope?: string
     editable?: boolean
-  }): React.ReactElement {
+    /** Draws the rows as a list does, a commit after the editor. */
+    late?: boolean
+    /** A game whose row is out of the list's drawn window. */
+    away?: string
+  }
+  function Grid({
+    scope = 'league',
+    editable = true,
+    late = false,
+    away
+  }: GridProps): React.ReactElement {
     const [games, setGames] = useState(rows)
     const editor = useUmpireNoteEditor({
       client,
@@ -56,13 +99,13 @@ describe('spreadsheet umpire notes', () => {
     return (
       <div>
         <p role="alert">{editor.error}</p>
-        {games.map(g => (
-          <div key={g.id}>
-            {types.map(t => (
-              <div key={t.id}>{editor.cell(g, t)}</div>
-            ))}
-          </div>
-        ))}
+        {late ? (
+          <LateRows games={games} cell={editor.cell} />
+        ) : (
+          games
+            .filter(g => g.id !== away)
+            .map(g => <Row key={g.id} game={g} cell={editor.cell} />)
+        )}
         <button
           onClick={() => {
             editor.discard()
@@ -80,7 +123,7 @@ describe('spreadsheet umpire notes', () => {
       </div>
     )
   }
-  async function mount(): Promise<void> {
+  async function mount(props: GridProps = {}): Promise<void> {
     writes = []
     client.saveUmpireNote = async (...args) => {
       writes.push(args)
@@ -90,13 +133,13 @@ describe('spreadsheet umpire notes', () => {
     const host = document.createElement('div')
     document.body.append(host)
     root = createRoot(host)
-    await render()
+    await render(props)
   }
-  async function render(scope = 'league', editable = true): Promise<void> {
+  async function render(props: GridProps): Promise<void> {
     await act(async () => {
       root!.render(
         <ThemeProvider>
-          <Grid scope={scope} editable={editable} />
+          <Grid {...props} />
         </ThemeProvider>
       )
     })
@@ -141,6 +184,28 @@ describe('spreadsheet umpire notes', () => {
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 10))
     })
+  }
+  async function finish(): Promise<void> {
+    await act(async () => {
+      ;[...document.querySelectorAll('button')]
+        .find(n => n.textContent === 'Finish')!
+        .click()
+    })
+  }
+  /** Every text the page itself writes to the open input from now on. */
+  function watchWrites(): string[] {
+    const node = input()
+    const own = Object.getOwnPropertyDescriptor(node, 'value')!
+    const written: string[] = []
+    Object.defineProperty(node, 'value', {
+      configurable: true,
+      get: () => own.get!.call(node) as string,
+      set(text: string) {
+        written.push(text)
+        own.set!.call(node, text)
+      }
+    })
+    return written
   }
   function focused(game: string, type: string): void {
     expect(input().dataset.testid).equals(`umpire-note-input-${game}-${type}`)
@@ -430,18 +495,18 @@ describe('spreadsheet umpire notes', () => {
     await click('a', 'color')
     await fill('Blue')
     await key('Enter')
-    await render('other')
+    await render({ scope: 'other' })
     expect(input()).equals(null)
     await act(async () => {
       resolve({ value: 'Blue' })
     })
     expect(input()).equals(null)
-    await render('other', false)
+    await render({ scope: 'other', editable: false })
     expect(
       document.querySelector('[data-testid="umpire-note-a-color"]')
     ).equals(null)
     expect(document.body.textContent).contains('Gold')
-    await render('other', true)
+    await render({ scope: 'other' })
     await click('a', 'color')
     await fill('Gold')
     await key('Enter')
@@ -452,6 +517,83 @@ describe('spreadsheet umpire notes', () => {
     await act(async () => {
       resolve({ value: 'Gold' })
     })
+    expect(input()).equals(null)
+  })
+  it('never writes the empty text back over the first letter typed', async () => {
+    await mount({ late: true })
+    await click('a', 'color')
+    const written = watchWrites()
+    await fill('N')
+    expect(written).deep.equals([])
+    expect(input().value).equals('N')
+  })
+  it('never writes an earlier text back as letters follow one another, and saves them all', async () => {
+    await mount({ late: true })
+    await click('a', 'color')
+    const written = watchWrites()
+    for (const text of ['N', 'Na', 'Nav', 'Navy']) await fill(text)
+    expect(written).deep.equals([])
+    expect(input().value).equals('Navy')
+    await finish()
+    expect(writes).deep.equals([['a', 'color', '', 'Navy']])
+    expect(input()).equals(null)
+    expect(
+      document.querySelector('[data-testid="umpire-note-a-color"]')!.textContent
+    ).equals('Navy')
+  })
+  it('draws none of the rows again for what is typed', async () => {
+    await mount({ late: true })
+    await click('a', 'color')
+    const drawn = rowDraws
+    for (const text of ['N', 'Na', 'Nav']) await fill(text)
+    expect(rowDraws).equals(drawn)
+    expect(input().value).equals('Nav')
+  })
+  it('shows the current draft in a row that left the list and came back', async () => {
+    await mount()
+    await click('a', 'color')
+    await fill('Navy')
+    await render({ away: 'a' })
+    expect(input()).equals(null)
+    await render({})
+    expect(input().value).equals('Navy')
+    await finish()
+    expect(writes).deep.equals([['a', 'color', '', 'Navy']])
+  })
+  it('keeps the draft through a failed save, takes no typing during one, and retries with the new text', async () => {
+    await mount({ late: true })
+    const settle: Array<(error?: Error) => void> = []
+    client.saveUmpireNote = async (...args) => {
+      writes.push(args)
+      return await new Promise((resolve, reject) => {
+        settle.push(error => {
+          if (error == null) resolve({ value: args[3] })
+          else reject(error)
+        })
+      })
+    }
+    const alert = (): string | null =>
+      document.querySelector('[role="alert"]')!.textContent
+    await click('a', 'color')
+    await fill('Blue')
+    await finish()
+    await fill('Typed while saving')
+    expect(input().value).equals('Blue')
+    await act(async () => {
+      settle[0](new Error('Try again'))
+    })
+    expect(alert()).equals('Try again')
+    expect(input().value).equals('Blue')
+    await fill('Green')
+    expect(alert()).equals('')
+    await finish()
+    await act(async () => {
+      settle[1]()
+    })
+    expect(writes).deep.equals([
+      ['a', 'color', '', 'Blue'],
+      ['a', 'color', '', 'Green']
+    ])
     expect(input()).equals(null)
   })
 })

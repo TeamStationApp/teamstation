@@ -479,6 +479,7 @@
 - fixed: Tests: phone tests bring a row clear of the tab bar and the system bars before they tap it, follow the docked search field by its look, and tell a recording that began late from a wrong screen
 - fixed: Tests: the sign-up funnel test waits for its search to be counted, and the sponsor reel test's recording carries its game's sponsor logos, as an upload does
 - fixed: In the Android app, letters typed into a field that has just opened are no longer lost now and then
+- fixed: An umpire note no longer goes back a letter for a moment while it is typed on a phone
 
 ## 1.6.2 (2026-12-18)
 
