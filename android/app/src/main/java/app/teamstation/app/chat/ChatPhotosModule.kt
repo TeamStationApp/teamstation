@@ -16,18 +16,21 @@ import app.teamstation.app.walkup.NativeChatPhotosSpec
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReadableArray
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * `NativeChatPhotos`: hands a chat's photo or video in the cache to the
  * system's share sheet, through the cache FileProvider react-native-blob-util
  * declares. The rectangle a call carries points an iPad's popover; Android has
- * none to point.
+ * none to point. Adds its photos to the phone's own through `ChatPhotoSave`.
  */
 class ChatPhotosModule(context: ReactApplicationContext) :
     NativeChatPhotosSpec(context), LifecycleEventListener {
   private var sheet = Sheet.NONE
   private val waiting = mutableListOf<Promise>()
+  private val saving = Executors.newSingleThreadExecutor()
 
   /** The app is paused for as long as the sheet, or an app chosen in it, is in front. */
   private enum class Sheet {
@@ -82,6 +85,30 @@ class ChatPhotosModule(context: ReactApplicationContext) :
     ChatPhotoShare.copyAllowed = allowed
   }
 
+  /** Android asks nobody: an app adds pictures of its own. */
+  override fun requestSave(promise: Promise) {
+    promise.resolve(true)
+  }
+
+  override fun savePhotos(photos: ReadableArray, promise: Promise) {
+    saving.execute {
+      try {
+        ChatPhotoSave.save(
+            reactApplicationContext.contentResolver,
+            List(photos.size()) {
+              val photo = photos.getMap(it)!!
+              ChatPhotoSave.Photo(
+                  File(photo.getString("path")!!),
+                  photo.getString("name")!!,
+                  photo.getString("contentType")!!)
+            })
+        promise.resolve(null)
+      } catch (problem: Exception) {
+        promise.reject("chat_photos", problem.message, problem)
+      }
+    }
+  }
+
   override fun onHostPause() {
     synchronized(waiting) { if (sheet == Sheet.ASKED) sheet = Sheet.IN_FRONT }
   }
@@ -100,6 +127,7 @@ class ChatPhotosModule(context: ReactApplicationContext) :
 
   override fun invalidate() {
     reactApplicationContext.removeLifecycleEventListener(this)
+    saving.shutdown()
     super.invalidate()
   }
 }
