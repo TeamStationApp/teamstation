@@ -5299,6 +5299,27 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     expect(leaving.props.height).greaterThan(0)
   })
 
+  it('goes on showing the pool’s last player as the pick that empties it closes the row', async () => {
+    const b = board()
+    b.players = b.players.slice(0, 1)
+    const poll = await mountPolled(reading(b))
+    const name = b.players[0].name
+    const rows = (): string =>
+      document.querySelector('[data-testid="draft-pool-available-rows"]')
+        ?.textContent ?? ''
+    expect(rows()).contain(name)
+    picked(b)
+    b.version++
+    await poll()
+    const leaving = await soon(() =>
+      expandingsIn('draft-pool-available-rows').find(
+        one => one.props.open === false
+      )
+    )
+    expect(leaving.props.open).eq(false)
+    expect(rows()).contain(name)
+  })
+
   it('closes a player removed in setup in the shorter time, with no pick’s row beside it', async () => {
     const b = board()
     b.state = 'setup'

@@ -102,10 +102,11 @@ async function tapCss(run: MotionRun, css: string): Promise<void> {
  */
 async function reveal(
   run: MotionRun,
-  target: { css: string } | { text: string }
+  target: { css: string } | { text: string },
+  above = 0
 ): Promise<void> {
   await run.web.web.evaluate(
-    (css: string, text: string) => {
+    (css: string, text: string, room: number) => {
       const node =
         css !== ''
           ? document.querySelector(css)
@@ -114,10 +115,14 @@ async function reveal(
             )
       if (node === null || node === undefined)
         throw new Error('No ' + css + text)
+      const { style } = node as HTMLElement
+      style.scrollMarginTop = `${room}px`
       node.scrollIntoView({ block: 'center' })
+      style.scrollMarginTop = ''
     },
     'css' in target ? target.css : '',
-    'text' in target ? target.text : ''
+    'text' in target ? target.text : '',
+    above
   )
   await new Promise(resolve => setTimeout(resolve, 500))
 }
@@ -743,8 +748,8 @@ async function lastPick(
   }
   const BLOCK = '[data-testid="draft-turn-block"]'
   const stays = [oldest, 'Draft settings']
-  // Its top, for the pool's row above it is to be on the screen too.
-  await reveal(run, { css: `${HISTORY} [role="tablist"]` })
+  // Room above it, for the pool's row is to be on the screen too.
+  await reveal(run, { css: HISTORY }, 60)
   await atRest(run)
   await inView(run, [poolRow(order[0]), ...stays])
   const label = 'the pick that empties the pool takes the turn away'

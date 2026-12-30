@@ -725,7 +725,10 @@ function PoolRows({
     room = 0
   }
   for (const { key, item, open, appear } of kept) {
-    const shows = above >= near.from && above < near.to
+    // One leaving from under the last row stands where the next would, which
+    // may be just past those drawn: it fades out with what it showed.
+    const shows =
+      above >= near.from && (open ? above < near.to : above <= near.to)
     if (open) above++
     const lined = item.sources.length > 0
     const height = heights.of(key, lined)
