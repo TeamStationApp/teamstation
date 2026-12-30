@@ -27,6 +27,7 @@ import {
   easeOutCubic,
   ENTER_MS,
   EXIT_MS,
+  FRAME_MS,
   REDUCED_MS,
   STALL_MS,
   steadyTiming,
@@ -322,8 +323,10 @@ export function Expanding({
   /**
    * Eases from the height it shows to `height`. A content that changes on
    * every frame, as a row in it grows or collapses, moves the height on with it.
+   * `late` is how long after the change it starts: a `gentle` one makes that
+   * up, so it runs beside, and ends with, what the change moved at once.
    */
-  const ease = (height: number): void => {
+  const ease = (height: number, late = 0): void => {
     easedOn.current = keyed.current
     easing.current = true
     setResizing(true)
@@ -331,8 +334,9 @@ export function Expanding({
     held.value = steadyTiming(
       height,
       {
-        duration: enterMs,
-        easing: resize === 'gentle' ? easeInOutCubic : easeOutCubic
+        duration: resize === 'gentle' ? enterMs - late : enterMs,
+        easing:
+          resize === 'gentle' ? easeInOutFrom(late / enterMs) : easeOutCubic
       },
       finished => {
         'worklet'
@@ -370,7 +374,8 @@ export function Expanding({
     const height = pending.current
     pending.current = undefined
     if (height === undefined) rest()
-    else ease(height)
+    // The pin took a frame to hand over.
+    else ease(height, FRAME_MS)
     // Only a pin that comes or goes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pin])
@@ -473,6 +478,16 @@ export function Expanding({
 }
 
 const web = Platform.OS === 'web'
+
+/** What is left of `easeInOutCubic` once `gone` of it (0 to 1) has passed. */
+function easeInOutFrom(gone: number): (t: number) => number {
+  if (gone === 0) return easeInOutCubic
+  return t => {
+    'worklet'
+    const passed = easeInOutCubic(gone)
+    return (easeInOutCubic(gone + (1 - gone) * t) - passed) / (1 - passed)
+  }
+}
 
 /**
  * How long after another `resizeOn` a new height still counts as its own:

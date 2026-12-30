@@ -18,6 +18,7 @@ import {
 import {
   easeInOutCubic,
   easeOutCubic,
+  ENTER_MS,
   REDUCED_MS,
   STALL_MS,
   steadyTiming
@@ -535,6 +536,40 @@ describe('a view with its own clock, or that eases its own height', function () 
       expect(height(id)).eq('180px')
       expect(clip(id)).not.eq('hidden')
     }
+  })
+
+  it('with a `gentle` resize for another key, keeps pace with a row that closes in the same commit', async function () {
+    const page = (key: string, open: boolean): React.ReactElement => (
+      <>
+        <Expanding testID="row" open={open} gentle closesAsItOpens height={64}>
+          <Text>Row</Text>
+        </Expanding>
+        <Expanding testID="list" open resize="gentle" resizeOn={key}>
+          <Text>{key}</Text>
+        </Expanding>
+      </>
+    )
+    await draw(page('none', true))
+    layOut('row', 64)
+    layOut('list', 16)
+    await settle()
+    act(() => {
+      root!.render(<ThemeProvider>{page('one', false)}</ThemeProvider>)
+    })
+    layOut('list', 80)
+    // As much as the row gives up, the list takes: what is below stands.
+    let part = false
+    for (const until = Date.now() + ENTER_MS * 2; Date.now() < until;) {
+      await wait(4)
+      const row = drawn('row') === null ? 0 : parseFloat(height('row'))
+      const list = drawn('list')!.style.height
+      const tall = list === 'auto' ? (row === 0 ? 80 : 16) : parseFloat(list)
+      if (row > 10 && row < 54) {
+        part = true
+        expect(row + tall, `row ${row}, list ${tall}`).closeTo(80, 4)
+      }
+    }
+    expect(part).eq(true)
   })
 
   it('with `resize`, follows a content that changes on every frame', async function () {
