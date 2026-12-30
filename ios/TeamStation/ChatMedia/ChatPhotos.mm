@@ -1,9 +1,13 @@
 #import <TeamStationWalkUpMusicSpec/TeamStationWalkUpMusicSpec.h>
 
+#import <Photos/Photos.h>
+
 #import "../ShareSheet.h"
+#import "ChatPhotoSave.h"
 
 /// `NativeChatPhotos`: hands a chat's photo or video to the share sheet. Copy,
-/// Save Image and Save Video in it are the system's own.
+/// Save Image and Save Video in it are the system's own. Adds its photos to the
+/// library through `ChatPhotoSave`, which does the work.
 @interface ChatPhotosProvider : NativeChatPhotosSpecBase <NativeChatPhotosSpec>
 @end
 
@@ -11,8 +15,17 @@
   // Both on the main thread alone.
   BOOL _open;
   NSMutableArray<RCTPromiseResolveBlock> *_waiting;
+  ChatPhotoSave *_saves;
 }
 RCT_EXPORT_MODULE(TSChatPhotos)
+
+- (instancetype)init
+{
+  if (self = [super init])
+    _saves = [[ChatPhotoSave alloc] initWithLibrary:PHPhotoLibrary.class
+                                            request:PHAssetCreationRequest.class];
+  return self;
+}
 
 RCT_EXPORT_METHOD(share:(NSString *)path
             contentType:(NSString *)contentType
@@ -62,6 +75,25 @@ RCT_EXPORT_METHOD(shareClosed:(RCTPromiseResolveBlock)resolve
 
 // Copy in the sheet is the system's here.
 RCT_EXPORT_METHOD(allowCopy:(BOOL)allowed) {}
+
+RCT_EXPORT_METHOD(requestSave:(RCTPromiseResolveBlock)resolve
+                       reject:(RCTPromiseRejectBlock)reject)
+{
+  [_saves requestSave:^(BOOL allowed) {
+    resolve(@(allowed));
+  }];
+}
+
+RCT_EXPORT_METHOD(savePhotos:(NSArray *)photos
+                     resolve:(RCTPromiseResolveBlock)resolve
+                      reject:(RCTPromiseRejectBlock)reject)
+{
+  [_saves savePhotos:photos
+                done:^(NSError *error) {
+                  if (error == nil) resolve(nil);
+                  else reject(@"chat_photos", error.localizedDescription, error);
+                }];
+}
 
 - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:
     (const facebook::react::ObjCTurboModule::InitParams &)params
