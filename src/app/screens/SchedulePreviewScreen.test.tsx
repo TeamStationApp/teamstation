@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act } from 'react'
 import { Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -44,6 +44,10 @@ import {
   tapText
 } from '../../test/venueDom'
 import { fakeWindowSize } from '../../test/windowSize'
+import {
+  PickerDialog,
+  type PickerDialogProps
+} from '../components/PickerDialog'
 import { PAGE_MS } from '../components/TabPages'
 import {
   addRunLeague,
@@ -1375,6 +1379,8 @@ describe('a schedule preview', () => {
     await press('Demo Hawks')
     await tapLabel('Away: Choose')
     await press('Demo Owls')
+    // The list it was chosen from has gone, with its own Cancel.
+    await settle(400)
     await tapText('Add this game')
     await settle(20)
     expect(fake.edits).deep.equals([
@@ -1855,6 +1861,240 @@ describe('a schedule preview', () => {
       await press('Majors · Eastside')
       expect(hasLabel('Field: Choose')).equals(true)
       expect(hasLabel('Size: Choose')).equals(true)
+    })
+
+    const page = (): HTMLElement | undefined =>
+      standing('[data-testid="add-game-choices"]')[0]
+    /** The rows of the list that is up, each with its second line. */
+    const listed = (): string[] =>
+      [...page()!.querySelectorAll<HTMLElement>('[role="button"]')].map(
+        node => {
+          const by = node.getAttribute('aria-describedby')
+          return [
+            node.getAttribute('aria-label')!,
+            ...(by == null ? [] : [document.getElementById(by)!.textContent!])
+          ].join(', ')
+        }
+      )
+    /** Chooses from the list that is up, which then leaves. */
+    const choose = async (choice: string): Promise<void> => {
+      const target = [
+        ...page()!.querySelectorAll<HTMLElement>('[role="button"]')
+      ].find((_node, index) => listed()[index] === choice)
+      expect(target, `${choice} among ${listed().join(' | ')}`).not.equals(
+        undefined
+      )
+      await act(async () => {
+        target!.click()
+      })
+      await settle(400)
+    }
+    const pick = async (row: string, choice: string): Promise<void> => {
+      await tapLabel(row)
+      await choose(choice)
+    }
+
+    it('adds a game to a group: home any team of it, away one of its other divisions', async () => {
+      const preview = together()
+      const [majors, regular] = preview.divisions
+      const fake = fakeClient({
+        ...preview,
+        divisions: [
+          { ...majors, gameMinutes: 60, fieldIds: ['fld_one'] },
+          { ...regular, fieldIds: ['fld_two'] }
+        ],
+        fields: [
+          { ...preview.fields[0], sizes: ['50/70'] },
+          { ...preview.fields[0], id: 'fld_two', name: 'Field 2' }
+        ]
+      })
+      await show(fake.client)
+      await tapText('Add game')
+      await tapLabel('Division: Demo Regular · Westside')
+      expect(listed()).deep.equals([
+        'Demo Regular · Westside',
+        'Majors · Eastside',
+        'Majors, Demo Regular · Westside, Majors · Eastside'
+      ])
+      await tapLabel('Majors')
+      await settle(400)
+      expect(hasLabel('Division: Majors')).equals(true)
+      await tapLabel('Home: Choose')
+      expect(listed()).deep.equals([
+        'Demo Hawks, Demo Regular · Westside',
+        'Demo Owls, Demo Regular · Westside',
+        'Demo Foxes, Demo Regular · Westside',
+        'Demo Otters, Demo Regular · Westside',
+        'Rays, Majors · Eastside'
+      ])
+      await choose('Demo Hawks, Demo Regular · Westside')
+      await tapLabel('Away: Choose')
+      expect(listed()).deep.equals(['Rays, Majors · Eastside'])
+      await choose('Rays, Majors · Eastside')
+      await tapLabel('Field: Choose')
+      expect(listed()).deep.equals(['Example Park/Field 2'])
+      await tapLabel('Example Park/Field 2')
+      await settle(400)
+      // Rays at home: no longer the visitor, and not on Westside's field.
+      await pick('Home: Demo Hawks', 'Rays, Majors · Eastside')
+      expect(hasLabel('Away: Choose')).equals(true)
+      expect(hasLabel('Field: Choose')).equals(true)
+      await pick('Away: Choose', 'Demo Owls, Demo Regular · Westside')
+      await pick('Field: Choose', 'Example Park/Field 1')
+      expect(hasLabel('Size: 50/70')).equals(true)
+      await tapLabel('Date: Choose')
+      await chooseCalendarDate('2027-05-01')
+      await tapLabel('Start: Choose')
+      await tapLabel('Hour 10')
+      await tapLabel('Minute 00')
+      await tapLabel('Period AM')
+      await tapText('Use time')
+      await tapText('Add this game')
+      await settle(20)
+      expect(fake.edits[0].addedGames).deep.equals([
+        {
+          divisionId: 'sea_e',
+          homeTeamId: 'tem_rays',
+          awayTeamId: 'tem_owls',
+          exhibition: false,
+          fieldId: 'fld_one',
+          size: '50/70',
+          startAt: '2027-05-01T14:00:00.000Z',
+          // The home team's division plays an hour.
+          endAt: '2027-05-01T15:00:00.000Z'
+        }
+      ])
+    })
+
+    it('keeps a visitor the new home team can still play', async () => {
+      await show(fakeClient(together()).client)
+      await tapText('Add game')
+      await pick(
+        'Division: Demo Regular · Westside',
+        'Majors, Demo Regular · Westside, Majors · Eastside'
+      )
+      await pick('Home: Choose', 'Demo Hawks, Demo Regular · Westside')
+      await pick('Away: Choose', 'Rays, Majors · Eastside')
+      await pick('Home: Demo Hawks', 'Demo Owls, Demo Regular · Westside')
+      expect(hasLabel('Away: Rays')).equals(true)
+    })
+
+    it('lists each row’s choices on a page that scrolls, and Cancel changes nothing', async () => {
+      const undo = preferMotion(false)
+      try {
+        const preview = together()
+        const many = Array.from({ length: 60 }, (_, index) => ({
+          id: `tem_${index}`,
+          name: `Demo Team ${index}`
+        }))
+        await show(
+          fakeClient({
+            ...preview,
+            teams: [...preview.teams, ...many],
+            divisions: preview.divisions.map(division => ({
+              ...division,
+              participants: [
+                ...division.participants,
+                ...many.map(({ id }) => id)
+              ]
+            }))
+          }).client
+        )
+        await tapText('Add game')
+        for (const row of [
+          'Division: Demo Regular · Westside',
+          'Home: Choose',
+          'Away: Choose',
+          'Field: Choose'
+        ]) {
+          await tapLabel(row)
+          const up = page()!
+          expect(up.closest('[data-testid="choice-scene-rows"]')).not.equals(
+            null
+          )
+          if (row.startsWith('Home')) expect(listed()).length(64)
+          await act(async () => {
+            standing('[data-testid="add-game-choices-cancel"]')[0].click()
+          })
+          // It leaves as it came, still drawn, over the form as it was.
+          expect(up.isConnected).equals(true)
+          expect(hasLabel(row)).equals(true)
+          await settle(500)
+          expect(up.isConnected).equals(false)
+        }
+      } finally {
+        undo()
+      }
+    })
+
+    it('keeps the size sheet and the date and start dialogs drawn as they leave', async () => {
+      const undo = preferMotion(false)
+      try {
+        await show(fakeClient(together()).client)
+        await tapText('Add game')
+        // No field, no sizes: its row opens nothing.
+        await tapLabel('Size: Choose')
+        expect(hasLabel('50/70')).equals(false)
+        await pick('Field: Choose', 'Example Park/Field 1')
+        await tapLabel('Size: Choose')
+        const size = standing('[aria-label="50/70"]')[0]
+        await act(async () => {
+          size.click()
+        })
+        expect(size.isConnected).equals(true)
+        expect(hasLabel('Size: 50/70')).equals(true)
+        await settle(500)
+        expect(size.isConnected).equals(false)
+        // Add game's own dialog, then each one opened over it so far.
+        for (const [row, css, kept] of [
+          ['Date: Choose', '[aria-label="Year"]', [true, false]],
+          ['Start: Choose', '[aria-label="Hour 10"]', [true, false, false]]
+        ] as const) {
+          await tapLabel(row)
+          const inside = document.querySelector<HTMLElement>(css)!
+          expect(inside, css).not.equals(null)
+          await act(async () => {
+            ;[...document.querySelectorAll<HTMLElement>('[role="button"]')]
+              .findLast(node => node.textContent === 'Cancel')!
+              .click()
+          })
+          expect(
+            propsOf<PickerDialogProps>(PickerDialog).map(
+              ({ visible }) => visible
+            ),
+            `${css}’s dialog, kept as it leaves`
+          ).deep.equals(kept)
+          expect(hasLabel(row)).equals(true)
+          await settle(500)
+          expect(document.querySelector(css)).equals(null)
+        }
+      } finally {
+        undo()
+      }
+    })
+
+    it('fades a value and the note under the rows to their new words', async () => {
+      await show(fakeClient(together()).client)
+      await tapText('Add game')
+      const words = (text: string): HTMLElement =>
+        [...document.querySelectorAll<HTMLElement>('div')].findLast(
+          node => node.textContent === text
+        )!
+      const note = words(
+        'The date and start are local to the field you choose.'
+      )
+      const value = document
+        .querySelector('[aria-label="Field: Choose"]')!
+        .querySelectorAll('div')
+      const before = [...value].findLast(node => node.textContent === 'Choose')!
+      await tapLabel('Field: Choose')
+      await act(async () => {
+        standing('[aria-label="Example Park/Field 1"]')[0].click()
+      })
+      expect(leaves(note)).equals(true)
+      expect(leaves(before)).equals(true)
+      await settle(400)
+      expect(note.isConnected).equals(false)
     })
 
     it('adds a game against a team of a grouped division', async () => {
