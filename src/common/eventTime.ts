@@ -11,7 +11,7 @@ const PARTS = {
   zone: { timeZoneName: 'short' },
   wall: { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' },
   clock: { hour: 'numeric', minute: '2-digit' },
-  weekdayClock: { weekday: 'short', hour: 'numeric', minute: '2-digit' },
+  weekday: { weekday: 'short' },
   day: { weekday: 'long', month: 'long', day: 'numeric' },
   dayClock: {
     weekday: 'long',
@@ -42,15 +42,14 @@ function formatterOf(
   return formatter
 }
 
-/** An instant's time of day in a zone, "5:30 PM", or "Fri 5:30 PM". */
-export function eventClock(
-  instant: string,
-  timezone: string,
-  weekday = false
-): string {
-  return formatterOf(weekday ? 'weekdayClock' : 'clock', timezone).format(
-    new Date(instant)
-  )
+/** An instant's time of day in a zone, "5:30 PM". */
+export function eventClock(instant: string, timezone: string): string {
+  return formatterOf('clock', timezone).format(new Date(instant))
+}
+
+/** An instant's day of the week in a zone, "Fri". */
+export function eventWeekday(instant: string, timezone: string): string {
+  return formatterOf('weekday', timezone).format(new Date(instant))
 }
 
 /** A zone's short name at an instant, such as "EDT". */
