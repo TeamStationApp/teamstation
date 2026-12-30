@@ -37,6 +37,10 @@ export interface MessageMenuProps {
   onReact: (emoji: string) => void
   onMoreEmoji: () => void
   onCopy?: () => Promise<void>
+  /** The menu has gone by the time these two end. */
+  onSavePhotos?: () => void
+  onDownloadPhotos?: () => void
+  onCopyPhoto?: () => Promise<void>
   onPin?: (pinned: boolean) => void
   onSafetyAction?: (action: 'block' | 'report' | 'reportAndBlock') => void
   onDelete: () => void
@@ -56,7 +60,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const [confirming, setConfirming] = useState(false)
-  const [error, setError] = useState(false)
+  const [error, setError] = useState<string>()
   const [copying, setCopying] = useState(false)
   const live = useRef(true)
   const latest = useRef(props)
@@ -200,11 +204,45 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
       }}
     />
   )
+  // On its way out the line keeps the words it had.
+  const failed = useRef(error)
+  if (error != null) failed.current = error
   const failure = (
     <Text style={styles.error} accessibilityLiveRegion="polite">
-      {lstrings.chat_copy_failed}
+      {failed.current}
     </Text>
   )
+  const copy = (
+    action: 'copy' | 'copyPhoto',
+    begin: (() => Promise<void>) | undefined,
+    failure: string
+  ): void => {
+    if (!takes() || copying || !latest.current.actions.includes(action)) return
+    setError(undefined)
+    setCopying(true)
+    // Invoke before teardown: browser clipboard requires this user gesture.
+    let work: Promise<void> | undefined
+    try {
+      work = begin?.()
+    } catch {
+      work = undefined
+    }
+    if (work == null) {
+      setCopying(false)
+      setError(failure)
+      return
+    }
+    work
+      .then(() => {
+        dismiss()
+      })
+      .catch(() => {
+        if (live.current && !closingNow.current) setError(failure)
+      })
+      .finally(() => {
+        if (live.current && !closingNow.current) setCopying(false)
+      })
+  }
   const rows = (
     <>
       {props.desktop !== true && has('reply') && props.onReply != null && (
@@ -241,31 +279,39 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
           kind="text"
           disabled={copying}
           onPress={() => {
-            if (!takes() || !latest.current.actions.includes('copy')) return
-            setError(false)
-            setCopying(true)
-            // Invoke before teardown: browser clipboard requires this user gesture.
-            let work: Promise<void> | undefined
-            try {
-              work = latest.current.onCopy?.()
-            } catch {
-              work = undefined
-            }
-            if (work == null) {
-              setCopying(false)
-              setError(true)
-              return
-            }
-            work
-              .then(() => {
-                dismiss()
-              })
-              .catch(() => {
-                if (live.current && !closingNow.current) setError(true)
-              })
-              .finally(() => {
-                if (live.current && !closingNow.current) setCopying(false)
-              })
+            copy('copy', latest.current.onCopy, lstrings.chat_copy_failed)
+          }}
+        />
+      )}
+      {has('savePhotos') && (
+        <Button
+          label={lstrings.chat_save_photos}
+          kind="text"
+          onPress={() => {
+            invoke('savePhotos', () => latest.current.onSavePhotos?.())
+          }}
+        />
+      )}
+      {has('copyPhoto') && (
+        <Button
+          label={lstrings.chat_copy_photo}
+          kind="text"
+          disabled={copying}
+          onPress={() => {
+            copy(
+              'copyPhoto',
+              latest.current.onCopyPhoto,
+              lstrings.chat_photo_copy_failed
+            )
+          }}
+        />
+      )}
+      {has('downloadPhotos') && (
+        <Button
+          label={lstrings.chat_download_photos}
+          kind="text"
+          onPress={() => {
+            invoke('downloadPhotos', () => latest.current.onDownloadPhotos?.())
           }}
         />
       )}
@@ -327,16 +373,19 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
       >
         <View
           {...(gone ? OUT_OF_SIGHT : undefined)}
-          style={[{ gap: theme.rem(0.125) }, gone && styles.unseen]}
+          style={gone && styles.unseen}
         >
-          {confirming ? (
-            confirmation
-          ) : (
-            <>
-              {rows}
-              {error && failure}
-            </>
-          )}
+          <View style={{ gap: theme.rem(0.125) }}>
+            {confirming ? confirmation : rows}
+          </View>
+          <Reveal
+            brisk
+            testID="chat-message-copy-failed"
+            shown={error != null && !confirming}
+            gapBefore={theme.rem(0.125)}
+          >
+            {failure}
+          </Reveal>
         </View>
       </ChatAnchoredMenu>
     )
@@ -377,7 +426,7 @@ export function MessageMenu(props: MessageMenuProps): React.ReactElement {
       {rows}
       <Reveal
         testID="chat-message-copy-failed"
-        shown={error}
+        shown={error != null}
         // The panel's own height eases for it: grown here too, the measured
         // column would report a new height on every frame.
         still

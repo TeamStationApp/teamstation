@@ -35,7 +35,7 @@ const near = (one: number, other: number, by: number): boolean =>
   Math.abs(one - other) <= by
 
 /** The open viewer, as a person has it. */
-class Viewer {
+export class Viewer {
   constructor(
     readonly chat: MediaTilesChat,
     /** A browser of a phone's size, or a phone. */
@@ -217,7 +217,7 @@ class Viewer {
 }
 
 /** The files the app asks for, from now on. */
-async function asks(
+export async function asks(
   ctx: HarnessContext,
   world: MediaWorld
 ): Promise<() => Promise<string[]>> {
@@ -237,7 +237,7 @@ async function asks(
     )
 }
 
-async function rule(
+export async function rule(
   ctx: HarnessContext,
   spec: RuleSpec
 ): Promise<() => Promise<void>> {
@@ -246,12 +246,15 @@ async function rule(
   const made = (await control.call('PUT', 'rules', spec)) as {
     rule: { id: string }
   }
+  let cleared = false
   return async () => {
+    if (cleared) return
+    cleared = true
     await control.call('DELETE', `rules/${made.rule.id}`)
   }
 }
 
-async function posted(
+export async function posted(
   { engine }: Provider,
   chat: MediaTilesChat,
   room: string,
@@ -768,6 +771,8 @@ export async function viewerLifetimes(
 }
 
 const SHEET = { ios: /^Save (Image|Video)$/, android: /^(Quick Share|Copy)$/ }
+const SHEET_WORDS =
+  /^(Sharing|Image preview|Photo \d|Share (photo|video)|Save (Image|Video)|Quick Share$|Copy$|AirDrop$|Back to chat|Open |field|practice-clip|next|JPEG Image|Video ·)/
 
 /** Share, on a phone: the system's own sheet with the file that was sent. */
 export async function mediaShare(
@@ -811,7 +816,10 @@ export async function mediaShare(
         `the sheet of the ${kind}`,
         30000
       )
-      log.push(`${platform} ${kind}: ${[...new Set(said)].join(' | ')}`)
+      // The sheet also lists the phone's own contacts and the devices near it:
+      // only its known words are kept.
+      const known = [...new Set(said)].filter(text => SHEET_WORDS.test(text))
+      log.push(`${platform} ${kind}: ${known.join(' | ')}`)
       writeFileSync(ctx.artifact(`share-sheet-${pass}.log`), log.join('\n'))
       assert(said.includes('Copy'), `The sheet of the ${kind} offers Copy`)
       assert(

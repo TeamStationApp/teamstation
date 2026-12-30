@@ -245,11 +245,8 @@ export async function pickFiles(
   }
 }
 
-const urlOf = (bytes: Uint8Array, contentType: string): string =>
-  URL.createObjectURL(new Blob([bytes], { type: contentType }))
-
-/** The URLs that still open something. */
-const open = new Set<string>()
+/** The URLs that still open something, and what they open. */
+const open = new Map<string, Blob>()
 
 /** A URL the page can show or play opened bytes from. */
 export async function bytesUri(
@@ -257,9 +254,17 @@ export async function bytesUri(
   contentType: string,
   _fileName: string
 ): Promise<string> {
-  const url = urlOf(bytes, contentType)
-  open.add(url)
+  const file = new Blob([bytes], { type: contentType })
+  const url = URL.createObjectURL(file)
+  open.set(url, file)
   return url
+}
+
+/** What a URL from `bytesUri` opens. The page's own policy lets it read none. */
+export function openedFile(uri: string): Blob {
+  const file = open.get(uri)
+  if (file == null) throw new Error('No longer open')
+  return file
 }
 
 /** Lets a URL from `bytesUri` go. */
@@ -273,7 +278,7 @@ export async function releaseUri(uri: string): Promise<void> {
  * not among them: the browser may still be reading it.
  */
 export async function releaseAllUris(): Promise<void> {
-  for (const url of [...open]) await releaseUri(url)
+  for (const url of [...open.keys()]) await releaseUri(url)
 }
 
 /** A page keeps nothing opened from the last one. */
@@ -291,7 +296,19 @@ export async function saveFile(
   doc: Document = document
 ): Promise<void> {
   if (!may()) return
-  const url = urlOf(bytes, contentType)
+  downloadFile(new Blob([bytes], { type: contentType }), fileName, doc)
+}
+
+/**
+ * Gives a file to the browser as a download. Its URL is its own: the browser
+ * may read it, or ask the person first, long after the click.
+ */
+export function downloadFile(
+  file: Blob,
+  fileName: string,
+  doc: Document = document
+): void {
+  const url = URL.createObjectURL(file)
   const link = doc.createElement('a')
   link.href = url
   link.download = fileName
