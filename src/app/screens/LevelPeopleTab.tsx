@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Text } from 'react-native'
 
 import type {
@@ -74,7 +74,16 @@ export function LevelPeopleTab(props: LevelPeopleTabProps): React.ReactElement {
     }
   }, [client, id, kind, reveals])
 
-  if (answer == null)
+  // A league lists its admins and staff only: no family or spectators.
+  const people = useMemo(
+    () =>
+      kind === 'league'
+        ? answer?.people.filter(person => LEAGUE_KEPT.includes(person.section))
+        : answer?.people,
+    [answer, kind]
+  )
+
+  if (answer == null || people == null)
     return (
       <Card>
         <Text style={styles.muted}>{error ?? lstrings.common_loading}</Text>
@@ -82,12 +91,7 @@ export function LevelPeopleTab(props: LevelPeopleTabProps): React.ReactElement {
     )
   return (
     <PeopleList
-      // A league lists its admins and staff only: no family or spectators.
-      people={
-        kind === 'league'
-          ? answer.people.filter(person => LEAGUE_KEPT.includes(person.section))
-          : answer.people
-      }
+      people={people}
       kept={kind === 'league' ? LEAGUE_KEPT : KEPT}
       adds={
         answer.admin && onAddPeople != null

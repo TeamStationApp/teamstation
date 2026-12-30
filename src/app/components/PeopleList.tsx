@@ -1,16 +1,22 @@
-import React from 'react'
-import { View } from 'react-native'
+import React, { useLayoutEffect, useMemo, useReducer, useRef } from 'react'
+import { Platform, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { RosterEntry, RosterSection } from '../../common/api'
 import type { StringKey } from '../locales/en_US'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ActionButton } from './ActionButton'
-import { ListCard } from './ListCard'
+import { Card } from './Card'
+import { useDrawnStart } from './drawnStart'
+import { COPY_FRAMES, EasedRow, type RowWait } from './EasedRow'
 import { ListRow } from './ListRow'
 import { PersonAffiliationLine } from './PersonAffiliationLine'
+import { useReorderedRows } from './presenceMotion'
+import { useLeaving } from './Reveal'
 import { positionLabel } from './roleLabels'
 import { SectionHeader } from './SectionHeader'
+import { slidesInSight } from './slidesInSight'
 
 /** The sections of a people list, in order, each with its heading. */
 export const PEOPLE_SECTIONS: ReadonlyArray<
@@ -25,6 +31,7 @@ export const PEOPLE_SECTIONS: ReadonlyArray<
 ]
 
 export interface PeopleListProps {
+  /** The same array while nothing was read again. */
   people: RosterEntry[]
   /**
    * What tapping a person opens, or nothing for a row that opens nothing.
@@ -56,7 +63,8 @@ export interface PeopleAdd {
  * A team's roster, or a division's or league's people: Admins, Staff, Players,
  * Family members, Spectators and Followers. The server decides who is in
  * which section; this draws them in order and leaves out an empty one,
- * unless it is `kept`.
+ * unless it is `kept`. Read again while it shows, each section's rows ease to
+ * what changed (`PeopleCard`).
  */
 export function PeopleList({
   people,
@@ -66,10 +74,19 @@ export function PeopleList({
 }: PeopleListProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const sections = useMemo(() => {
+    const found = new Map<RosterSection, RosterEntry[]>()
+    for (const person of people) {
+      const listed = found.get(person.section)
+      if (listed == null) found.set(person.section, [person])
+      else listed.push(person)
+    }
+    return found
+  }, [people])
   return (
     <>
       {PEOPLE_SECTIONS.map(([section, heading]) => {
-        const listed = people.filter(person => person.section === section)
+        const listed = sections.get(section) ?? NOBODY
         if (listed.length === 0 && !kept.includes(section)) return null
         const add = adds[section]
         const testID = `people-add-${section}`
@@ -97,15 +114,7 @@ export function PeopleList({
                 />
               )
             ) : (
-              <ListCard>
-                {listed.map(person => (
-                  <PersonRow
-                    key={person.userId}
-                    person={person}
-                    onPress={onOpen?.(person)}
-                  />
-                ))}
-              </ListCard>
+              <PeopleCard people={listed} keyOf={userIdOf} onOpen={onOpen} />
             )}
           </View>
         )
@@ -113,6 +122,9 @@ export function PeopleList({
     </>
   )
 }
+
+const NOBODY: RosterEntry[] = []
+const userIdOf = (person: RosterEntry): string => person.userId
 
 /** Add Staff and Add Spectator, each opening the group's Add People screen. */
 export function peopleAdds(
@@ -144,8 +156,190 @@ export function peopleAdds(
   }
 }
 
+export interface PeopleCardProps<P extends PersonPresentation> {
+  /** The same array while nothing was read again. */
+  people: readonly P[]
+  /** Names each person's row, with no space in it (`useReorderedRows`). */
+  keyOf: (person: P) => string
+  /** As a `PeopleList`'s. */
+  onOpen?: (person: P) => (() => void) | undefined
+}
+
+/** A person's row, as it is drawn. */
+interface PersonRowDrawn<P> {
+  key: string
+  item: P
+  onPress: (() => void) | undefined
+  look: string
+  shown: boolean
+  fresh: boolean
+}
+
+/** What a card last drew. */
+interface CardDrawn<P> {
+  people: readonly P[]
+  rows: ReadonlyArray<PersonRowDrawn<P>>
+}
+
+/**
+ * The card of one section's people. When `people` are read again while it
+ * shows, a row whose person changed fades to its new self as its height eases,
+ * one whose place changed slides there, and people who join or leave grow in
+ * or collapse. What is drawn first stands at once.
+ *
+ * A new read is drawn a few frames late where it changes a row's look: until
+ * then a copy of that row's old look, which will fade out over the new one,
+ * is drawn faintly for its picture to load. Everything the read changes is
+ * then drawn in one render, and a read that comes meanwhile replaces it.
+ */
+export function PeopleCard<P extends PersonPresentation>({
+  people,
+  keyOf,
+  onOpen
+}: PeopleCardProps<P>): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const start = useDrawnStart()
+  const [, drawAgain] = useReducer((count: number) => count + 1, 0)
+  const last = useRef<CardDrawn<P> | undefined>(undefined)
+  const wait = useRef<RowWait | 'over' | undefined>(undefined)
+  const view = useRef<React.ComponentRef<typeof View>>(null)
+  const drawn = useRef<readonly string[]>([])
+  const was = last.current
+  const wasRows = new Map(was?.rows.map(row => [row.key, row]))
+
+  const asked = new Map<string, PersonRowDrawn<P>>()
+  for (const item of people) {
+    const key = keyOf(item)
+    const onPress = onOpen?.(item)
+    const look = personLook(item, onPress != null)
+    asked.set(key, { key, item, onPress, look, shown: true, fresh: false })
+  }
+  const changed = new Set<string>()
+  for (const { key, look, shown } of was?.rows ?? [])
+    if (shown && asked.has(key) && asked.get(key)!.look !== look)
+      changed.add(key)
+  const waits = changed.size > 0 && wait.current !== 'over'
+
+  const { entries, gone } = useLeaving(
+    waits && was != null ? was.people : people,
+    keyOf
+  )
+  // Nothing is dragged here: every new order is the server's own.
+  const dropped = useRef(false)
+  const { rows: ordered, layout } = useReorderedRows(entries, dropped, true)
+  // Android draws the old order once more, and with it the old looks.
+  const holds = ordered !== entries && was != null
+  const rows: ReadonlyArray<PersonRowDrawn<P>> = holds
+    ? was.rows
+    : entries.map(({ key, item, shown, fresh }) => {
+        const stays = !shown || (waits && (changed.has(key) || !asked.has(key)))
+        const row = (stays ? wasRows : asked).get(key) ?? asked.get(key)
+        const { onPress, look } = row ?? { onPress: undefined, look: '' }
+        return { key, item: row?.item ?? item, onPress, look, shown, fresh }
+      })
+
+  const order = rows.map(row => row.key)
+  // A browser is slow to slide many views: only what can be seen does there.
+  const seen =
+    layout != null && Platform.OS === 'web'
+      ? slidesInSight(
+          view.current as unknown as Element | null,
+          drawn.current,
+          order
+        )
+      : undefined
+
+  useLayoutEffect(() => {
+    drawn.current = order
+    if (waits || holds) return
+    last.current = { people, rows }
+    wait.current = undefined
+    start.drop()
+  })
+  const awaited = waits ? [...changed].join(' ') : undefined
+  useLayoutEffect(() => {
+    if (awaited == null) return
+    const draw = (next: RowWait | 'over'): void => {
+      wait.current = next
+      drawAgain()
+    }
+    wait.current = 'copy'
+    start.begin(COPY_FRAMES, () => {
+      if (Platform.OS === 'web') {
+        draw('over')
+        return
+      }
+      draw('whole')
+      start.begin(1, () => {
+        draw('over')
+      })
+    })
+  }, [awaited, start])
+
+  return (
+    <Card flush ref={view}>
+      {rows.flatMap(({ key, item, onPress, look, shown, fresh }, index) => {
+        const row = (
+          <EasedRow
+            key={`row ${key}`}
+            testID="person-row"
+            look={look}
+            opens={onPress != null}
+            shown={shown}
+            appear={fresh}
+            waits={
+              (waits || holds) && changed.has(key)
+                ? wait.current === 'whole' || holds
+                  ? 'whole'
+                  : 'copy'
+                : undefined
+            }
+            layout={seen?.rows.has(key) === false ? undefined : layout}
+            onGone={() => {
+              gone(key)
+            }}
+          >
+            <PersonRow person={item} onPress={onPress} />
+          </EasedRow>
+        )
+        // Named by its place: between two rows that change places it slides
+        // along with them. The look is `CardDivider`'s.
+        return index === 0
+          ? [row]
+          : [
+              <Animated.View
+                key={`line ${index}`}
+                testID="person-line"
+                layout={seen?.lines.has(index) === false ? undefined : layout}
+                style={styles.line}
+              />,
+              row
+            ]
+      })}
+    </Card>
+  )
+}
+
+/**
+ * Everything a person's row shows, by which it fades to its new self. Not
+ * the picture's address, which is signed anew on every read.
+ */
+const personLook = (person: PersonPresentation, opens: boolean): string =>
+  [
+    person.shortName,
+    peopleSubtitle(person),
+    person.affiliations,
+    inheritedPill(person),
+    jerseyLabel(person),
+    opens,
+    person.avatarUrl == null
+  ].join('\n')
+
+const jerseyLabel = ({ jersey }: PersonPresentation): string | undefined =>
+  jersey == null || jersey.trim() === '' ? undefined : `#${jersey.trim()}`
+
 /** Shared member/public presentation; callers alone supply navigation. */
-type PersonPresentation = Pick<
+export type PersonPresentation = Pick<
   RosterEntry,
   | 'userId'
   | 'shortName'
@@ -181,11 +375,7 @@ export function PersonRow({
       }}
       badgeLabel={inheritedPill(person)}
       badgeTone="neutral"
-      trailing={
-        person.jersey == null || person.jersey.trim() === ''
-          ? undefined
-          : `#${person.jersey.trim()}`
-      }
+      trailing={jerseyLabel(person)}
       // None when there is nothing to say: the badge of a row with no second
       // line may go under the name.
       detailContent={
@@ -240,5 +430,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
   section: {
     gap: theme.rem(theme.spaceMdRem)
   },
-  emptyAdd: { alignSelf: 'center' as const }
+  emptyAdd: { alignSelf: 'center' as const },
+  line: {
+    height: 1,
+    marginHorizontal: theme.rem(theme.cardContentInsetRem),
+    backgroundColor: theme.defaultBorderColor
+  }
 }))
