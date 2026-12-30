@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   globSync,
   mkdirSync,
@@ -35,6 +35,13 @@ function run(command, args, env = {}) {
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
 run('node', ['scripts/chatCryptoBuild.mjs', 'node', 'wasm'])
+/**
+ * How many processes share the app's component tests. One would hold every
+ * file's pages until the last test, more than a process's default heap.
+ */
+const APP_PARTS = 3
+/** How many of the test processes run at a time. */
+const AT_ONCE = 2
 await build({
   ...webSettings,
   alias: {
@@ -47,6 +54,7 @@ await build({
       ...globSync('src/app/App.offline*.test.tsx'),
       'src/app/App.entityChats.test.tsx',
       'src/app/App.chatAge.test.tsx',
+      'src/app/App.chatWidth.test.tsx',
       'src/app/App.scoringRosterEdit.integration.test.tsx',
       'src/app/screens/LeaguePage.test.tsx',
       'src/app/screens/PlayerScreen.test.tsx',
@@ -77,7 +85,14 @@ await build({
       'src/app/components/SuccessToast.test.tsx',
       'src/app/screens/OAuthScreen.test.tsx'
     ]
-      .map(path => `import './${path}'`)
+      // A suite for each file: its hooks are for its own tests. At the top of
+      // one bundle, every file's clean-up would run after every other's tests,
+      // and empty a page that is not yet closed.
+      .map(
+        (path, index) =>
+          `if (process.env.TS_CHAT_COVERAGE_PART === '${index % APP_PARTS}') ` +
+          `describe(${JSON.stringify(path)}, () => { require('./${path}') })`
+      )
       .join('\n'),
     resolveDir: process.cwd(),
     sourcefile: 'chat-ui-test-entry.ts'
@@ -162,11 +177,11 @@ const specs = [
   'src/common/chatLinkPreview.test.ts',
   'src/app/components/teamTile.test.ts',
   'src/app/navigation/routes.test.ts',
+  'src/app/navigation/stackScene.test.ts',
   'src/common/gameSocket.test.ts',
   'src/server/openapi.test.ts',
   'src/test/changedLineCoverage.test.ts',
-  'src/test/coverageScripts.test.ts',
-  `${directory}/tests.cjs`
+  'src/test/coverageScripts.test.ts'
 ]
 const mochaOptions = [
   '-r',
@@ -186,7 +201,47 @@ run(
   [...mochaOptions, 'src/test/nativeBabel.integration.test.ts'],
   { NODE_V8_COVERAGE: undefined }
 )
-run('node_modules/.bin/mocha', [...mochaOptions, ...specs])
+/** Runs one mocha, and prints its output once it ends. Answers its status. */
+async function runPart(files, part) {
+  const args = [...mochaOptions, ...files]
+  const child = spawn('node_modules/.bin/mocha', args, {
+    env: {
+      ...process.env,
+      NODE_V8_COVERAGE: resolve(temp),
+      TS_CHAT_COVERAGE_PART: part
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  })
+  const output = []
+  child.stdout.on('data', chunk => output.push(chunk))
+  child.stderr.on('data', chunk => output.push(chunk))
+  const status = await new Promise(resolve => {
+    child.on('error', error => {
+      output.push(Buffer.from(`${error.stack}\n`))
+      resolve(1)
+    })
+    child.on('close', code => resolve(code ?? 1))
+  })
+  console.log(`$ mocha ${files.join(' ')} (part ${part}): exit ${status}`)
+  process.stdout.write(Buffer.concat(output))
+  return status
+}
+const parts = [
+  { files: specs, part: 'specs' },
+  ...Array.from({ length: APP_PARTS }, (_, index) => ({
+    files: [`${directory}/tests.cjs`],
+    part: String(index)
+  }))
+]
+const statuses = []
+await Promise.all(
+  Array.from({ length: AT_ONCE }, async () => {
+    for (let next = parts.shift(); next != null; next = parts.shift())
+      statuses.push(await runPart(next.files, next.part))
+  })
+)
+const failure = statuses.find(status => status !== 0)
+if (failure != null) process.exit(failure)
 takeCoverage()
 for (const file of readdirSync(temp)) {
   const path = resolve(temp, file)

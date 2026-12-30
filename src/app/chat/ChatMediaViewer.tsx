@@ -16,6 +16,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -43,7 +44,7 @@ import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { GlassView } from '../components/GlassView'
 import { useBackOverride } from '../components/headerSlot'
-import { PlayDisc } from '../components/PlayDisc'
+import { DarkDisc, PlayDisc } from '../components/PlayDisc'
 import { afterDrawn } from '../components/presenceMotion'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { useBreakpoint } from '../components/useBreakpoint'
@@ -307,7 +308,6 @@ function Viewer(props: ChatMediaViewerProps): React.ReactElement {
     aim: useSharedValue(1),
     dragX: useSharedValue(0),
     dragY: useSharedValue(0),
-    seen: useSharedValue(1),
     paging: useSharedValue(true),
     start: useSharedValue<PhotoGrip['start']['value']>({
       zoom: 1,
@@ -659,7 +659,6 @@ function Viewer(props: ChatMediaViewerProps): React.ReactElement {
     grip.panY.value = 0
     grip.dragX.value = 0
     dragY.value = 0
-    grip.seen.value = 1
     grip.paging.value = true
     setZoom(1)
   }, [])
@@ -825,6 +824,13 @@ function Viewer(props: ChatMediaViewerProps): React.ReactElement {
       pointerEvents={leaves ? 'none' : 'auto'}
       onAccessibilityEscape={back}
     >
+      {/* The clock and the icons over it are read against its own page. */}
+      {!waits && !leaves && (
+        <StatusBar
+          animated
+          barStyle={theme.isDark ? 'light-content' : 'dark-content'}
+        />
+      )}
       <Animated.View
         testID="chat-viewer-page"
         style={[StyleSheet.absoluteFill, styles.page, fades]}
@@ -961,7 +967,7 @@ function Viewer(props: ChatMediaViewerProps): React.ReactElement {
         >
           <ButtonIcon
             name="chevron_left"
-            size={1.75}
+            size={2.5}
             color={theme.primaryTextColor}
           />
         </ChatGlassButton>
@@ -1452,7 +1458,6 @@ function MediaPage(props: MediaPageProps): React.ReactElement {
     } else rest.scale.value = to.scale
   })
   const { media: shown } = motion
-  const { seen } = grip
   const [width, height] = [size.width, size.height]
   const [boxWidth, boxHeight] = [box.width, box.height]
   const radius = theme.rem(theme.radiusRem)
@@ -1481,7 +1486,7 @@ function MediaPage(props: MediaPageProps): React.ReactElement {
     const now = frameOf(by, current, short, windowHeight)
     const [across, down] = [now.width / boxWidth, now.height / boxHeight]
     return {
-      opacity: shown.value * (current ? seen.value : 1),
+      opacity: shown.value,
       borderRadius:
         now.at === 1
           ? 0
@@ -1507,7 +1512,7 @@ function MediaPage(props: MediaPageProps): React.ReactElement {
   const over = useAnimatedStyle(() => {
     const now = frameOf(by, current, short, windowHeight)
     return {
-      opacity: shown.value * (current ? seen.value : 1),
+      opacity: shown.value,
       transform: [
         { translateX: now.x - boxWidth / 2 },
         { translateY: now.y - boxHeight / 2 }
@@ -1538,14 +1543,13 @@ function MediaPage(props: MediaPageProps): React.ReactElement {
     (leaves || (stage === 'waits' ? props.tapped : !asked))
 
   // --- Gestures ---------------------------------------------------------
-  const on: GripContext = { grip, rest, window, reduced }
+  const on: GripContext = { grip, rest, window }
   const mounted = file != null && !photo && asked
   const gestures = useViewerGestures({
     on,
     enabled: current && !leaves && stage !== 'waits',
     photo: photo && pictured,
     zoomed: props.zoom > 1,
-    solid: mounted && Platform.OS === 'android',
     onZoom: props.onZoom,
     onClose: props.onClose,
     settle: props.settle
@@ -1691,16 +1695,14 @@ function MediaPage(props: MediaPageProps): React.ReactElement {
             accessibilityLabel={
               photo ? lstrings.common_loading : lstrings.chat_video_loading
             }
-            style={
-              !photo && [
-                styles.disc,
-                { width: discSide, height: discSide, borderRadius: discSide }
-              ]
-            }
           >
-            <ActivityIndicator
-              color={photo ? theme.primaryTextColor : '#ffffff'}
-            />
+            {photo ? (
+              <ActivityIndicator color={theme.primaryTextColor} />
+            ) : (
+              <DarkDisc size={discSide}>
+                <ActivityIndicator color="#ffffff" />
+              </DarkDisc>
+            )}
           </View>
         </ChatScale>
         <ChatScale
@@ -1807,11 +1809,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   grey: { backgroundColor: theme.inactiveBackgroundColor },
   middle: { alignItems: 'center', justifyContent: 'center' },
   passes: { pointerEvents: 'none' },
-  disc: {
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
   failure: {
     alignItems: 'center',
     maxWidth: theme.rem(20),

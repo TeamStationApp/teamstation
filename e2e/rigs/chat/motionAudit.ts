@@ -138,7 +138,7 @@ export interface RigScroll {
 const HOVER = /^(Reply|↩|mood|more|•••|Send an emoji|More message actions)(:|$)/
 /** What a message's menu draws; it is eased with the message menu itself. */
 const MENU =
-  /^(Message from |Message actions|settings-pill-button|\[(dialog|menu)\]|(Pin|Unpin|Edit|Delete|Delete for everyone|Report|Report and Block|Block|Copy|Copy text|Cancel|add|＋|\p{Extended_Pictographic}️?)(:|$)|React )/u
+  /^(Message from |Message actions|settings-pill-button|\[(dialog|menu)\]|(Pin|Unpin|Edit|Delete|Delete for everyone|Report|Report and Block|Block|Copy|Copy text|Save to Photos|Copy photo|Download|Cancel|add|＋|\p{Extended_Pictographic}️?)(:|$)|React )/u
 /** What may move sideways in the composer band. */
 const COMPOSER =
   /^(chat-(composer|send|attachment|draft|link-preview|preview|dismiss)|Emoji|mood|send|Attach|Remove |.*\.(jpg|txt|mp4)|https?:)/
