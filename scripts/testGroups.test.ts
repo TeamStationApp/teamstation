@@ -41,16 +41,14 @@ describe('testGroups', function () {
   })
 
   it('starts a group small in source and long in time before larger, quicker ones', function () {
+    const [slowest] = Object.entries(SLOW_FILES).sort((a, b) => b[1] - a[1])
     const slow = {
       name: 'slow',
-      expected: expectedSeconds(
-        'src/app/player/multiCam/useMultiCam.test.tsx',
-        190_000
-      )
+      expected: expectedSeconds(slowest[0], 190_000)
     }
     const large = ['x', 'y', 'z'].map(name => ({
       name,
-      expected: expectedSeconds(`src/app/${name}.test.tsx`, 400_000)
+      expected: expectedSeconds(`src/app/${name}.test.tsx`, 200_000)
     }))
     expect(names(dealGroups([...large, slow], shardOf('1/2')))).deep.equals([
       'slow'

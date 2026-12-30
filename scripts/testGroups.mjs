@@ -9,11 +9,13 @@ import { isIntegration } from './testTiers.mjs'
  * The unit tier's slow files, in seconds on GitHub's runner: a `.test.tsx` file
  * of about 20 s and over, a `.test.ts` file of about 15 s and over. To refresh
  * it, compare each group's seconds with the `expected` line below them in a
- * run's log, and add up the durations mocha prints for a file's tests.
+ * run's log, and add up the durations mocha prints for a file's tests. It also
+ * holds a file far quicker than its size says: mocha prints a duration only for
+ * a test over 37 ms, so that file's time is its JSON reporter's
+ * `stats.duration`, rounded up.
  * @type {Readonly<Record<string, number>>}
  */
 export const SLOW_FILES = Object.freeze({
-  'src/app/player/multiCam/useMultiCam.test.tsx': 700,
   'src/app/screens/NotificationsScreen.test.tsx': 172,
   'src/app/sync/offlineScoring.test.tsx': 169,
   'src/app/replay/GameReplayScreen.test.tsx': 166,
@@ -80,7 +82,8 @@ export const SLOW_FILES = Object.freeze({
   'e2e/rigs/scoring/scorerSheets.test.ts': 16,
   'e2e/rigs/scoring/gameWrites.test.ts': 15,
   'e2e/rigs/scoring/port/rosters-and-defense.test.ts': 15,
-  'e2e/rigs/scoring/webScorer.test.ts': 15
+  'e2e/rigs/scoring/webScorer.test.ts': 15,
+  'src/app/player/multiCam/useMultiCam.test.tsx': 2
 })
 
 /**
