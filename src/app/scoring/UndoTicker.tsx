@@ -1,4 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import {
   Dimensions,
   ScrollView,
@@ -11,6 +18,7 @@ import Animated, {
   cancelAnimation,
   Easing,
   ReduceMotion,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withTiming
@@ -34,6 +42,19 @@ export function inWindow(
     box.y + box.height > 0
   )
 }
+
+/**
+ * For a line in a view that is about to be drawn twice, as it was over as it
+ * is: the copy's line stands where the `live` one is, which is `held` there
+ * until then.
+ */
+export interface LinePlace {
+  /** How far the live line has moved. */
+  words: { current: SharedValue<number> | undefined }
+  is: 'live' | 'held' | 'copy'
+}
+
+export const LinePlaceContext = createContext<LinePlace | undefined>(undefined)
 
 interface TickerProps {
   text: string
@@ -105,7 +126,23 @@ export function WordTicker({
   const shown = useSceneShown()
   const covered = useSceneCovered()
   const last = useRef({ text, width, contentWidth })
+  const place = useContext(LinePlaceContext)
+  const copies = place?.is === 'copy'
+  const runs = enabled && (place == null || place.is === 'live')
+  const words = place?.words
+  useLayoutEffect(() => {
+    if (words == null) return
+    if (!copies) {
+      words.current = translateX
+      return
+    }
+    const at = words.current?.value ?? 0
+    if (at === 0) return
+    translateX.value = at
+    setMoving(true)
+  }, [words, copies, translateX])
   useEffect(() => {
+    if (copies) return
     const was = last.current
     last.current = { text, width, contentWidth }
     // Nothing changed but `enabled` or `shown`: the words are held, or let go
@@ -124,7 +161,7 @@ export function WordTicker({
       translateX.value = 0
     }
     const timing = undoTickerTiming(width, contentWidth)
-    if (!enabled || reduced || !shown || timing == null) return
+    if (!runs || reduced || !shown || timing == null) return
     const { distance, duration, startPause, endPause } = timing
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -188,7 +225,17 @@ export function WordTicker({
       clearTimeout(timer)
       if (moved.current) cancelAnimation(translateX)
     }
-  }, [text, width, contentWidth, enabled, reduced, shown, covered, translateX])
+  }, [
+    text,
+    width,
+    contentWidth,
+    runs,
+    copies,
+    reduced,
+    shown,
+    covered,
+    translateX
+  ])
   const motion = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }]
   }))

@@ -10,10 +10,20 @@ import {
   asPublicGroup,
   type PublicGame
 } from '../../common/publicGroups'
+import { standingText } from '../../test/fadingCopy'
+import { propsOf } from '../../test/fiberProps'
+import {
+  type FrameClock,
+  installFrameClock,
+  runFrames
+} from '../../test/frameClock'
+import { preferMotion } from '../../test/gameFormDom'
 import { expectSpacedRows } from '../../test/listGaps'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { countsOf, pageOf } from '../../test/pageOf'
+import { moves, nameNode } from '../../test/peopleRows'
 import { Screen } from '../components'
+import { RowMotion } from '../components/EasedRow'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PublicTeamContent } from './PublicTeamContent'
 
@@ -403,5 +413,126 @@ describe('U34 a public team’s sponsored rows', () => {
     expect(
       document.querySelector('[data-testid="sponsored-schedule-row"]')
     ).equals(null)
+  })
+})
+
+describe('a public team’s Admins and Staff, read again while they show', () => {
+  let restore: (() => void) | undefined
+  let clock: FrameClock | undefined
+  afterEach(() => {
+    clock?.restore()
+    clock = undefined
+    restore?.()
+    restore = undefined
+  })
+
+  interface Listed {
+    name: string
+    userId?: string
+    roles?: string[]
+    inheritedFrom?: { level: string; role: string }
+  }
+  const admin = (name: string, more: Partial<Listed> = {}): Listed => ({
+    name,
+    roles: ['admin'],
+    ...more
+  })
+  const wait = async (ms: number): Promise<void> => {
+    await runFrames(clock!, ms)
+  }
+  /** The stored page first, then the server's in its place. */
+  async function draw(staff: Listed[]): Promise<void> {
+    restore ??= preferMotion(false)
+    const detail = asGroupDetail({
+      group,
+      parents: [],
+      children: [],
+      participatingDivisions: [],
+      competingTeams: [],
+      games: [],
+      staff,
+      canManage: false,
+      nonMemberView: false
+    })
+    const first = root == null
+    if (root == null) {
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+    }
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <PublicTeamContent
+            client={publicClient([])}
+            detail={detail}
+            tab="team"
+          />
+        </ThemeProvider>
+      )
+    })
+    if (first) clock = installFrameClock(performance.now())
+  }
+  /** How many rows show this name, leaving ones left out. */
+  const shows = (name: string): number => standingText().split(name).length - 1
+
+  it('crosses to a new badge and slides who changed places, told by their ids', async () => {
+    const badge = { inheritedFrom: { level: 'league', role: 'admin' } }
+    await draw([
+      admin('Babe R.', { userId: 'usr_1', ...badge }),
+      admin('Ty C.', { userId: 'usr_2', ...badge })
+    ])
+    expect(propsOf(RowMotion)).deep.equals([])
+    await draw([
+      admin('Ty C.', { userId: 'usr_2' }),
+      admin('Babe R.', { userId: 'usr_1', ...badge })
+    ])
+    // Three frames for a copy of the old look to be drawn.
+    await wait(48)
+    expect(moves(['Ty C.', 'Babe R.'])).deep.equals([true, true])
+    expect(shows('League admin')).equals(1)
+    // The old badge fades out over the new row.
+    expect((document.body.textContent ?? '').split('League admin')).has.length(
+      3
+    )
+    await wait(700)
+    expect((document.body.textContent ?? '').split('League admin')).has.length(
+      2
+    )
+  })
+
+  it('tells people apart by name where the server sends no ids', async () => {
+    const [ruth, cobb, piazza] = [
+      admin('Babe R.'),
+      admin('Ty C.'),
+      admin('Mike P.')
+    ]
+    await draw([ruth, cobb])
+    const before = nameNode('Babe R.')
+    await draw([piazza, ruth, cobb])
+    expect(nameNode('Babe R.')).equals(before)
+    expect(propsOf(RowMotion)).has.length(1)
+    expect(moves(['Mike P.', 'Babe R.', 'Ty C.'])).deep.equals([
+      false,
+      false,
+      false
+    ])
+    await wait(700)
+    await draw([ruth, cobb])
+    expect(moves(['Babe R.', 'Ty C.'])).deep.equals([false, false])
+    expect(shows('Mike P.')).equals(0)
+    await wait(700)
+    await draw([cobb, ruth])
+    expect(moves(['Babe R.', 'Ty C.'])).deep.equals([true, true])
+  })
+
+  it('keeps a row for each of two people of one name, with no ids', async () => {
+    const twin = admin('Mike T.')
+    await draw([twin, twin])
+    expect(shows('Mike T.')).equals(2)
+    await draw([twin])
+    expect(shows('Mike T.')).equals(1)
+    await wait(700)
+    expect((document.body.textContent ?? '').split('Mike T.')).has.length(2)
   })
 })
