@@ -6,6 +6,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { recordPage } from '../../../core/video'
 import { tapPoint } from '../../../rigs/tapPoint'
 import { saveNote, scheduledGame } from '../../../rigs/umpires/api'
 import {
@@ -21,7 +22,7 @@ import {
   noteText,
   openNote
 } from '../../../rigs/umpires/notesGrid'
-import { stackSql } from '../../../rigs/umpires/seed'
+import { assign, type Sql, stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, openPath, signedIn, WIDE } from '../../../rigs/umpires/session'
 import { notesState } from '../../../rigs/umpires/setups'
 import {
@@ -38,7 +39,8 @@ import {
   fitsWidth,
   reveal,
   script,
-  tap
+  tap,
+  tapCss
 } from '../../../rigs/umpires/web'
 
 /**
@@ -64,12 +66,30 @@ interface Opened {
 /**
  * The world with its note types and three games, Blue already on the
  * game's Jersey Color and Gold on the next day's, and its schedule open.
+ * `seed` adds to the world before a page reads it; `standsIn` for a scenario
+ * that answers the page's saves itself. The page keeps the real clock, as the
+ * world's games are ahead of it: a mesh browser can be given no other.
  */
-async function openGrid(ctx: HarnessContext): Promise<Opened> {
+async function openGrid(
+  ctx: HarnessContext,
+  {
+    seed,
+    size = WIDE,
+    standsIn = false
+  }: {
+    seed?: (sql: Sql, world: FixtureManifest) => Promise<void>
+    size?: typeof WIDE
+    standsIn?: boolean
+  } = {}
+): Promise<Opened> {
   const world = await ctx.fixture('umpire-league')
   const notes = await notesState(stackSql(ctx), world)
+  await seed?.(stackSql(ctx), world)
   const { ids } = world
-  const web = await signedIn(ctx, world, 'ada', WIDE, { beforeLoad: STAND_IN })
+  const web = await signedIn(ctx, world, 'ada', size, {
+    clock: false,
+    ...(standsIn ? { beforeLoad: STAND_IN } : {})
+  })
   const path = `/umpires/${ids.league}?view=league`
   await openPath(ctx, web, path)
   await saveNote(web, ids.game, notes.color, '', 'Blue')
@@ -111,6 +131,146 @@ const NOTE_WRITES = (fail: boolean): StandInRule[] => [
   }
 ]
 
+/** A note of several lines in its column. */
+const LONG =
+  'Meet at the north gate, wear the navy shirt, bring both ball bags and the spare mask, and check the plate meeting time with the scorer before the first pitch. '
+    .repeat(2)
+    .trim()
+
+/** One copy of a note's cell, as a frame drew it. */
+interface DrawnCopy {
+  /** `game-type`. */
+  note: string
+  field: boolean
+  /** What it says or holds. */
+  text: string
+  opacity: number
+}
+interface Frame {
+  copies: DrawnCopy[]
+  /** Each game's row, from the first row's top, in pixels. */
+  rows: Record<string, number>
+}
+/** A field as it was put in the page. */
+interface Entered {
+  note: string
+  focused: boolean
+  /** Whether its whole text was selected. */
+  selected: boolean
+}
+
+/**
+ * Reads the notes and rows as each frame draws them, and each new field in
+ * the same task that puts it in the page, until the page is left.
+ */
+const WATCH = `
+  window.__notes = { frames: [], entered: [] }
+  const noteOf = node => node.dataset.testid.replace(/^umpire-note-(input-)?/, '')
+  new MutationObserver(records => {
+    for (const record of records)
+      for (const node of record.addedNodes) {
+        if (node.nodeType !== 1) continue
+        const css = 'input[data-testid^="umpire-note-input-"]'
+        const found = [...node.querySelectorAll(css)]
+        if (node.matches(css)) found.push(node)
+        for (const input of found)
+          window.__notes.entered.push({
+            note: noteOf(input),
+            focused: document.activeElement === input,
+            selected: input.selectionStart === 0 && input.selectionEnd === input.value.length
+          })
+      }
+  }).observe(document.body, { childList: true, subtree: true })
+  const look = () => {
+    const rows = {}
+    let first
+    for (const row of document.querySelectorAll('[data-testid^="umpire-game-"]')) {
+      const { top } = row.getBoundingClientRect()
+      if (first === undefined) first = top
+      rows[row.dataset.testid.replace('umpire-game-', '')] = top - first
+    }
+    window.__notes.frames.push({
+      rows,
+      copies: [...document.querySelectorAll('[data-testid^="umpire-note-"]')].map(node => ({
+        note: noteOf(node),
+        field: node.nodeName === 'INPUT',
+        text: node.nodeName === 'INPUT' ? node.value : node.textContent,
+        opacity: Number(getComputedStyle(node.parentElement).opacity)
+      }))
+    })
+    requestAnimationFrame(look)
+  }
+  requestAnimationFrame(look)`
+
+/** Past the longest of a note's fades and eases. */
+const SETTLE_MS = 900
+
+/** What the page drew while `act` ran and until it had settled. */
+async function watched(
+  web: WebSession,
+  act: () => Promise<unknown>
+): Promise<{ frames: Frame[]; entered: Entered[] }> {
+  await script(web, 'window.__notes.frames = []; window.__notes.entered = []')
+  await act()
+  await new Promise(resolve => setTimeout(resolve, SETTLE_MS))
+  return JSON.parse(
+    await script(web, 'return JSON.stringify(window.__notes)')
+  ) as { frames: Frame[]; entered: Entered[] }
+}
+
+const noteKey = ({ game, type }: Cell): string => `${game}-${type}`
+const partly = ({ opacity }: DrawnCopy): boolean => opacity > 0 && opacity < 1
+
+/** A frame has two copies of the note partly drawn, one for each test. */
+function crosses(
+  frames: Frame[],
+  cell: Cell,
+  old: (copy: DrawnCopy) => boolean,
+  next: (copy: DrawnCopy) => boolean
+): void {
+  const key = noteKey(cell)
+  expect(
+    frames.some(({ copies }) => {
+      const both = copies.filter(copy => copy.note === key && partly(copy))
+      return both.some(old) && both.some(next)
+    }),
+    `${key} crosses in one of ${frames.length} frames`
+  ).equals(true)
+}
+const isField = (copy: DrawnCopy): boolean => copy.field
+const isText = (copy: DrawnCopy): boolean => !copy.field
+const opens = (frames: Frame[], cell: Cell): void => {
+  crosses(frames, cell, isText, isField)
+}
+const closes = (frames: Frame[], cell: Cell): void => {
+  crosses(frames, cell, isField, isText)
+}
+
+/** The height of `game`'s row in each frame, by where the next one starts. */
+const rowHeights = (frames: Frame[], game: string, below: string): number[] =>
+  frames.map(({ rows }) => rows[below] - rows[game])
+
+/** No row moved. */
+function still(frames: Frame[]): void {
+  expect(frames.length).greaterThan(1)
+  for (const { rows } of frames)
+    for (const [game, top] of Object.entries(rows))
+      expect(top, game).closeTo(frames[0].rows[game], 0.5)
+}
+
+/** The row below went from one height to another through places in between. */
+function travels(heights: number[]): void {
+  const from = heights[0]
+  const to = heights.at(-1)!
+  expect(Math.abs(to - from), heights.join(' ')).greaterThan(20)
+  expect(
+    heights.filter(
+      at => at > Math.min(from, to) + 1 && at < Math.max(from, to) - 1
+    ).length,
+    heights.join(' ')
+  ).greaterThan(1)
+}
+
 export default defineHarness({
   id: 'umpires/notes/keyboard-grid',
   title:
@@ -120,6 +280,7 @@ export default defineHarness({
     'src/app/umpires/useUmpireNoteEditor.tsx',
     'src/app/umpires/useUmpireLeaveGuard.ts',
     'src/app/umpires/UmpireScheduleScreen.tsx',
+    'src/app/components/SpreadsheetTable.tsx',
     'src/server/umpires/notes.ts'
   ],
   stack: 'isolated',
@@ -196,7 +357,7 @@ export default defineHarness({
     // A failed save keeps the draft and its focus, and the retry sends one
     // write; a failed draft edited again saves when the admin taps away.
     'failure-retry': async ctx => {
-      const opened = await openGrid(ctx)
+      const opened = await openGrid(ctx, { standsIn: true })
       const { web, contact, grid, g1 } = opened
       await standIn(web, NOTE_WRITES(true))
       await openNote(web, g1(contact))
@@ -309,7 +470,7 @@ export default defineHarness({
     // Back, and a team's link, wait on the screen for a failed draft, and
     // go once it saves.
     'guarded-navigation': async ctx => {
-      const opened = await openGrid(ctx)
+      const opened = await openGrid(ctx, { standsIn: true })
       const { web, color, g1, world } = opened
       await tap(web, 'Schedule filters')
       await tap(web, 'Saturday')
@@ -353,10 +514,144 @@ export default defineHarness({
       )
     },
 
+    // A note and its field fade into each other as it opens, moves and
+    // closes, and no row moves; a note saved shorter, and one a refresh
+    // gives a longer text, take the rows below along. Each field has the
+    // focus as it is drawn, so a letter sent right after Tab is its own.
+    crossing: async ctx => {
+      const opened = await openGrid(ctx, {
+        seed: async (sql, { ids, accounts }) => {
+          const uma = accounts.uma.userId
+          await assign(sql, ids.game, `${ids.plate}:1`, uma, uma, ids.hawks)
+        }
+      })
+      const { web, color, contact, grid, g1, path, world } = opened
+      const [, second, third] = grid.games
+      const gold = { game: second, type: color }
+      const long = { game: second, type: contact }
+      await saveNote(web, second, contact, '', LONG)
+      await openPath(ctx, web, path)
+      expect(await noteText(web, long)).equals(LONG)
+      await script(web, WATCH)
+      const entered: Entered[] = []
+      /** The frames of a change that moves no row. */
+      const change = async (act: () => Promise<unknown>): Promise<Frame[]> => {
+        const seen = await watched(web, act)
+        entered.push(...seen.entered)
+        still(seen.frames)
+        return seen.frames
+      }
+      const film = await recordPage(web, ctx.artifact('note-crossing-web.mp4'))
+      try {
+        opens(
+          await change(async () => {
+            await openNote(web, g1(color))
+          }),
+          g1(color)
+        )
+        let frames = await change(async () => {
+          await press(opened, g1(color), 'Enter', 'Gold')
+        })
+        closes(frames, g1(color))
+        opens(frames, gold)
+        frames = await change(async () => {
+          await press(opened, gold, 'Tab', LONG)
+        })
+        closes(frames, gold)
+        opens(frames, long)
+        const last = { game: third, type: color }
+        frames = await change(async () => {
+          await openNote(web, last)
+        })
+        closes(frames, long)
+        opens(frames, last)
+        closes(
+          await change(async () => {
+            await press(opened, last, 'Escape')
+          }),
+          last
+        )
+
+        // The long note saved short.
+        await change(async () => {
+          await openNote(web, long)
+          await type(web, 'Gate A')
+        })
+        const shorter = await watched(web, async () => {
+          await press(opened, long, 'Enter')
+        })
+        entered.push(...shorter.entered)
+        closes(shorter.frames, long)
+        travels(rowHeights(shorter.frames, second, third))
+        await press(opened, { game: third, type: contact }, 'Escape')
+
+        // A letter right behind the Tab that opens its note.
+        await change(async () => {
+          await openNote(web, g1(color))
+          await web.m.pressKey({ key: 'Tab' })
+          await type(web, 'N')
+        })
+        expect(await editorValue(web, g1(contact))).equals('N')
+        await press(opened, g1(contact), 'Enter')
+        await press(opened, long, 'Escape')
+        expect(await noteText(web, g1(contact))).equals('N')
+        // The six moves above, and the two notes just opened.
+        expect(entered.length).greaterThan(6)
+        for (const field of entered)
+          expect(field).deep.equals({
+            note: field.note,
+            focused: true,
+            selected: true
+          })
+
+        // Another administrator's longer text, read by the next refresh.
+        await saveNote(web, second, color, 'Gold', LONG)
+        const { ids } = world
+        await tapCss(
+          web,
+          `[data-testid="umpire-game-${ids.game}"] [aria-label="Uma Lee, ${ids.plate}:1"]`
+        )
+        await contains(web, 'Remove assignment')
+        const refreshed = await watched(web, async () => {
+          await tap(web, 'Remove assignment')
+          await web.web.waitFor(
+            (css: string, text: string) =>
+              document.querySelector(css)!.textContent === text,
+            {},
+            noteCss(gold),
+            LONG
+          )
+        })
+        crosses(
+          refreshed.frames,
+          gold,
+          copy => copy.text === 'Gold',
+          copy => copy.text === LONG
+        )
+        travels(rowHeights(refreshed.frames, second, third))
+      } catch (error) {
+        await film.stopAfterFailure()
+        throw error
+      }
+      await film.stop()
+      await ctx.checkpoint(
+        'crossed',
+        {
+          expect: [{ text: 'Gate A' }],
+          readBack: async () => {
+            const { league } = world.ids
+            const saved = await scheduledGame(web, league, second)
+            expect(saved.umpireNotes[color]).equals(LONG)
+            expect(saved.umpireNotes[contact]).equals('Gate A')
+          }
+        },
+        web.m
+      )
+    },
+
     narrow: async ctx => {
-      const opened = await openGrid(ctx)
+      const opened = await openGrid(ctx, { size: NARROW })
       const { web, color, g1 } = opened
-      await web.resize(NARROW)
       await openNote(web, g1(color))
       await web.m.pressKey({ key: 'escape' })
       await notEditing(web)
