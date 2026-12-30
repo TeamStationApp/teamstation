@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import type { ScheduleSetup } from '../../../../src/common/divisionScheduling'
 import { eventLocalFields, zoneName } from '../../../../src/common/eventTime'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
+import { timeRange } from '../../../../src/common/timeRange'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   api,
@@ -49,16 +50,12 @@ async function storedZone(
 
 /** A time as the preview's game boxes show it: the viewer's, then the field's. */
 function rowTime(
-  game: { startAt: string },
+  game: { startAt: string; endAt: string },
   field: string,
   viewer: string
 ): string {
-  const at = (timeZone: string): string =>
-    new Intl.DateTimeFormat('en', {
-      timeZone,
-      hour: 'numeric',
-      minute: '2-digit'
-    }).format(new Date(game.startAt))
+  const at = (timezone: string): string =>
+    timeRange(game.startAt, game.endAt, timezone)
   return `${at(viewer)} · ${at(field)} ${zoneName(game.startAt, field)} at the field`
 }
 
