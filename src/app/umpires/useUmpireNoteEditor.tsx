@@ -42,6 +42,38 @@ interface Edit extends NoteCell {
   value: string
 }
 
+/** Where the open note's field puts what is typed in it. */
+interface NoteDraft {
+  /** What is typed so far. */
+  read: () => string
+  /** Takes a new text; false while the note is being saved. */
+  write: (text: string) => boolean
+}
+
+/**
+ * The open note's field, which holds the text it shows. The list hands a row
+ * its new cells a commit late: a field shown the editor's text would be set
+ * back to the one before the last letter.
+ */
+function NoteInput({
+  draft,
+  ...props
+}: Omit<
+  React.ComponentProps<typeof SheetCellInput>,
+  'value' | 'onChangeText'
+> & { draft: NoteDraft }): React.ReactElement {
+  const [text, setText] = useState(draft.read)
+  return (
+    <SheetCellInput
+      {...props}
+      value={text}
+      onChangeText={typed => {
+        if (draft.write(typed)) setText(typed)
+      }}
+    />
+  )
+}
+
 /**
  * What the selection reads of a web input and its page, typed here because
  * the phone's build has no DOM library to type it with.
@@ -222,23 +254,37 @@ export function useUmpireNoteEditor({
   const moveTo = useStableCallback(move)
   const navigateTo = useStableCallback(navigate)
   const discardEdit = useStableCallback(discard)
-  const finishEdit = useStableCallback(finish)
+  const blurred = useStableCallback((): void => {
+    if (error === '') finish().catch(() => undefined)
+  })
   const focused = useStableCallback(
     (into: React.ComponentRef<typeof TextInput>): void => {
       onFocus?.(into)
     }
   )
+  const [draft] = useState<NoteDraft>(() => ({
+    read: () => active.current?.value ?? '',
+    write: value => {
+      if (pending.current != null || active.current == null) return false
+      update({ ...active.current, value })
+      setError('')
+      return true
+    }
+  }))
+  // Which note is open, without its text: typing draws no row again.
+  const openGame = edit?.game
+  const openType = edit?.type
   const cell = useCallback(
     (game: UmpireGameRow, type: UmpireLevel): React.ReactElement => {
       const label = `${type.name}, ${game.home} vs ${game.away}, ${game.date}`
-      if (edit?.game === game.id && edit.type === type.id && editable)
+      if (openGame === game.id && openType === type.id && editable)
         return (
-          <SheetCellInput
+          <NoteInput
             key={`${game.id}:${type.id}`}
             ref={input}
             accessibilityLabel={`Edit ${label}`}
             testID={`umpire-note-input-${game.id}-${type.id}`}
-            value={edit.value}
+            draft={draft}
             autoFocus
             // On the web the whole note is selected as it takes focus, in
             // `onFocus`: react-native-web's own select runs a timer later, so
@@ -256,15 +302,7 @@ export function useUmpireNoteEditor({
               if (Platform.OS === 'web') selectOnWeb(event.target)
               if (input.current != null) focused(input.current)
             }}
-            onChangeText={value => {
-              if (pending.current == null && active.current != null) {
-                update({ ...active.current, value })
-                setError('')
-              }
-            }}
-            onBlur={() => {
-              if (error === '') finishEdit().catch(() => undefined)
-            }}
+            onBlur={blurred}
             onSubmitEditing={() => {
               if (Platform.OS !== 'web') navigateTo('down')
             }}
@@ -316,14 +354,15 @@ export function useUmpireNoteEditor({
       )
     },
     [
+      blurred,
       discardEdit,
-      edit,
+      draft,
       editable,
-      error,
-      finishEdit,
       focused,
       moveTo,
       navigateTo,
+      openGame,
+      openType,
       s,
       saving
     ]
@@ -332,7 +371,7 @@ export function useUmpireNoteEditor({
     finish,
     discard,
     error,
-    editing: edit?.game,
+    editing: openGame,
     cell
   }
 }
