@@ -10,6 +10,7 @@ import React, {
 import {
   AppState,
   Keyboard,
+  Linking,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Platform,
@@ -108,6 +109,8 @@ import {
   typingNames
 } from './chatModel'
 import { useDrawn } from './chatMotion'
+import type { PhotoSaving } from './chatPhotos'
+import * as platformPhotos from './chatPhotos'
 import { ChatScale } from './ChatScale'
 import { getChatStyles } from './chatStyles'
 import { primeChatVideo } from './chatVideoPrime'
@@ -164,6 +167,7 @@ import { PinnedMessageSummary } from './PinnedMessageSummary'
 import type { ChatScreenEngine } from './screenEngine'
 import { useChatLinkPreview } from './useChatLinkPreview'
 import { useHistoryMotion } from './useHistoryMotion'
+import { FAILURE_MS, photoWords, usePhotoActions } from './usePhotoActions'
 import { usePreparations } from './usePreparations'
 
 /** What the screen needs of the platform's file twin. */
@@ -206,6 +210,10 @@ export interface ConversationScreenProps {
   draft?: ChatDraft
   draftOwner?: ChatDraftOwner
   onDraftChange?: (draft: ChatDraft) => void
+  /** The app's own toast, which outlives the screen. */
+  onNotice?: (message: string, tone?: 'error') => void
+  /** The platform's work with photos; `chatPhotos` by default. */
+  saving?: PhotoSaving
 }
 
 /**
@@ -410,6 +418,8 @@ export function ConversationScreen(
 ): React.ReactElement {
   const { engine, conversationId, userId, onMembers, onTitle } = props
   const files = props.files ?? platformFiles
+  const saving = props.saving ?? platformPhotos
+  const savesPhotos = saving.photoActions()
   const swipe = props.swipe ?? Platform.OS !== 'web'
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -1156,7 +1166,7 @@ export function ConversationScreen(
   const [resolvingJump, setResolvingJump] = useState(false)
   // A jump's progress and failure, and any other error, float over the
   // history above the composer.
-  const notice = error != null || jumpRetry != null || resolvingJump
+  const refused = error === lstrings.chat_photos_refused
   // The jump under way. One that leaving the conversation cuts off keeps its
   // progress on show, and starts again once the chat is open on return.
   const jumping = useRef<{ id: string; attention: boolean } | undefined>(
@@ -3954,6 +3964,46 @@ export function ConversationScreen(
     []
   )
 
+  /** The words of a photo action's failure, while they are in the notice. */
+  const photoFailure = useRef<string>(undefined)
+  const photoWork = usePhotoActions({
+    engine,
+    files,
+    hold,
+    conversationId,
+    saving,
+    onEnd: ended => {
+      const words = photoWords(ended)
+      const tone = ended.result === 'done' ? undefined : 'error'
+      const here =
+        mounted.current &&
+        paneActive.current &&
+        ended.conversationId === conversationId
+      const over = here && viewingNow.current != null
+      if (over) setViewerNotice({ id: Date.now(), tone, message: words })
+      else if (tone == null || !here) props.onNotice?.(words, tone)
+      // A failure is told by the viewer or here; a refusal's button waits here
+      // for the way back.
+      if (!here || tone == null || (over && ended.result !== 'refused')) return
+      photoFailure.current = words
+      setJumpRetry(undefined)
+      setError(words)
+    }
+  })
+  // It covers the newest message's own actions, where its next try begins, so
+  // it goes by itself. A refusal waits: its button is the way on.
+  useEffect(() => {
+    if (error == null || refused || error !== photoFailure.current) return
+    const timer = setTimeout(() => {
+      setError(now => (now === error ? undefined : now))
+    }, FAILURE_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [error, refused])
+  const notice =
+    error != null || jumpRetry != null || resolvingJump || photoWork.slow
+
   const sendNow = useRef(() => {})
   const shortcutRevision = useRef(0)
   const shortcutsActive =
@@ -4494,7 +4544,7 @@ export function ConversationScreen(
   if (currentMenu != null && !menuGone)
     menuDrawn.current = {
       message: currentMenu,
-      actions: actionsFor(currentMenu, view),
+      actions: actionsFor(currentMenu, view, savesPhotos),
       view,
       from
     }
@@ -4512,13 +4562,22 @@ export function ConversationScreen(
       props.active === false ||
       current == null ||
       selected == null ||
-      !actionsFor(selected, current).includes(action)
+      !actionsFor(selected, current, savesPhotos).includes(action)
     ) {
       setError(lstrings.chat_message_unavailable)
       setMenu(undefined)
       return undefined
     }
     return selected
+  }
+
+  const withPhotos = (action: 'savePhotos' | 'downloadPhotos'): void => {
+    const selected = selectedFor(action)
+    if (selected == null) return
+    // What was said of the last try is no longer so.
+    setError(now => (now === photoFailure.current ? undefined : now))
+    // How it ended is told by `usePhotoActions`.
+    photoWork.start(action, selected).catch(() => undefined)
   }
 
   const rememberScroll = (
@@ -5093,7 +5152,7 @@ export function ConversationScreen(
               media={mediaRoom}
               swipes={swipe}
               swipe={swipe && !savingEdit && view.composer === 'enabled'}
-              actions={actionsFor(message, view).filter(
+              actions={actionsFor(message, view, savesPhotos).filter(
                 action => !savingEdit || action !== 'reply'
               )}
               pinned={view.pins?.some(pin => pin.messageId === message.id)}
@@ -5724,6 +5783,16 @@ export function ConversationScreen(
                 <ChatCrossfade id={error}>
                   <Text style={shared.error}>{error}</Text>
                 </ChatCrossfade>
+                <ChatCrossfade id={refused ? 'settings' : undefined}>
+                  <Button
+                    testID="chat-photos-settings"
+                    label={lstrings.walkup_open_settings}
+                    kind="text"
+                    onPress={() => {
+                      Linking.openSettings().catch(() => undefined)
+                    }}
+                  />
+                </ChatCrossfade>
                 <ChatCrossfade
                   id={jumpRetry != null && !resolvingJump ? 'retry' : undefined}
                 >
@@ -5736,6 +5805,17 @@ export function ConversationScreen(
                         jumpTo(jumpRetry.id, jumpRetry.attention)
                     }}
                   />
+                </ChatCrossfade>
+                <ChatCrossfade
+                  id={photoWork.slow && !resolvingJump ? 'photos' : undefined}
+                >
+                  <Text
+                    testID="chat-photos-loading"
+                    style={shared.small}
+                    accessibilityLiveRegion="polite"
+                  >
+                    {lstrings.common_loading}
+                  </Text>
                 </ChatCrossfade>
                 <ChatCrossfade id={resolvingJump ? 'loading' : undefined}>
                   <View
@@ -6100,6 +6180,17 @@ export function ConversationScreen(
               selected.body,
               () => mounted.current && !isHeld() && hold.current() === from
             )
+          }}
+          onSavePhotos={() => {
+            withPhotos('savePhotos')
+          }}
+          onDownloadPhotos={() => {
+            withPhotos('downloadPhotos')
+          }}
+          onCopyPhoto={async () => {
+            const selected = selectedFor('copyPhoto')
+            if (selected == null) throw new Error('Message unavailable')
+            await photoWork.start('copyPhoto', selected)
           }}
           onPin={pinned => {
             const selected = selectedFor(pinned ? 'pin' : 'unpin')

@@ -2978,6 +2978,7 @@ function Shell(props: AppProps): React.ReactElement {
           engine={chatEngine!}
           userId={signedInAs!}
           state={chatWorkspaceState}
+          onNotice={notify}
           listNavigation={chatListNavigation}
           conversationId={
             top?.name === 'conversation' ? top.conversationId : undefined

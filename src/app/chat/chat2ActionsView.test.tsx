@@ -2222,7 +2222,7 @@ describe('chat message presentation', function () {
         })
         root = undefined
 
-        // The desktop menu keeps its plain rows and line.
+        // The desktop menu keeps its plain rows, and eases its line in.
         const anchor = document.createElement('button')
         document.body.append(anchor)
         stops.push(() => {
@@ -2247,7 +2247,7 @@ describe('chat message presentation', function () {
           .find(
             element => element.textContent === 'Could not copy this message.'
           )!
-        expect(revealProps(line)).equals(undefined)
+        expect(revealProps(line)?.shown).equals(true)
       })
 
       it('V9 under Reduce Motion, a close during the fade into the Delete confirmation keeps the panel as drawn and never brings it back', async function () {
@@ -3335,6 +3335,99 @@ describe('chat message presentation', function () {
       complete?.()
       await Promise.resolve()
       expect(closed).equals(1)
+    })
+
+    it('saves and downloads photos as it closes, once, and takes no press in a hold', async function () {
+      const calls: string[] = []
+      const props = menu({
+        actions: ['reply', 'copy', 'savePhotos', 'downloadPhotos', 'pin'],
+        onSavePhotos: () => calls.push('save'),
+        onDownloadPhotos: () => calls.push('download'),
+        onClose: () => calls.push('closed')
+      })
+      await render(<MessageMenu {...props} />)
+      await finish()
+      const words = [
+        ...host!.querySelectorAll<HTMLElement>(
+          '[data-testid="chat-message-spotlight-panel"] [role="button"]'
+        )
+      ].map(node => node.textContent)
+      expect(words).deep.equals([
+        'Reply',
+        'Copy',
+        'Save to Photos',
+        'Download',
+        'Pin'
+      ])
+      await render(<MessageMenu {...props} held />)
+      await press('Save to Photos')
+      expect(calls).deep.equals([])
+      await render(<MessageMenu {...props} />)
+      await press('Save to Photos')
+      await press('Save to Photos')
+      expect(calls, 'at once').deep.equals(['save'])
+      await finish()
+      expect(calls).deep.equals(['save', 'closed'])
+      calls.length = 0
+      await render(<MessageMenu key="again" {...props} />)
+      await finish()
+      await press('Download')
+      await finish()
+      expect(calls).deep.equals(['download', 'closed'])
+    })
+
+    it('eases in the line of a photo that was not copied, and leaves Copy text its own', async function () {
+      const anchor = document.createElement('button')
+      document.body.append(anchor)
+      stops.push(() => {
+        anchor.remove()
+      })
+      stops.push(laidOutAsDrawn({ 'chat-message-copy-failed': 20 }))
+      let refuses = true
+      let closed = 0
+      const props = menu({
+        desktop: true,
+        anchor,
+        actions: ['copy', 'copyPhoto', 'downloadPhotos', 'pin'],
+        onCopy: async () => {
+          throw new Error('denied')
+        },
+        onCopyPhoto: async () => {
+          if (refuses) throw new Error('denied')
+        },
+        onClose: () => {
+          closed += 1
+        }
+      })
+      await render(<MessageMenu {...props} />)
+      const line = (): HTMLElement =>
+        host!.querySelector<HTMLElement>(
+          '[data-testid="chat-message-copy-failed"]'
+        )!
+      const start = performance.now()
+      await press('Copy photo')
+      const heights = await sample(
+        () => parseFloat(line().style.height),
+        320,
+        start
+      )
+      expect(
+        heights.some(({ value }) => value > 0.5 && value < 19.5),
+        'it grows in'
+      ).equals(true)
+      expect(line().textContent).equals('Could not copy this photo.')
+      await press('Copy text')
+      await wait(320)
+      expect(line().textContent).equals('Could not copy this message.')
+      expect(closed).equals(0)
+      refuses = false
+      await press('Copy photo')
+      expect(closed).equals(1)
+      await render(
+        <MessageMenu key="none" {...props} onCopyPhoto={undefined} />
+      )
+      await press('Copy photo')
+      expect(line().textContent).equals('Could not copy this photo.')
     })
 
     it('defers the emoji picker until exit, runs permitted reactions and pin changes once, and confirms deletes', async function () {
