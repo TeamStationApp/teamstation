@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import {
   acrossScreen,
   belowHeader,
+  type Bounds,
   byId,
   centre,
   columnsSide,
@@ -30,6 +31,7 @@ import {
   pillsBottom,
   pillsTop,
   placeOf,
+  reachesScreen,
   readsCertification,
   replaced,
   rowBelow,
@@ -39,7 +41,9 @@ import {
   scaleOf,
   screenOf,
   sectionPill,
+  slidesTo,
   statsPill,
+  strokesTo,
   tallestRow,
   travel,
   travelPoints,
@@ -91,6 +95,56 @@ const pills = (y: number): ViewNode[] => [
 ]
 
 describe('longListsLogic', function () {
+  it('counts a part as on the screen from a tenth of it', function () {
+    const screen = { x: 0, y: 0, width: 400, height: 800 }
+    const wide = (x: number, y: number): Bounds => ({
+      x,
+      y,
+      width: 1000,
+      height: 50
+    })
+    expect(reachesScreen(wide(0, 300), screen)).equals(true)
+    expect(reachesScreen(wide(-900, 300), screen)).equals(true)
+    expect(reachesScreen(wide(-901, 300), screen)).equals(false)
+    expect(reachesScreen(wide(0, 800), screen)).equals(false)
+    expect(reachesScreen(wide(0, -200), screen)).equals(false)
+    expect(reachesScreen({ x: 10, y: 10, width: 0, height: 0 }, screen)).equals(
+      false
+    )
+  })
+
+  it('strokes toward a far row one short of it, and four at the most', function () {
+    expect(strokesTo(190, 100)).equals(1)
+    expect(strokesTo(10, 100)).equals(1)
+    expect(strokesTo(350, 100)).equals(2)
+    expect(strokesTo(550, 100)).equals(4)
+    expect(strokesTo(9000, 100)).equals(4)
+    expect(strokesTo(-350, 100)).equals(2)
+  })
+
+  it('slides a cell to the middle in equal slides of at most half the screen', function () {
+    const screen = { x: 0, y: 0, width: 400, height: 800 }
+    const at = (middle: number): Bounds => ({
+      x: middle - 50,
+      y: 300,
+      width: 100,
+      height: 50
+    })
+    expect(slidesTo(at(200), screen)).deep.equals([])
+    expect(slidesTo(at(340), screen)).deep.equals([])
+    // 900 points to the right: five slides of 180.
+    expect(slidesTo(at(1100), screen)).deep.equals(
+      Array.from({ length: 5 }, () => ({ start: '80%, 60%', end: '35%, 60%' }))
+    )
+    expect(slidesTo(at(400), screen)).deep.equals([
+      { start: '80%, 60%', end: '30%, 60%' }
+    ])
+    // Partly on the screen, on its left.
+    expect(slidesTo(at(20), screen)).deep.equals([
+      { start: '30%, 60%', end: '75%, 60%' }
+    ])
+  })
+
   it('flattens a tree and reads its screen, scale and points', function () {
     const tree: ViewNode = {
       ...SCREEN,
