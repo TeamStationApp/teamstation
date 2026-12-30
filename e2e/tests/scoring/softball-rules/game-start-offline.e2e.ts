@@ -19,6 +19,7 @@ import {
   homeRun,
   noticeOf,
   openSoftballField,
+  reenterGame,
   single,
   type SoftballField,
   type SoftballWorld,
@@ -72,9 +73,7 @@ async function withLink(
  */
 async function reopen(ctx: HarnessContext, f: SoftballField): Promise<void> {
   if (f.web) {
-    await f.app.menu('Exit Current Game')
-    await f.shown('Full game scoring')
-    await f.tap('Full game scoring')
+    await reenterGame(f)
   } else {
     const appId = ctx.app(
       ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
@@ -112,12 +111,12 @@ async function answeredOffline(ctx: HarnessContext): Promise<void> {
       await online(f, false)
       await answerChoices(f, HOME_LIMIT)
       await f.frame(frameName(ctx, 'answered-offline-after.png'))
-      await homeRun(f, async () => await f.showing(ONE_RUN))
+      await homeRun(f, async () => await f.boardShowing(ONE_RUN))
       await homeRun(f, async () => await f.showing(OVER_LIMIT))
       await f.gone(OVER_LIMIT)
 
       await reopen(ctx, f)
-      await f.shown(ONE_RUN, 30000)
+      await f.boardShown(ONE_RUN, 30000)
       await ctx.checkpoint('reopened-offline', {
         expect: [
           { text: `^${CHOICES_MESSAGE}$`, absent: true },
@@ -147,7 +146,7 @@ async function answeredOffline(ctx: HarnessContext): Promise<void> {
           }, 90000)
         }
       })
-      await f.shown(ONE_RUN)
+      await f.boardShown(ONE_RUN)
     })
   })
 }
@@ -181,7 +180,7 @@ async function twoAnswers(ctx: HarnessContext): Promise<void> {
   await homeRun(away, async () => (await board(sw, 'cVsA')).runs.away === 2)
   await homeRun(away, async () => (await board(sw, 'cVsA')).runs.away === 3)
   for (const screen of [away, here]) {
-    await screen.shown(BOTH_COUNT, 30000)
+    await screen.boardShown(BOTH_COUNT, 30000)
     expect(await screen.showing(OVER_LIMIT), 'within its limit').equals(false)
   }
   await ctx.checkpoint('first-answer-on-both', {
@@ -203,7 +202,8 @@ async function twoAnswers(ctx: HarnessContext): Promise<void> {
   for (let runs = 1; runs <= 4; runs++)
     await homeRun(
       away,
-      async () => await away.showing(new RegExp(`^Bees ${runs} · Visitors A 0`))
+      async () =>
+        await away.boardShowing(new RegExp(`^Bees ${runs} · Visitors A 0`))
     )
   await answerChoices(here, /^Each team its own/)
   await online(away, true)
@@ -213,7 +213,7 @@ async function twoAnswers(ctx: HarnessContext): Promise<void> {
     readBack: async () => {
       expect((await sw.rules('aVsB')).rules.answer).equals('own')
       expect(await scored(sw, 'aVsB'), 'nothing stored of them').equals(false)
-      expect(await away.showing(FOUR_RUNS), 'none is lost').equals(true)
+      expect(await away.boardShowing(FOUR_RUNS), 'none is lost').equals(true)
     }
   })
 }
@@ -223,7 +223,7 @@ async function swapSides(f: SoftballField, scoreboard: RegExp): Promise<void> {
   await f.app.menu('Swap Home and Away')
   await f.shown('Confirm Swap')
   await f.tap('Confirm Swap')
-  await f.shown(scoreboard, 30000)
+  await f.boardShown(scoreboard, 30000)
 }
 
 /**
@@ -245,18 +245,17 @@ async function walkFoulsAndHomeRuns(
   await f.shown('Foul Ball')
   // The batter who walked comes in on the first of them.
   for (let hit = 1; hit <= within; hit++)
-    await homeRun(f, async () => await f.showing(runs(hit + 1)))
+    await homeRun(f, async () => await f.boardShowing(runs(hit + 1)))
   await homeRun(f, async () => await f.showing(OVER_LIMIT))
   await f.gone(OVER_LIMIT)
-  await f.shown(runs(within + 1))
+  await f.boardShown(runs(within + 1))
   for (const call of ['Called Strike', 'Free Foul', 'Foul — Out'])
     await f.tap(call)
   await f.shown('Foul Ball')
   await f.tap('Ball')
   const now = / · Bottom 1st · 2 balls 1 strikes 1 outs · /
-  await f.shown(now)
-  const [line] = await f.labels(now)
-  return line
+  await f.boardShown(now)
+  return (await f.scoreboard())!
 }
 
 /** The stored game: what the screen showed before the connection returned. */
@@ -322,7 +321,7 @@ async function offlineSwap(ctx: HarnessContext): Promise<void> {
       )
     }
   })
-  await f.shown(/^Hosts C 2 · Visitors C 0/)
+  await f.boardShown(/^Hosts C 2 · Visitors C 0/)
 
   // Two divisions, asked after the swap: each limit stands by its team.
   await f.openGame('cVsA')
@@ -354,7 +353,7 @@ async function offlineSwap(ctx: HarnessContext): Promise<void> {
       )
     }
   })
-  await f.shown(/^Hosts C 2 · Visitors A 0/)
+  await f.boardShown(/^Hosts C 2 · Visitors A 0/)
 
   // Answered "home" before it: five each then, and the Bees' three after.
   await f.openGame('aVsB')
@@ -380,7 +379,7 @@ async function offlineSwap(ctx: HarnessContext): Promise<void> {
       )
     }
   })
-  await f.shown(/^Visitors A 4 · Bees 0/)
+  await f.boardShown(/^Visitors A 4 · Bees 0/)
 }
 
 export default defineHarness({

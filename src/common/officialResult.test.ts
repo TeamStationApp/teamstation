@@ -2,7 +2,9 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  allowsForfeit,
   asForfeitAnswer,
+  asGameForfeit,
   asOfficialResult,
   checkForfeitBody,
   officialOutcome,
@@ -73,6 +75,61 @@ describe('an official result', function () {
     expect(() =>
       asForfeitAnswer({ status: 'final', officialResult: { kind: 'x' } })
     ).to.throw(TypeError)
+  })
+
+  it('reads what a caller may forfeit, with or without anything allowed or held', function () {
+    const allowed = {
+      teamIds: ['tem_home', 'tem_away'],
+      both: true,
+      undo: false,
+      result: null,
+      score: { winner: 7, loser: 0 }
+    }
+    expect(asGameForfeit(allowed)).deep.equals(allowed)
+    expect(allowsForfeit(asGameForfeit(allowed))).equals(true)
+    const held = { ...allowed, undo: true, result: forfeit }
+    expect(asGameForfeit(held)).deep.equals(held)
+    const nothing = {
+      teamIds: [],
+      both: false,
+      undo: false,
+      result: forfeit,
+      score: null
+    }
+    expect(asGameForfeit(nothing)).deep.equals(nothing)
+    expect(allowsForfeit(asGameForfeit(nothing))).equals(false)
+    for (const one of [
+      { teamIds: ['tem_home'], both: false, undo: false },
+      { teamIds: [], both: true, undo: false },
+      { teamIds: [], both: false, undo: true }
+    ])
+      expect(allowsForfeit(one), JSON.stringify(one)).equals(true)
+    // Fields a newer server adds are left out.
+    expect(asGameForfeit({ ...allowed, notes: 'Bring water' })).deep.equals(
+      allowed
+    )
+  })
+
+  it('refuses a read of what may be forfeited that it cannot trust', function () {
+    const read = {
+      teamIds: ['tem_home'],
+      both: true,
+      undo: false,
+      result: null,
+      score: { winner: 7, loser: 0 }
+    }
+    for (const raw of [
+      null,
+      { ...read, teamIds: 'tem_home' },
+      { ...read, teamIds: [''] },
+      { ...read, both: undefined },
+      { ...read, undo: 1 },
+      { ...read, result: { kind: 'walkover' } },
+      { ...read, score: null },
+      { ...read, score: { winner: 7 } },
+      { ...read, score: { winner: 7, loser: -1 } }
+    ])
+      expect(() => asGameForfeit(raw), JSON.stringify(raw)).to.throw(TypeError)
   })
 
   it('gives the forfeiter a loss and the other team a win, and both a loss for a double forfeit', function () {

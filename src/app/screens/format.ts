@@ -11,6 +11,7 @@ import {
   officialOutcome,
   type OfficialResult
 } from '../../common/officialResult'
+import { lstrings } from '../locales/strings'
 import type { EventTabState } from './eventTabPolicy'
 
 export interface ScoredGame extends EventTabState {
@@ -39,13 +40,15 @@ export function officialLine(result: OfficialResult): string {
 }
 
 /**
- * `FORFEIT 7–0` or `DOUBLE FORFEIT`: an official result as a status, in
+ * `FORFEIT 7–0` or `DBL FORFEIT`: an official result as a status, in
  * capitals like every other status `gameStatusLine` writes. The official
  * result alone, short enough that a phone's hero keeps its date on one line;
  * the box score's forfeit line sits over the played innings.
  */
 export function officialStatus(result: OfficialResult): string {
-  return officialLine(result).replace(':', '').toUpperCase()
+  return result.kind === 'doubleForfeit'
+    ? lstrings.forfeit_double_pill
+    : officialLine(result).replace(':', '').toUpperCase()
 }
 
 /** `Wed, May 20` — a date a parent recognises, in their own time zone. */

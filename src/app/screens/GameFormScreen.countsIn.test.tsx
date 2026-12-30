@@ -7,8 +7,11 @@ import { asGameScheduling } from '../../common/gameApprovals'
 import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import {
+  animationsEnd,
   fill,
   find,
+  goingOut,
+  layOutAll,
   mount as mountElement,
   press,
   settle,
@@ -140,7 +143,8 @@ function fixture(divisions: Array<GameDivision | Error> = [answer()]): Fixture {
   client.gameScheduling = async () => {
     f.scheduled += 1
     return asGameScheduling({
-      game,
+      // As the server answers once a move went through.
+      game: { ...game, divisionId: f.moves.at(-1)?.[1] ?? game.divisionId },
       version: String(f.scheduled).repeat(64),
       canPropose: true,
       withdrawTeamIds: [home.id],
@@ -429,7 +433,7 @@ describe('Counts in on Game Settings', () => {
     expect(f.reads).deep.equals(['game_demo'])
     expect(f.scheduled).equals(2)
     expect(f.groupReads.slice(groupReads)).deep.equals([
-      `division:${north.divisionId}`
+      `division:${south.divisionId}`
     ])
     expect(f.ownReads).equals(1)
     expect(checked('Demo South')).equals(true)
@@ -476,6 +480,10 @@ describe('Counts in on Game Settings', () => {
     answered!()
     await settle()
     expect(checked('Demo South')).equals(true)
+    // The spinner is Reanimated's copy by now, fading where it stood.
+    const fading = document.querySelector('[role="progressbar"]')
+    expect(fading?.closest('[data-testid="counts-in"]')).not.equals(null)
+    await animationsEnd()
     expect(document.querySelector('[role="progressbar"]')).equals(null)
   })
 
@@ -547,6 +555,11 @@ describe('Counts in on Game Settings', () => {
     expect(checked('Demo North')).equals(true)
     expect(disabled('Counts in Demo South')).equals(false)
     expect(f.reads).length(1)
+    // The next try shrinks the line away, its words still in it.
+    await layOutAll()
+    f.client.moveGameDivision = async () => await new Promise(() => undefined)
+    await press('Counts in Demo South')
+    expect(goingOut('Only an administrator of Demo South')).equals(true)
   })
 
   it('asks after a saved swap whether the game follows the new home team, and moves it', async () => {
@@ -554,6 +567,8 @@ describe('Counts in on Game Settings', () => {
     await mount(f)
     await press('Swap home and away')
     await press('Save')
+    expect(text()).includes(PROMPT)
+    expect(goingOut('Save'), 'Save fades out under the prompt').equals(true)
     await settle()
     expect(f.swaps).length(1)
     expect(f.reads).length(2)

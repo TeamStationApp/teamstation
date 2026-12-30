@@ -71,6 +71,43 @@ describe('ScheduleRow', function () {
       container.querySelector('[role="button"]')?.getAttribute('aria-label')
     ).includes('Pending approval')
   })
+  it('cross-fades its badge when both teams forfeit while it shows', async function () {
+    const container = await render(row())
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          {row({
+            homeScore: 0,
+            awayScore: 0,
+            officialResult: {
+              kind: 'doubleForfeit',
+              forfeitingTeamId: null,
+              homeScore: 0,
+              awayScore: 0
+            }
+          })}
+        </ThemeProvider>
+      )
+    })
+    const badges = Array.from(
+      container.querySelectorAll('[data-testid="settings-pill-badge"]')
+    )
+    const going = badges.filter(
+      each => each.closest('[aria-hidden="true"]') != null
+    )
+    expect(going.map(each => each.textContent)).deep.equals(['4–0'])
+    expect(
+      badges.filter(each => !going.includes(each)).map(each => each.textContent)
+    ).deep.equals(['DBL FORFEIT'])
+  })
+  it('draws no badge for a game with nothing to say', async function () {
+    const container = await render(
+      row({ status: 'scheduled', awayScore: null, homeScore: null })
+    )
+    expect(
+      container.querySelector('[data-testid="settings-pill-badge"]')
+    ).equals(null)
+  })
   it('shows the month, the day, and the weekday and time, with no picture', async function () {
     const container = await render(row())
     const dated = scheduleDate(START)
@@ -123,7 +160,7 @@ describe('ScheduleRow', function () {
         }
       })
     )
-    expect(text(double)).includes('DOUBLE FORFEIT')
+    expect(text(double)).includes('DBL FORFEIT')
     expect(text(double)).not.includes('0\u20130')
   })
 

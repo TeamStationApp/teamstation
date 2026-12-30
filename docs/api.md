@@ -225,11 +225,125 @@ game whose plays no live post wrote. Any other value is a 400.
 `POST /games/:gameId/events?answer=edits` answers a live post with what it
 wrote, in place of every play.
 
+## Game Rules
+
+A game is scored under a rule set (`GameRules`): `baseball`, which has no
+settings, or a softball one, `usaSoftball` or `ipride`, with six: `homeRunLimit`,
+`overLimit`, `twoStrikeFoul`, `startCount`, `fielders` and `missingBatter`. Three
+shapes carry them:
+
+- **Stored** (`StoredGameRules`) is what one level sets for itself, and nothing it
+  doesn't: a `set`, any of the six settings and, on a league, `betweenDivisions`.
+- **Served** (`ServedGameRules`) is what a level resolves to: the `rules`, the
+  `source` each came from (`league`, `division`, `team` or null) and a one-line
+  `summary`.
+- **For a game** (`GameRulesForGame`) is what the game folds with: the home team's
+  `rules`, each team's `homeRunLimit`, what is `pending` and the `answer` given to
+  it.
+
+**Levels.** A division follows its league, and a set or a setting of its own wins.
+A division in no league sets its own. A team follows its active division that
+starts latest, else its league; it sets rules only while it is in neither, and a
+write to any other team answers 409. With no set anywhere the rules are Baseball's.
+
+**Between two divisions.** A softball league's `betweenDivisions` says whose
+home-run limit applies when two of its divisions meet: each team its `own` (the
+default), the `home` team's, the `lower`, the `higher`, or `choose`, which leaves
+it to game start. Every other rule comes from the home team's division.
+
+**Reading.**
+
+- `GET /leagues/:id`, `/divisions/:id` and `/teams/:id` answer
+  `resolvedGameRules` to everybody who may read the group. Its administrators are
+  also sent `gameRules`, what the level stores, and `leagueGameRules`, what a
+  division's league stores. A team in a league or a division carries neither.
+- `GET /teams/:teamId/rules` answers `{ rules }` for the team's plan grid and its
+  players' positions, to its members and its schedule admins.
+- `GET /games/:gameId/rules` answers `{ locked, rules, summary }` to anybody who
+  can see the game, and `GET /games/:gameId` carries the same `rules`. The two
+  home-run limits can differ, so read them from `homeRunLimit`, not from the
+  set's own.
+- `GET /games/:gameId` also carries `swappedRules` for a caller who may score the
+  game: its rules with home and away the other way round, for an app that swaps
+  them with no connection. It is left out where neither order is a softball game.
+
+**Writing.** A level's rules are the field `gameRules` on `PUT /groups/:kind/:id`.
+It replaces all the level stores: null clears it, and leaving it out changes
+nothing. `PUT /games/:gameId/rules/choices` answers what a league leaves to game
+start, with `{ homeRuns }`; a scorekeeper of either team may, and an admin of
+either team, or of the game's division or its league. The first answer is the
+game's: a later one changes nothing and is answered with the rules the game has.
+Every rules write is taken exactly: a bad value or any other field answers 400
+naming it, and nothing is stored.
+
+**The lock.** The first thing scored in a game locks its rules, and from then on
+nothing a level sets reaches it. Taking the first pitch back, or a reset, releases
+them. A post of plays folded under other rules than the locked ones answers 409
+with `details: { stale: true, reason: 'rulesChanged', rules }`: the client reads
+the game again and folds with `rules`.
+
+**Positions.** A game with ten fielders adds `SF`, the short fielder, to the nine
+positions of a lineup's `defense`. Its Gumbo position code is `14`.
+
+**Empty spots.** Where `missingBatter` is `out`, a batting order can hold spots
+nobody fills, up to the number of `fielders` in the scoring app. A lineup save
+writes one as `-1` in `battingOrder`, and a lineup read answers it in `batters`
+with `empty: true` and no player. When it comes up it is a play of its own,
+`ts_automatic_out`: an out, with no batter and no plate appearance, counted in the
+batting team's `autoOuts`. Under other rules a save or a post that leaves a spot
+empty is refused. A team's default lineup never holds one.
+
+## Forfeits and official results
+
+`POST /games/:gameId/forfeit` makes a game final with an official result:
+`{ forfeitingTeamId }` for one team, `{ both: true }` for a double forfeit. The
+other team wins 7–0 in softball and 9–0 in baseball; a double forfeit is 0–0 and a
+loss for both teams. `DELETE` on the same path takes it back. Both answer
+`{ status, officialResult }`. The game's plays and played score stay.
+
+`GET` on the same path answers `{ teamIds, both, undo, result, score }`: the teams
+the caller may forfeit now, whether they may enter a double forfeit or undo the one
+held, the official result held, and what a forfeit would record. Anybody signed in
+may read it; it is empty for somebody who may do nothing.
+
+- **Who may call:** an admin of either team's division, or of its league, for either
+  team or both. That is the division the game is filed in and the one each team plays
+  it in; when a team may have moved to another division since the game, only the filed
+  one counts. In a game with no division, a team's schedule admin, for that team
+  only. A site admin may always. A game the caller can neither see nor forfeit is
+  404 to `POST` and `DELETE`.
+- **Which score:** `GET /games/:gameId` keeps the played runs in `homeScore` and
+  `awayScore`, with `officialResult` beside them. A list of games serves the
+  official score in those two fields, with `officialResult` beside it, and
+  standings and records count the official one. GraphQL's games serve the official
+  score however they are reached.
+- `officialResult` is null for every game with none.
+
+## Stats and Game Rules
+
+Statistics count each game by its locked rules, and a softball game's ERA is over 7
+innings. Answers add fields and change none:
+
+- `statFlags` says which counts the rules of the games counted keep (`stealing`,
+  `hitBatter`, `bunting`, `balk`, `wildPitch`, `illegalPitch`, `homeRunLimit`,
+  `mba`). A client hides a column whose flag is off; its count is 0 there, not
+  missing.
+- Batting lines carry `hrx`, home runs over the limit, and pitching lines `ilp`,
+  illegal pitches. `rates.mba` is there only where some of the games are softball.
+- `byOpponentDivision` splits a batting line's softball games by the opponent's
+  division, only when they span more than one. A player's stats take
+  `opponentDivisionId` as a filter.
+- A box score's `teamLines` is a row per side, `{ teamId, r, er, autoOuts }`: the
+  runs charged to that team while it fielded and not to a pitcher, and the
+  automatic outs its own empty spots took.
+- `GET /teams/:teamId/stats` still answers the array installed apps read.
+  `withFlags=true` answers `{ lines, statFlags }`.
+
 ## Written recaps
 
 `GET /games/:gameId/recap` answers a finished game's written recap to anybody
 who may see the game, and 403 `membersOnly` to anybody else. `status` is
-`absent` (not final, or no play to tell of), `pending`, `failed` or `ready`;
+`absent` (not final, a forfeit, or no play to tell of), `pending`, `failed` or `ready`;
 `document` is null unless it is `ready`. `clips` maps a play's number to
 `{ videoId, start, end }`, in seconds, for the plays that are on video.
 

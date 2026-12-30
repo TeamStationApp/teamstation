@@ -728,8 +728,8 @@ const EMPTY_BOXES: Accepted[] = [
  * Makes a change with every animation frame sampled, in a browser: it is
  * drawn on its way and nothing jumps (`core/motion`). Elsewhere it is only
  * made. `of` names what the change is about, where the field moves with it:
- * a pitch sends its players about. `renamed` is a control whose accessible
- * name alone gives way to another: its words are judged.
+ * a pitch sends its players about. `renamed` are the names of a control whose
+ * accessible name alone gives way to another: its words are judged.
  */
 export async function moves(
   f: SoftballField,
@@ -738,8 +738,8 @@ export async function moves(
   {
     reducedMotion = false,
     of,
-    renamed
-  }: { reducedMotion?: boolean; of?: RegExp; renamed?: string } = {}
+    renamed = []
+  }: { reducedMotion?: boolean; of?: RegExp; renamed?: string[] } = {}
 ): Promise<void> {
   if (!f.web) {
     await act()
@@ -752,7 +752,7 @@ export async function moves(
     ignore: [
       ...UNSEEN_BOXES,
       ...EMPTY_BOXES,
-      ...(renamed == null ? [] : [{ name: renamed }])
+      ...renamed.map(name => ({ name }))
     ]
   })
   expect(report.changed, `${label}: the change was sampled`).equals(true)
@@ -791,6 +791,19 @@ export async function openGameReduced(
     `/games/${f.sw.ids[game]}/score`
   )
   await f.shown('Open scoring menu', 60000)
+}
+
+/**
+ * Leaves the scoring screen and comes back to it with no page load, which a
+ * tab that reaches no server cannot make. A game opened by its address exits
+ * to its own page, whose Score leads to the Score screen.
+ */
+export async function reenterGame(f: SoftballField): Promise<void> {
+  await f.app.menu('Exit Current Game')
+  await f.shown('Score', 30000)
+  await f.tap('Score')
+  await f.shown('Full game scoring', 30000)
+  await f.tap('Full game scoring')
 }
 
 /** What a game that leaves its home run limit to game start says until answered. */

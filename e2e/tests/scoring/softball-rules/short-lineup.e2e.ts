@@ -48,10 +48,15 @@ async function automaticOut(ctx: HarnessContext): Promise<void> {
     ]
   })
   await f.frame(frameName(ctx, 'short-lineup-prompt-after.png'))
-  await moves(f, 'short-lineup-accepted', async () => {
-    await f.tap('Accept Lineup')
-    await f.gone(SHORT)
-  })
+  await moves(
+    f,
+    'short-lineup-accepted',
+    async () => {
+      await f.tap('Accept Lineup')
+      await f.gone(SHORT)
+    },
+    { renamed: ['Undo Last play', 'Undo Set team roster'] }
+  )
   await eventually(async () => {
     expect(
       (await sw.state('cVsC')).liveData.boxscore.teams.away.battingOrder,

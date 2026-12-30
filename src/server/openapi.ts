@@ -3214,6 +3214,29 @@ export function openApiDocument(version: string): OpenApiDocument {
             }
           }
         },
+        GameForfeit: {
+          type: 'object',
+          required: ['teamIds', 'both', 'undo', 'result', 'score'],
+          properties: {
+            teamIds: { type: 'array', items: { type: 'string' } },
+            both: { type: 'boolean' },
+            undo: { type: 'boolean' },
+            result: {
+              oneOf: [
+                { $ref: '#/components/schemas/OfficialResult' },
+                { type: 'null' }
+              ]
+            },
+            score: {
+              type: ['object', 'null'],
+              required: ['winner', 'loser'],
+              properties: {
+                winner: { type: 'integer', minimum: 0 },
+                loser: { type: 'integer', minimum: 0 }
+              }
+            }
+          }
+        },
         GameRulesAnswer: {
           type: 'object',
           required: ['locked', 'rules', 'summary'],
@@ -6316,6 +6339,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'plays: a scorekeeper of either team, which every admin of it ' +
             'is. `canDj` is whether the caller may DJ it: a songkeeper or ' +
             'scorekeeper of either team, which every admin of it is. ' +
+            '`canForfeit` is whether the caller may forfeit it for a team, ' +
+            'or undo its forfeit (`GET /games/{gameId}/forfeit` says which). ' +
             '`coachSides` is the sides whose team the caller coaches or ' +
             'assists (the coach or assistant flag, which every admin of the ' +
             'team holds), and so whose lineup they may save. ' +
@@ -6566,10 +6591,29 @@ export function openApiDocument(version: string): OpenApiDocument {
         }
       },
       '/games/{gameId}/forfeit': {
+        get: {
+          summary: "What the caller may do about a game's forfeit",
+          description:
+            'What `POST` and `DELETE` on this path would let the caller do now, and what a forfeit would record. `teamIds` are the teams they may forfeit and `both` whether they may enter a double forfeit: empty and false for a cancelled game, and while the game holds a forfeit they may not undo. `undo` is true only when a forfeit is held and they may undo it. `result` is the official result the game holds, or null. `score` is what a single forfeit records, 7–0 in softball and 9–0 in baseball, and null for a caller who may do nothing; a double forfeit is 0–0 and a loss for both. **Who may call:** anybody signed in, since games and their results are public; somebody who may do nothing is answered so. A game that does not exist is 404.',
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          responses: {
+            200: {
+              description: 'What the caller may forfeit and undo',
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/GameForfeit' }
+                }
+              }
+            },
+            401: errorResponse,
+            404: errorResponse
+          }
+        },
         post: {
           summary: 'Make a game final as a forfeit or a double forfeit',
           description:
-            "`{forfeitingTeamId}` (one of the game's teams; 400 otherwise) forfeits that team: the other team wins 7–0 in a softball game and 9–0 in a baseball one. `{both: true}` is a double forfeit, 0–0, a loss for both. The game becomes final with that official result; its plays and played scores stay. Plays posted afterwards are stored and the game stays final. A forfeit of a forfeited game replaces its result when the caller may also undo the one it holds (`DELETE`); otherwise it is 409. A cancelled game is 409. **Who may call:** a site admin, or an admin of the game's division or of that division's league, for either side or both; in a game with no division, a team's schedule admin for their own team only, and a double forfeit there is 403 for everybody else; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers, its teams and its division are told, and its `updated_at` moves.",
+            "`{forfeitingTeamId}` (one of the game's teams; 400 otherwise) forfeits that team: the other team wins 7–0 in a softball game and 9–0 in a baseball one. `{both: true}` is a double forfeit, 0–0, a loss for both. The game becomes final with that official result; its plays and played scores stay. Plays posted afterwards are stored and the game stays final. A forfeit of a forfeited game replaces its result when the caller may also undo the one it holds (`DELETE`); otherwise it is 409. A cancelled game is 409. **Who may call:** a site admin, or an admin of either team's division for this game, or of that division's league, for either side or both: the division the game is filed in, and the one each team plays it in (where a team may have moved to another division since the game, only the filed one); in a game with no division, a team's schedule admin for their own team only, and a double forfeit there is 403 for everybody else; anybody else who can see the game gets 403, and a game the caller can neither see nor forfeit 404. The game's readers, its teams and its division are told, and its `updated_at` moves.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           requestBody: {
@@ -6614,7 +6658,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         delete: {
           summary: "Take a game's forfeit back",
           description:
-            "Clears the game's official result and gives it back the status it held when the forfeit was entered, as the plays posted to it since would have moved it. A game with no forfeit (never forfeited, undone, or withdrawn since) is 409; in a game with no division either team's schedule admin reaches that 409. **Who may call:** a site admin, or an admin of the game's division or of that division's league, for either side or both; in a game with no division, a team's schedule admin for their own team only, and a double forfeit there is 403 for everybody else; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers, its teams and its division are told, and its `updated_at` moves.",
+            "Clears the game's official result and gives it back the status it held when the forfeit was entered, as the plays posted to it since would have moved it. A game with no forfeit (never forfeited, undone, or withdrawn since) is 409; in a game with no division either team's schedule admin reaches that 409. **Who may call:** a site admin, or an admin of either team's division for this game, or of that division's league, for either side or both: the division the game is filed in, and the one each team plays it in (where a team may have moved to another division since the game, only the filed one); in a game with no division, a team's schedule admin for their own team only, and a double forfeit there is 403 for everybody else; anybody else who can see the game gets 403, and a game the caller can neither see nor forfeit 404. The game's readers, its teams and its division are told, and its `updated_at` moves.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           responses: {

@@ -11,6 +11,7 @@ import {
   moves,
   openGameReduced,
   openSoftballField,
+  reenterGame,
   type SoftballField,
   type SoftballWorld,
   softballWorld,
@@ -130,11 +131,9 @@ async function reopen(f: SoftballField): Promise<void> {
     await f.app.m.launchApp({ appId })
     await f.openGame('cVsC')
   } else {
-    // Back to the Score screen and in again, with no page load: scoring
-    // opens on the plays the tab's own copy holds.
-    await f.app.m.back()
-    await f.shown('Full game scoring')
-    await f.tap('Full game scoring')
+    // Out and in again with no page load: scoring opens on the plays the
+    // tab's own copy holds.
+    await reenterGame(f)
     await f.shown('Open scoring menu', 60000)
   }
 }
@@ -247,17 +246,15 @@ async function coachKeepsIt(ctx: HarnessContext): Promise<void> {
   const sw = await softballWorld(ctx)
   const scorer = await openSoftballField(sw, 'scorekeeper', 'cVsC')
   await chooseTeam(scorer)
-  await pitchByHand(
-    scorer,
-    'Ball',
-    async () => (await board(sw, 'cVsC')).balls === 2
-  )
-  expect(await storedPitcher(sw)).equals(TEAM)
+  await eventually(async () => {
+    expect(await storedPitcher(sw), 'the team at P').equals(TEAM)
+  }, 20000)
   const order = async (): Promise<number[]> =>
     (await sw.state('cVsC')).liveData.boxscore.teams.home.battingOrder
   const before = await order()
 
-  // The coach moves the last batter but one to the end, and saves.
+  // Before the first pitch, which locks the order, the coach moves the last
+  // batter but one to the end, and saves.
   const coach = await openSoftballField(sw, 'coach', 'cVsC')
   await coach.app.open(`games/${sw.ids.cVsC}/coach/${sw.ids.hostsC}`)
   await coach.shown('Save Rosters', 60000)
@@ -265,6 +262,7 @@ async function coachKeepsIt(ctx: HarnessContext): Promise<void> {
   await coach.shown('Clear P')
   await coach.frame(frameName(ctx, 'coach-defense-tab-team.png'))
   await coach.tap('Lineup')
+  await coach.shown(/^Remove /)
   const batters = await coach.labels(/^Remove /)
   const moved = batters.at(-2)!.replace(/^Remove /, '')
   await coach.tap(`Remove ${moved}`)
@@ -285,6 +283,12 @@ async function coachKeepsIt(ctx: HarnessContext): Promise<void> {
 
   const again = await openSoftballField(sw, 'scorekeeper', 'cVsC')
   await again.shown(/ · Pitcher Team/)
+  await pitchByHand(
+    again,
+    'Ball',
+    async () => (await board(sw, 'cVsC')).balls === 2
+  )
+  expect(await storedPitcher(sw), 'the team pitches on').equals(TEAM)
   await again.frame(frameName(ctx, 'self-pitch-after-coach.png'))
 
   // Emptied by the coach, P is asked for on the scorer's screen.

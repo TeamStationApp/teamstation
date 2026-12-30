@@ -10,21 +10,35 @@ import {
 } from '../../common/errors'
 import { forfeitScoreOf } from '../../common/gameRules/play'
 import {
+  allowsForfeit,
   checkForfeitBody,
   type ForfeitAnswer,
-  type ForfeitBody
+  type ForfeitBody,
+  type GameForfeit
 } from '../../common/officialResult'
-import { adminScopes } from '../access'
+import {
+  type AdminScopes,
+  adminScopes,
+  canSeeGame,
+  GAME_SCOPE_COLUMNS,
+  gameScope,
+  visibleScopes
+} from '../access'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
-import { requireVisibleGame } from '../events/requireVisibleGame'
 import { loadGameRules } from '../gameRules/loadGameRules'
-import { OFFICIAL_CLEARED, officialResultOf } from '../games/officialResult'
+import {
+  OFFICIAL_CLEARED,
+  OFFICIAL_COLUMNS,
+  officialResultOf
+} from '../games/officialResult'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import { mayScheduleIn, scheduleRights } from '../schedule/scheduleGames'
+import { crossFor } from '../seasons/crossDivision'
+import { knownTeamDivisions } from '../seasons/teamDivision'
 import { notifyGameChange } from '../socket/gameChanges'
 import { noteGameFigures } from '../socket/syncRevision'
 
@@ -38,12 +52,19 @@ import { noteGameFigures } from '../socket/syncRevision'
  * held under it (`status_before_forfeit`: its status when the forfeit was
  * entered, as every post made to it since moved it).
  *
- * Who may: a site admin, or an admin of the game's division or of that
- * division's league, either side or both. In a game with no division, a
+ * Who may: a site admin, or an admin of either team's division for this
+ * game, or of that division's league, either side or both. That is the
+ * division the game is filed in and the one each team plays it in
+ * (`forfeitDivisions`); where a team's can't be told, the filed one's admins
+ * alone. In a game with no division, a
  * team's schedule admin forfeits only their own team, and nobody but a site
  * admin enters a double forfeit there. A forfeit replaces one the game
  * already holds only when its caller may also undo that one; otherwise it is
  * a 409, so neither team can overwrite the other's forfeit.
+ *
+ * `GET` on the same path says what the caller may do now and what a forfeit
+ * would record. Games and their results are public, so it answers anybody
+ * signed in, and it never holds the game's notes or arrival time.
  *
  * Each write runs in one transaction that takes the keys a withdrawal takes,
  * reads the caller as the database holds them now, and locks the game row
@@ -56,12 +77,12 @@ interface LockedGame {
   home_team_id: string
   away_team_id: string
   division_id: string | null
+  cross_division_id: string | null
+  counts_in_both: boolean
+  start_at: Date
   status: string
   official_result: 'forfeit' | 'doubleForfeit' | null
   forfeiting_team_id: string | null
-  locked_rules: unknown
-  locked_at: Date | null
-  currentPlay: unknown
   status_before_forfeit: 'scheduled' | 'inProgress' | 'final' | null
 }
 
@@ -97,58 +118,208 @@ async function liveUser(
   return { userId: actor.userId, isAdmin: user.is_admin }
 }
 
+/** The game columns the right to forfeit it is read from. */
+type RightsGame = Pick<
+  LockedGame,
+  | 'home_team_id'
+  | 'away_team_id'
+  | 'division_id'
+  | 'cross_division_id'
+  | 'counts_in_both'
+  | 'start_at'
+>
+
+type Verdict = { may: true } | { may: false; reason: string }
+
 /**
- * Whether the caller may forfeit `which` in this game, or undo it
- * (`undo: true`, which only changes the refusal's words): see the module
- * comment. A game with no division that holds no result may be undone by
- * either team's schedule admin, who then meets its 409.
+ * The divisions, beyond the one it is filed in, that a team of this game
+ * plays it in, and never another one the team is in. A crossover's own row
+ * says (`crossFor`), so a team that moves later changes nothing; any other
+ * game asks its teams' divisions, and a team that may have moved since the
+ * game gives none (`knownTeamDivisions`).
  */
-export async function mayForfeit(
+async function forfeitDivisions(
+  trx: Kysely<Database>,
+  game: RightsGame
+): Promise<string[]> {
+  if (game.division_id == null) return []
+  const teams = [game.home_team_id, game.away_team_id]
+  const played =
+    game.cross_division_id != null
+      ? teams.map(teamId => crossFor(game, teamId))
+      : await knownTeamDivisions(trx, game.division_id, teams, game.start_at)
+  return [...new Set(played)].filter(
+    (id): id is string => id != null && id !== game.division_id
+  )
+}
+
+/** Whether these scopes administer any of these divisions, or its league. */
+async function administersAny(
+  trx: Kysely<Database>,
+  scopes: AdminScopes,
+  divisionIds: readonly string[]
+): Promise<boolean> {
+  if (divisionIds.some(id => scopes.divisionIds.has(id))) return true
+  if (divisionIds.length === 0 || scopes.leagueIds.size === 0) return false
+  const divisions = await trx
+    .selectFrom('divisions')
+    .select('league_id')
+    .where('id', 'in', divisionIds)
+    .execute()
+  return divisions.some(
+    ({ league_id: id }) => id != null && scopes.leagueIds.has(id)
+  )
+}
+
+/**
+ * What this caller may forfeit in this game, or undo (`undo: true`, which
+ * only changes the refusal's words): see the module comment. Their rights
+ * are read here once, for every answer asked of what it returns. A game with
+ * no division that holds no result may be undone by either team's schedule
+ * admin, who then meets its 409.
+ */
+async function forfeitRights(
   trx: Kysely<Database>,
   user: { userId: string; isAdmin: boolean },
-  game: Pick<LockedGame, 'home_team_id' | 'away_team_id' | 'division_id'>,
-  which: Which,
-  undo = false
-): Promise<{ may: true } | { may: false; reason: string }> {
-  const act = undo ? 'undo this forfeit' : 'forfeit this game'
-  const scopes = await adminScopes(trx, user.userId, user.isAdmin)
-  if (scopes.isAdmin) return { may: true }
+  game: RightsGame,
+  held?: AdminScopes
+): Promise<(which: Which, undo?: boolean) => Verdict> {
+  const scopes = held ?? (await adminScopes(trx, user.userId, user.isAdmin))
+  if (scopes.isAdmin) return () => ({ may: true })
   if (game.division_id != null) {
-    if (scopes.divisionIds.has(game.division_id)) return { may: true }
-    const division = await trx
-      .selectFrom('divisions')
-      .select('league_id')
-      .where('id', '=', game.division_id)
-      .executeTakeFirst()
-    if (division?.league_id != null && scopes.leagueIds.has(division.league_id))
-      return { may: true }
-    return {
+    if (await administersAny(trx, scopes, [game.division_id]))
+      return () => ({ may: true })
+    const others = await forfeitDivisions(trx, game)
+    if (await administersAny(trx, scopes, others)) return () => ({ may: true })
+    const who =
+      others.length > 0
+        ? "Only an admin of either team's division, or of its league,"
+        : 'Only an admin of its division or league'
+    return (_, undo = false) => ({
       may: false,
-      reason: `Only an admin of its division or league may ${act}`
-    }
+      reason: `${who} may ${undo ? 'undo this forfeit' : 'forfeit this game'}`
+    })
   }
-  if ('both' in which)
-    return {
-      may: false,
-      reason: undo
-        ? 'Only a site admin may undo a double forfeit of a game with no division'
-        : 'Only a site admin may enter a double forfeit of a game with no division'
-    }
   const rights = await scheduleRights(trx, user.userId, user.isAdmin)
-  if ('teamId' in which)
-    return mayScheduleIn(rights, which.teamId, null)
+  return (which, undo = false) => {
+    if ('both' in which)
+      return {
+        may: false,
+        reason: undo
+          ? 'Only a site admin may undo a double forfeit of a game with no division'
+          : 'Only a site admin may enter a double forfeit of a game with no division'
+      }
+    if ('teamId' in which)
+      return mayScheduleIn(rights, which.teamId, null)
+        ? { may: true }
+        : {
+            may: false,
+            reason: `Only an admin of the forfeiting team may ${undo ? 'undo this forfeit' : 'forfeit this game'}`
+          }
+    return mayScheduleIn(rights, game.home_team_id, null) ||
+      mayScheduleIn(rights, game.away_team_id, null)
       ? { may: true }
       : {
           may: false,
-          reason: `Only an admin of the forfeiting team may ${act}`
+          reason: 'Only an admin of either team may undo a forfeit of this game'
         }
-  return mayScheduleIn(rights, game.home_team_id, null) ||
-    mayScheduleIn(rights, game.away_team_id, null)
-    ? { may: true }
-    : {
-        may: false,
-        reason: 'Only an admin of either team may undo a forfeit of this game'
-      }
+  }
+}
+
+/** `forfeitRights`, for a caller with one thing to ask. */
+export async function mayForfeit(
+  trx: Kysely<Database>,
+  user: { userId: string; isAdmin: boolean },
+  game: RightsGame,
+  which: Which,
+  undo = false
+): Promise<Verdict> {
+  return (await forfeitRights(trx, user, game))(which, undo)
+}
+
+/**
+ * Throws 404 unless the game exists and this person can see it or may
+ * forfeit it: the admin of the other team's division may, of a game they are
+ * not otherwise shown.
+ */
+async function requireReachableGame(
+  db: Kysely<Database>,
+  actor: Actor,
+  gameId: string
+): Promise<void> {
+  const game = await db
+    .selectFrom('games')
+    .select([...GAME_SCOPE_COLUMNS, 'start_at'])
+    .where('id', '=', gameId)
+    .executeTakeFirst()
+  if (game == null) throw notFound()
+  const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
+  if (canSeeGame(scopes, gameScope(game))) return
+  const may = await forfeitRights(db, actor, game)
+  if (
+    ![game.home_team_id, game.away_team_id].some(id => may({ teamId: id }).may)
+  )
+    throw notFound()
+}
+
+type ForfeitAllowed = Pick<GameForfeit, 'teamIds' | 'both' | 'undo'>
+
+/**
+ * What `POST` and `DELETE` would let this caller do now, their refusals of
+ * the game's state included. `held` is the caller's scopes, where they are
+ * already read: somebody who administers nothing then costs no read.
+ */
+export async function forfeitAllowed(
+  db: Kysely<Database>,
+  user: { userId: string; isAdmin: boolean },
+  game: RightsGame &
+    Pick<LockedGame, 'status' | 'official_result' | 'forfeiting_team_id'>,
+  held?: AdminScopes
+): Promise<ForfeitAllowed> {
+  if (
+    held != null &&
+    !held.isAdmin &&
+    held.leagueIds.size + held.divisionIds.size + held.teamIds.size === 0
+  )
+    return { teamIds: [], both: false, undo: false }
+  const may = await forfeitRights(db, user, game, held)
+  const result = heldResult(game)
+  const undo = !('none' in result) && may(result, true).may
+  const open = game.status !== 'cancelled' && ('none' in result || undo)
+  return {
+    teamIds: open
+      ? [game.home_team_id, game.away_team_id].filter(
+          teamId => may({ teamId }).may
+        )
+      : [],
+    both: open && may({ both: true }).may,
+    undo
+  }
+}
+
+/**
+ * What this caller may do about the game's forfeit, and what one would
+ * record. The rules are read only for somebody who may do something.
+ */
+async function gameForfeit(
+  db: Kysely<Database>,
+  actor: Actor,
+  gameId: string
+): Promise<GameForfeit> {
+  const game = await db
+    .selectFrom('games')
+    .select([...GAME_SCOPE_COLUMNS, 'start_at', ...OFFICIAL_COLUMNS])
+    .where('id', '=', gameId)
+    .executeTakeFirst()
+  if (game == null) throw notFound()
+  const allowed = await forfeitAllowed(db, actor, game)
+  return {
+    ...allowed,
+    result: officialResultOf(game),
+    score: allowsForfeit(allowed)
+      ? forfeitScoreOf((await loadGameRules(db, gameId)).rules)
+      : null
+  }
 }
 
 /**
@@ -172,15 +343,11 @@ async function forfeitWrite(
     const game = await trx
       .selectFrom('games')
       .select([
-        'home_team_id',
-        'away_team_id',
-        'division_id',
+        ...GAME_SCOPE_COLUMNS,
+        'start_at',
         'status',
         'official_result',
         'forfeiting_team_id',
-        'locked_rules',
-        'locked_at',
-        'currentPlay',
         'status_before_forfeit'
       ])
       .where('id', '=', gameId)
@@ -218,6 +385,16 @@ function cleanBody(raw: unknown): ForfeitBody {
 export function forfeitRoutes(db: Kysely<Database>): Router {
   const router = Router()
 
+  router.get(
+    '/games/:gameId/forfeit',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      res.json(await gameForfeit(db, actor, pathParam(req.params.gameId)))
+    })
+  )
+
   router.post(
     '/games/:gameId/forfeit',
     requireActor,
@@ -225,7 +402,7 @@ export function forfeitRoutes(db: Kysely<Database>): Router {
       const actor = req.actor
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
-      await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
+      await requireReachableGame(db, actor, gameId)
       const body = cleanBody(req.body)
       res.json(
         await forfeitWrite(db, actor, gameId, async (trx, user, game) => {
@@ -237,16 +414,14 @@ export function forfeitRoutes(db: Kysely<Database>): Router {
             throw badRequest("forfeitingTeamId is not one of the game's teams")
           const which: Which =
             'both' in body ? { both: true } : { teamId: body.forfeitingTeamId }
-          const rights = await mayForfeit(trx, user, game, which)
+          const may = await forfeitRights(trx, user, game)
+          const rights = may(which)
           if (!rights.may) throw forbidden(rights.reason)
           if (game.status === 'cancelled')
             throw conflict('This game is cancelled')
           // Replacing a result undoes it: only someone who may undo it may.
           const held = heldResult(game)
-          if (
-            !('none' in held) &&
-            !(await mayForfeit(trx, user, game, held, true)).may
-          )
+          if (!('none' in held) && !may(held, true).may)
             throw conflict('This game already has a forfeit you may not undo')
           const { rules } = await loadGameRules(trx, gameId)
           const { winner, loser } = forfeitScoreOf(rules)
@@ -291,7 +466,7 @@ export function forfeitRoutes(db: Kysely<Database>): Router {
       const actor = req.actor
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
-      await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
+      await requireReachableGame(db, actor, gameId)
       res.json(
         await forfeitWrite(db, actor, gameId, async (trx, user, game) => {
           const rights = await mayForfeit(

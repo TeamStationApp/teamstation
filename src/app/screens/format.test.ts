@@ -163,7 +163,7 @@ describe('an official result', function () {
   it('writes it as a status in capitals, like every other status', function () {
     expect(officialStatus(awayForfeits)).equals('FORFEIT 7\u20130')
     expect(officialStatus(homeForfeits)).equals('FORFEIT 7\u20130')
-    expect(officialStatus(lossForBoth)).equals('DOUBLE FORFEIT')
+    expect(officialStatus(lossForBoth)).equals('DBL FORFEIT')
   })
 
   it('is the status line of a final game that holds one, without its played score', function () {
@@ -171,7 +171,7 @@ describe('an official result', function () {
     expect(gameStatusLine(unplayed)).equals('FORFEIT 7\u20130')
     expect(
       gameStatusLine({ ...forfeited, officialResult: lossForBoth })
-    ).equals('DOUBLE FORFEIT')
+    ).equals('DBL FORFEIT')
     expect(gameStatusLine({ ...forfeited, officialResult: null })).equals(
       'FINAL'
     )

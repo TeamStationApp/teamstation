@@ -11,6 +11,8 @@ import { pressSchedule, typeSchedule } from '../../test/eventScheduleDom'
 import {
   fill,
   find,
+  goingOut,
+  layOutAll,
   mount as mountElement,
   press,
   settle,
@@ -490,7 +492,8 @@ describe('game settings in the shared game scene', () => {
     await press('Save')
     expect(find('Reset and Swap')).not.equals(undefined)
     await fill('Venue name (optional)', 'Demo New Field')
-    expect(find('Reset and Swap')).equals(undefined)
+    // Drawn as it closes, and taking no press.
+    expect(find('Reset and Swap')?.closest('[inert]') ?? null).not.equals(null)
     expect(text()).not.includes('Resets all game plays')
     await press('Save')
     expect(asked).length(0)
@@ -844,6 +847,15 @@ describe('game settings in the shared game scene', () => {
       'An administrator, coach or assistant of Demo Comets must approve changes.'
     )
     expect(f.sent).length(0)
+    // The line shrinks away as nobody else need approve, its words in it.
+    await layOutAll()
+    await change('Demo Comets')
+    await press('Choose Demo Eagles')
+    expect(goingOut('Demo Comets must approve changes.')).equals(true)
+    await settle(600)
+    expect(text()).not.includes('must approve')
+    await change('Demo Eagles')
+    await press('Choose Demo Comets')
     await press('Save')
     expect(f.sent[0].game.awayTeamId).equals(replacement.id)
     expect(f.saved[0].status).equals('pending')

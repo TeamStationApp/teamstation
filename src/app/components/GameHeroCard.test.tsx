@@ -3,9 +3,12 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { crossed, reads } from '../../test/crossFadeDom'
+import { layOutAll } from '../../test/gameFormDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameHeroCard } from './GameHeroCard'
 import { teamTint } from './teamTile'
+import { PaneFrameProvider } from './useBreakpoint'
 
 let root: Root | undefined
 let host: HTMLElement | undefined
@@ -97,6 +100,56 @@ describe('GameHeroCard', function () {
     expect(container.textContent).not.includes('FINAL')
     expect(container.textContent).not.includes('Badgers (Ripken) 4')
   })
+  for (const stacked of [true, false])
+    it(`crosses the scores and the winner’s star as an official result is recorded, the sides ${stacked ? 'stacked' : 'across the card'}`, async function () {
+      const card = (
+        homeScore: number,
+        winner: 'away' | 'home'
+      ): React.ReactElement => (
+        <ThemeProvider>
+          <PaneFrameProvider
+            frame={{ x: 0, y: 0, width: stacked ? 390 : 1200, height: 800 }}
+          >
+            <GameHeroCard
+              {...oct4}
+              status="FINAL"
+              awayScore={4}
+              homeScore={homeScore}
+              winner={winner}
+            />
+          </PaneFrameProvider>
+        </ThemeProvider>
+      )
+      await render(card(2, 'away'))
+      for (const [old, next] of [
+        ['2', '7'],
+        ['Amber Gardens', 'Amber Gardens ★'],
+        ['Badgers (Ripken) ★', 'Badgers (Ripken)']
+      ]) {
+        await act(async () => {
+          root?.render(card(2, 'away'))
+          await new Promise(resolve => setTimeout(resolve, 0))
+        })
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 350))
+        })
+        expect(
+          await crossed(
+            async () => {
+              await act(async () => {
+                root?.render(card(7, 'home'))
+              })
+            },
+            reads(old),
+            reads(next)
+          ),
+          `${old} to ${next}`
+        ).equals(true)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 350))
+        })
+      }
+    })
   it('gives a side with no logo a tile of its initials in its team id’s colour', async function () {
     const container = await render(<GameHeroCard {...oct4} />)
     const tile = tileOf(container, 'AG')
@@ -113,8 +166,11 @@ describe('GameHeroCard', function () {
     expect(leaf(container, 'LIVE')).equals(undefined)
     const date = leaf(container, 'SUN, OCT 4')
     if (date == null) throw new Error('no date')
-    const row = pill.parentElement?.parentElement
-    expect(row?.contains(date)).equals(true)
+    // The line that holds both holds neither team.
+    let row: Element | null = pill
+    while (row != null && !row.contains(date)) row = row.parentElement
+    for (const team of [oct4.awayName, oct4.homeName])
+      expect(row?.textContent).not.includes(team)
   })
 
   it('keeps the status chip for a game that is not live', async function () {
@@ -122,6 +178,62 @@ describe('GameHeroCard', function () {
     expect(container.querySelector('[aria-label="Live now"]')).equals(null)
     expect(leaf(container, 'FINAL')).not.equals(undefined)
   })
+
+  it('cross-fades the status pill’s words when a forfeit arrives, and draws the last ones as it goes', async function () {
+    const container = await render(<GameHeroCard {...oct4} status="FINAL" />)
+    const show = async (status: string): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <GameHeroCard {...oct4} status={status} />
+          </ThemeProvider>
+        )
+      })
+    }
+    const drawn = (words: string, going: boolean): boolean =>
+      Array.from(container.querySelectorAll('*')).some(
+        node =>
+          node.children.length === 0 &&
+          node.textContent === words &&
+          (node.closest('[aria-hidden="true"]') != null) === going
+      )
+    await show('DBL FORFEIT')
+    expect(drawn('FINAL', true)).equals(true)
+    expect(drawn('DBL FORFEIT', false)).equals(true)
+    await layOutAll()
+    await show('')
+    expect(drawn('DBL FORFEIT', false)).equals(false)
+    expect(drawn('DBL FORFEIT', true)).equals(true)
+  })
+
+  for (const [width, fades] of [
+    [390, true],
+    [1280, false]
+  ] as const)
+    it(`${fades ? 'cross-fades' : 'leaves alone'} the date and time as the gear comes beside them, ${width} points wide`, async function () {
+      const card = (onSettings?: () => void): React.ReactElement => (
+        <PaneFrameProvider frame={{ x: 0, y: 0, width, height: 800 }}>
+          <GameHeroCard
+            {...oct4}
+            dateLines={['Tuesday, March 2', '6:00 PM – 8:00 PM']}
+            onSettings={onSettings}
+          />
+        </PaneFrameProvider>
+      )
+      const container = await render(card())
+      const times = (going: boolean): number =>
+        [
+          ...container.querySelectorAll('[data-testid="event-hero-time"]')
+        ].filter(
+          line => (line.closest('[aria-hidden="true"]') != null) === going
+        ).length
+      expect(times(false)).equals(1)
+      await act(async () => {
+        root!.render(<ThemeProvider>{card(() => undefined)}</ThemeProvider>)
+      })
+      expect(times(false), 'the lines beside the gear').equals(1)
+      expect(times(true), 'the lines as they stood').equals(fades ? 1 : 0)
+    })
 
   it('keeps the picture for a side with a logo', async function () {
     const container = await render(<GameHeroCard {...oct4} />)

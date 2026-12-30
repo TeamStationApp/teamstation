@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -21,6 +21,7 @@ import type {
 import type { Side } from '../../common/scoring/state'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { FrozenNameTable } from '../components/FrozenNameTable'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { ReducedCrossFade } from '../components/ReducedCrossFade'
 import { Reveal } from '../components/Reveal'
 import { TickerText } from '../components/TickerText'
@@ -93,6 +94,31 @@ export type BattingLine = Omit<BattingRow, 'userId'> & {
 }
 
 /**
+ * What a forfeit made of a finished game, in words. One recorded or undone
+ * while the box is read opens the line or closes it, what is below moving
+ * along, and another result's words fade in where the last ones stood.
+ */
+function OfficialResultLine({
+  game,
+  theme
+}: Pick<BoxScoreProps, 'game' | 'theme'>): React.ReactElement {
+  const styles = getStyles(theme)
+  const result = game.status === 'final' ? game.officialResult : null
+  // Undone, it leaves as it last read.
+  const last = useRef('')
+  if (result != null) last.current = officialLine(result)
+  return (
+    <Reveal eases shown={result != null} gapAfter={theme.rem(theme.spaceMdRem)}>
+      <InPlaceFade id={last.current}>
+        <Text testID="box-official-result" style={styles.notice}>
+          {last.current}
+        </Text>
+      </InPlaceFade>
+    </Reveal>
+  )
+}
+
+/**
  * The box score: the innings across the top, then each side's batting and
  * pitching.
  *
@@ -117,12 +143,7 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
   const styles = getStyles(theme)
 
   // A forfeit decides the game whatever the innings say, so it is said first.
-  const official =
-    game.status === 'final' && game.officialResult != null ? (
-      <Text testID="box-official-result" style={styles.notice}>
-        {officialLine(game.officialResult)}
-      </Text>
-    ) : null
+  const official = <OfficialResultLine game={game} theme={theme} />
 
   // The innings and the runs are a non-member's; each side's lines are not.
   if (game.nonMemberView) {
@@ -706,7 +727,12 @@ function PitchingTable(props: {
         headBackground={theme.backgroundColor}
         nameBackground={theme.backgroundColor}
         total={{
-          row: pitchingTotals(pitchers, teamLine),
+          // With no pitcher listed there is nothing to add up but the
+          // Team line, and no figure but its own: a dash, as on it.
+          row: {
+            ...pitchingTotals(pitchers, teamLine),
+            teamLine: pitchers.length === 0
+          },
           label: lstrings.box_score_totals,
           name: <TotalsCell theme={theme} />
         }}

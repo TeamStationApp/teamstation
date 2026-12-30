@@ -1,5 +1,6 @@
-import React from 'react'
+import React, { useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -7,7 +8,10 @@ import {
   HeroReplayButton,
   type HeroReplayButtonProps
 } from './HeroReplayButton'
+import { InPlaceFade } from './InPlaceFade'
 import { LivePill } from './LivePill'
+import { useSlidAcross } from './presenceMotion'
+import { Reveal } from './Reveal'
 import { SettingsGear } from './SettingsGear'
 import { TeamEmblem } from './TeamEmblem'
 import { useBreakpoint } from './useBreakpoint'
@@ -136,6 +140,9 @@ export interface TeamStatLine {
   kDef: number
 }
 
+/** Names the live pill among the status pill's words. */
+const LIVE_PILL = 'live pill'
+
 export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
   const {
     awayName,
@@ -171,8 +178,22 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
   const status = pendingApproval ? 'Pending approval' : providedStatus
   const live = !pendingApproval && providedLive
   const winner = pendingApproval ? undefined : providedWinner
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const narrow = useBreakpoint() === 'phone'
+  // Whether the gear takes room in its row: until it has shrunk away.
+  const [geared, setGeared] = useState(props.onSettings != null)
+  if (props.onSettings != null && !geared) setGeared(true)
+  const across = useSlidAcross(geared ? 'gear' : '')
+  const ungear = (): void => {
+    setGeared(false)
+  }
+  const pill = live ? (liveLabel ? LIVE_PILL : '') : status
+  // Going, the pill is drawn as it last was.
+  const lastPill = useRef(pill)
+  if (pill !== '') lastPill.current = pill
+  // What takes room beside the date: on a phone its words wrap to the rest.
+  const beside = narrow ? `${geared ? 'gear' : ''}:${lastPill.current}` : ''
   const hasMeta =
     props.onSettings != null ||
     dateLines != null ||
@@ -209,7 +230,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     // nothing else on it, and against a pale background it reads as a hole.
     return (
       <View testID={props.testID} style={styles.card}>
-        {hasMeta && (
+        <Reveal eases shown={hasMeta} onGone={ungear}>
           <View style={styles.meta}>
             {/*
               The date on its own line above the ground, rather than the two
@@ -217,53 +238,65 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
               phone truncated the date off the end of the line, which is the
               half somebody is actually looking for.
             */}
-            <View style={styles.metaLines}>
-              {dateLines != null
-                ? dateLines.map((line, index) => (
-                    <Text
-                      key={index}
-                      testID={
-                        index === 0 ? 'event-hero-date' : 'event-hero-time'
-                      }
-                      style={styles.eventDate}
-                    >
-                      {line}
-                    </Text>
-                  ))
-                : date != null &&
-                  date !== '' && (
-                    <Text
-                      style={styles.metaText}
-                      numberOfLines={dateNumberOfLines}
-                    >
-                      {date.toUpperCase()}
-                    </Text>
-                  )}
-              {venue != null && venue !== '' && (
-                <Text style={styles.metaVenue} numberOfLines={1}>
-                  {venue.toUpperCase()}
-                </Text>
-              )}
-            </View>
+            <Reveal resizes eases boxStyle={styles.metaLines}>
+              {/* On a phone the gear and the pill take room: the two
+                  wrappings cross-fade, the old one at the width it had. */}
+              <InPlaceFade id={beside} anchor="start">
+                {dateLines != null
+                  ? dateLines.map((line, index) => (
+                      <Text
+                        key={index}
+                        testID={
+                          index === 0 ? 'event-hero-date' : 'event-hero-time'
+                        }
+                        style={styles.eventDate}
+                      >
+                        {line}
+                      </Text>
+                    ))
+                  : date != null &&
+                    date !== '' && (
+                      <Text
+                        style={styles.metaText}
+                        numberOfLines={dateNumberOfLines}
+                      >
+                        {date.toUpperCase()}
+                      </Text>
+                    )}
+                {venue != null && venue !== '' && (
+                  <Text style={styles.metaVenue} numberOfLines={1}>
+                    {venue.toUpperCase()}
+                  </Text>
+                )}
+              </InPlaceFade>
+            </Reveal>
             <View style={styles.actions}>
-              {live ? (
-                liveLabel ? (
-                  <LivePill inline />
-                ) : null
-              ) : status !== '' ? (
-                <View style={styles.statusChip}>
-                  <Text style={styles.statusChipText}>{status}</Text>
-                </View>
-              ) : null}
-              {props.onSettings != null && (
+              <Animated.View layout={across}>
+                <Reveal eases shown={pill !== ''}>
+                  <InPlaceFade id={lastPill.current} anchor="end">
+                    {lastPill.current === LIVE_PILL ? (
+                      <LivePill inline />
+                    ) : (
+                      <View style={styles.statusChip}>
+                        <Text style={styles.statusChipText}>
+                          {lastPill.current}
+                        </Text>
+                      </View>
+                    )}
+                  </InPlaceFade>
+                </Reveal>
+              </Animated.View>
+              <Reveal eases shown={props.onSettings != null} onGone={ungear}>
                 <SettingsGear
                   label="Event settings"
-                  onPress={props.onSettings}
+                  onPress={() => {
+                    props.onSettings?.()
+                  }}
                 />
-              )}
+              </Reveal>
             </View>
           </View>
-        )}
+        </Reveal>
         <View style={[styles.plain, narrow && styles.plainStacked]}>
           <ScoreLine
             teamId={props.awayTeamId}
@@ -276,7 +309,13 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             stacked={narrow}
             onPress={onOpenAwayTeam}
           />
-          {!hasMeta && <Text style={styles.plainStatus}>{status}</Text>}
+          <Reveal
+            eases
+            shown={!hasMeta}
+            gapBefore={narrow ? theme.rem(theme.spaceSmRem) : undefined}
+          >
+            <Text style={styles.plainStatus}>{status}</Text>
+          </Reveal>
           <ScoreLine
             teamId={props.homeTeamId}
             name={homeName}
@@ -433,16 +472,34 @@ function ScoreLine(props: {
    * ellipsis moved with it. `onPress` on the text itself changes no layout at
    * all, which on a card this tight is the whole point.
    */
+  const said = `${name}${won ? ' ★' : ''}`
   const nameText = (
-    <Text
-      style={styles.sideName}
-      numberOfLines={1}
-      onPress={onPress}
-      accessibilityRole={onPress == null ? undefined : 'link'}
+    <InPlaceFade
+      id={said}
+      anchor={alignEnd ? 'end' : 'start'}
+      style={styles.sideNameBox}
     >
-      {name}
-      {won ? ' ★' : ''}
-    </Text>
+      <Text
+        style={styles.sideName}
+        numberOfLines={1}
+        onPress={onPress}
+        accessibilityRole={onPress == null ? undefined : 'link'}
+      >
+        {said}
+      </Text>
+    </InPlaceFade>
+  )
+  // A run or an official result fades in where the last score stood.
+  const figure = (
+    <InPlaceFade
+      id={`${score ?? '–'}${won ? ' won' : ''}`}
+      anchor={stacked || alignEnd ? 'end' : 'start'}
+      style={stacked && styles.sideScoreStacked}
+    >
+      <Text style={[styles.sideScore, won && styles.sideScoreWon]}>
+        {score ?? '–'}
+      </Text>
+    </InPlaceFade>
   )
 
   // Stacked — a phone — each side is one line: the name at the left margin and
@@ -457,15 +514,7 @@ function ScoreLine(props: {
             {record == null || record === '' ? note : `${note} · ${record}`}
           </Text>
         </View>
-        <Text
-          style={[
-            styles.sideScore,
-            styles.sideScoreStacked,
-            won && styles.sideScoreWon
-          ]}
-        >
-          {score ?? '–'}
-        </Text>
+        {figure}
       </View>
     )
   }
@@ -478,9 +527,7 @@ function ScoreLine(props: {
         {mark}
         {nameText}
       </View>
-      <Text style={[styles.sideScore, won && styles.sideScoreWon]}>
-        {score ?? '–'}
-      </Text>
+      {figure}
       <Text style={styles.sideNote} numberOfLines={1}>
         {record == null || record === '' ? note : `${note} · ${record}`}
       </Text>
@@ -661,6 +708,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     flexShrink: 0
   },
 
+  sideNameBox: {
+    flexShrink: 1
+  },
   sideName: {
     color: theme.primaryTextColor,
     flexShrink: 1,

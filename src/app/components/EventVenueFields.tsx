@@ -9,6 +9,7 @@ import {
 } from '../../common/eventPlaces'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { Reveal } from './Reveal'
 import { TextField } from './TextField'
 
 export interface EventVenueDraft {
@@ -31,7 +32,8 @@ export function EventVenueFields({
   /** The venue and address come from a chosen field; notes stay editable. */
   placeLocked?: boolean
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const placeDisabled = disabled || placeLocked
   const generation = useRef(0)
   const [request, setRequest] = useState<{
@@ -173,11 +175,11 @@ export function EventVenueFields({
         }}
       />
       {suggestions('address')}
-      {placeLocked && (
+      <Reveal eases shown={placeLocked} gapBefore={theme.rem(1)}>
         <Text style={styles.lockedNote}>
           The venue and address come from the chosen field.
         </Text>
-      )}
+      </Reveal>
       <TextField
         label="Notes (optional)"
         value={value.notes}

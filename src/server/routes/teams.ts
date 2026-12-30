@@ -12,6 +12,7 @@ import {
 } from '../../common/errors'
 import type { PlayerRsvpCounts } from '../../common/eventInfo'
 import { PROTOCOL_HEADER, replaysCurrent } from '../../common/gameSocket'
+import { allowsForfeit } from '../../common/officialResult'
 import { scoreboardOpen } from '../../common/scoreboard'
 import {
   readsKeptBases,
@@ -137,6 +138,7 @@ import {
   schedulePage,
   valuesAsked
 } from './divisions'
+import { forfeitAllowed } from './forfeit'
 import { publicGamesRoute } from './publicGames'
 
 /** The kinds of team `GET /teams?kind=` lists. */
@@ -842,6 +844,13 @@ export function teamRoutes(
           roles != null &&
           (canKeepSongs(roles, game.home_team_id) ||
             canKeepSongs(roles, game.away_team_id)),
+        // The game page's gear, for somebody who may forfeit the game or undo
+        // its forfeit and may change nothing else in it: an admin of the
+        // visitors' division may not be a member here.
+        canForfeit:
+          actor != null &&
+          editors != null &&
+          allowsForfeit(await forfeitAllowed(db, actor, game, editors)),
         coachSides:
           nonMemberView || roles == null
             ? []

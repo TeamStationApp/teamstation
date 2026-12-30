@@ -20,6 +20,8 @@ import { halfOutcomes, lineScore } from '../../common/scoring/linescore'
 import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { drawnFade } from '../../test/drawnFade'
+import { expectEases, layOutAll, pass } from '../../test/easedIn'
+import { steadily } from '../../test/steadyClock'
 import { ReducedCrossFade } from '../components/ReducedCrossFade'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
@@ -1384,6 +1386,68 @@ describe('a forfeited game’s box score', function () {
     })
     expect(official()?.textContent).equals('Double forfeit')
   })
+
+  for (const reduced of [false, true])
+    it(
+      `opens and closes its line as a forfeit is recorded and undone, and fades another result in, with Reduce Motion ${reduced ? 'on' : 'off'}`,
+      steadily(async () => {
+        await prefer(reduced)
+        const putBack = layOutAll()
+        try {
+          host = document.createElement('div')
+          document.body.appendChild(host)
+          root = createRoot(host)
+          const read = async (
+            officialResult: typeof forfeit | typeof doubleForfeit | null
+          ): Promise<void> => {
+            await act(async () => {
+              root!.render(
+                <ThemeProvider>
+                  <BoxScore
+                    game={{
+                      ...gameFixture,
+                      status: 'final',
+                      linescore,
+                      officialResult
+                    }}
+                    box={box}
+                    theme={tsBallpark}
+                    sideBySide={false}
+                  />
+                </ThemeProvider>
+              )
+            })
+          }
+          await read(null)
+          // A line opening is small movement: it plays with Reduce Motion too.
+          await expectEases({
+            find: official,
+            side: 'marginBottom',
+            gap: tsBallpark.rem(tsBallpark.spaceMdRem),
+            reduced: false,
+            show: async () => {
+              await read(forfeit)
+            },
+            hide: async () => {
+              await read(null)
+              expect(official()?.textContent).equals('Forfeit: 7–0')
+            }
+          })
+          await read(forfeit)
+          await pass(350)
+          await read(doubleForfeit)
+          const words = (): Array<string | null> =>
+            [
+              ...host!.querySelectorAll('[data-testid="box-official-result"]')
+            ].map(line => line.textContent)
+          expect(words()).has.members(['Forfeit: 7–0', 'Double forfeit'])
+          await pass(350)
+          expect(words()).deep.equals(['Double forfeit'])
+        } finally {
+          putBack()
+        }
+      })
+    )
 
   it('says nothing of the kind without an official result', async function () {
     const text = await moduleBoxScore({

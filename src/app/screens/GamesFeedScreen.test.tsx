@@ -372,7 +372,7 @@ describe('the games feed', function () {
         'all'
       )
       expect(text()).includes('FORFEIT 7–0')
-      expect(text()).includes('DOUBLE FORFEIT')
+      expect(text()).includes('DBL FORFEIT')
       expect(text()).not.includes('0–7')
       expect(text()).not.includes('0–0')
     })

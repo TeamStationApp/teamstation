@@ -12034,6 +12034,163 @@
       "file": "e2e/tests/app-shell/settings/dark-phone-android.e2e.ts"
     },
     {
+      "id": "app-shell/settings/game-rules#ipride-league",
+      "title": "An administrator sets Game Rules on a league and its division, with a custom limit and its reset, and a team that leaves its division gets its own",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GameRulesScreen.tsx",
+        "src/app/screens/gameRulesDraft.ts",
+        "src/app/screens/gameRuleRows.ts",
+        "src/app/components/settings/SettingRuleMeta.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/GameRulesSection.tsx",
+        "src/server/gameRules/chain.ts",
+        "src/server/groups/publicSummary.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "name-privacy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-garbage",
+        "wrong-data",
+        "not-saved",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/game-rules",
+      "file": "e2e/tests/app-shell/settings/game-rules.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/game-rules#team-leaves-division",
+      "title": "An administrator sets Game Rules on a league and its division, with a custom limit and its reset, and a team that leaves its division gets its own",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GameRulesScreen.tsx",
+        "src/app/screens/gameRulesDraft.ts",
+        "src/app/screens/gameRuleRows.ts",
+        "src/app/components/settings/SettingRuleMeta.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/GameRulesSection.tsx",
+        "src/server/gameRules/chain.ts",
+        "src/server/groups/publicSummary.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "name-privacy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-garbage",
+        "wrong-data",
+        "not-saved",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/game-rules",
+      "file": "e2e/tests/app-shell/settings/game-rules.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/game-rules-narrow#narrow-screens",
+      "title": "Game Rules fits a phone: controls beside or under their names, titles whole, rule meta inside its row",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GameRulesScreen.tsx",
+        "src/app/screens/gameRulesDraft.ts",
+        "src/app/screens/gameRuleRows.ts",
+        "src/app/components/settings/SettingRuleMeta.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "name-privacy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [
+        "hidden-element",
+        "wrong-data"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/game-rules-narrow",
+      "file": "e2e/tests/app-shell/settings/game-rules-narrow.e2e.ts"
+    },
+    {
       "id": "app-shell/settings/one-filled-pill#age-sheet",
       "title": "A section shows one filled pill, and its other buttons still work",
       "kind": "e2e",
@@ -62458,7 +62615,7 @@
       "file": "e2e/tests/schedule/divisions/direct-actions.e2e.ts"
     },
     {
-      "id": "schedule/divisions/forfeits#single-and-double",
+      "id": "schedule/divisions/forfeits#from-game-settings",
       "title": "A division admin's forfeit and double forfeit count in the standings and read on the game's header, box score and result pill, on the web",
       "kind": "e2e",
       "covers": [
@@ -62470,6 +62627,11 @@
         "src/server/stats/records.ts",
         "src/app/screens/format.ts",
         "src/app/screens/GameScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/GameForfeitCard.tsx",
+        "src/app/screens/GameForfeitOnly.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/server/seasons/teamDivision.ts",
         "src/app/screens/BoxScore.tsx",
         "src/common/scoring/playsLost.ts",
         "src/server/routes/divisions.ts"
@@ -62491,7 +62653,54 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "exclusive": false,
+      "spec": "schedule/divisions/forfeits",
+      "file": "e2e/tests/schedule/divisions/forfeits.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/forfeits#single-and-double",
+      "title": "A division admin's forfeit and double forfeit count in the standings and read on the game's header, box score and result pill, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/server/routes/forfeit.ts",
+        "src/server/games/officialResult.ts",
+        "src/common/officialResult.ts",
+        "src/common/divisionStandings.ts",
+        "src/server/stats/divisionTeams.ts",
+        "src/server/stats/records.ts",
+        "src/app/screens/format.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/GameForfeitCard.tsx",
+        "src/app/screens/GameForfeitOnly.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/server/seasons/teamDivision.ts",
+        "src/app/screens/BoxScore.tsx",
+        "src/common/scoring/playsLost.ts",
+        "src/server/routes/divisions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -91969,6 +92178,73 @@
       "file": "e2e/tests/scoring/softball-rules/self-pitch.e2e.ts"
     },
     {
+      "id": "scoring/softball-rules/self-pitch#dead-link",
+      "title": "A team pitches to itself: chosen and scored offline, kept through a coach’s save, and ended by a player",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/DefensiveRosterSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/currentSetup.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/common/scoring/lineup.ts",
+        "src/common/scoring/lineupHistory.ts",
+        "src/server/events/teamLineups.ts",
+        "src/server/routes/lineups.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/self-pitch",
+      "file": "e2e/tests/scoring/softball-rules/self-pitch.e2e.ts"
+    },
+    {
       "id": "scoring/softball-rules/self-pitch#offline-and-back",
       "title": "A team pitches to itself: chosen and scored offline, kept through a coach’s save, and ended by a player",
       "kind": "e2e",
@@ -92006,7 +92282,8 @@
               "role": "phone",
               "needs": [
                 "ios-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -92018,7 +92295,8 @@
               "role": "phone",
               "needs": [
                 "android-phone",
-                "gpu"
+                "gpu",
+                "network-shaping"
               ],
               "simulator": "never"
             }

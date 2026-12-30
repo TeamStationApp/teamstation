@@ -83,6 +83,49 @@ export function asForfeitAnswer(raw: unknown): ForfeitAnswer {
 }
 
 /**
+ * `GET /games/:gameId/forfeit`: what `POST` and `DELETE` on the same path
+ * would let this caller do now, and what a forfeit would record.
+ */
+export interface GameForfeit {
+  /** The teams they may forfeit. */
+  teamIds: string[]
+  /** Whether they may enter a double forfeit. */
+  both: boolean
+  /** Whether a forfeit is held that they may undo. */
+  undo: boolean
+  /** The official result held. */
+  result: OfficialResult | null
+  /** A single forfeit's score, by the game's set of rules; null when nothing is allowed. */
+  score: { winner: number; loser: number } | null
+}
+
+/** Whether a caller may do anything about a game's forfeit. */
+export const allowsForfeit = (
+  read: Pick<GameForfeit, 'teamIds' | 'both' | 'undo'>
+): boolean => read.teamIds.length > 0 || read.both || read.undo
+
+/** The read's answer, cleaned strictly: a control is never drawn from half of one. */
+export function asGameForfeit(raw: unknown): GameForfeit {
+  if (!isRecord(raw)) throw new TypeError('Expected a game forfeit')
+  const { teamIds, both, undo, score } = raw
+  if (
+    !Array.isArray(teamIds) ||
+    !teamIds.every(id => typeof id === 'string' && id !== '')
+  )
+    throw new TypeError('Expected the teams that may be forfeited')
+  if (typeof both !== 'boolean' || typeof undo !== 'boolean')
+    throw new TypeError('Expected what may be done')
+  const result = raw.result == null ? null : asOfficialResult(raw.result)
+  if (raw.result != null && result == null)
+    throw new TypeError('Expected an official result')
+  const read = { teamIds: teamIds as string[], both, undo, result }
+  if (score == null && !allowsForfeit(read)) return { ...read, score: null }
+  if (!isRecord(score) || !isScore(score.winner) || !isScore(score.loser))
+    throw new TypeError('Expected a forfeit score')
+  return { ...read, score: { winner: score.winner, loser: score.loser } }
+}
+
+/**
  * A team's outcome under an official result: the forfeiter loses and the
  * other team wins; a double forfeit is a loss for both.
  */

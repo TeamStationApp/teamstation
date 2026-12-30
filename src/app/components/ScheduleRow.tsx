@@ -1,10 +1,12 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import type { OfficialResult } from '../../common/officialResult'
 import { officialStatus, scheduleDate } from '../screens/format'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Badge, type BadgeTone } from './Badge'
+import { InPlaceFade } from './InPlaceFade'
+import { Reveal } from './Reveal'
 import { SideCamera } from './SideCamera'
 
 /** Wide enough for the widest month and two-digit day, with iOS's wider digits. */
@@ -105,6 +107,9 @@ export function ScheduleRow(props: ScheduleRowProps): React.ReactElement {
       : live
         ? 'live'
         : (result?.tone ?? 'neutral')
+  // Going, the badge is drawn as it last was.
+  const badge = useRef({ label: '', tone: badgeTone })
+  if (badgeLabel != null) badge.current = { label: badgeLabel, tone: badgeTone }
   const teams = second == null ? first : `${first} ${second}`
 
   const calendar = (
@@ -175,7 +180,19 @@ export function ScheduleRow(props: ScheduleRowProps): React.ReactElement {
         {props.isUmpire === true && !cancelled && (
           <Badge label="UMP" tone="umpire" />
         )}
-        {badgeLabel != null && <Badge label={badgeLabel} tone={badgeTone} />}
+        <Reveal
+          eases
+          shown={badgeLabel != null}
+          boxStyle={styles.badge}
+          testID="schedule-badge"
+        >
+          <InPlaceFade
+            id={`${badge.current.tone} ${badge.current.label}`}
+            anchor="end"
+          >
+            <Badge label={badge.current.label} tone={badge.current.tone} />
+          </InPlaceFade>
+        </Reveal>
       </View>
       {second != null && (
         <Text style={styles.team} numberOfLines={1}>
@@ -278,6 +295,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center',
     gap: theme.rem(theme.spaceSmRem)
   },
+  badge: { alignSelf: 'flex-start' },
   firstName: {
     flex: 1,
     minWidth: 0

@@ -28,6 +28,8 @@ import { stackSql } from '../../../rigs/platform/offlineSpec'
  */
 
 const SUBTITLE = 'The rules games here are scored by.'
+/** What stands below a set's settings on the Game Rules page. */
+const BELOW = /^(settings-pill-button|Save|Cancel|Done)$/
 /** Tall enough to hold a team's settings row and what it moves. */
 const TALL = { width: 1280, height: 1400 }
 
@@ -55,7 +57,15 @@ async function moves(
   })
   expect(report.changed, `${label}: the change was sampled`).equals(true)
   expect(
-    report.flags.map(flag => `${flag.kind}: ${flag.detail}`),
+    report.flags
+      // The buttons below the settings make room for them with less motion
+      // too: they slide, and a jump of theirs is still judged.
+      .filter(
+        flag =>
+          flag.kind !== 'reduced-slide' ||
+          !flag.elements.every(name => BELOW.test(name))
+      )
+      .map(flag => `${flag.kind}: ${flag.detail}`),
     `${label}: ${report.report}`
   ).deep.equals([])
 }
