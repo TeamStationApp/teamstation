@@ -7,10 +7,13 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.text.InputType
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.widget.FrameLayout
 import android.widget.TextView
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
@@ -49,7 +52,11 @@ object TextInputProbe {
     note("launch $launch skips=$skips")
     view = TextView(activity).also {
       it.contentDescription = "probe:none"
-      activity.addContentView(it, ViewGroup.LayoutParams(2, 2))
+      it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+      // Halfway down: what the status bar covers is left out of the tree.
+      val place = FrameLayout.LayoutParams(8, 8, Gravity.TOP or Gravity.START)
+      place.topMargin = activity.resources.displayMetrics.heightPixels / 2
+      activity.addContentView(it, place)
     }
   }
 
