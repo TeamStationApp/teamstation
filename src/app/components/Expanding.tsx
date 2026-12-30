@@ -58,6 +58,7 @@ export function Expanding({
   gentleClose = false,
   gentle = false,
   closesAsItOpens = false,
+  height,
   solid = false,
   style,
   testID,
@@ -124,6 +125,12 @@ export function Expanding({
    */
   closesAsItOpens?: boolean
   /**
+   * Its content's height, where what draws it knows that already: it can
+   * then collapse before its own layout has been reported, which takes a
+   * browser and a phone some frames.
+   */
+  height?: number
+  /**
    * For content with Liquid Glass in it, which iOS never draws once it was
    * made under a transparent parent: there only its height eases, at full
    * opacity. Elsewhere it changes nothing.
@@ -151,7 +158,7 @@ export function Expanding({
   const shown = useRef(children)
   if (open) shown.current = children
   /** The content's own height, once laid out. */
-  const natural = useSharedValue(0)
+  const natural = useSharedValue(height ?? 0)
   /**
    * With `resize`, the height it is drawn at once open, easing to `natural`;
    * below 0 until its content has laid out, and with `resizeOn` whenever it
@@ -197,6 +204,11 @@ export function Expanding({
    */
   const [pin, setPin] = useState<number | null>(null)
   const pinned = useRef(false)
+  /**
+   * With a `gentle` resize, how much of its time has gone since another key
+   * came, 0 to 1, on the clock of whatever else that change moves.
+   */
+  const gone = useSharedValue(0)
   /** The content's height, laid out while pinned: what it eases to next. */
   const pending = useRef<number | undefined>(undefined)
   const [pinnedOn, setPinnedOn] = useState(resizeOn)
@@ -315,8 +327,14 @@ export function Expanding({
   /**
    * Eases from the height it shows to `height`. A content that changes on
    * every frame, as a row in it grows or collapses, moves the height on with it.
+   * For another key it starts late, once the pin has gone and the content has
+   * laid out: a `gentle` one joins the clock that has run since, and ends with
+   * what the change moved at once. Past half-way it takes a time of its own.
    */
   const ease = (height: number): void => {
+    const waited =
+      resize === 'gentle' && easedOn.current !== keyed.current ? gone.value : 0
+    const late = waited > 0.5 ? 0 : waited
     easedOn.current = keyed.current
     easing.current = true
     setResizing(true)
@@ -324,8 +342,8 @@ export function Expanding({
     held.value = steadyTiming(
       height,
       {
-        duration: enterMs,
-        easing: resize === 'gentle' ? easeInOutCubic : easeOutCubic
+        duration: enterMs * (1 - late),
+        easing: resize === 'gentle' ? easeInOutFrom(late) : easeOutCubic
       },
       finished => {
         'worklet'
@@ -365,6 +383,18 @@ export function Expanding({
     if (height === undefined) rest()
     else ease(height)
     // Only a pin that comes or goes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pin])
+  // Pinned, a `gentle` one is held on a running clock, begun with those of the
+  // rows the same change moves (in an effect, as theirs are). The ease carries
+  // it on: one of its own would count a slow first frame short.
+  useEffect(() => {
+    if (pin === null || resize !== 'gentle') return
+    const clock = { duration: enterMs, easing: Easing.linear }
+    held.value = steadyTiming(pin, clock)
+    gone.value = 0
+    gone.value = steadyTiming(1, clock)
+    // Only a pin that comes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pin])
   // A change that left the height as it was is over too: a scroll after it
@@ -466,6 +496,16 @@ export function Expanding({
 }
 
 const web = Platform.OS === 'web'
+
+/** What is left of `easeInOutCubic` once `gone` of it (0 to 1) has passed. */
+function easeInOutFrom(gone: number): (t: number) => number {
+  if (gone === 0) return easeInOutCubic
+  return t => {
+    'worklet'
+    const passed = easeInOutCubic(gone)
+    return (easeInOutCubic(gone + (1 - gone) * t) - passed) / (1 - passed)
+  }
+}
 
 /**
  * How long after another `resizeOn` a new height still counts as its own:

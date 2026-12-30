@@ -24,17 +24,25 @@ const leaf = (words: string): Element | undefined =>
     node => node.children.length === 0 && node.textContent === words
   )
 
-/** What the nearest `Expanding` around `words` was given of its motion. */
-function given(words: string): Record<string, unknown> {
+/** The props of the nearest `Expanding` around `words`. */
+function propsAround(words: string): Record<string, unknown> {
   const node = leaf(words)
   if (node == null) throw Error('Missing ' + words)
   const props = fiberPath(node).findLast(
     fiber => (fiber as { type?: unknown }).type === Expanding
   )?.memoizedProps
   if (props == null) throw Error('No Expanding around ' + words)
-  const { open, gentle, gentleClose, closesAsItOpens } = props
+  return props
+}
+
+/** What the nearest `Expanding` around `words` was given of its motion. */
+function given(words: string): Record<string, unknown> {
+  const { open, gentle, gentleClose, closesAsItOpens } = propsAround(words)
   return { open, gentle, gentleClose, closesAsItOpens }
 }
+
+/** The height the nearest `Expanding` around `words` was told. */
+const heightGiven = (words: string): unknown => propsAround(words).height
 
 /** The height the row holding `words` is drawn at now. */
 function heightOf(words: string): number {
@@ -122,7 +130,7 @@ describe('rows that come and go', function () {
   it('closes every row of a card that rests in that time: the first, one just grown in, and one further down', async function () {
     const evenly = {
       open: false,
-      gentle: false,
+      gentle: true,
       gentleClose: true,
       closesAsItOpens: true
     }
@@ -147,10 +155,71 @@ describe('rows that come and go', function () {
     await redraw(card(['b'], { rests: true, near }))
     expect(given('a')).deep.eq({
       open: false,
-      gentle: false,
+      gentle: true,
       gentleClose: true,
       closesAsItOpens: true
     })
+  })
+
+  it('shuts a row whose height is known in the commit that takes it away, and any other only later', async function () {
+    const row = (open: boolean, height?: number): React.ReactElement => (
+      <EasingRow open={open} appear={false} height={height}>
+        <Text>Row</Text>
+      </EasingRow>
+    )
+    await mount(row(true, 100))
+    await redraw(row(false, 100))
+    expect(given('Row').open, 'known').eq(false)
+    await unmount()
+    await mount(row(true))
+    await redraw(row(false))
+    expect(given('Row').open, 'not known').eq(true)
+  })
+
+  it('gives a row that grows in no height, and one that leaves its own', async function () {
+    const row = (open: boolean, appear: boolean): React.ReactElement => (
+      <EasingRow open={open} appear={appear} height={100}>
+        <Text>Row</Text>
+      </EasingRow>
+    )
+    await mount(row(true, true))
+    expect(heightGiven('Row')).eq(undefined)
+    await unmount()
+    await mount(row(true, false))
+    await redraw(row(false, false))
+    expect(heightGiven('Row')).eq(100)
+  })
+
+  it('closes a row from the height it is given, with no layout reported', async function () {
+    const row = (open: boolean): React.ReactElement => (
+      <EasingRow open={open} appear={false} height={100} closesAsItOpens>
+        <Text>Row</Text>
+      </EasingRow>
+    )
+    await mount(row(true))
+    await redraw(row(false))
+    await settle(110)
+    expect(heightOf('Row')).within(5, 95)
+    await settle(ENTER_MS - 110 + 60)
+    expect(leaf('Row')).eq(undefined)
+  })
+
+  it('opens a new row of a card that rests gently, whether it draws all its rows or those near the screen', async function () {
+    const near: RowsNear = {
+      place: { past: () => 0, watch: () => () => undefined },
+      rowHeight: 50
+    }
+    for (const how of [{ rests: true }, { rests: true, near }] as const) {
+      await mount(card(['a', 'b'], how))
+      await redraw(card(['new', 'a', 'b'], how))
+      expect(given('new')).deep.eq({
+        open: true,
+        gentle: true,
+        gentleClose: true,
+        closesAsItOpens: true
+      })
+      await unmount()
+    }
   })
 
   it('gives a plain card’s rows no curve or time, and a `gentleClose` card’s that alone', async function () {
