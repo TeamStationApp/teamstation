@@ -1,9 +1,10 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform, Text, type View } from 'react-native'
 
+import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import { preferMotion } from '../../test/gameFormDom'
 import { onSteadyClock } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -538,48 +539,80 @@ describe('a view with its own clock, or that eases its own height', function () 
     }
   })
 
-  // A browser reports the new layout before the old height is let go, or after.
-  for (const later of [0, 30])
-    it(`with a \`gentle\` resize for another key, laid out ${later} ms on, keeps pace with a row that closes in the same commit`, async function () {
-      const page = (key: string, open: boolean): React.ReactElement => (
-        <>
-          <Expanding
-            testID="row"
-            open={open}
-            gentle
-            closesAsItOpens
-            height={64}
-          >
-            <Text>Row</Text>
-          </Expanding>
-          <Expanding testID="list" open resize="gentle" resizeOn={key}>
-            <Text>{key}</Text>
-          </Expanding>
-        </>
-      )
+  describe('with a `gentle` resize for another key, beside a row that closes in the same commit', function () {
+    let restore: (() => void) | undefined
+    beforeEach(function () {
+      restore = preferMotion(false)
+    })
+    afterEach(function () {
+      restore?.()
+    })
+    const page = (key: string, open: boolean): React.ReactElement => (
+      <>
+        <Expanding testID="row" open={open} gentle closesAsItOpens height={64}>
+          <Text>Row</Text>
+        </Expanding>
+        <Expanding testID="list" open resize="gentle" resizeOn={key}>
+          <Text>{key}</Text>
+        </Expanding>
+      </>
+    )
+    /** The row open over a list 16 high, then shut as a list 80 high comes. */
+    const swap = async (ready?: () => void): Promise<void> => {
       await draw(page('none', true))
       layOut('row', 64)
       layOut('list', 16)
-      await settle()
+      await wait(ENTER_MS * 2)
+      ready?.()
       act(() => {
         root!.render(<ThemeProvider>{page('one', false)}</ThemeProvider>)
       })
-      if (later > 0) await wait(later)
-      layOut('list', 80)
-      // As much as the row gives up, the list takes: what is below stands.
-      let part = false
-      for (const until = Date.now() + ENTER_MS * 2; Date.now() < until;) {
-        await wait(4)
-        const row = drawn('row') === null ? 0 : parseFloat(height('row'))
-        const list = drawn('list')!.style.height
-        const tall = list === 'auto' ? (row === 0 ? 80 : 16) : parseFloat(list)
-        if (row > 10 && row < 54) {
-          part = true
-          expect(row + tall, `row ${row}, list ${tall}`).closeTo(80, 4)
+    }
+    /** Whether both are on their way, and then their heights add up to 80. */
+    const together = (): boolean => {
+      const row = drawn('row') === null ? 0 : parseFloat(height('row'))
+      if (!(row > 1 && row < 63)) return false
+      const at = height('list')
+      const list = at === 'auto' ? 16 : parseFloat(at)
+      expect(row + list, `row ${row}, list ${list}`).closeTo(80, 4)
+      return true
+    }
+
+    // A browser reports the new layout before the old height is let go, or after.
+    for (const later of [0, 30])
+      it(`keeps pace with it, laid out ${later} ms on`, async function () {
+        await swap()
+        if (later > 0) await wait(later)
+        layOut('list', 80)
+        let seen = 0
+        for (const until = Date.now() + ENTER_MS * 2; Date.now() < until;) {
+          await wait(4)
+          if (together()) seen++
         }
-      }
-      expect(part).eq(true)
-    })
+        expect(seen).greaterThan(3)
+      })
+
+    for (const before of [0, 1, 2])
+      it(`keeps pace with it on a page that draws slow frames, laid out after ${before} of them`, async function () {
+        let clock: FrameClock | undefined
+        try {
+          await swap(() => {
+            clock = installFrameClock(performance.now())
+          })
+          let seen = 0
+          for (let at = 0; at < 24; at++) {
+            if (at === before) layOut('list', 80)
+            act(() => {
+              clock!.frame(at % 2 === 0 ? 32 : 16)
+            })
+            if (together()) seen++
+          }
+          expect(seen).greaterThan(3)
+        } finally {
+          clock?.restore()
+        }
+      })
+  })
 
   it('with `resize`, follows a content that changes on every frame', async function () {
     const view = (label: string): React.ReactElement => (

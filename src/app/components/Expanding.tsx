@@ -359,23 +359,28 @@ export function Expanding({
   useLayoutEffect(() => {
     if (pin !== null) {
       pinned.current = true
-      if (resize === 'gentle') {
+      const clocked = resize === 'gentle'
+      const hold = (): void => {
+        'worklet'
+        held.value = pin
+        if (!clocked) return
+        // Held on a running clock, which the ease then carries on: one of its
+        // own would count its first frame short where that frame is a slow one.
+        const clock = { duration: enterMs, easing: Easing.linear }
+        held.value = steadyTiming(pin, clock)
         gone.value = 0
-        gone.value = steadyTiming(1, {
-          duration: enterMs,
-          easing: Easing.linear
-        })
+        gone.value = steadyTiming(1, clock)
       }
       if (Platform.OS === 'web') {
         // On the page's one thread the view is drawn at it early in the next
         // frame, before what asks for that frame after it.
-        held.value = pin
+        hold()
         requestAnimationFrame(handOver)
         return
       }
       scheduleOnUI(() => {
         'worklet'
-        held.value = pin
+        hold()
         // By the next frame the view is drawn at it.
         requestAnimationFrame(() => {
           scheduleOnRN(handOver)

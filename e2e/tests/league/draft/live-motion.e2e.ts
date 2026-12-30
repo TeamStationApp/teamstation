@@ -758,7 +758,8 @@ async function lastPick(
     await poolRows(run.web, 'available', [])
     await element(run.web, BLOCK, true)
   })
-  await inView(run, stays)
+  // With the history a row taller, Draft settings ends behind the tab bar.
+  await inView(run, [oldest])
   straight(run, report, label, stays)
   const back = 'that pick undone brings the turn back'
   const undone = await eased(run, back, async () => {
@@ -766,7 +767,7 @@ async function lastPick(
     await poolRows(run.web, 'available', order)
     await element(run.web, BLOCK)
   })
-  await inView(run, stays)
+  await inView(run, [oldest])
   straight(run, undone, back, stays)
 }
 
