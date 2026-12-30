@@ -256,7 +256,7 @@ async function fieldTexts({ m, ios }: Stage, name: string): Promise<string[]> {
   // An iPhone's nodes give a field's label for its text.
   if (ios) return [(await readTextField(m, name)) ?? `no field ${name}`]
   return (await nodesOf(m))
-    .filter(node => /EditText/.test(node.type ?? ''))
+    .filter(node => (node.type ?? '').includes('EditText'))
     .map(node => node.text ?? '')
 }
 
