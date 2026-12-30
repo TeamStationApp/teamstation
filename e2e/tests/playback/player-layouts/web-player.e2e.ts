@@ -640,16 +640,38 @@ async function slowShown(web: PlayerWeb): Promise<boolean> {
 }
 
 /**
- * Right, tapped: ten seconds on. The tiles play on between the two reads,
- * which the way to the browser spreads apart, so what the page's own clock
- * says they can have played is allowed on top.
+ * Right, tapped: ten seconds on. The page itself notes where the first tile is
+ * as the key goes down and where its next seek lands, so the time a command
+ * takes to reach the browser can't pass for a skip.
  */
 async function rightTapped(web: PlayerWeb): Promise<TileTime[]> {
-  const from = await settle(web)
+  await settle(web)
+  await web.page.evaluate(
+    `(() => {
+      const tile = ${GRID_VIDEOS}[0]
+      const note = () => ({ t: tile.currentTime, at: performance.now() })
+      const seen = { down: null, landed: null }
+      window.__right = seen
+      addEventListener('keydown', () => {
+        seen.down = note()
+        tile.addEventListener('seeked', () => { seen.landed = note() }, { once: true })
+      }, { capture: true, once: true })
+    })()`
+  )
   await web.m.pressKey({ key: 'right' })
   const tapped = await settle(web)
-  const played = (tapped[0].at - from[0].at) / 1000
-  expect(tapped[0].t - from[0].t, 'Right tapped').within(9.5, 10.5 + played)
+  const { down, landed } = (await web.page.evaluate(
+    `({ ...window.__right })`
+  )) as Record<'down' | 'landed', { t: number; at: number } | null>
+  if (down == null || landed == null)
+    throw new Error(
+      `Right tapped: ${down == null ? 'the page saw no key' : 'nothing was sought'}`
+    )
+  // The tile can play on until the key lifts and the seek lands.
+  const played = (landed.at - down.at) / 1000
+  const moved = landed.t - down.t
+  expect(played, 'Right tapped: soon enough to tell').lessThan(9)
+  expect(moved, 'Right tapped').within(9.5, 10.5 + played)
   return tapped
 }
 
