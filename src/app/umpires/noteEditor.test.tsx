@@ -1,11 +1,23 @@
+/* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform } from 'react-native'
+import { AccessibilityInfo, Platform } from 'react-native'
 
 import { TeamStationClient } from '../../common/api'
 import type { UmpireGameRow } from '../../common/umpireSchedule'
+import { crossed, reads } from '../../test/crossFadeDom'
+import { copyOf, firstStanding, leaves, wordsOf } from '../../test/fadingCopy'
+import { innerProp, propsAbove } from '../../test/fiberProps'
+import {
+  FRAME_MS,
+  type FrameClock,
+  installFrameClock
+} from '../../test/frameClock'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { nextNoteCell, useUmpireNoteEditor } from './useUmpireNoteEditor'
 
@@ -17,16 +29,15 @@ describe('spreadsheet umpire notes', () => {
     position,
     inUse: true
   }))
-  const rows = ['a', 'b', 'c'].map(
-    id =>
-      ({
-        id,
-        home: 'Home',
-        away: 'Away',
-        date: id,
-        umpireNotes: { color: id === 'b' ? 'Gold' : '' }
-      }) as unknown as UmpireGameRow
-  )
+  const row = (id: string): UmpireGameRow =>
+    ({
+      id,
+      home: 'Home',
+      away: 'Away',
+      date: id,
+      umpireNotes: { color: id === 'b' ? 'Gold' : '' }
+    }) as unknown as UmpireGameRow
+  const rows = ['a', 'b', 'c'].map(row)
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
   let writes: unknown[]
   type Cell = ReturnType<typeof useUmpireNoteEditor>['cell']
@@ -72,14 +83,35 @@ describe('spreadsheet umpire notes', () => {
     late?: boolean
     /** A game whose row is out of the list's drawn window. */
     away?: string
+    /** Draws the rows by their place, so one may be given another game. */
+    recycled?: boolean
+    /** Games below the three. */
+    more?: number
   }
+  /** Changes a saved note as a read of the rows again does. */
+  let replace: (game: string, type: string, text: string) => void
   function Grid({
     scope = 'league',
     editable = true,
     late = false,
-    away
+    away,
+    recycled = false,
+    more = 0
   }: GridProps): React.ReactElement {
-    const [games, setGames] = useState(rows)
+    const [games, setGames] = useState(() => [
+      ...rows,
+      ...Array.from({ length: more }, (_, n) => row(`more-${n}`))
+    ])
+    const put = (game: string, type: string, text: string): void => {
+      setGames(gs =>
+        gs.map(g =>
+          g.id === game
+            ? { ...g, umpireNotes: { ...g.umpireNotes, [type]: text } }
+            : g
+        )
+      )
+    }
+    replace = put
     const editor = useUmpireNoteEditor({
       client,
       scope,
@@ -87,13 +119,7 @@ describe('spreadsheet umpire notes', () => {
       types,
       editable,
       onSaved: (cell, value) => {
-        setGames(gs =>
-          gs.map(g =>
-            g.id === cell.game
-              ? { ...g, umpireNotes: { ...g.umpireNotes, [cell.type]: value } }
-              : g
-          )
-        )
+        put(cell.game, cell.type, value)
       }
     })
     return (
@@ -104,7 +130,9 @@ describe('spreadsheet umpire notes', () => {
         ) : (
           games
             .filter(g => g.id !== away)
-            .map(g => <Row key={g.id} game={g} cell={editor.cell} />)
+            .map((g, at) => (
+              <Row key={recycled ? at : g.id} game={g} cell={editor.cell} />
+            ))
         )}
         <button
           onClick={() => {
@@ -151,28 +179,29 @@ describe('spreadsheet umpire notes', () => {
   })
   async function click(game: string, type: string): Promise<void> {
     await act(async () => {
-      document
-        .querySelector<HTMLElement>(
-          `[data-testid="umpire-note-${game}-${type}"]`
-        )!
-        .click()
+      note(game, type).click()
     })
   }
-  function input(): HTMLInputElement {
-    return document.querySelector('input')!
+  /** A shut note's button. */
+  function note(game: string, type: string): HTMLElement {
+    return firstStanding(`[data-testid="umpire-note-${game}-${type}"]`)!
   }
-  async function fill(value: string): Promise<void> {
+  /** The open note's field, not one that is fading out. */
+  function input(): HTMLInputElement {
+    return firstStanding<HTMLInputElement>('input')!
+  }
+  async function fill(value: string, into = input()): Promise<void> {
     await act(async () => {
       Object.getOwnPropertyDescriptor(
         window.HTMLInputElement.prototype,
         'value'
-      )!.set!.call(input(), value)
-      input().dispatchEvent(new window.Event('input', { bubbles: true }))
+      )!.set!.call(into, value)
+      into.dispatchEvent(new window.Event('input', { bubbles: true }))
     })
   }
-  async function key(key: string, extra = {}): Promise<void> {
+  async function key(key: string, extra = {}, into = input()): Promise<void> {
     await act(async () => {
-      input().dispatchEvent(
+      into.dispatchEvent(
         new window.KeyboardEvent('keydown', {
           key,
           bubbles: true,
@@ -380,7 +409,7 @@ describe('spreadsheet umpire notes', () => {
       await act(async () => {
         button('Discard note changes').click()
       })
-      expect(document.querySelector('input')).equals(null)
+      expect(input()).equals(null)
       expect(document.querySelector('[role="alert"]')!.textContent).equals('')
       await act(async () => {
         button('Finish').click()
@@ -444,7 +473,7 @@ describe('spreadsheet umpire notes', () => {
           ['a', 'color', '', 'Blue'],
           ['a', 'color', '', 'Green']
         ])
-        expect(document.querySelector('input')).equals(null)
+        expect(input()).equals(null)
         expect(document.body.textContent).not.contains(
           'Temporary network failure'
         )
@@ -537,9 +566,7 @@ describe('spreadsheet umpire notes', () => {
     await finish()
     expect(writes).deep.equals([['a', 'color', '', 'Navy']])
     expect(input()).equals(null)
-    expect(
-      document.querySelector('[data-testid="umpire-note-a-color"]')!.textContent
-    ).equals('Navy')
+    expect(note('a', 'color').textContent).equals('Navy')
   })
   it('draws none of the rows again for what is typed', async () => {
     await mount({ late: true })
@@ -595,5 +622,502 @@ describe('spreadsheet umpire notes', () => {
       ['a', 'color', '', 'Green']
     ])
     expect(input()).equals(null)
+  })
+
+  describe('as a cell opens, closes and is given another text', () => {
+    const query = AccessibilityInfo.isReduceMotionEnabled
+    const subscribe = AccessibilityInfo.addEventListener
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    const proto = window.HTMLElement.prototype
+    const focus = proto.focus
+    /** How tall each note's text is laid out, in points; 48 when not here. */
+    let tall: Record<string, number>
+    let clock: FrameClock
+    let unlay: () => void
+
+    const onPhone = (): void => {
+      Object.defineProperty(Platform, 'OS', { ...os, value: 'android' })
+    }
+    /** The view a cell eases its height with. */
+    const boxOf = (node: Element): HTMLElement =>
+      copyOf(node).view.parentElement!.parentElement!.parentElement!
+    const revealOf = (node: Element): RevealProps =>
+      propsAbove<RevealProps>(node, Reveal)[0]
+    const cells = (): HTMLElement[] => [
+      ...document.querySelectorAll<HTMLElement>('[data-testid^="umpire-note-"]')
+    ]
+    const leaving = (): HTMLElement[] => cells().filter(leaves)
+    /** The cells whose box has a height in pixels. */
+    const sized = (): string[] =>
+      cells()
+        .filter(node => boxOf(node).style.height.endsWith('px'))
+        .map(node => node.dataset.testid!)
+
+    /**
+     * Lays a cell out as tall as what stands in it, in the commit that draws
+     * it: a browser does, and React Native on the phones; jsdom lays out
+     * nothing.
+     */
+    function layOut(): () => void {
+      const pixels = (given: string): number =>
+        given.endsWith('px') ? parseFloat(given) : 0
+      const heightOf = (node: HTMLElement): number | undefined => {
+        const drawn = node.firstElementChild?.firstElementChild
+          ?.firstElementChild as HTMLElement | null | undefined
+        if (drawn?.dataset.testid?.startsWith('umpire-note-') !== true)
+          return undefined
+        const { paddingTop, paddingBottom } = getComputedStyle(node)
+        return (
+          (drawn.nodeName === 'INPUT'
+            ? parseFloat(getComputedStyle(drawn).minHeight)
+            : (tall[drawn.textContent ?? ''] ?? 48)) +
+          pixels(paddingTop) +
+          pixels(paddingBottom)
+        )
+      }
+      const parent = Object.getOwnPropertyDescriptor(proto, 'offsetParent')!
+      const height = Object.getOwnPropertyDescriptor(proto, 'offsetHeight')!
+      Object.defineProperty(proto, 'offsetParent', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return heightOf(this) == null ? null : document.body
+        }
+      })
+      Object.defineProperty(proto, 'offsetHeight', {
+        configurable: true,
+        get(this: HTMLElement) {
+          return heightOf(this) ?? 0
+        }
+      })
+      Object.defineProperty(proto, 'getBoundingClientRect', {
+        configurable: true,
+        value(this: HTMLElement) {
+          return {
+            x: 0,
+            y: 0,
+            top: 0,
+            left: 0,
+            width: 160,
+            height: heightOf(this) ?? 0
+          }
+        }
+      })
+      return () => {
+        Object.defineProperty(proto, 'offsetParent', parent)
+        Object.defineProperty(proto, 'offsetHeight', height)
+        Reflect.deleteProperty(proto, 'getBoundingClientRect')
+      }
+    }
+    /** Tells a shut note's button how tall it was laid out. */
+    async function measured(node: HTMLElement): Promise<void> {
+      const told = node as HTMLElement & {
+        __reactLayoutHandler: (event: unknown) => void
+      }
+      await act(async () => {
+        told.__reactLayoutHandler({
+          nativeEvent: {
+            layout: {
+              x: 0,
+              y: 0,
+              width: 160,
+              height: tall[node.textContent ?? ''] ?? 48
+            }
+          }
+        })
+      })
+    }
+    /** Draws `count` frames, telling `look` after each. */
+    async function frames(count: number, look?: () => void): Promise<void> {
+      for (let n = 0; n < count; n++) {
+        await act(async () => {
+          clock.advance(FRAME_MS)
+          mock.timers.tick(FRAME_MS)
+          await Promise.resolve()
+        })
+        look?.()
+      }
+    }
+    /** Long enough for every fade and ease to end. */
+    const settle = async (): Promise<void> => {
+      await frames(40)
+    }
+    async function give(text: string): Promise<void> {
+      await act(async () => {
+        replace('b', 'color', text)
+      })
+    }
+    /** The heights a note's box has until it rests, in points. */
+    async function heights(of: () => Element): Promise<number[]> {
+      const seen: number[] = []
+      await frames(40, () => {
+        const at = parseFloat(boxOf(of()).style.height)
+        if (!Number.isNaN(at)) seen.push(at)
+      })
+      return seen
+    }
+    /** Eases one way from `from` to `to`, through heights in between. */
+    function eased(seen: number[], from: number, to: number): void {
+      const way = Math.sign(to - from)
+      const between = seen.filter(
+        at => (at - from) * way > 1 && (to - at) * way > 1
+      )
+      expect(between.length, seen.join(' ')).greaterThan(3)
+      for (const [n, at] of seen.entries())
+        if (n > 0) expect((at - seen[n - 1]) * way).greaterThanOrEqual(-0.01)
+    }
+    /** Fires all a field may still send on one that has closed. */
+    async function fireOn(old: HTMLInputElement): Promise<void> {
+      expect(leaves(old)).equals(true)
+      await act(async () => {
+        old.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }))
+        old.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true }))
+      })
+      await fill('Late', old)
+      for (const name of ['Enter', 'Tab', 'Escape']) await key(name, {}, old)
+      const submit = innerProp<() => void>(old, 'onSubmitEditing')
+      const web = Platform.OS
+      try {
+        Platform.OS = 'android'
+        await act(async () => {
+          submit()
+        })
+      } finally {
+        Platform.OS = web
+      }
+    }
+
+    beforeEach(async () => {
+      tall = {}
+      AccessibilityInfo.isReduceMotionEnabled = async () => false
+      AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+      clock = installFrameClock(performance.now())
+      mock.timers.enable({ apis: ['Date'], now: Date.now() })
+      unlay = layOut()
+    })
+    afterEach(async () => {
+      await act(async () => root?.unmount())
+      root = undefined
+      unlay()
+      clock.restore()
+      mock.timers.reset()
+      proto.focus = focus
+      Object.defineProperty(Platform, 'OS', os)
+      AccessibilityInfo.isReduceMotionEnabled = query
+      AccessibilityInfo.addEventListener = subscribe
+    })
+
+    it('fades each cell as a note opens, moves and closes, the old copy out of reach', async () => {
+      await mount()
+      const is =
+        (id: string) =>
+        (node: Element): boolean =>
+          node.getAttribute('data-testid') === `umpire-note-${id}`
+      const crosses = async (
+        step: () => Promise<void>,
+        ...changes: Array<[string, string]>
+      ): Promise<void> => {
+        const seen: boolean[] = []
+        // One step, watched for every cell it changes.
+        let run = step
+        for (const [old, next] of changes) {
+          const inner = run
+          run = async () => {
+            seen.push(await crossed(inner, is(old), is(next)))
+          }
+        }
+        await run()
+        expect(seen).deep.equals(changes.map(() => true))
+        expect(leaving()).length(changes.length)
+        // Partly drawn, both of them, on the way.
+        await frames(3)
+        for (const node of leaving())
+          expect(copyOf(node).opacity).greaterThan(0).lessThan(1)
+        await settle()
+        expect(leaving()).length(0)
+        expect(cells()).length(6)
+      }
+      await crosses(async () => {
+        await click('a', 'color')
+      }, ['a-color', 'input-a-color'])
+      await crosses(
+        async () => {
+          await key('Enter')
+        },
+        ['input-a-color', 'a-color'],
+        ['b-color', 'input-b-color']
+      )
+      await crosses(async () => {
+        await key('Escape')
+      }, ['input-b-color', 'b-color'])
+    })
+
+    it('lets a field that has closed change nothing in the note opened after it by a key', async () => {
+      await mount()
+      await click('a', 'color')
+      await fill('Blue')
+      const first = input()
+      await key('Enter')
+      focused('b', 'color')
+      await fireOn(first)
+      focused('b', 'color')
+      expect(input().value).equals('Gold')
+      const second = input()
+      await key('Tab')
+      focused('b', 'contact')
+      await fill('Demo')
+      await fireOn(second)
+      focused('b', 'contact')
+      expect(input().value).equals('Demo')
+      await finish()
+      expect(writes).deep.equals([
+        ['a', 'color', '', 'Blue'],
+        ['b', 'contact', '', 'Demo']
+      ])
+    })
+
+    it('lets it change nothing in the note tapped while it was open', async () => {
+      await mount()
+      await click('a', 'color')
+      await fill('Blue')
+      const first = input()
+      await act(async () => {
+        first.blur()
+        note('b', 'color').click()
+      })
+      focused('b', 'color')
+      await fireOn(first)
+      focused('b', 'color')
+      expect(input().value).equals('Gold')
+      expect(writes).deep.equals([['a', 'color', '', 'Blue']])
+    })
+
+    it('focuses the second note again after its save fails, the first one’s field gone', async () => {
+      await mount()
+      await click('a', 'color')
+      await key('Enter')
+      await settle()
+      expect(document.querySelectorAll('input')).length(1)
+      await fill('Red')
+      client.saveUmpireNote = async () => {
+        throw new Error('Try again')
+      }
+      await act(async () => {
+        input().blur()
+      })
+      expect(document.body.textContent).contains('Try again')
+      focused('b', 'color')
+      expect(input().value).equals('Red')
+    })
+
+    it('asks a browser that refused the focus again each frame, only while the note is open, and a phone once', async () => {
+      let refuses = true
+      let asked = 0
+      proto.focus = function (this: HTMLElement, ...args) {
+        if (this.nodeName === 'INPUT') {
+          asked++
+          if (refuses) return
+        }
+        focus.apply(this, args)
+      }
+      await mount()
+      await click('b', 'color')
+      expect(document.activeElement).not.equals(input())
+      refuses = false
+      await frames(1)
+      focused('b', 'color')
+      expect([input().selectionStart, input().selectionEnd]).deep.equals([0, 4])
+      refuses = true
+      await key('Tab')
+      expect(document.activeElement).not.equals(input())
+      await finish()
+      expect(input()).equals(null)
+      asked = 0
+      await frames(5)
+      expect(asked).equals(0)
+      onPhone()
+      await click('c', 'color')
+      await frames(5)
+      expect(asked).equals(1)
+    })
+
+    for (const platform of ['web', 'phone'] as const) {
+      // The room `Reveal` leaves around what it draws at a height in pixels.
+      const room = platform === 'web' ? 0 : 16
+      it(`opens no lower than the shut cell, and eases to a shorter note on ${platform === 'web' ? 'the web' : 'a phone'}`, async () => {
+        if (platform === 'phone') onPhone()
+        tall.Gold = 120
+        await mount()
+        await settle()
+        await measured(note('b', 'color'))
+        await click('b', 'color')
+        expect(getComputedStyle(input()).minHeight).equals('120px')
+        // Opening moves nothing.
+        for (const at of await heights(input)) expect(at).equals(120 + room)
+        await fill('Red')
+        await finish()
+        const seen = await heights(() => note('b', 'color'))
+        eased(seen, 120 + room, 48 + room)
+        expect(boxOf(note('b', 'color')).style.height).equals(
+          platform === 'web' ? 'auto' : `${48 + room}px`
+        )
+      })
+      it(`fades a shut note into the text a refresh gives it, easing its height, on ${platform === 'web' ? 'the web' : 'a phone'}`, async () => {
+        if (platform === 'phone') onPhone()
+        tall['Six lines'] = 120
+        await mount()
+        await settle()
+        expect(sized()).deep.equals([])
+        if (platform === 'web')
+          expect(
+            await crossed(
+              async () => {
+                await give('Six lines')
+              },
+              reads('Gold'),
+              reads('Six lines')
+            )
+          ).equals(true)
+        else {
+          await give('Six lines')
+          await frames(3, () => {
+            expect(note('b', 'color').textContent).equals('Gold')
+            expect(leaving()).length(0)
+            expect(sized()).deep.equals(['umpire-note-b-color'])
+            expect(boxOf(note('b', 'color')).style.height).equals('64px')
+          })
+          await frames(1)
+        }
+        expect(note('b', 'color').textContent).equals('Six lines')
+        expect(leaving().map(node => node.textContent)).deep.equals(['Gold'])
+        eased(await heights(() => note('b', 'color')), 48 + room, 120 + room)
+        expect(leaving()).length(0)
+        expect(sized()).deep.equals(
+          platform === 'web' ? [] : ['umpire-note-b-color']
+        )
+      })
+    }
+
+    it('opens a note again while its last field still fades out, in a field of its own', async () => {
+      await mount()
+      await click('b', 'color')
+      const first = input()
+      await fill('Red')
+      await finish()
+      expect(leaves(first)).equals(true)
+      await click('b', 'color')
+      expect(first.isConnected).equals(true)
+      expect(input()).not.equals(first)
+      focused('b', 'color')
+      expect(input().value).equals('Red')
+      await fireOn(first)
+      focused('b', 'color')
+      expect(input().value).equals('Red')
+      await finish()
+      expect(writes).deep.equals([['b', 'color', 'Gold', 'Red']])
+    })
+
+    it('on a phone gives a height in pixels to the opened cell alone, whose field stays the same one', async () => {
+      onPhone()
+      tall.Gold = 120
+      await mount({ more: 30 })
+      await settle()
+      expect(cells()).length(66)
+      expect(sized()).deep.equals([])
+      for (const node of cells())
+        expect(revealOf(node).resizes, node.dataset.testid).equals(false)
+      await measured(note('b', 'color'))
+      await click('b', 'color')
+      const field = input()
+      await frames(20, () => {
+        expect(input()).equals(field)
+        expect(document.activeElement).equals(field)
+      })
+      for (const text of ['N', 'Na']) await fill(text)
+      expect(input()).equals(field)
+      expect(document.activeElement).equals(field)
+      expect(sized()).deep.equals(['umpire-note-input-b-color'])
+      expect(boxOf(field).style.height).equals('136px')
+    })
+
+    describe('a phone’s shut note, waiting to draw its new text', () => {
+      beforeEach(onPhone)
+      const drawn = (): string => wordsOf(note('b', 'color'))
+
+      it('draws the last one given, when the first would have been', async () => {
+        await mount()
+        await settle()
+        await give('First')
+        await frames(2)
+        await give('Last')
+        expect(drawn()).equals('Gold')
+        await frames(1)
+        expect(drawn()).equals('Gold')
+        expect(document.body.textContent).not.contains('Last')
+        await frames(1)
+        expect(drawn()).equals('Last')
+        expect(document.body.textContent).not.contains('First')
+      })
+
+      it('crosses nothing where the last one is the text it shows', async () => {
+        await mount()
+        await settle()
+        await give('First')
+        await frames(2)
+        await give('Gold')
+        await frames(10, () => {
+          expect(drawn()).equals('Gold')
+          expect(leaving()).length(0)
+        })
+        // Its wait is over: the next text is drawn at once.
+        await give('Next')
+        expect(drawn()).equals('Next')
+      })
+
+      it('opens at once on the saved text, which it shows once it closes', async () => {
+        await mount()
+        await settle()
+        await give('Saved')
+        await frames(1)
+        await click('b', 'color')
+        const field = input()
+        expect(field.value).equals('Saved')
+        expect(leaving().map(node => node.textContent)).deep.equals(['Gold'])
+        await frames(20, () => {
+          expect(input()).equals(field)
+          expect(field.value).equals('Saved')
+        })
+        await finish()
+        expect(drawn()).equals('Saved')
+        expect(writes).deep.equals([])
+      })
+
+      it('leaves nothing waiting once its row is gone', async () => {
+        await mount()
+        await settle()
+        expect(clock.waiting()).equals(0)
+        await give('Late')
+        await frames(1)
+        expect(clock.waiting()).greaterThan(0)
+        await render({ away: 'b' })
+        await frames(1)
+        expect(clock.waiting()).equals(0)
+        expect(document.body.textContent).not.contains('Late')
+      })
+
+      it('stands at once with the text of another game given to its row', async () => {
+        await mount({ recycled: true })
+        await settle()
+        await act(async () => {
+          replace('a', 'color', 'Late')
+        })
+        await frames(1)
+        await render({ recycled: true, away: 'a' })
+        expect(drawn()).equals('Gold')
+        expect(leaving()).length(0)
+        await frames(10)
+        expect(drawn()).equals('Gold')
+        expect(document.body.textContent).not.contains('Late')
+      })
+    })
   })
 })

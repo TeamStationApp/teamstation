@@ -10,6 +10,7 @@ import {
   UMPIRE_RANK_SYMBOLS,
   type UmpireSchedule
 } from '../../common/umpireSchedule'
+import { firstStanding } from '../../test/fadingCopy'
 import { reachEnd, reportAnchor } from '../../test/PagedListStandIn'
 import { pageOfUmpireSchedule } from '../../test/pageOf'
 import { fixturePositions, fixtureTypes } from '../../test/umpireTypes'
@@ -32,6 +33,9 @@ import {
   withAvailability
 } from './UmpireScheduleScreen'
 import { UmpireSignup } from './UmpireSignup'
+/** The open note's field, not one that is fading out. */
+const field = (): HTMLInputElement => firstStanding<HTMLInputElement>('input')!
+
 describe('scheduleUi.test.tsx', () => {
   let root: Root | undefined
   async function mount(node: React.ReactElement): Promise<void> {
@@ -323,7 +327,7 @@ describe('scheduleUi.test.tsx', () => {
         revealed.push(args)
       }
       await act(async () => {
-        const input = document.querySelector('input')!
+        const input = field()
         input.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true }))
       })
       expect(revealed).length(1)
@@ -357,7 +361,7 @@ describe('scheduleUi.test.tsx', () => {
       header.scroll = () => undefined
       const focusAt = async (x: number, width: number): Promise<void> => {
         await act(async () => {
-          const input = document.querySelector('input')!
+          const input = field()
           Object.assign(input, {
             measureLayout: (
               _from: unknown,
@@ -412,7 +416,7 @@ describe('scheduleUi.test.tsx', () => {
     }
     const fill = async (value: string): Promise<void> => {
       await act(async () => {
-        const n = document.querySelector('input')!
+        const n = field()
         Object.getOwnPropertyDescriptor(
           window.HTMLInputElement.prototype,
           'value'
@@ -433,9 +437,9 @@ describe('scheduleUi.test.tsx', () => {
     await press('Schedule filters')
     expect(document.body.textContent).contains('Note unavailable')
     expect(document.body.textContent).not.contains('Apply filters')
-    expect(document.querySelector('input')!.value).equals('Gold')
+    expect(field().value).equals('Gold')
     await press('Discard note changes')
-    expect(document.querySelector('input')).equals(null)
+    expect(field()).equals(null)
     expect(document.body.textContent).not.contains('Note unavailable')
     await press('Schedule filters')
     expect(document.body.textContent).contains('Apply filters')
