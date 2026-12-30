@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { readTextField } from '../../../core/typeInto'
 import { recordScreen } from '../../../core/video'
 import {
   appOf,
@@ -250,10 +251,12 @@ async function umpireNote(ctx: HarnessContext): Promise<void> {
 
 const NAMES = ['plate', 'glove', 'mound']
 
-/** What the text fields on the screen hold. */
-async function fieldTexts(m: any): Promise<string[]> {
+/** What the text fields on the screen hold; on an iPhone, the one named. */
+async function fieldTexts({ m, ios }: Stage, name: string): Promise<string[]> {
+  // An iPhone's nodes give a field's label for its text.
+  if (ios) return [(await readTextField(m, name)) ?? `no field ${name}`]
   return (await nodesOf(m))
-    .filter(node => /EditText|TextField/.test(node.type ?? ''))
+    .filter(node => /EditText/.test(node.type ?? ''))
     .map(node => node.text ?? '')
 }
 
@@ -314,7 +317,7 @@ async function selfFocusingFields(ctx: HarnessContext): Promise<void> {
     await openKeyPage()
     await press(stage, name)
     await pause(700)
-    const held = await fieldTexts(m)
+    const held = await fieldTexts(stage, 'Name')
     const read = held.find(text => text === name) ?? held.join(' | ')
     names.push(read)
     say(`API key name: keyboard came up, typed ${name}, read back ${read}`)
@@ -393,11 +396,11 @@ async function selfFocusingFields(ctx: HarnessContext): Promise<void> {
   })
 }
 
-/** About six lines of a note's column. */
+/** About eight lines of a note's column, where a phone sets some 25 letters on each. */
 const LONG =
-  'Meet at the north gate, wear the navy shirt and bring both ball bags, the spare mask and a brush for the plate'
+  'Meet at the north gate, wear the navy shirt and bring both ball bags, the spare mask and a brush for the plate, then call the scorer once both of you are at the field'
 const OTHER_LONG =
-  'Park by the west fence, collect the line up cards from the scorer and check every base before the first pitch'
+  'Park by the west fence, collect the line up cards from the scorer and check every base before the first pitch, then tell both of the coaches where the bags are kept'
 /** Which of the games has the long note; the games by it follow from it. */
 const LONG_AT = 8
 const SHORT = ['demo', 'navy', 'plate', 'field', 'bring', 'stripes', 'gate']
@@ -471,7 +474,7 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
   const { m } = stage
   const { world, type, games } = await seedNotes(ctx)
   const sql = stackSql(ctx)
-  const [above, long, second, third, fourth] = games.slice(LONG_AT - 1)
+  const [above, long, second, third, , fifth] = games.slice(LONG_AT - 1)
   const log: string[] = []
   const say = (line: string): void => {
     log.push(line)
@@ -500,7 +503,7 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
   const boxes = async (): Promise<Record<string, Box>> => {
     const nodes = await nodesOf(m)
     return Object.fromEntries(
-      Object.entries({ above, long, second, third, fourth }).map(
+      Object.entries({ above, long, second, third, fifth }).map(
         ([name, game]) => {
           const found = find(nodes, game)
           if (found == null) throw new Error(`no ${name} note on the screen`)
@@ -544,7 +547,8 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
   const replace = async (game: string, text: string): Promise<void> => {
     for (let turn = 0; ; turn++) {
       const held = find(await nodesOf(m), game)?.text ?? ''
-      if (held === '') break
+      // An empty field is listed by its label.
+      if (held === '' || held.startsWith('Edit Uniform, ')) break
       if (turn === 4) throw new Error(`the note still holds ${held}`)
       // A note opens with its whole text selected, which one key deletes.
       // `eraseText` alone has left letters behind on a phone.
@@ -684,9 +688,10 @@ async function noteCrossing(ctx: HarnessContext): Promise<void> {
   for (const [n, at] of before.entries()) {
     const from = `umpire${n}`
     const to = `replaced${n}`
+    // Not the very next row, which a text on its way in may be drawn over.
     travels(
-      follow(at.fourth, from, to).filter(top => top != null),
-      `the row below, replaced ${n + 1}`
+      follow(at.fifth, from, to).filter(top => top != null),
+      `the second row below, replaced ${n + 1}`
     )
     const old = shown(film, from)
     const next = shown(film, to)
