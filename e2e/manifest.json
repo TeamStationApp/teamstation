@@ -94942,6 +94942,7 @@
         "src/app/umpires/useUmpireNoteEditor.tsx",
         "src/app/umpires/useUmpireLeaveGuard.ts",
         "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
         "src/server/umpires/notes.ts"
       ],
       "stack": "isolated",
@@ -94977,6 +94978,43 @@
         "src/app/umpires/useUmpireNoteEditor.tsx",
         "src/app/umpires/useUmpireLeaveGuard.ts",
         "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
+        "src/server/umpires/notes.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "umpires/notes/keyboard-grid",
+      "file": "e2e/tests/umpires/notes/keyboard-grid.e2e.ts"
+    },
+    {
+      "id": "umpires/notes/keyboard-grid#crossing",
+      "title": "A league administrator edits the schedule’s umpire notes from the keyboard, safely through failures and conflicts",
+      "kind": "e2e",
+      "covers": [
+        "src/app/umpires/useUmpireNoteEditor.tsx",
+        "src/app/umpires/useUmpireLeaveGuard.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
         "src/server/umpires/notes.ts"
       ],
       "stack": "isolated",
@@ -95012,6 +95050,7 @@
         "src/app/umpires/useUmpireNoteEditor.tsx",
         "src/app/umpires/useUmpireLeaveGuard.ts",
         "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
         "src/server/umpires/notes.ts"
       ],
       "stack": "isolated",
@@ -95047,6 +95086,7 @@
         "src/app/umpires/useUmpireNoteEditor.tsx",
         "src/app/umpires/useUmpireLeaveGuard.ts",
         "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
         "src/server/umpires/notes.ts"
       ],
       "stack": "isolated",
@@ -95082,6 +95122,7 @@
         "src/app/umpires/useUmpireNoteEditor.tsx",
         "src/app/umpires/useUmpireLeaveGuard.ts",
         "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
         "src/server/umpires/notes.ts"
       ],
       "stack": "isolated",
@@ -95117,6 +95158,7 @@
         "src/app/umpires/useUmpireNoteEditor.tsx",
         "src/app/umpires/useUmpireLeaveGuard.ts",
         "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/components/SpreadsheetTable.tsx",
         "src/server/umpires/notes.ts"
       ],
       "stack": "isolated",
