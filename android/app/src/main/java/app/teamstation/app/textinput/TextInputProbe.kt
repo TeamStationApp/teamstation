@@ -29,14 +29,12 @@ import kotlin.concurrent.thread
 /**
  * Never merged. Writes down what happens to a text field between its focus
  * and its blur, for a phone whose log cannot be read from outside, and shows
- * it as the description of a two pixel view once the field has gone. Every
- * second launch skips setting an empty field to empty.
+ * it as the description of a small view once the field has gone. The field is
+ * the app's own SteadyEditText, which writes down each `setText` it lets by.
  */
 object TextInputProbe {
   private val lines = ArrayDeque<String>()
   private var view: TextView? = null
-  var skips = false
-    private set
 
   @Synchronized
   fun note(line: String) {
@@ -48,8 +46,7 @@ object TextInputProbe {
     val prefs = activity.getSharedPreferences("textInputProbe", Context.MODE_PRIVATE)
     val launch = prefs.getInt("launch", 0) + 1
     prefs.edit().putInt("launch", launch).commit()
-    skips = launch % 2 == 0
-    note("launch $launch skips=$skips")
+    note("launch $launch steady=true")
     view = TextView(activity).also {
       it.contentDescription = "probe:none"
       it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -125,7 +122,7 @@ internal class ProbeTextInputManager : ReactTextInputManager() {
   }
 }
 
-internal class ProbeEditText(context: Context) : ReactEditText(context) {
+internal class ProbeEditText(context: Context) : SteadyEditText(context) {
   // False while the constructors above this one run.
   private var ready = false
 
@@ -135,15 +132,6 @@ internal class ProbeEditText(context: Context) : ReactEditText(context) {
 
   private fun note(line: String) {
     if (ready) TextInputProbe.note("$id $line")
-  }
-
-  override fun setText(text: CharSequence?, type: BufferType?) {
-    if (ready && text.isNullOrEmpty() && this.text.isNullOrEmpty() && TextInputProbe.skips) {
-      note("SKIPPED empty setText focused=$isFocused ${TextInputProbe.stack()}")
-      return
-    }
-    note("setText '$text' over '${if (ready) this.text else ""}' focused=$isFocused ${TextInputProbe.stack()}")
-    super.setText(text, type)
   }
 
   override fun setInputType(type: Int) {

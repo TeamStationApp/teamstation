@@ -398,6 +398,7 @@
 - changed: Home, a league's and a division's page, and the league's Seasons tab cross-fade from loading or an error to what they show, and the seasons See more adds grow in
 - changed: With no signal, a league's divisions, a season's page and a season's lists of assessments and drafts show at once what the phone last read. The phone keeps no season's players, and no assessment or draft itself: with no signal those say so
 - changed: An open draft board and an assessment's open results ask only whether anything changed, and read themselves again when something did, so a draft that many coaches watch and an assessment of a whole season stay quick
+- changed: An umpire note fades into its text field and back, and the rows below move smoothly when its height changes
 - added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
 - fixed: On the web, switching tabs on Set Team Rosters in a short window no longer shifts the team and tab pills sideways as the header's scroll bar comes and goes; the header shows no scroll bar
 - fixed: On the web, in a browser whose scroll bar takes room, a player's settings opened from a game's rosters no longer narrow as "Saved." makes them long enough to scroll; the sheet keeps the bar's room from the start
@@ -413,6 +414,8 @@
 - fixed: On Android, the keyboard no longer covers the field being typed in on a page that scrolls as a whole: the page makes room for the keyboard and scrolls the field above it
 - fixed: On Android, opening a note in the umpire schedule no longer sends the table sideways and leaves the note cut off
 - fixed: On Android, Create Player and Add Another always puts the cursor and keyboard back in First name, and choosing a player to add no longer sometimes leaves the keyboard up over Add to Roster
+- fixed: In the Android app, letters typed into a field that has just opened are no longer lost now and then
+- fixed: An umpire note no longer goes back a letter for a moment while it is typed on a phone
 
 ## 1.6.2 (2026-12-18)
 

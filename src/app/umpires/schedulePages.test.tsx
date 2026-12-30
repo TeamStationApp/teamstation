@@ -7,6 +7,8 @@ import { Linking } from 'react-native'
 import { TeamStationClient } from '../../common/api'
 import type { UmpireGameRow, UmpireSchedule } from '../../common/umpireSchedule'
 import { umpireColumns } from '../../common/umpireSchedule'
+import { firstStanding } from '../../test/fadingCopy'
+import { propsOf as propsOfAll } from '../../test/fiberProps'
 import {
   listProps,
   reachEnd,
@@ -16,6 +18,8 @@ import {
 } from '../../test/PagedListStandIn'
 import { pageOfUmpireSchedule } from '../../test/pageOf'
 import { fixturePositions, fixtureTypes } from '../../test/umpireTypes'
+import { InPlaceFade } from '../components/InPlaceFade'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { parseRoute, type UmpireScheduleRoute } from '../navigation/routes'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { UmpireScheduleScreen } from './UmpireScheduleScreen'
@@ -168,6 +172,19 @@ function propsOf(id: string): {
   return found!
 }
 
+/** The open note's field, not one that is fading out. */
+const field = (): HTMLInputElement => firstStanding<HTMLInputElement>('input')!
+
+/** What each note cell was last drawn with, the same object until it is again. */
+function noteCells(): RevealProps[] {
+  return propsOfAll<RevealProps>(Reveal).filter(
+    ({ swaps, children }) =>
+      swaps === true &&
+      React.isValidElement(children) &&
+      children.type === InPlaceFade
+  )
+}
+
 function measure(id: string, width: number, height: number, y: number): void {
   propsOf(id).onLayout({ nativeEvent: { layout: { width, height, y } } })
 }
@@ -207,7 +224,7 @@ describe('umpire schedule pages', () => {
   }
   async function fill(value: string): Promise<void> {
     await act(async () => {
-      const n = document.querySelector('input')!
+      const n = field()
       Object.getOwnPropertyDescriptor(
         window.HTMLInputElement.prototype,
         'value'
@@ -422,25 +439,58 @@ describe('umpire schedule pages', () => {
     await press(label)
     expect(listProps().alwaysRenderKeys).deep.equals(['game-3'])
     const before = listProps().extraData
+    const drawn = rowsDrawn()
     await fill('Navy')
-    // Rows read the editor from here, which a mounted row is drawn again for.
-    expect(listProps().extraData).not.equals(before)
+    // The field holds its own text, so typing draws no row again.
+    expect(listProps().extraData).equals(before)
+    expect(rowsDrawn()).equals(drawn)
+    expect(field().value).equals('Navy')
     await act(async () => {
       reachEnd()
     })
-    expect(document.querySelector('input')!.value).equals('Navy')
+    expect(field().value).equals('Navy')
     expect(f.reads).length(2)
     await act(async () => {
-      document.querySelector('input')!.blur()
-      document
-        .querySelector('input')!
-        .dispatchEvent(new window.FocusEvent('focusout', { bubbles: true }))
+      field().blur()
+      field().dispatchEvent(
+        new window.FocusEvent('focusout', { bubbles: true })
+      )
     })
     expect(listProps().alwaysRenderKeys).deep.equals([])
     expect(target(label).textContent).equals('Navy')
     // The row is updated in place, with no read of the list.
     expect(f.reads).length(2)
   })
+
+  for (const total of [50, 100])
+    it(`draws two note cells for a move, with ${total} rows`, async () => {
+      const f = world(0, total)
+      await open(f)
+      if (total > LIMIT)
+        await act(async () => {
+          reachEnd()
+        })
+      expect(noteCells()).length(total)
+      const enter = async (): Promise<number> => {
+        const before = new Set(noteCells())
+        await act(async () => {
+          field().dispatchEvent(
+            new window.KeyboardEvent('keydown', {
+              key: 'Enter',
+              bubbles: true,
+              cancelable: true
+            })
+          )
+        })
+        return noteCells().filter(cell => !before.has(cell)).length
+      }
+      await press('Edit Jersey Color, Demo Hawks vs Demo Eagles, Game 3')
+      expect(await enter()).equals(2)
+      expect(field().dataset.testid).equals('umpire-note-input-game-4-color')
+      await fill('Navy')
+      expect(await enter()).equals(2)
+      expect(field().dataset.testid).equals('umpire-note-input-game-5-color')
+    })
 
   it('shows a sign-up and a removal past the first page, everywhere they reach', async () => {
     const f = world()
