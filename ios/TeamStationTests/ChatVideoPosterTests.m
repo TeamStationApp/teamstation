@@ -1,5 +1,5 @@
 // The checks of ChatVideoPosterFrame.m, as a program of their own: it needs no
-// app, simulator or phone. scripts/chat-poster-native-coverage.sh makes the
+// app, simulator or phone. scripts/chat-media-native-coverage.sh makes the
 // videos, builds this for Mac Catalyst and runs it with their folder.
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>

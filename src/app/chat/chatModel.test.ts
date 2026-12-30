@@ -303,6 +303,100 @@ describe('what a long press offers', function () {
   })
 })
 
+describe('what a long press offers of a message’s photos', function () {
+  const file = (contentType: string, id = contentType): AttachmentRef => ({
+    id,
+    key: '',
+    digest: '',
+    size: 1,
+    contentType,
+    fileName: id
+  })
+  const photo = file('image/jpeg')
+  const PLATFORMS = {
+    app: ['savePhotos'],
+    desktop: ['copyPhoto', 'downloadPhotos'],
+    touch: ['downloadPhotos']
+  } as const
+  type Composer = Parameters<typeof actionsFor>[1]['composer']
+  const view = (
+    composer: Composer = 'enabled'
+  ): Parameters<typeof actionsFor>[1] => ({
+    composer,
+    conversation: chat({ canModerate: true })
+  })
+
+  it('is what each platform does with them, right after Copy', function () {
+    for (const [platform, own] of Object.entries(PLATFORMS)) {
+      const with_ = actionsFor(message({ attachments: [photo] }), view(), own)
+      const without = actionsFor(message({ attachments: [photo] }), view())
+      expect(with_, platform).deep.equals([
+        ...without.slice(0, without.indexOf('copy') + 1),
+        ...own,
+        ...without.slice(without.indexOf('copy') + 1)
+      ])
+    }
+  })
+
+  it('copies one photo alone, whatever else is beside it', function () {
+    const { desktop } = PLATFORMS
+    const offered = (attachments: AttachmentRef[]): string[] =>
+      actionsFor(message({ attachments }), view(), desktop).filter(action =>
+        action.includes('Photo')
+      )
+    expect(offered([photo, file('image/png')])).deep.equals(['downloadPhotos'])
+    for (const beside of ['video/mp4', 'application/pdf'])
+      expect(offered([file(beside), photo]), beside).deep.equals([
+        'copyPhoto',
+        'downloadPhotos'
+      ])
+  })
+
+  it('is nothing for a message without a photo, or one that cannot be read', function () {
+    for (const own of Object.values(PLATFORMS)) {
+      for (const attachments of [
+        [],
+        [file('video/mp4')],
+        [file('application/pdf')]
+      ])
+        for (const mine of [true, false])
+          expect(
+            actionsFor(message({ attachments, mine }), view(), own)
+          ).deep.equals(actionsFor(message({ attachments, mine }), view()))
+      for (const status of ['locked', 'lost', 'invalid', 'removed'] as const)
+        expect(
+          actionsFor(message({ attachments: [photo], status }), view(), own)
+        ).deep.equals(
+          actionsFor(message({ attachments: [photo], status }), view())
+        )
+    }
+  })
+
+  it('is there for whoever can read, though they may not post', function () {
+    for (const composer of ['closed', 'readOnly', 'locked'] as const)
+      expect(
+        actionsFor(
+          message({ attachments: [photo] }),
+          view(composer),
+          PLATFORMS.app
+        ),
+        composer
+      ).includes('savePhotos')
+  })
+
+  it('leaves a photo without words its Delete, Report and Block, and no Copy', function () {
+    const only = { attachments: [photo], body: '' }
+    for (const own of Object.values(PLATFORMS)) {
+      const sent = actionsFor(message({ ...only, mine: true }), view(), own)
+      expect(sent).includes('delete').and.not.includes('copy')
+      const received = actionsFor(message(only), view(), own)
+      expect(received)
+        .includes.members([...own, 'report', 'block', 'reportAndBlock'])
+        .and.not.includes('copy')
+    }
+  })
+})
+
 describe('when a message was sent', function () {
   it('is told by its day and time, in the reader’s own zone', function () {
     const label = sentLabel('2026-12-22T04:21:00.000Z', 'America/Los_Angeles')
