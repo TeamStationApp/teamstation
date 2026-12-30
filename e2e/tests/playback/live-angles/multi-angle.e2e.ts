@@ -61,6 +61,56 @@ async function read(
   }))
 }
 
+/** How far the first two tiles play behind the newest footage, in seconds. */
+interface Behind {
+  /** Each tile behind the newest its own player lists. */
+  each: Array<number | null>
+  /** Behind the newest that both list, which is what the grid opens on. */
+  slowest: number | null
+}
+
+/**
+ * How far behind their newest footage the first two tiles play, on average
+ * over two of the live playlist's four-second segments. At any one moment it
+ * is up to a segment more or less: it falls as the tiles play, and jumps when
+ * a player lists the next segment. Each tile's player asks for its playlist
+ * at times of its own, so one can list every segment a second or two before
+ * the other though both show the same moment. The page takes the readings, so
+ * none waits on the browser.
+ */
+async function meanBehind(web: PlayerWeb): Promise<Behind> {
+  await web.page.evaluate(`(() => {
+    const from = performance.now()
+    const readings = []
+    window.__meanBehind = null
+    const timer = setInterval(() => {
+      if (performance.now() - from >= 8000) {
+        clearInterval(timer)
+        const mean = of =>
+          readings.length < 40 || readings.some(one => one.includes(null))
+            ? null
+            : readings.reduce((sum, one) => sum + of(one), 0) / readings.length
+        window.__meanBehind = {
+          each: [mean(one => one[0]), mean(one => one[1])],
+          slowest: mean(one => Math.min(...one))
+        }
+        return
+      }
+      const tiles = ${GRID_VIDEOS}
+      readings.push([0, 1].map(index => {
+        const v = tiles[index]
+        return v == null || v.seekable.length === 0
+          ? null
+          : v.seekable.end(v.seekable.length - 1) - v.currentTime
+      }))
+    }, 100)
+  })()`)
+  await web.page.waitForFunction(`window.__meanBehind != null`, {
+    timeout: 30_000
+  })
+  return (await web.page.evaluate(`window.__meanBehind`)) as Behind
+}
+
 async function playlists(ctx: HarnessContext): Promise<void> {
   const pw = await playerWorld(ctx)
   const V = await liveGame(pw)
@@ -220,7 +270,7 @@ async function angleSwitch(ctx: HarnessContext): Promise<void> {
     const lastAt = Date.now()
     await web.m.pressKey({ key: 'tab' })
     const close = '[aria-label="Close"][tabindex="0"]'
-    await page.waitForFunction(`document.querySelector('${close}')`)
+    await page.waitForFunction(`document.querySelector('${close}') != null`)
     await tapIn(web, await rectOf(page, close))
     const closedAt = Date.now()
     await page.waitForFunction(`(() => ${GRID_VIDEOS}.length === 0)()`, {
@@ -269,18 +319,28 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
       }
     )
     await pause(1000)
+    // Each reading counts the seeks of its last five seconds, so the first
+    // waits until the page has counted for that long.
+    await page.waitForFunction(
+      `performance.now() - window.__seeksFrom >= 5000`,
+      { timeout: 30_000 }
+    )
 
     const opening = (await read(web)).slice(0, 2)
-    const behind = opening.map(one =>
-      one.seekableEnd == null ? null : one.seekableEnd - one.currentTime
-    )
+    const behind = await meanBehind(web)
     pw.say('E7 opening', { behind, walls: opening.map(one => one.wall) })
-    for (const [index, gap] of behind.entries())
-      expect(gap, `tile ${index + 1} behind its newest`).closeTo(45, 3)
-    expect(Math.abs(behind[0]! - behind[1]!), 'equal behind').lessThan(1)
+    expect(behind.slowest, 'behind the newest both tiles list').closeTo(45, 3)
+    // Neither player is a whole segment later than the other to list one.
+    // That the tiles show the same moment is for their clocks, below, to say.
+    expect(
+      Math.abs(behind.each[0]! - behind.each[1]!),
+      'how far apart the tiles list new footage'
+    ).lessThan(4)
 
-    // A minute of reads: few seeks, clocks together.
+    // A minute of reads: few seeks, clocks together, from the opening on.
     const offsets: number[] = []
+    if (opening[0].wall != null && opening[1].wall != null)
+      offsets.push(Math.abs(opening[0].wall - opening[1].wall))
     for (let second = 0; second < 20; second++) {
       const reads = (await read(web)).slice(0, 2)
       for (const [index, one] of reads.entries())
@@ -310,10 +370,14 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
       status => status.events.some(event => event.event === 'stall'),
       { timeoutMs: STALL.at * 1000 + 60_000 }
     )
+    const stoppedAt = Date.now()
     const states: string[] = []
     /** Angle 2's newest footage, as its player sees it, through the stop. */
     const ends: number[] = []
-    for (let tick = 0; tick < STALL.seconds; tick++) {
+    // Let go, the camera sends all it owes at once, so the last read comes
+    // before that, however long each takes.
+    const letGo = second.t0 + (STALL.at + STALL.seconds) * 1000
+    while (Date.now() < letGo - 2000) {
       const [first, second2] = (await read(web, 1000)).slice(0, 2)
       if (second2.state != null) states.push(second2.state)
       if (second2.seekableEnd != null) ends.push(second2.seekableEnd)
@@ -324,15 +388,41 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
     }
     pw.say('E7 angle 2 states', states)
     pw.say('E7 angle 2 newest footage', { first: ends[0], last: ends.at(-1) })
-    expect(states.length).greaterThan(20)
+    expect(states.length, 'reads while it was stopped').greaterThan(10)
     // The camera really stopped: its playlist grew by no more than the
     // segments already on their way.
     expect(ends.at(-1)! - ends[0], 'angle 2 stopped publishing').lessThan(10)
-    // Back: it rejoins.
+    // Back: what the camera owed arrives, and its tile plays on into it, still
+    // without a seek since the camera stopped.
+    await untilBroadcast(
+      pw.media,
+      second.id,
+      "angle 2's camera going on",
+      status => status.events.some(event => event.event === 'resumed'),
+      { timeoutMs: 60_000 }
+    )
+    const newest = ends.at(-1)!
     await page.waitForFunction(
-      `(() => { const tile = ${GRID_VIDEOS}[1].closest('[data-tile-state]'); return tile != null && tile.getAttribute('data-tile-state') === 'playing' })()`,
+      `(() => {
+        const v = ${GRID_VIDEOS}[1]
+        return v.seekable.length > 0 &&
+          v.seekable.end(v.seekable.length - 1) > ${newest + 10} &&
+          v.currentTime > ${newest + 1}
+      })()`,
       { timeout: 90_000 }
     )
+    const rejoined = (await read(web, Date.now() - stoppedAt))[1]
+    pw.say('E7 angle 2 back', {
+      newest: rejoined.seekableEnd,
+      at: rejoined.currentTime,
+      state: rejoined.state
+    })
+    expect(rejoined.state, 'angle 2 once its camera is back').equals('playing')
+    expect(rejoined.paused, 'angle 2 plays on').equals(false)
+    expect(
+      rejoined.seekingPerSec,
+      'angle 2 never sought since its camera stopped'
+    ).equals(0)
   } finally {
     await V.stop()
   }
