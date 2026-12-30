@@ -611,6 +611,51 @@ export function acrossScreen(cell: Bounds, screen: Bounds): boolean {
   return cell.x >= screen.x && cell.x + cell.width <= screen.x + screen.width
 }
 
+/** Whether enough of `part` is on the screen for Mason to find it: a tenth. */
+export function reachesScreen(part: Bounds, screen: Bounds): boolean {
+  const shared = (
+    from: number,
+    length: number,
+    start: number,
+    size: number
+  ): number =>
+    Math.max(0, Math.min(from + length, start + size) - Math.max(from, start))
+  const area =
+    shared(part.x, part.width, screen.x, screen.width) *
+    shared(part.y, part.height, screen.y, screen.height)
+  return area > 0 && area >= part.width * part.height * 0.1
+}
+
+/**
+ * How many strokes of `reach` a page `distance` away from a row can go before
+ * it is read again: one short of the row, so an error in the distance does not
+ * pass it, and four at the most.
+ */
+export function strokesTo(distance: number, reach: number): number {
+  return Math.max(1, Math.min(4, Math.floor(Math.abs(distance) / reach) - 1))
+}
+
+/**
+ * The slides that bring a cell off the screen's side to its middle, as Mason's
+ * `swipe` takes them. They are of one length, at most half the screen, so none
+ * is short enough to be a press.
+ */
+export function slidesTo(
+  cell: Bounds,
+  screen: Bounds
+): Array<{ start: string; end: string }> {
+  if (acrossScreen(cell, screen)) return []
+  const away =
+    (cell.x + cell.width / 2 - (screen.x + screen.width / 2)) / screen.width
+  const count = Math.max(1, Math.ceil(Math.abs(away) * 2))
+  const length = Math.round((Math.abs(away) / count) * 100)
+  const slide =
+    away > 0
+      ? { start: '80%, 60%', end: `${80 - length}%, 60%` }
+      : { start: '30%, 60%', end: `${30 + length}%, 60%` }
+  return Array.from({ length: count }, () => slide)
+}
+
 /** The first row of `prefix` at or below `top`. */
 export function rowBelow(
   nodes: ViewNode[],
