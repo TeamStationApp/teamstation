@@ -35,6 +35,7 @@ import {
 } from '../../../rigs/app/pageKeyboard'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { endFacts } from '../../../rigs/app-shell/listEndLogic'
+import { findById } from '../../../rigs/people/addPeopleLogic'
 import { barScale } from '../../../rigs/people/pinnedHeadLogic'
 import { tapAboveTabBar } from '../../../rigs/platform/existingPlayerNative'
 import {
@@ -904,6 +905,17 @@ interface Emails {
   pastTop: () => Promise<Box>
 }
 
+/** The header's foot: just under the account button at its right. */
+function headerFoot(stage: Stage, nodes: Node[]): number {
+  const account = boxOf(
+    nodes.find(node =>
+      (node.accessibilityText ?? node.text ?? '').startsWith('Account, ')
+    )
+  )
+  if (account == null) throw new Error('no account button in the header')
+  return account.y + account.height + 2 * stage.dp
+}
+
 /** Add People, its E-mail addresses field in the middle of the screen. */
 async function openEmails(stage: Stage): Promise<Emails> {
   const { ctx, m } = stage
@@ -916,13 +928,7 @@ async function openEmails(stage: Stage): Promise<Emails> {
     direction: 'DOWN',
     centerElement: true
   })
-  // The header's foot: just under the account button at its right.
-  const account = boxOf(
-    (await nodesOf(m)).find(node =>
-      (node.accessibilityText ?? node.text ?? '').startsWith('Account, ')
-    )
-  )
-  if (account == null) throw new Error('no account button in the header')
+  const under = headerFoot(stage, await nodesOf(m))
   let line = 0
   const field = async (): Promise<Box> =>
     fieldsOf(await settled(m)).reduce((a, b) => (b.height > a.height ? b : a))
@@ -938,7 +944,7 @@ async function openEmails(stage: Stage): Promise<Emails> {
     await pause(600)
   }
   return {
-    under: account.y + account.height + 2 * stage.dp,
+    under,
     field,
     lines,
     last: () => line,
@@ -948,6 +954,85 @@ async function openEmails(stage: Stage): Promise<Emails> {
       await lines(1)
       return await field()
     }
+  }
+}
+
+/** The results' panel, or undefined while there is none. */
+async function resultsBox(m: any): Promise<Box | undefined> {
+  const panel = findById(await m.hierarchy(), 'account-search-results')
+  return panel == null ? undefined : boxOf(panel)
+}
+
+/**
+ * Add People's results come up at their field's foot for a tap in the field
+ * with text in it: with the page moving the field clear of the header, and
+ * with the keyboard put away by Back, which leaves the field in focus.
+ */
+async function searchResults(ctx: HarnessContext): Promise<void> {
+  const stage = await stageOf(ctx)
+  const { m } = stage
+  const world = await ctx.fixture('add-people')
+  const first = `Select ${world.ids.member0Name}`
+  await ctx.signIn('leagueAdmin', m)
+  await openPage(stage, `groups/team/${world.ids.teamA}/settings/people`)
+  await m.assertVisible({ text: 'Add People', timeout: 30000 })
+  const { dp } = stage
+  const under = headerFoot(stage, await settled(m))
+  /** The search is the page's first field. */
+  const field = async (): Promise<Box> => fieldsOf(await settled(m))[0]
+  const expectAtFoot = async (what: string, shot: string): Promise<void> => {
+    const keyboard = await keyboardFrame(m)
+    await pause(REST_MS)
+    await prove(ctx, m, shot)
+    const box = await field()
+    const panel = await resultsBox(m)
+    stage.log.push(
+      `${what}: field ${JSON.stringify(box)}, results ${JSON.stringify(panel)}, keyboard ${JSON.stringify(keyboard)}`
+    )
+    expect(box.y, `${what}: the field is under the header`).gte(under - 4 * dp)
+    expect(panel, `${what}: the results are up`).not.equals(undefined)
+    expect(
+      Math.abs(panel!.y - box.y - box.height),
+      `${what}: the results stand at the field's foot`
+    ).lessThanOrEqual(3 * dp)
+    expect(clearOf(panel!, keyboard), `${what}: and over the keyboard`).equals(
+      true
+    )
+    await m.assertVisible({ text: first, timeout: 15000 })
+  }
+  try {
+    await record(stage, 'search-results', async () => {
+      await tapBox(m, await field())
+      await keyboardFrame(m)
+      await type(m, world.ids.memberSearch)
+      await m.assertVisible({ text: first, timeout: 15000 })
+      await m.tapOn({ text: 'Close account results' })
+      // Half of the field behind the header, the drag having taken the focus.
+      let box = await field()
+      for (let turn = 0; turn < 8; turn++) {
+        const by = (under - 24 * dp - box.y) / dp
+        if (Math.abs(by) <= 8) break
+        await drag(stage, Math.max(-250, Math.min(250, by)), { from: 0.6 })
+        box = await field()
+      }
+      expect(box.y, 'the field is partly behind the header').lessThan(under)
+      const foot = box.y + box.height
+      expect(foot, 'and partly in sight').greaterThan(under + 12 * dp)
+      await m.tapOn({ point: at(box.x + 100 * dp, (under + foot) / 2) })
+      await expectAtFoot('a tap that moves the page', 'search-results.png')
+
+      await m.back()
+      await keyboardGone(m)
+      await pause(REST_MS)
+      expect(await resultsBox(m), 'gone with the keyboard').equals(undefined)
+      await tapBox(m, await field())
+      await expectAtFoot('a tap after Back', 'search-results-back.png')
+    })
+    await ctx.checkpoint('results-at-field', {
+      expect: [{ text: first }, { id: 'account-search-results' }]
+    })
+  } finally {
+    keep(stage, 'search-results')
   }
 }
 
@@ -1385,7 +1470,9 @@ export default defineHarness({
     'src/app/components/usePinnedHead.native.ts',
     'src/app/components/pinnedGlass.ts',
     'src/app/components/pinnedHead.ts',
-    'src/app/umpires/UmpireScheduleScreen.tsx'
+    'src/app/umpires/UmpireScheduleScreen.tsx',
+    'src/app/screens/AddPeopleScreen.tsx',
+    'src/app/screens/PeopleAccountSearch.tsx'
   ],
   stack: 'isolated',
   fixtures: ['team-with-roster', 'umpire-league', 'guardians', 'add-people'],
@@ -1412,6 +1499,7 @@ export default defineHarness({
     'keyboard-height': keyboardHeight,
     'growing-field': growingField,
     'tall-field': tallField,
+    'search-results': searchResults,
     'remove-animations': async ctx => {
       await withoutAnimations(ctx, removeAnimations)
     },

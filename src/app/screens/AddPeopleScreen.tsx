@@ -1,5 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
+import {
+  useAnimatedScrollHandler,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import { parseEmailList } from '../../common/emailList'
@@ -47,7 +51,11 @@ export function AddPeopleScreen({
   const keys = useRef(new Map<string, string>())
   const working = useRef(false)
   const begin = useLatestRequest()
-  const [dismissSearch, setDismissSearch] = useState(0)
+  // Read by the account results alone, on the UI thread: a scroll draws nothing.
+  const scrolled = useSharedValue(0)
+  const handleScroll = useAnimatedScrollHandler(event => {
+    scrolled.value = event.contentOffset.y
+  })
   useEffect(() => {
     begin()
     setSelected([])
@@ -149,11 +157,7 @@ export function AddPeopleScreen({
     }
   }
   return (
-    <Screen
-      onScroll={() => {
-        setDismissSearch(value => value + 1)
-      }}
-    >
+    <Screen onScroll={handleScroll}>
       <View style={styles.page}>
         <Text accessibilityRole="header" style={styles.title}>
           Add People
@@ -163,7 +167,7 @@ export function AddPeopleScreen({
           <View style={styles.accountSearch}>
             <PeopleAccountSearch
               client={client}
-              dismissKey={dismissSearch}
+              scrolled={scrolled}
               group={group}
               selected={selected}
               onChange={setSelected}

@@ -1,10 +1,18 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { BackHandler, Dimensions, Keyboard, Platform } from 'react-native'
+import {
+  AccessibilityInfo,
+  BackHandler,
+  Dimensions,
+  Keyboard,
+  Platform,
+  TextInput
+} from 'react-native'
 
 import { asAddedPerson, TeamStationClient } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
+import { pass } from '../../test/easedIn'
 import {
   fill,
   find,
@@ -14,6 +22,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import { AddPeopleScreen } from './AddPeopleScreen'
 
 const group = { kind: 'team' as const, id: 'tem_demo' }
@@ -104,6 +113,24 @@ async function openResultsOn(
     console.error = originalError
   }
 }
+const panel = (): HTMLElement | null =>
+  document.querySelector('[data-testid="account-search-results"]')
+
+/** Whether it is on show, and not on its way out. */
+const isOpen = (): boolean =>
+  panel() != null && panel()!.getAttribute('aria-hidden') !== 'true'
+
+/** Closed, the panel takes no touch while it shrinks, and is then gone. */
+async function panelGone(): Promise<void> {
+  const going = panel()
+  if (going != null) {
+    expect(going.getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(going).pointerEvents).equals('none')
+  }
+  for (let turn = 0; turn < 100 && panel() != null; turn++) await pass(20)
+  expect(panel(), 'the results gone').equals(null)
+}
+
 describe('account selection screen', () => {
   afterEach(unmount)
   it('adds no hardware Back listener and logs no error when the results open on web', async () => {
@@ -120,67 +147,394 @@ describe('account selection screen', () => {
         handled = backs[0]()
       })
       expect(handled).equals(true)
-      expect(
-        document.querySelector('[data-testid="account-search-results"]')
-      ).equals(null)
+      await panelGone()
       expect(removed()).equals(1)
     })
   })
-  it('leaves no results at the field’s old place when the page scrolls it above the keyboard, and opens them at its new one', async () => {
-    await openResultsOn('android', async () => {
+  /** The search on a page that scrolls, its answers held back. */
+  async function searchOn(
+    os: 'web' | 'android',
+    work: (seen: {
+      input: HTMLInputElement
+      asked: string[]
+      answer: () => Promise<void>
+      /** The foot of the panel and of its field, as they are drawn. */
+      feet: () => { panel: number; field: number }
+      /** Moves the field with no scroll. */
+      nudge: (by: number) => void
+      commits: () => number
+      keyboard: (top?: number) => Promise<void>
+      /** Scrolls it to each place in turn, 5 ms apart. */
+      scrollPage: (...places: number[]) => Promise<void>
+    }) => Promise<void>
+  ): Promise<void> {
+    const originalOS = Platform.OS
+    const getDimensions = Dimensions.get.bind(Dimensions)
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below.
+    const reduces = AccessibilityInfo.isReduceMotionEnabled
+    const listen = Keyboard.addListener.bind(Keyboard)
+    const heard = new Map<string, Set<(event: any) => void>>()
+    const proto = window.HTMLElement.prototype
+    const rect = Object.getOwnPropertyDescriptor(proto, 'getBoundingClientRect')
+    Object.defineProperty(Platform, 'OS', {
+      value: os,
+      configurable: true
+    })
+    Keyboard.addListener = ((event: string, callback: (event: any) => void) => {
+      const all = heard.get(event) ?? new Set()
+      heard.set(event, all.add(callback))
+      return { remove: () => all.delete(callback) }
+    }) as typeof Keyboard.addListener
+    // react-native-web lets go of the focus for any scroll of a page that does
+    // so for a drag; a phone's own scroll keeps it.
+    const State: { blurTextInput: typeof TextInput.State.blurTextInput } =
+      TextInput.State
+    const lose = State.blurTextInput
+    State.blurTextInput = () => undefined
+    // jsdom's window has no height, and says nothing of motion.
+    Dimensions.get = () => ({ width: 375, height: 800, scale: 1, fontScale: 1 })
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
+    let top = 500
+    Object.defineProperty(proto, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({ top, left: 0, width: 300, height: 48 })
+    })
+    let commits = 0
+    const asked: string[] = []
+    let held: Array<() => void> = []
+    const api = client()
+    const search = api.searchPeopleAccounts.bind(api)
+    api.searchPeopleAccounts = async (...args) => {
+      asked.push(args[1])
+      await new Promise<void>(resolve => held.push(resolve))
+      return await search(...args)
+    }
+    try {
+      await mount(
+        <React.Profiler
+          id="add-people"
+          onRender={() => {
+            commits++
+          }}
+        >
+          <AddPeopleScreen
+            client={api}
+            group={group}
+            scopeName="Demo"
+            onDone={() => {}}
+            onCancel={() => {}}
+          />
+        </React.Profiler>
+      )
       const input = document.querySelector<HTMLInputElement>(
         '[aria-label="Search users"]'
       )!
-      const panel = (): HTMLElement | null =>
-        document.querySelector('[data-testid="account-search-results"]')
       let page: HTMLElement = input
       while (getComputedStyle(page).overflowY !== 'auto')
         page = page.parentElement!
-      let top = 500
-      const proto = window.HTMLElement.prototype
-      const rect = Object.getOwnPropertyDescriptor(
-        proto,
-        'getBoundingClientRect'
-      )
-      Object.defineProperty(proto, 'getBoundingClientRect', {
-        configurable: true,
-        value: () => ({ top, left: 0, width: 300, height: 48 })
+      await work({
+        input,
+        asked,
+        answer: async () => {
+          const now = held
+          held = []
+          await act(async () => {
+            for (const go of now) go()
+          })
+          await settle()
+        },
+        feet: () => {
+          const node = panel()!
+          const { transform } = node.parentElement!.style
+          const moved = /translateY\((-?[\d.]+)px\)/.exec(transform)?.[1]
+          return {
+            panel: parseFloat(node.style.top) + Number(moved ?? 0),
+            field: top + 48
+          }
+        },
+        nudge: by => {
+          top += by
+        },
+        commits: () => commits,
+        keyboard: async at => {
+          await act(async () => {
+            const name = at == null ? 'keyboardDidHide' : 'keyboardDidShow'
+            for (const callback of heard.get(name) ?? [])
+              callback({ endCoordinates: { screenY: at } })
+          })
+          await settle()
+        },
+        scrollPage: async (...places) => {
+          await act(async () => {
+            for (const to of places) {
+              top -= to - page.scrollTop
+              page.scrollTop = to
+              page.dispatchEvent(new window.Event('scroll'))
+              await new Promise(resolve => setTimeout(resolve, 5))
+            }
+            await new Promise(resolve => setTimeout(resolve, 35))
+          })
+        }
       })
-      const reveal = async (): Promise<void> => {
+    } finally {
+      await unmount()
+      if (rect == null)
+        delete (proto as { getBoundingClientRect?: unknown })
+          .getBoundingClientRect
+      else Object.defineProperty(proto, 'getBoundingClientRect', rect)
+      State.blurTextInput = lose
+      Dimensions.get = getDimensions
+      AccessibilityInfo.isReduceMotionEnabled = reduces
+      Keyboard.addListener = listen
+      Object.defineProperty(Platform, 'OS', {
+        value: originalOS,
+        configurable: true
+      })
+    }
+  }
+
+  // U1
+  it(
+    'keeps the results of a focus while the page scrolls its field clear',
+    steadily(async () => {
+      await searchOn('android', async seen => {
+        await fill('Search users', 'M')
+        await seen.answer()
         await act(async () => {
-          page.dispatchEvent(new window.Event('scroll'))
-          await new Promise(resolve => setTimeout(resolve, 120))
+          seen.input.blur()
         })
-      }
-      try {
-        await reveal()
-        expect(panel()).equals(null)
-        // Focused with its text in it, a search starts at the old place.
+        await press('Close account results')
+        const before = seen.asked.length
         await act(async () => {
-          input.blur()
-          await new Promise(resolve => setTimeout(resolve, 20))
+          seen.input.focus()
         })
-        await act(async () => {
-          input.focus()
-          await new Promise(resolve => setTimeout(resolve, 20))
-        })
-        expect(panel()!.style.top).equals('548px')
-        top = 300
-        await reveal()
-        expect(panel()).equals(null)
-        await settle()
-        expect(panel()).equals(null)
-        await fill('Search users', 'Mo')
-        await settle()
-        expect(panel()!.style.top).equals('348px')
-      } finally {
-        if (rect == null)
-          delete (proto as { getBoundingClientRect?: unknown })
-            .getBoundingClientRect
-        else Object.defineProperty(proto, 'getBoundingClientRect', rect)
-      }
+        for (const to of [50, 120, 200]) {
+          await seen.scrollPage(to)
+          expect(panel(), `the page ${to} down`).not.equals(null)
+          const { panel: at, field } = seen.feet()
+          expect(at, `at its foot, ${to} down`).closeTo(field, 1)
+        }
+        await seen.answer()
+        expect(find('Select Mookie B')).not.equals(undefined)
+        expect(seen.asked.length - before).equals(1)
+      })
     })
-  })
+  )
+
+  it(
+    'takes the results along with every scroll, however soon after the last',
+    steadily(async () => {
+      await searchOn('web', async seen => {
+        await fill('Search users', 'M')
+        await seen.answer()
+        await seen.scrollPage(20, 50, 90)
+        const { panel: at, field } = seen.feet()
+        expect(at).closeTo(field, 1)
+      })
+    })
+  )
+
+  it(
+    'draws the results under the header, where their field goes as well',
+    steadily(async () => {
+      await searchOn('web', async seen => {
+        await fill('Search users', 'M')
+        await seen.answer()
+        // The field is 500 down, under a header of 48.
+        await seen.scrollPage(620)
+        let clip = panel()!.parentElement!
+        while (getComputedStyle(clip).overflowY !== 'hidden')
+          clip = clip.parentElement!
+        expect(clip.style.top).equals('48px')
+        // In it the panel keeps its place in the window.
+        expect(panel()!.parentElement!.style.top).equals('-48px')
+        const { panel: at, field } = seen.feet()
+        expect(at).closeTo(field, 1)
+      })
+    })
+  )
+
+  // U2
+  it(
+    'searches again when the keyboard comes back to the field still in focus',
+    steadily(async () => {
+      await searchOn('android', async seen => {
+        await act(async () => {
+          seen.input.focus()
+        })
+        await seen.keyboard(400)
+        await fill('Search users', 'M')
+        await seen.answer()
+        const before = seen.asked.length
+        await seen.keyboard(360)
+        expect(seen.asked.length, 'a new height').equals(before)
+        await seen.keyboard()
+        expect(document.activeElement).equals(seen.input)
+        await seen.keyboard(400)
+        await seen.answer()
+        expect(seen.asked.length - before).equals(1)
+        expect(find('Select Mookie B')).not.equals(undefined)
+      })
+    })
+  )
+
+  it(
+    'searches no more on the keyboard’s return once the field is empty or left',
+    steadily(async () => {
+      await searchOn('android', async seen => {
+        await act(async () => {
+          seen.input.focus()
+        })
+        await seen.keyboard(400)
+        await fill('Search users', 'M')
+        await seen.answer()
+        await seen.keyboard()
+        await fill('Search users', '')
+        const before = seen.asked.length
+        await seen.keyboard(400)
+        expect(seen.asked.length, 'nothing typed').equals(before)
+        await fill('Search users', 'M')
+        await seen.answer()
+        await seen.keyboard()
+        await act(async () => {
+          seen.input.blur()
+        })
+        const left = seen.asked.length
+        await seen.keyboard(400)
+        expect(seen.asked.length, 'the focus elsewhere').equals(left)
+      })
+    })
+  )
+
+  // U3
+  for (const os of ['android', 'web'] as const)
+    it(
+      `closes the results once the page has taken their field out of sight on ${os}, and bounds them by its new place`,
+      steadily(async () => {
+        await searchOn(os, async seen => {
+          await act(async () => {
+            seen.input.focus()
+          })
+          await fill('Search users', 'M')
+          await seen.answer()
+          const high = (): number => parseFloat(panel()!.style.maxHeight)
+          const first = high()
+          await seen.scrollPage(200)
+          await pass(250)
+          expect(high() - first).equals(200)
+          const { panel: at, field } = seen.feet()
+          expect(at).closeTo(field, 1)
+          // Its top a point or two behind the header's foot.
+          await seen.scrollPage(500 - 48 + 2)
+          await pass(250)
+          await panelGone()
+        })
+      })
+    )
+  it(
+    'closes the results once a scroll has settled with the focus gone on a phone, and keeps them on the web',
+    steadily(async () => {
+      for (const os of ['android', 'web'] as const)
+        await searchOn(os, async seen => {
+          await fill('Search users', 'M')
+          await seen.answer()
+          await act(async () => {
+            seen.input.blur()
+          })
+          await seen.scrollPage(50)
+          await pass(250)
+          if (os === 'android') await panelGone()
+          else expect(isOpen(), 'on the web').equals(true)
+        })
+    })
+  )
+
+  // U4
+  it(
+    'keeps closed results closed through a scroll and a late answer, and draws nothing for a scroll',
+    steadily(async () => {
+      await searchOn('android', async seen => {
+        await act(async () => {
+          seen.input.focus()
+        })
+        await fill('Search users', 'M')
+        await pass(300)
+        const open = seen.commits()
+        for (const to of [10, 20, 30]) await seen.scrollPage(to)
+        expect(seen.commits(), 'open, still scrolling').equals(open)
+        await press('Close account results')
+        await panelGone()
+        const closed = seen.commits()
+        for (const to of [60, 90]) await seen.scrollPage(to)
+        await pass(250)
+        expect(seen.commits(), 'closed').equals(closed)
+        await seen.answer()
+        expect(panel()).equals(null)
+      })
+    })
+  )
+
+  // U5
+  it(
+    'grows the results from the field, and opens them elsewhere only once they have gone',
+    steadily(async () => {
+      await searchOn('android', async seen => {
+        const scale = (): number =>
+          Number(
+            /scale\(([\d.]+)\)/.exec(
+              (panel()!.firstElementChild as HTMLElement).style.transform
+            )?.[1]
+          )
+        await act(async () => {
+          seen.input.focus()
+        })
+        await fill('Search users', 'M')
+        const sizes: number[] = []
+        for (let turn = 0; turn < 60 && sizes.at(-1) !== 1; turn++) {
+          if (panel() != null) sizes.push(scale())
+          await pass(4)
+        }
+        expect(sizes.filter(size => size > 0.3 && size < 1)).not.deep.equals([])
+        await seen.answer()
+        await pass(300)
+        expect(scale()).equals(1)
+        const old = panel()!.style.top
+        await press('Close account results')
+        expect(find('Close account results'), 'no backdrop').equals(undefined)
+        expect(panel(), 'on its way out').not.equals(null)
+        seen.nudge(-100)
+        await fill('Search users', 'Mo')
+        expect(panel()!.style.top, 'still going').equals(old)
+        expect(panel()!.getAttribute('aria-hidden')).equals('true')
+        await pass(400)
+        expect(isOpen()).equals(true)
+        expect(seen.feet().panel).equals(seen.feet().field)
+        // At the same place it turns back.
+        await press('Close account results')
+        await fill('Search users', 'M')
+        await pass(20)
+        expect(isOpen()).equals(true)
+      })
+    })
+  )
+  it(
+    'eases the results to their field when it is measured off them',
+    steadily(async () => {
+      await searchOn('android', async seen => {
+        await act(async () => {
+          seen.input.focus()
+        })
+        await fill('Search users', 'M')
+        await seen.answer()
+        seen.nudge(-20)
+        await seen.scrollPage(50)
+        expect(seen.feet().panel - seen.feet().field).closeTo(20, 1)
+        await pass(500)
+        expect(seen.feet().panel).closeTo(seen.feet().field, 1)
+      })
+    })
+  )
+
   it('bounds results above an already-open keyboard and updates after keyboard changes', async () => {
     const getDimensions = Dimensions.get.bind(Dimensions)
     Dimensions.get = () => ({ width: 375, height: 667, scale: 1, fontScale: 1 })
@@ -221,8 +575,6 @@ describe('account selection screen', () => {
       )
       await fill('Search users', 'Demo')
       await settle()
-      const panel = (): HTMLElement | null =>
-        document.querySelector('[data-testid="account-search-results"]')
       expect(Number.parseFloat(panel()!.style.maxHeight)).equals(168)
       await press('Select Demo4 Person')
       expect(text()).contains('Demo4 Person ×')
@@ -235,7 +587,7 @@ describe('account selection screen', () => {
       await act(async () => {
         callbacks.get('keyboardDidHide')!({})
       })
-      expect(panel()).equals(null)
+      await panelGone()
       await unmount()
     } finally {
       Dimensions.get = getDimensions
@@ -297,8 +649,6 @@ describe('account selection screen', () => {
         )
         await fill('Search users', 'M')
         await settle()
-        const panel = (): HTMLElement | null =>
-          document.querySelector('[data-testid="account-search-results"]')
         expect(Number.parseFloat(panel()!.style.maxHeight)).equals(168)
         // The keyboard's own strip can change its frame after the last key,
         // with the field where it was: the results stay, bounded above it.
@@ -403,9 +753,7 @@ describe('account selection screen', () => {
       document.querySelector<HTMLInputElement>('[aria-label="Search users"]')!
         .value
     ).equals('')
-    expect(
-      document.querySelector('[data-testid="account-search-results"]')
-    ).equals(null)
+    await panelGone()
     await fill('Search users', 'M')
     await settle()
     expect(find('Select Mookie B')).equals(undefined)
@@ -528,20 +876,14 @@ describe('account selection screen', () => {
         new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
       )
     })
-    expect(
-      document.querySelector('[data-testid="account-search-results"]')
-    ).equals(null)
+    await panelGone()
     await fill('Search users', 'error')
     await settle()
     expect(text()).contains('Accounts could not load')
     await press('Close account results')
-    expect(
-      document.querySelector('[data-testid="account-search-results"]')
-    ).equals(null)
+    await panelGone()
     await fill('Search users', ' ')
     await settle()
-    expect(
-      document.querySelector('[data-testid="account-search-results"]')
-    ).equals(null)
+    await panelGone()
   })
 })
