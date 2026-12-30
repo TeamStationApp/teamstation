@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { AccessibilityInfo, Platform } from 'react-native'
 
@@ -350,12 +350,16 @@ describe('the text field’s error', function () {
   ].map(cssColor)
 
   /** With motion on, whatever the test page prefers. */
-  const field = (error?: string): React.ReactElement => (
+  const field = (
+    error?: string,
+    { announced }: { announced?: true } = {}
+  ): React.ReactElement => (
     <SharedMotionPreference.Provider value={false}>
       <TextField
         label="Camera name"
         value="Home"
         error={error}
+        announceError={announced}
         onChangeText={() => {}}
       />
     </SharedMotionPreference.Provider>
@@ -436,6 +440,22 @@ describe('the text field’s error', function () {
     expect(under()).deep.equals([])
   })
 
+  it('is an alert when its caller announces it, out of a reader’s reach as it leaves', async function () {
+    await mount(field(undefined, { announced: true }))
+    await redraw(field(LONG, { announced: true }))
+    const [line] = lines(LONG)
+    expect(line.getAttribute('role')).equals('alert')
+    expect(hidden(line)).equals(false)
+    await layOutAll(20)
+    await settle(400)
+
+    await redraw(field(undefined, { announced: true }))
+    expect(lines(LONG)).deep.equals([line])
+    expect(hidden(line)).equals(true)
+    await settle(400)
+    expect(under()).deep.equals([])
+  })
+
   it('gives one message’s place to the next, only the current one within a reader’s reach', async function () {
     await mount(field(LONG))
     await layOutAll(20)
@@ -468,6 +488,100 @@ describe('the text field’s error', function () {
       clock.restore()
     }
   })
+})
+
+describe('the text field’s error, said by a screen reader', function () {
+  const os = Platform.OS
+  const info = AccessibilityInfo as unknown as Record<string, unknown>
+  const announce = info.announceForAccessibilityWithOptions
+  /** What was handed to the screen reader to say, and how. */
+  let said: Array<{ text: string; options: object }> = []
+
+  beforeEach(function () {
+    said = []
+    info.announceForAccessibilityWithOptions = (
+      text: string,
+      options: object
+    ) => {
+      said.push({ text, options })
+    }
+  })
+  afterEach(async function () {
+    await unmount()
+    Platform.OS = os
+    info.announceForAccessibilityWithOptions = announce
+  })
+
+  const TAKEN = 'That name is taken.'
+  const LONG = 'That name is too long.'
+  const field = (
+    error?: string,
+    { announced = true, value = 'Home' } = {}
+  ): React.ReactElement => (
+    <TextField
+      label="Name"
+      value={value}
+      error={error}
+      announceError={announced}
+      onChangeText={() => {}}
+    />
+  )
+  /** The line that says `words`: its role, and how a live region says it. */
+  const line = (words: string): Array<string | null> => {
+    const node = [...document.querySelectorAll('div')].find(
+      ({ children, textContent }) =>
+        children.length === 0 && textContent === words
+    )!
+    return [node.getAttribute('role'), node.getAttribute('aria-live')]
+  }
+
+  it('is announced on an iPhone once each time an error comes', async function () {
+    Platform.OS = 'ios'
+    const words = (): string[] => said.map(({ text }) => text)
+    await mount(field())
+    expect(said).deep.equals([])
+
+    await redraw(field(TAKEN))
+    // After what the reader is saying, such as the button just pressed.
+    expect(said).deep.equals([
+      { text: TAKEN, options: { queue: true, priority: 'low' } }
+    ])
+    expect(line(TAKEN)).deep.equals(['alert', null])
+    await redraw(field(TAKEN))
+    await redraw(field(TAKEN, { value: 'Away' }))
+    expect(words(), 'drawn again').deep.equals([TAKEN])
+
+    await redraw(field(LONG))
+    expect(words(), 'another error').deep.equals([TAKEN, LONG])
+    await redraw(field())
+    expect(words(), 'the error gone').deep.equals([TAKEN, LONG])
+    await redraw(field(LONG))
+    expect(words(), 'refused again').deep.equals([TAKEN, LONG, LONG])
+  })
+
+  it('is a polite live region on Android, which announces nothing besides', async function () {
+    Platform.OS = 'android'
+    await mount(field())
+    await redraw(field(TAKEN))
+    expect(line(TAKEN)).deep.equals(['alert', 'polite'])
+    expect(said).deep.equals([])
+  })
+
+  it('stays an alert alone in a browser', async function () {
+    await mount(field())
+    await redraw(field(TAKEN))
+    expect(line(TAKEN)).deep.equals(['alert', null])
+    expect(said).deep.equals([])
+  })
+
+  for (const phone of ['ios', 'android'] as const)
+    it(`is silent on ${phone} when its caller does not announce it`, async function () {
+      Platform.OS = phone
+      await mount(field(undefined, { announced: false }))
+      await redraw(field(TAKEN, { announced: false }))
+      expect(line(TAKEN)).deep.equals([null, null])
+      expect(said).deep.equals([])
+    })
 })
 
 describe("a screen reader's Clear on the web", function () {

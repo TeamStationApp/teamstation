@@ -1,10 +1,12 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { Platform } from 'react-native'
 import Animated from 'react-native-reanimated'
 
+import { asAccountName } from '../../common/accountSettings'
 import { asManagePage, TeamStationClient } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import type { GroupRef } from '../../common/groupCreation'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
@@ -21,6 +23,7 @@ import {
   mount,
   preferMotion,
   press,
+  redraw,
   settle,
   text,
   unmount
@@ -32,6 +35,7 @@ import { DateRangeRow } from '../components/DateRangeRow'
 import { PickerScene } from '../components/PickerScene'
 import { PictureSheet } from '../components/PictureSheet'
 import { Reveal, type RevealProps } from '../components/Reveal'
+import { SceneShownProvider } from '../components/sceneShown'
 import { SponsorFeaturesCard } from '../sponsors/SponsorFeaturesCard'
 import { tsBallpark } from '../theme/tsBallpark'
 import { UmpireSettingsCard } from '../umpires/UmpireSettingsCard'
@@ -383,7 +387,7 @@ describe('the league age cutoff in settings', () => {
   })
 })
 
-describe('a refused save, with motion', () => {
+describe('settings that did not load, with motion', () => {
   let putBack: (() => void) | undefined
   afterEach(async () => {
     await unmount()
@@ -396,16 +400,13 @@ describe('a refused save, with motion', () => {
     steadily(async () => {
       putBack = preferMotion(false)
       const f = fixture()
+      f.controls.fail = true
       await mount(
         <GroupSettingsScreen
           client={f.client}
           groupRef={{ kind: 'team', id: 'canonical' }}
         />
       )
-      await settle()
-      f.controls.fail = true
-      await fill('Name', 'Demo Owls')
-      await press('Save name')
       await settle()
       const alert = document.querySelector('[role="alert"]')!
       const words = alert.textContent
@@ -418,12 +419,528 @@ describe('a refused save, with motion', () => {
       await layOutAll()
       await settle(300)
       f.controls.fail = false
-      await press('Save name')
+      await press('Retry settings')
       expect(holding()[0].shown).equals(false)
       expect(alert.textContent, 'it goes with its words').equals(words)
       await settle(500)
       expect(document.querySelector('[role="alert"]')).equals(null)
       expect(find('Retry settings')).equals(undefined)
+    })
+  )
+})
+
+describe('a refused name', () => {
+  let putBack: (() => void) | undefined
+  beforeEach(() => {
+    putBack = preferMotion(false)
+  })
+  afterEach(async () => {
+    await unmount()
+    putBack?.()
+    putBack = undefined
+  })
+
+  const nameInput = (): HTMLInputElement =>
+    document.querySelector<HTMLInputElement>('[aria-label="Name"]')!
+  /** The alerts a screen reader reaches: one on its way out is not. */
+  const alerts = (): Element[] =>
+    [...document.querySelectorAll('[role="alert"]')].filter(
+      node => node.closest('[aria-hidden="true"]') == null
+    )
+  /** The settings page, in a stack where it is on show or under another. */
+  const page = (
+    { client }: ReturnType<typeof fixture>,
+    {
+      kind = 'team',
+      id = 'canonical',
+      shown = true,
+      onNotice,
+      onChanged
+    }: Partial<GroupRef> & {
+      shown?: boolean
+      onNotice?: (message: string) => void
+      onChanged?: () => void
+    } = {}
+  ): React.ReactElement => (
+    <SceneShownProvider value={shown}>
+      <GroupSettingsScreen
+        client={client}
+        groupRef={{ kind, id }}
+        onNotice={onNotice}
+        onChanged={onChanged}
+      />
+    </SceneShownProvider>
+  )
+  /** Opens another screen over the page and comes back, which reads again. */
+  const comeBack = async (
+    f: ReturnType<typeof fixture>,
+    listeners?: Parameters<typeof page>[1]
+  ): Promise<void> => {
+    await redraw(page(f, { ...listeners, shown: false }))
+    await redraw(page(f, listeners))
+  }
+  /**
+   * Opens `kind`'s settings and has `typed` refused, or `stored`, as the
+   * server stores a name, with its answer lost.
+   */
+  const refuse = async (
+    kind: GroupRef['kind'] = 'team',
+    { stored = false, typed = 'Wrens' } = {}
+  ): Promise<{ f: ReturnType<typeof fixture>; notices: string[] }> => {
+    const f = fixture(kind)
+    const notices: string[] = []
+    await mount(
+      page(f, {
+        kind,
+        onNotice: message => {
+          notices.push(message)
+        }
+      })
+    )
+    await settle()
+    if (stored) {
+      const save = f.client.updateGroup.bind(f.client)
+      f.client.updateGroup = async (ref, body) => {
+        await save(ref, { ...body, name: asAccountName(body.name) })
+        throw new Error('Save unavailable')
+      }
+    } else f.controls.fail = true
+    await fill('Name', typed)
+    await press('Save name')
+    await settle()
+    await layOutAll()
+    await settle(400)
+    expect(alerts().map(node => node.textContent)).deep.equals([
+      'Save unavailable'
+    ])
+    return { f, notices }
+  }
+  /** Lets the line that is leaving finish, and says it has gone. */
+  const lineGone = async (): Promise<void> => {
+    expect(alerts(), 'out of reach at once').deep.equals([])
+    const leaving = document.querySelector('[role="alert"]')
+    expect(leaving?.textContent, 'it goes with its words').equals(
+      'Save unavailable'
+    )
+    await settle(500)
+    expect(document.querySelector('[role="alert"]')).equals(null)
+  }
+
+  for (const kind of ['league', 'team', 'division'] as const)
+    it(
+      `says why under a ${kind}’s Name field, and keeps what was typed`,
+      steadily(async () => {
+        const { notices } = await refuse(kind)
+        const [alert] = alerts()
+        // The field's own box: its label, its input and its error line.
+        const field = nameInput().parentElement!.parentElement!
+        expect(field.contains(alert)).equals(true)
+        expect(
+          nameInput().compareDocumentPosition(alert) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+        ).not.equals(0)
+        expect(
+          alert.compareDocumentPosition(find('Save name')!) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+        ).not.equals(0)
+        expect(find('Retry settings')).equals(undefined)
+        expect(nameInput().value).equals('Wrens')
+        expect(notices).deep.equals([])
+      })
+    )
+
+  it(
+    'takes the reason away as the person types',
+    steadily(async () => {
+      await refuse()
+      await fill('Name', 'Wrensa')
+      await lineGone()
+      expect(find('Save name')!.getAttribute('aria-disabled')).not.equals(
+        'true'
+      )
+    })
+  )
+
+  it(
+    'takes the reason away with Clear, and when the stored name is typed back',
+    steadily(async () => {
+      await refuse()
+      await press('Clear Name')
+      expect(nameInput().value).equals('')
+      await lineGone()
+      await unmount()
+
+      await refuse()
+      await fill('Name', 'Bluebirds')
+      await lineGone()
+    })
+  )
+
+  it(
+    'takes the reason away as the next save starts, and says the name was saved',
+    steadily(async () => {
+      const { f, notices } = await refuse()
+      f.controls.fail = false
+      await press('Save name')
+      await lineGone()
+      expect(notices).deep.equals(['Name saved'])
+      expect(f.calls.at(-1)).deep.equals([
+        { kind: 'team', id: 'canonical' },
+        { name: 'Wrens' }
+      ])
+    })
+  )
+
+  for (const [typed, how] of [
+    ['Wrens', 'that name'],
+    ['Demo  Owls', 'that name, typed with two spaces,']
+  ] as const)
+    it(
+      `takes the reason away once the group is read with ${how} after all`,
+      steadily(async () => {
+        const { f } = await refuse('team', { stored: true, typed })
+        await comeBack(f)
+        await lineGone()
+        expect(nameInput().value, 'what was typed').equals(typed)
+        // It does not come back with a later read, whatever that one says.
+        f.controls.fail = true
+        await comeBack(f)
+        await settle(500)
+        const field = nameInput().parentElement!.parentElement!
+        expect(field.querySelector('[role="alert"]')).equals(null)
+      })
+    )
+
+  it(
+    'keeps the reason while the group read back still has its old name',
+    steadily(async () => {
+      const { f } = await refuse()
+      f.controls.fail = false
+      await comeBack(f)
+      await settle(500)
+      expect(alerts().map(node => node.textContent)).deep.equals([
+        'Save unavailable'
+      ])
+      expect(nameInput().value).equals('Wrens')
+      expect(find('Save name')!.getAttribute('aria-disabled')).not.equals(
+        'true'
+      )
+    })
+  )
+
+  const canSave = (): boolean =>
+    find('Save name')!.getAttribute('aria-disabled') !== 'true'
+  const said = (): Array<string | null> =>
+    alerts().map(node => node.textContent)
+  const LOST = 'Cannot reach TeamStation'
+  /**
+   * A team's settings, open. `lose` saves a name, which the server stores, with
+   * its answer lost. `heard` is what the page told the app of a save, and
+   * `reads` how often it asked for the group since it opened.
+   */
+  const open = async (): Promise<{
+    f: ReturnType<typeof fixture>
+    heard: string[]
+    listeners: Parameters<typeof page>[1]
+    reads: () => number
+    lose: (name?: string) => Promise<void>
+  }> => {
+    const f = fixture()
+    const heard: string[] = []
+    let count = 0
+    const read = f.client.group.bind(f.client)
+    const store = f.client.updateGroup.bind(f.client)
+    f.client.group = async ref => {
+      count++
+      return await read(ref)
+    }
+    const listeners = {
+      onNotice: (message: string) => {
+        heard.push(message)
+      },
+      onChanged: () => {
+        heard.push('changed')
+      }
+    }
+    await mount(page(f, listeners))
+    await settle()
+    const opening = count
+    return {
+      f,
+      heard,
+      listeners,
+      reads: () => count - opening,
+      lose: async (name = 'Wrens') => {
+        f.client.updateGroup = async (ref, body) => {
+          await store(ref, body)
+          throw new HttpError('offline', LOST)
+        }
+        await fill('Name', name)
+        await press('Save name')
+        await settle(500)
+        f.client.updateGroup = store
+        expect(said()).deep.equals([LOST])
+      }
+    }
+  }
+
+  it(
+    'can save the old name again after a save whose answer was lost',
+    steadily(async () => {
+      const { f, heard, reads, lose } = await open()
+      await lose()
+      expect(heard).deep.equals([])
+      await fill('Name', '')
+      expect(canSave(), 'no name').equals(false)
+      await fill('Name', 'Bluebirds')
+      expect(canSave(), 'the old name').equals(true)
+      expect(reads(), 'nothing more was asked').equals(0)
+      await press('Save name')
+      await settle(500)
+      expect(f.calls.at(-1)).deep.equals([
+        { kind: 'team', id: 'canonical' },
+        { name: 'Bluebirds' }
+      ])
+      expect(heard).deep.equals(['changed', 'Name saved'])
+      expect(canSave(), 'saved, so nothing to save').equals(false)
+    })
+  )
+
+  it(
+    'can still save the old name once the connection is back',
+    steadily(async () => {
+      const { f, heard, reads, lose } = await open()
+      await lose()
+      f.controls.fail = true
+      await fill('Name', 'Bluebirds')
+      await press('Save name')
+      await settle(500)
+      expect(said()).deep.equals(['Save unavailable'])
+      expect(find('Retry settings'), 'the page did load').equals(undefined)
+      expect(reads()).equals(0)
+      expect(canSave()).equals(true)
+      f.controls.fail = false
+      await press('Save name')
+      await settle(500)
+      expect(said()).deep.equals([])
+      expect(heard).deep.equals(['changed', 'Name saved'])
+    })
+  )
+
+  /** Something that waits `until` `go` is called. */
+  const held = (): { until: Promise<void>; go: () => Promise<void> } => {
+    let end = (): void => undefined
+    const until = new Promise<void>(resolve => {
+      end = resolve
+    })
+    return {
+      until,
+      go: async () => {
+        await act(async () => {
+          end()
+        })
+        await settle(500)
+      }
+    }
+  }
+  const TEAM: GroupRef = { kind: 'team', id: 'canonical' }
+
+  it(
+    'lets any name be saved after a lost answer, whatever is read, until a save is answered',
+    steadily(async () => {
+      const { f, lose } = await open()
+      const old = await f.client.group(TEAM)
+      const read = f.client.group.bind(f.client)
+      await lose()
+      // Offline, the phone answers with the copy it kept.
+      f.client.group = async () => old
+      await comeBack(f)
+      await settle(500)
+      await fill('Name', 'Bluebirds')
+      expect(canSave(), 'the phone’s copy').equals(true)
+      f.client.group = read
+      await comeBack(f)
+      await settle(500)
+      expect(nameInput().value, 'the old name typed back').equals('Bluebirds')
+      expect(canSave()).equals(true)
+      await fill('Name', 'Wrens')
+      expect(canSave(), 'the name read').equals(true)
+      await fill('Name', '')
+      expect(canSave(), 'no name').equals(false)
+      await fill('Name', 'Bluebirds')
+      await press('Save name')
+      await settle(500)
+      expect(canSave(), 'answered').equals(false)
+    })
+  )
+
+  it(
+    'can save the name a reload brings when the next name’s answer was lost',
+    steadily(async () => {
+      const { f, lose } = await open()
+      const old = await f.client.group(TEAM)
+      const reload = held()
+      f.client.group = async () => {
+        await reload.until
+        return { ...old, group: { ...old.group, name: 'Wrens' } }
+      }
+      await fill('Name', 'Wrens')
+      await press('Save name')
+      await settle(500)
+      await lose('Robins')
+      await reload.go()
+      expect(nameInput().value).equals('Robins')
+      await fill('Name', 'Wrens')
+      expect(canSave()).equals(true)
+    })
+  )
+
+  it(
+    'keeps the reason when the old name was not saved and is read again',
+    steadily(async () => {
+      const { f, lose } = await open()
+      const old = await f.client.group(TEAM)
+      await lose()
+      f.controls.fail = true
+      await fill('Name', 'Bluebirds')
+      await press('Save name')
+      await settle(500)
+      f.client.group = async () => old
+      await comeBack(f)
+      await settle(500)
+      expect(said()).deep.equals(['Save unavailable'])
+      expect(canSave()).equals(true)
+    })
+  )
+
+  for (const [name, stored] of [
+    ['Wrens', true],
+    ['Orioles', false]
+  ] as const)
+    it(
+      stored
+        ? 'says a name was saved when a read brought it before its answer was lost'
+        : 'can save another name read before a save’s answer was lost',
+      steadily(async () => {
+        const { f, heard, listeners } = await open()
+        const old = await f.client.group(TEAM)
+        const reload = held()
+        const save = held()
+        f.client.group = async () => {
+          await reload.until
+          return { ...old, group: { ...old.group, name } }
+        }
+        f.client.updateGroup = async () => {
+          await save.until
+          throw new HttpError('offline', LOST)
+        }
+        await comeBack(f, listeners)
+        await fill('Name', 'Wrens')
+        await press('Save name')
+        await reload.go()
+        await save.go()
+        expect(nameInput().value).equals('Wrens')
+        expect(said()).deep.equals(stored ? [] : [LOST])
+        expect(heard).deep.equals(stored ? ['changed', 'Name saved'] : [])
+        await fill('Name', name)
+        expect(canSave()).equals(!stored)
+      })
+    )
+
+  it(
+    'leaves Save name as it was when the server says no',
+    steadily(async () => {
+      const { f, reads } = await open()
+      f.client.updateGroup = async () => {
+        throw new HttpError('conflict', 'That name is taken.')
+      }
+      await fill('Name', 'Wrens')
+      await press('Save name')
+      await settle(500)
+      expect(said()).deep.equals(['That name is taken.'])
+      expect(canSave()).equals(true)
+      await fill('Name', 'Bluebirds')
+      expect(canSave(), 'the name it has').equals(false)
+      expect(reads()).equals(0)
+    })
+  )
+
+  for (const lands of [true, false])
+    it(
+      `${lands ? 'shows what a reload brings' : 'says why a reload failed'} when a name save is lost while it is out`,
+      steadily(async () => {
+        const { f, reads, lose } = await open()
+        const old = await f.client.group({ kind: 'team', id: 'canonical' })
+        const read = f.client.group.bind(f.client)
+        let end = (): void => undefined
+        f.client.group = async ref => {
+          await read(ref)
+          await new Promise<void>(resolve => {
+            end = resolve
+          })
+          if (!lands) throw new Error('Settings unavailable')
+          return {
+            ...old,
+            group: {
+              ...old.group,
+              locality: { ...old.group.locality!, city: 'Ottawa' }
+            }
+          }
+        }
+        const before = reads()
+        await comeBack(f)
+        await lose()
+        expect(reads() - before, 'the reload alone').equals(1)
+        await act(async () => {
+          end()
+        })
+        await settle(500)
+        expect(text().includes('Ottawa')).equals(lands)
+        expect(find('Retry settings') != null).equals(!lands)
+        expect(nameInput().value).equals('Wrens')
+        await fill('Name', 'Bluebirds')
+        expect(canSave(), 'that reload was asked before').equals(true)
+      })
+    )
+
+  it(
+    'gives way to a time frame’s reason, the only one then',
+    steadily(async () => {
+      await refuse('division')
+      await press('Time frame: Spring 2027')
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>('[role="radio"][aria-label="Fall 2027"]')!
+          .click()
+      })
+      await press('Use this range')
+      await settle()
+      await finishModals()
+      await layOutAll()
+      await settle(500)
+      const left = [...document.querySelectorAll('[role="alert"]')]
+      expect(left).length(1)
+      expect(
+        nameInput().parentElement!.parentElement!.contains(left[0]),
+        'not under the name'
+      ).equals(false)
+      expect(
+        timeFrameRow()!.compareDocumentPosition(left[0]) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).not.equals(0)
+    })
+  )
+
+  it(
+    'says nothing of it on another group',
+    steadily(async () => {
+      const { f } = await refuse()
+      f.controls.fail = false
+      await redraw(page(f, { id: 'another' }))
+      await settle(500)
+      expect(nameInput().value).equals('Bluebirds')
+      expect(document.querySelector('[role="alert"]')).equals(null)
+      expect(text()).not.includes('Save unavailable')
     })
   )
 })

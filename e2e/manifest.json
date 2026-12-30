@@ -3386,6 +3386,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/GroupPeoplePage.tsx",
         "src/app/screens/ManagePlayers.tsx",
@@ -3433,6 +3434,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/GroupPeoplePage.tsx",
         "src/app/screens/ManagePlayers.tsx",
@@ -3480,6 +3482,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/GroupPeoplePage.tsx",
         "src/app/screens/ManagePlayers.tsx",
@@ -3527,6 +3530,55 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/GroupPeoplePage.tsx",
+        "src/app/screens/ManagePlayers.tsx",
+        "src/app/screens/InviteSpectatorsScreen.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
+        "src/app/screens/PlaceholderTeamForm.tsx",
+        "src/server/routes/manage.ts",
+        "src/server/routes/invites.ts",
+        "src/server/routes/groups.ts",
+        "src/app/screens/GroupScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "mail-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-garbage",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "account/settings/team-settings",
+      "file": "e2e/tests/account/settings/team-settings.e2e.ts"
+    },
+    {
+      "id": "account/settings/team-settings#refused-name",
+      "title": "A team’s settings save its name, add and manage its people and links, and leave a parent after review",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/GroupPeoplePage.tsx",
         "src/app/screens/ManagePlayers.tsx",
@@ -3574,6 +3626,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/GroupPeoplePage.tsx",
         "src/app/screens/ManagePlayers.tsx",
@@ -3621,6 +3674,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/components/TextField.tsx",
         "src/app/screens/AddPeopleScreen.tsx",
         "src/app/screens/GroupPeoplePage.tsx",
         "src/app/screens/ManagePlayers.tsx",

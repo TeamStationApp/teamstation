@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { makeId } from '../../../../src/common/ids'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { recordPage } from '../../../core/video'
 import {
   api,
   contains,
@@ -14,8 +15,10 @@ import {
   near,
   type Opened,
   openSettings,
+  PHONE,
   sql,
-  tap
+  tap,
+  type Web
 } from './settingsScreens'
 
 /**
@@ -24,7 +27,8 @@ import {
  * a route of its own that checks its addresses and sends invitations, every
  * player is managed there, spectator links count their uses, a parent is
  * left only after its review, and a league's or division's placeholder team
- * starts from the shared creation and Location screens.
+ * starts from the shared creation and Location screens. A league, team or
+ * division name that is refused says why under its field.
  */
 
 const TORONTO = {
@@ -97,6 +101,290 @@ function settingsPath(opened: Opened): string {
   return `/groups/team/${opened.ids.teamA}/settings`
 }
 
+/** What the server says of a name it refuses. */
+const TAKEN = 'That name is taken.'
+const NAME_INPUT = '[data-scene-role="top"] input[aria-label="Name"]'
+
+/** One frame of the Name field: how strongly its reason shows, and how far below the field what follows it stands. */
+interface NameFrame {
+  t: number
+  opacity: number
+  save: number
+  next: number
+}
+
+/**
+ * Has the page note, on every animation frame, the refused name's reason,
+ * Save name and the row after it, until `nameFrames` reads them. The places
+ * are taken from the field's own top, so nothing above it counts.
+ */
+async function watchName(web: Web): Promise<void> {
+  await evaluate(
+    web,
+    (selector: string, said: string) => {
+      const input = document.querySelector<HTMLElement>(selector)
+      if (input === null) throw new Error('No Name field on screen')
+      const scene = input.closest<HTMLElement>('[data-scene-role="top"]')!
+      const buttons = [
+        ...scene.querySelectorAll<HTMLElement>('[role="button"]')
+      ]
+      const at = buttons.findIndex(node => node.textContent === 'Save name')
+      const [save, next] = [buttons[at], buttons[at + 1]]
+      const frames: unknown[] = []
+      const page = window as unknown as {
+        nameWatch: { frames: unknown[]; on: boolean }
+      }
+      const watch = { frames, on: true }
+      page.nameWatch = watch
+      const note = (t: number): void => {
+        if (!watch.on) return
+        let opacity = 0
+        for (const line of scene.querySelectorAll('[role="alert"]')) {
+          if (line.textContent !== said) continue
+          let shown = 1
+          for (
+            let node: Element | null = line;
+            node !== null && node !== scene;
+            node = node.parentElement
+          )
+            shown *= Number(getComputedStyle(node).opacity)
+          opacity = Math.max(opacity, shown)
+        }
+        const top = input.getBoundingClientRect().top
+        frames.push({
+          t,
+          opacity,
+          save: save.getBoundingClientRect().top - top,
+          next: next.getBoundingClientRect().top - top
+        })
+        requestAnimationFrame(note)
+      }
+      requestAnimationFrame(note)
+    },
+    NAME_INPUT,
+    TAKEN
+  )
+  // A few frames at rest, to start from.
+  await new Promise(resolve => setTimeout(resolve, 200))
+}
+
+/** Waits for the reason to be there, or gone, and at rest. */
+async function nameSettled(web: Web, shown: boolean): Promise<void> {
+  await web.web.waitFor(
+    (said: string, wanted: boolean) =>
+      [...document.querySelectorAll('[role="alert"]')].some(
+        node => node.textContent === said
+      ) === wanted,
+    { timeout: 15000 },
+    TAKEN,
+    shown
+  )
+  await new Promise(resolve => setTimeout(resolve, 800))
+}
+
+/** Every frame `watchName` noted, once the reason has come, or gone. */
+async function nameFrames(web: Web, shown: boolean): Promise<NameFrame[]> {
+  await nameSettled(web, shown)
+  return await evaluate(web, () => {
+    const page = window as unknown as {
+      nameWatch: { frames: NameFrame[]; on: boolean }
+    }
+    page.nameWatch.on = false
+    return page.nameWatch.frames
+  })
+}
+
+/**
+ * The line eased: at least four frames lie between where it started and where
+ * it ended, for its strength and for each thing below it, and none turns back.
+ */
+function expectNameEased(
+  what: string,
+  frames: NameFrame[],
+  way: 'in' | 'out'
+): void {
+  const sign = way === 'in' ? 1 : -1
+  for (const [key, least] of [
+    ['opacity', 0.9],
+    ['save', 10],
+    ['next', 10]
+  ] as const) {
+    const values = frames.map(frame => frame[key])
+    const [start, end] = [values[0], values[values.length - 1]]
+    const slack = key === 'opacity' ? 0.01 : 0.5
+    const shown = `${what} ${key}: ${values.map(value => value.toFixed(2)).join(' ')}`
+    expect((end - start) * sign, shown).greaterThan(least)
+    expect(
+      values.filter(
+        value => (value - start) * sign > slack && (end - value) * sign > slack
+      ).length,
+      shown
+    ).at.least(4)
+    for (let i = 1; i < values.length; i++)
+      expect((values[i] - values[i - 1]) * sign, shown).at.least(-slack)
+  }
+}
+
+/** Has the browser answer the group's next saves with a refusal, until its mocks are cleared. */
+async function refuseName(web: Web, kind: string, id: string): Promise<void> {
+  await web.m.mockNetwork({
+    url: `*/api/v1/groups/${kind}/${id}`,
+    method: 'PUT',
+    response: {
+      status: 409,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: 'conflict', message: TAKEN })
+    }
+  })
+}
+
+/** Types one more letter in the Name field. */
+async function typeOneMore(web: Web): Promise<void> {
+  await web.m.inputText({ text: 's' })
+}
+
+async function storedName(web: Web, kind: string, id: string): Promise<string> {
+  const read = await api(web, 'GET', `/${kind}s/${id}`)
+  return read.body.group.name as string
+}
+
+const nameTyped = async (web: Web): Promise<string> =>
+  await evaluate(
+    web,
+    (selector: string) =>
+      document.querySelector<HTMLInputElement>(selector)!.value,
+    NAME_INPUT
+  )
+
+/** The reason stands under the field, before Save name, seen without a scroll. */
+async function expectUnderField(web: Web, what: string): Promise<void> {
+  const seen = await evaluate(
+    web,
+    (selector: string, said: string) => {
+      const input = document.querySelector<HTMLElement>(selector)!
+      const scene = input.closest<HTMLElement>('[data-scene-role="top"]')!
+      const lines = [...scene.querySelectorAll('[role="alert"]')].filter(
+        node => node.textContent === said
+      )
+      const save = [
+        ...scene.querySelectorAll<HTMLElement>('[role="button"]')
+      ].find(node => node.textContent === 'Save name')!
+      const box = lines[0].getBoundingClientRect()
+      const over = document.elementFromPoint(
+        box.left + Math.min(20, box.width / 2),
+        box.top + box.height / 2
+      )
+      return {
+        lines: lines.length,
+        top: box.top,
+        bottom: box.bottom,
+        input: input.getBoundingClientRect().bottom,
+        save: save.getBoundingClientRect().top,
+        window: window.innerHeight,
+        uncovered: over !== null && lines[0].contains(over)
+      }
+    },
+    NAME_INPUT,
+    TAKEN
+  )
+  const shown = `${what}: ${JSON.stringify(seen)}`
+  expect(seen.lines, shown).equals(1)
+  expect(seen.top, shown).at.least(seen.input)
+  expect(seen.bottom, shown).at.most(seen.save)
+  expect(seen.top, shown).at.least(0)
+  expect(seen.bottom, shown).at.most(seen.window)
+  expect(seen.uncovered, shown).equals(true)
+}
+
+/**
+ * Refuses the name of one group and follows its reason in, out as a letter is
+ * typed, in again, and out as the next save starts, which goes through. It
+ * eases each time.
+ */
+async function refusedName(
+  ctx: HarnessContext,
+  opened: Opened,
+  kind: 'league' | 'team' | 'division',
+  pass: string
+): Promise<void> {
+  const { web, ids } = opened
+  const id = { league: ids.leagueA, team: ids.teamA, division: ids.divisionA }[
+    kind
+  ]
+  const at = `${kind} ${pass}`
+  await go(
+    opened,
+    web,
+    `/groups/${kind}/${id}/settings`,
+    `${kind.toUpperCase()} DETAILS`
+  )
+  const before = await storedName(web, kind, id)
+  const typed = `${kind[0].toUpperCase()}${kind.slice(1)} ${pass.replace(/\W+/g, ' ')}`
+  await fill(web, 'Name', typed)
+  await refuseName(web, kind, id)
+  await watchName(web)
+  await tap(web, 'Save name')
+  expectNameEased(`${at} refused`, await nameFrames(web, true), 'in')
+  await expectUnderField(web, at)
+  await ctx.checkpoint(
+    `refused-name-${at.replace(/\W+/g, '-')}`,
+    {
+      expect: [
+        { text: literal(TAKEN) },
+        { text: 'Retry settings', absent: true }
+      ],
+      readBack: async () => {
+        expect(await nameTyped(web)).equals(typed)
+        expect(await storedName(web, kind, id)).equals(before)
+      }
+    },
+    web.m
+  )
+  if (kind === 'league' && pass === '402')
+    await web.m.takeScreenshot(ctx.artifact('refused-name.png'))
+
+  await web.m.tapOn({ css: NAME_INPUT, timeout: 10000 })
+  await watchName(web)
+  await typeOneMore(web)
+  expectNameEased(`${at} typed`, await nameFrames(web, false), 'out')
+  const longer = await nameTyped(web)
+  expect(longer.length, 'one letter more').equals(typed.length + 1)
+
+  await watchName(web)
+  await tap(web, 'Save name')
+  expectNameEased(`${at} refused again`, await nameFrames(web, true), 'in')
+  await web.m.clearNetworkMocks()
+  await watchName(web)
+  await tap(web, 'Save name')
+  await contains(web, 'Name saved')
+  expectNameEased(`${at} saved`, await nameFrames(web, false), 'out')
+  expect(await storedName(web, kind, id)).equals(longer)
+}
+
+/** Films the team's reason coming and going; nothing is judged from it. */
+async function filmRefusedName(
+  ctx: HarnessContext,
+  opened: Opened
+): Promise<void> {
+  const { web, ids } = opened
+  await go(opened, web, settingsPath(opened), 'TEAM DETAILS')
+  await refuseName(web, 'team', ids.teamA)
+  await fill(web, 'Name', 'Team on film')
+  const film = await recordPage(web, ctx.artifact('refused-name-motion.mp4'))
+  try {
+    await tap(web, 'Save name')
+    await nameSettled(web, true)
+    await web.m.tapOn({ css: NAME_INPUT, timeout: 10000 })
+    await typeOneMore(web)
+    await nameSettled(web, false)
+  } catch (error) {
+    await film.stopAfterFailure()
+    throw error
+  }
+  await film.stop()
+  await web.m.clearNetworkMocks()
+}
+
 export default defineHarness({
   id: 'account/settings/team-settings',
   title:
@@ -104,6 +392,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/GroupSettingsScreen.tsx',
+    'src/app/components/TextField.tsx',
     'src/app/screens/AddPeopleScreen.tsx',
     'src/app/screens/GroupPeoplePage.tsx',
     'src/app/screens/ManagePlayers.tsx',
@@ -185,6 +474,19 @@ export default defineHarness({
       })
       await tap(web, `Resend invitation to ${parent}`)
       await contains(web, 'Sent again')
+    },
+    'refused-name': async ctx => {
+      const world = await ctx.fixture('settings-league')
+      for (const size of [PHONE, { width: 1280, height: 900 }]) {
+        const opened = await openSettings(ctx, { size, world })
+        const { web } = opened
+        const width = String(size.width)
+        for (const kind of ['league', 'team', 'division'] as const)
+          await refusedName(ctx, opened, kind, width)
+        if (size === PHONE) await filmRefusedName(ctx, opened)
+        // One browser at a time: they are shared.
+        await web.close()
+      }
     },
     'manage-players': async ctx => {
       const opened = await harbor(ctx)

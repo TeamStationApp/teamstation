@@ -373,8 +373,8 @@ const NOTE = 'Editing this reference time frame does not move scheduled games.'
 
 /**
  * A division's refused saves: a time frame's and a season's line each under
- * its own row, on the row's inset, and the name's at the foot with Retry
- * settings. Each grows in, and collapses on the save that goes through.
+ * its own row, on the row's inset, and the name's under its field, with no
+ * Retry settings. Each grows in, and collapses on the save that goes through.
  */
 async function timeFrameRefused(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
@@ -477,11 +477,18 @@ async function timeFrameRefused(ctx: HarnessContext): Promise<void> {
       await moves('division-error', async () => {
         await page.press('Save name')
       })
-      await page.text('Retry settings')
+      await page.text(REFUSED)
+      await m.waitForAnimationToEnd()
+      const said = await textBox(web, REFUSED)
+      const label = await textBox(web, 'NAME')
+      const save = await textBox(web, 'Save name')
+      expect(said.top, 'under the Name field').greaterThan(label.bottom)
+      expect(said.bottom, 'before Save name').lessThan(save.top)
+      await page.lacks('Retry settings')
       await moves('division-error-gone', async () => {
         await page.press('Save name')
       })
-      await page.textGone('Retry settings')
+      await page.textGone(REFUSED)
 
       for (const [what, { title, note, line }] of Object.entries({
         frame,

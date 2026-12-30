@@ -9,7 +9,11 @@ import type { IconName } from './Icon'
 import { LockableInput, useBorderInk, useLockedInk } from './LockableInput'
 import { useEasedValue } from './presenceMotion'
 import { Reveal } from './Reveal'
-import { moveScreenReader, useScreenReaderWatch } from './screenReader'
+import {
+  announceOnIos,
+  moveScreenReader,
+  useScreenReaderWatch
+} from './screenReader'
 import { Swapped } from './Swapped'
 
 export interface TextFieldProps {
@@ -25,6 +29,12 @@ export interface TextFieldProps {
   /** Shown at the right of the label, e.g. "Forgot?". */
   action?: { label: string; onPress: () => void }
   error?: string
+  /**
+   * For an error that answers something the person did, such as a refused
+   * save, rather than one checked as they type: a screen reader says it as it
+   * appears.
+   */
+  announceError?: boolean
   onSubmitEditing?: () => void
   onFocus?: () => void
   disabled?: boolean
@@ -75,6 +85,7 @@ export function TextField(props: TextFieldProps): React.ReactElement {
     autoComplete = 'off',
     action,
     error,
+    announceError = false,
     onSubmitEditing,
     disableFullscreenUI,
     autoCapitalize = 'none'
@@ -88,6 +99,10 @@ export function TextField(props: TextFieldProps): React.ReactElement {
     useEasedValue(focused ? 1 : 0, startFrames()),
     useEasedValue(error != null ? 1 : 0, startFrames())
   )
+  const announced = announceError ? error : undefined
+  useEffect(() => {
+    if (announced != null) announceOnIos(announced)
+  }, [announced])
   const input = useRef<React.ComponentRef<typeof TextInput> | null>(null)
   const { inputRef } = props
   // The caller's ref is given the input here: the animated input reads the ref
@@ -301,7 +316,17 @@ export function TextField(props: TextFieldProps): React.ReactElement {
       </View>
       <Reveal shown={error != null} gapBefore={theme.rem(theme.spaceSmRem)}>
         <Swapped swapKey={error ?? ''}>
-          <Text style={styles.error}>{error}</Text>
+          <Text
+            // A browser says an alert as it appears. A phone does not: Android
+            // says a live region, and iOS what `announceOnIos` hands it.
+            accessibilityRole={announceError ? 'alert' : undefined}
+            accessibilityLiveRegion={
+              announceError && Platform.OS === 'android' ? 'polite' : undefined
+            }
+            style={styles.error}
+          >
+            {error}
+          </Text>
         </Swapped>
       </Reveal>
     </View>

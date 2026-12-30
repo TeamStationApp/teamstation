@@ -51,3 +51,15 @@ export function moveScreenReader(
 ): void {
   if (reader.on) AccessibilityInfo.sendAccessibilityEvent(node, 'focus')
 }
+
+/**
+ * On an iPhone or iPad, has a screen reader say `text` after what it is
+ * saying. Android and browsers say what appears in a live region instead.
+ */
+export function announceOnIos(text: string): void {
+  if (Platform.OS === 'ios')
+    AccessibilityInfo.announceForAccessibilityWithOptions(text, {
+      queue: true,
+      priority: 'low'
+    })
+}
