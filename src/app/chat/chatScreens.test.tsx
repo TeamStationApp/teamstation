@@ -641,6 +641,61 @@ describe('shared chat device approvals', function () {
     expect(controller.snapshot().ready).equals(false)
   })
 
+  it('says whether a decision was taken', async function () {
+    const fake = new FakeKeys()
+    const client = fake.client()
+    const setup = {
+      client,
+      store: new MemoryStore(),
+      userId: USER,
+      device: DEVICE
+    }
+    await ensureEnrolled(setup)
+    const pending = request(fake)
+    const controller = new DeviceApprovals(setup, undefined, 0)
+    controllers.push(controller)
+    controller.start()
+    await until('ready controller', () => controller.snapshot().ready)
+    expect(await controller.decide(pending.id, 'approve')).equals(true)
+    request(fake, 'clk_declined')
+    expect(await controller.decide('clk_declined', 'decline')).equals(true)
+    // Gone from the server's list: answered elsewhere.
+    expect(await controller.decide('clk_declined', 'decline')).equals(false)
+
+    const { approveChatLink, declineChatLink } = client
+    request(fake, 'clk_late')
+    for (const reason of ['linkApproved', 'linkDeclined', 'linkExpired']) {
+      const refuse = async (): Promise<never> => {
+        throw new HttpError('conflict', 'Too late', { reason })
+      }
+      client.approveChatLink = refuse
+      client.declineChatLink = refuse
+      for (const decision of ['approve', 'decline'] as const)
+        expect(
+          await controller.decide('clk_late', decision),
+          `${decision}, ${reason}`
+        ).equals(false)
+      expect(controller.snapshot().error).equals(undefined)
+    }
+    client.approveChatLink = approveChatLink
+
+    let release: () => void = () => undefined
+    const blocked = new Promise<void>(resolve => {
+      release = resolve
+    })
+    client.declineChatLink = async id => {
+      await blocked
+      return await declineChatLink(id)
+    }
+    const first = controller.decide('clk_late', 'decline')
+    await until('busy decision', () => controller.snapshot().busy != null)
+    expect(await controller.decide('clk_late', 'approve')).equals(false)
+    release()
+    expect(await first).equals(true)
+    controller.stop()
+    expect(await controller.decide('clk_late', 'approve')).equals(false)
+  })
+
   it('reads approval keys without overwriting concurrent engine pins, epochs or PUKs', async function () {
     for (const action of ['refresh', 'approve'] as const) {
       const fake = new FakeKeys()

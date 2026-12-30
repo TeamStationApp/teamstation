@@ -27664,6 +27664,7 @@
       "title": "A new browser asks to read the chats, and an approved one declines or approves it",
       "kind": "e2e",
       "covers": [
+        "src/app/screens/NotificationsScreen.tsx",
         "src/app/chat/DeviceApprovalPrompt.tsx",
         "src/app/chat/deviceApprovals.ts",
         "src/app/chat/LinkDeviceScreen.tsx",
@@ -27674,7 +27675,8 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "device-approval"
+        "device-approval",
+        "group-review"
       ],
       "exclusive": false,
       "surfaces": {
@@ -27703,6 +27705,7 @@
       "title": "A new browser asks to read the chats, and an approved one declines or approves it",
       "kind": "e2e",
       "covers": [
+        "src/app/screens/NotificationsScreen.tsx",
         "src/app/chat/DeviceApprovalPrompt.tsx",
         "src/app/chat/deviceApprovals.ts",
         "src/app/chat/LinkDeviceScreen.tsx",
@@ -27713,7 +27716,49 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "device-approval"
+        "device-approval",
+        "group-review"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/device-approval/approval-prompt",
+      "file": "e2e/tests/messaging/device-approval/approval-prompt.e2e.ts"
+    },
+    {
+      "id": "messaging/device-approval/approval-prompt#refusal-closes",
+      "title": "A new browser asks to read the chats, and an approved one declines or approves it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/chat/DeviceApprovalPrompt.tsx",
+        "src/app/chat/deviceApprovals.ts",
+        "src/app/chat/LinkDeviceScreen.tsx",
+        "src/app/chat/ChatDevicesScreen.tsx",
+        "src/app/chat/thisDevice.ts",
+        "src/app/chat/engine/links.ts",
+        "src/server/routes/chatKeys.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "device-approval",
+        "group-review"
       ],
       "exclusive": false,
       "surfaces": {
