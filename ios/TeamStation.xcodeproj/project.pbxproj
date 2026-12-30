@@ -76,6 +76,7 @@
 		C4A7D0520000000000000005 /* ChatVideoPosterFrame.m in Sources */ = {isa = PBXBuildFile; fileRef = C4A7D0520000000000000002 /* ChatVideoPosterFrame.m */; };
 		C4A7D0520000000000000012 /* ChatPhotos.mm in Sources */ = {isa = PBXBuildFile; fileRef = C4A7D0520000000000000011 /* ChatPhotos.mm */; };
 		C4A7D0520000000000000015 /* ShareSheet.mm in Sources */ = {isa = PBXBuildFile; fileRef = C4A7D0520000000000000013 /* ShareSheet.mm */; };
+		C4A7D0520000000000000018 /* ChatPhotoSave.m in Sources */ = {isa = PBXBuildFile; fileRef = C4A7D0520000000000000016 /* ChatPhotoSave.m */; };
 		D4EEEC93B36A4D25AA681001 /* RCTPlanDocument.mm in Sources */ = {isa = PBXBuildFile; fileRef = E62A480C138F4F68BF682001 /* RCTPlanDocument.mm */; };
 		F831D567321D434490F52BE3 /* RCTChatBrowser.mm in Sources */ = {isa = PBXBuildFile; fileRef = F831D567321D434490F52BE4 /* RCTChatBrowser.mm */; };
 		DAF2400A14A8239C28D2D9AF /* Inter-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D7998C265CE8CC50F1720804 /* Inter-Regular.ttf */; };
@@ -92,6 +93,8 @@
 		5A1A5C000000000000000005 /* SplashInstallTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A1A5C000000000000000004 /* SplashInstallTests.swift */; };
 		F831D567321D434490F52BE8 /* SafariServices.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F831D567321D434490F52BE7 /* SafariServices.framework */; };
 		F831D567321D434490F52BE9 /* SafariServices.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F831D567321D434490F52BE7 /* SafariServices.framework */; };
+		C4A7D052000000000000001A /* Photos.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C4A7D0520000000000000019 /* Photos.framework */; };
+		C4A7D052000000000000001C /* UniformTypeIdentifiers.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C4A7D052000000000000001B /* UniformTypeIdentifiers.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -213,6 +216,8 @@
 		C4A7D0520000000000000011 /* ChatPhotos.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = ChatPhotos.mm; sourceTree = "<group>"; };
 		C4A7D0520000000000000013 /* ShareSheet.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = ShareSheet.mm; path = TeamStation/ShareSheet.mm; sourceTree = SOURCE_ROOT; };
 		C4A7D0520000000000000014 /* ShareSheet.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = ShareSheet.h; path = TeamStation/ShareSheet.h; sourceTree = SOURCE_ROOT; };
+		C4A7D0520000000000000016 /* ChatPhotoSave.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = ChatPhotoSave.m; sourceTree = "<group>"; };
+		C4A7D0520000000000000017 /* ChatPhotoSave.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = ChatPhotoSave.h; sourceTree = "<group>"; };
 		E62A480C138F4F68BF682001 /* RCTPlanDocument.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = RCTPlanDocument.mm; path = TeamStation/RCTPlanDocument.mm; sourceTree = SOURCE_ROOT; };
 		F831D567321D434490F52BE4 /* RCTChatBrowser.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = RCTChatBrowser.mm; path = TeamStation/RCTChatBrowser.mm; sourceTree = SOURCE_ROOT; };
 		C4A0E11A2B3C4D5E6F708001 /* RCTCameraOrientation.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = RCTCameraOrientation.mm; path = TeamStation/RCTCameraOrientation.mm; sourceTree = SOURCE_ROOT; };
@@ -220,6 +225,8 @@
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		FFCD8157B944819BB558ECB1 /* chat_crypto.h */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.h; name = chat_crypto.h; path = "../../../crates/chat-crypto/include/chat_crypto.h"; sourceTree = "<group>"; };
 		F831D567321D434490F52BE7 /* SafariServices.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SafariServices.framework; path = System/Library/Frameworks/SafariServices.framework; sourceTree = SDKROOT; };
+		C4A7D0520000000000000019 /* Photos.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Photos.framework; path = System/Library/Frameworks/Photos.framework; sourceTree = SDKROOT; };
+		C4A7D052000000000000001B /* UniformTypeIdentifiers.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UniformTypeIdentifiers.framework; path = System/Library/Frameworks/UniformTypeIdentifiers.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -243,6 +250,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				F831D567321D434490F52BE8 /* SafariServices.framework in Frameworks */,
+				C4A7D052000000000000001A /* Photos.framework in Frameworks */,
+				C4A7D052000000000000001C /* UniformTypeIdentifiers.framework in Frameworks */,
 				0C80B921A6F3F58F76C31292 /* libPods-TeamStation.a in Frameworks */,
 				F3A7C1D20000000000000002 /* PhoneStream in Frameworks */,
 				5A1A5C000000000000000002 /* TeamStationSplash in Frameworks */,
@@ -294,6 +303,8 @@
 			isa = PBXGroup;
 			children = (
 				C4A7D0520000000000000011 /* ChatPhotos.mm */,
+				C4A7D0520000000000000017 /* ChatPhotoSave.h */,
+				C4A7D0520000000000000016 /* ChatPhotoSave.m */,
 				C4A7D0520000000000000001 /* ChatVideoPoster.mm */,
 				C4A7D0520000000000000003 /* ChatVideoPosterFrame.h */,
 				C4A7D0520000000000000002 /* ChatVideoPosterFrame.m */,
@@ -335,6 +346,8 @@
 			isa = PBXGroup;
 			children = (
 				F831D567321D434490F52BE7 /* SafariServices.framework */,
+				C4A7D0520000000000000019 /* Photos.framework */,
+				C4A7D052000000000000001B /* UniformTypeIdentifiers.framework */,
 				ED297162215061F000B7C4FE /* JavaScriptCore.framework */,
 				5DCACB8F33CDC322A6C60F78 /* libPods-TeamStation.a */,
 			);
@@ -873,6 +886,7 @@
 				C4A7D0520000000000000005 /* ChatVideoPosterFrame.m in Sources */,
 				C4A7D0520000000000000012 /* ChatPhotos.mm in Sources */,
 				C4A7D0520000000000000015 /* ShareSheet.mm in Sources */,
+				C4A7D0520000000000000018 /* ChatPhotoSave.m in Sources */,
 				D4EEEC93B36A4D25AA681001 /* RCTPlanDocument.mm in Sources */,
 				F831D567321D434490F52BE3 /* RCTChatBrowser.mm in Sources */,
 				C4A0E11A2B3C4D5E6F708002 /* RCTCameraOrientation.mm in Sources */,
