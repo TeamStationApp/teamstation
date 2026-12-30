@@ -117,18 +117,33 @@ export function motionAbove(node: Element): {
  * The first value `wanted` picks among what the components above `node` keep
  * in their hooks, from the nearest one up.
  */
-export function stateAbove<S>(
+export const stateAbove = <S>(
   node: Element,
+  wanted: (held: unknown) => boolean
+): S => stateIn(pathOf(node), wanted)
+
+/** The same among what the mounted instances of `type` keep: one may draw nothing. */
+export const stateOf = <S>(
+  type: unknown,
+  wanted: (held: unknown) => boolean
+): S =>
+  stateIn(
+    fibers().filter(fiber => fiber.elementType === type),
+    wanted
+  )
+
+function stateIn<S>(
+  among: readonly Fiber[],
   wanted: (held: unknown) => boolean
 ): S {
   interface Hook {
     memoizedState: unknown
     next?: Hook | null
   }
-  for (const at of pathOf(node)) {
+  for (const at of among) {
     let hook = at.memoizedState as Hook | null
     for (; hook != null; hook = hook.next ?? null)
       if (wanted(hook.memoizedState)) return hook.memoizedState as S
   }
-  throw new Error('no component above the node keeps such a value')
+  throw new Error('no such component keeps such a value')
 }

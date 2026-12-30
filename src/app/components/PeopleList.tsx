@@ -1,16 +1,31 @@
-import React from 'react'
-import { View } from 'react-native'
+import React, {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef
+} from 'react'
+import { Platform, View } from 'react-native'
+import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import type { RosterEntry, RosterSection } from '../../common/api'
+import { useStableCallback } from '../hooks/useStableCallback'
 import type { StringKey } from '../locales/en_US'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ActionButton } from './ActionButton'
-import { ListCard } from './ListCard'
+import { Card } from './Card'
+import { useDrawnStart } from './drawnStart'
+import { COPY_FRAMES, EasedRow, type RowWait } from './EasedRow'
 import { ListRow } from './ListRow'
 import { PersonAffiliationLine } from './PersonAffiliationLine'
+import { useReorderedRows } from './presenceMotion'
+import { useLeaving } from './Reveal'
 import { positionLabel } from './roleLabels'
 import { SectionHeader } from './SectionHeader'
+import { rowsInSight, type Sighted, slidesInSight } from './slidesInSight'
 
 /** The sections of a people list, in order, each with its heading. */
 export const PEOPLE_SECTIONS: ReadonlyArray<
@@ -25,6 +40,7 @@ export const PEOPLE_SECTIONS: ReadonlyArray<
 ]
 
 export interface PeopleListProps {
+  /** The same array while nothing was read again. */
   people: RosterEntry[]
   /**
    * What tapping a person opens, or nothing for a row that opens nothing.
@@ -56,7 +72,8 @@ export interface PeopleAdd {
  * A team's roster, or a division's or league's people: Admins, Staff, Players,
  * Family members, Spectators and Followers. The server decides who is in
  * which section; this draws them in order and leaves out an empty one,
- * unless it is `kept`.
+ * unless it is `kept`. Read again while it shows, each section's rows ease to
+ * what changed (`PeopleCard`).
  */
 export function PeopleList({
   people,
@@ -66,10 +83,19 @@ export function PeopleList({
 }: PeopleListProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
+  const sections = useMemo(() => {
+    const found = new Map<RosterSection, RosterEntry[]>()
+    for (const person of people) {
+      const listed = found.get(person.section)
+      if (listed == null) found.set(person.section, [person])
+      else listed.push(person)
+    }
+    return found
+  }, [people])
   return (
     <>
       {PEOPLE_SECTIONS.map(([section, heading]) => {
-        const listed = people.filter(person => person.section === section)
+        const listed = sections.get(section) ?? NOBODY
         if (listed.length === 0 && !kept.includes(section)) return null
         const add = adds[section]
         const testID = `people-add-${section}`
@@ -97,15 +123,7 @@ export function PeopleList({
                 />
               )
             ) : (
-              <ListCard>
-                {listed.map(person => (
-                  <PersonRow
-                    key={person.userId}
-                    person={person}
-                    onPress={onOpen?.(person)}
-                  />
-                ))}
-              </ListCard>
+              <PeopleCard people={listed} keyOf={userIdOf} onOpen={onOpen} />
             )}
           </View>
         )
@@ -113,6 +131,9 @@ export function PeopleList({
     </>
   )
 }
+
+const NOBODY: RosterEntry[] = []
+const userIdOf = (person: RosterEntry): string => person.userId
 
 /** Add Staff and Add Spectator, each opening the group's Add People screen. */
 export function peopleAdds(
@@ -144,8 +165,347 @@ export function peopleAdds(
   }
 }
 
+export interface PeopleCardProps<P extends PersonPresentation> {
+  /** The same array while nothing was read again. */
+  people: readonly P[]
+  /** Names each person's row, with no space in it (`useReorderedRows`). */
+  keyOf: (person: P) => string
+  /** As a `PeopleList`'s. */
+  onOpen?: (person: P) => (() => void) | undefined
+}
+
+/** A person's row, as it is drawn. */
+interface PersonRowDrawn<P> {
+  key: string
+  item: P
+  opens: boolean
+  look: string
+  shown: boolean
+  fresh: boolean
+}
+
+/** What a card last drew. */
+interface CardDrawn<P> {
+  people: readonly P[]
+  rows: ReadonlyArray<PersonRowDrawn<P>>
+}
+
+/**
+ * The card of one section's people. When `people` are read again while it
+ * shows, a row whose person changed fades to its new self as its height eases,
+ * one whose place changed slides there, and people who join or leave grow in
+ * or collapse. What is drawn first stands at once.
+ *
+ * A new read is drawn a few frames late where it changes a row's look: until
+ * then a copy of that row's old look, which will fade out over the new one,
+ * is drawn faintly for its picture to load. Everything the read changes is
+ * then drawn in one render, and a read that comes meanwhile replaces it. A row
+ * out of sight takes its new look at once, with no copy, and below what is in
+ * sight rows come, go and change their height at once too.
+ */
+export function PeopleCard<P extends PersonPresentation>({
+  people,
+  keyOf,
+  onOpen
+}: PeopleCardProps<P>): React.ReactElement {
+  const start = useDrawnStart()
+  const [, drawAgain] = useReducer((count: number) => count + 1, 0)
+  const last = useRef<CardDrawn<P> | undefined>(undefined)
+  const wait = useRef<RowWait | 'over' | undefined>(undefined)
+  const view = useRef<React.ComponentRef<typeof View>>(null)
+  const drawn = useRef<readonly string[]>([])
+  const sighted = useRef<
+    { people: readonly P[]; sight: Sighted | undefined } | undefined
+  >(undefined)
+  /** Whose copies have had their frames: a row that changes later has not. */
+  const readied = useRef<ReadonlySet<string>>(new Set())
+  const was = last.current
+  const wasRows = new Map(was?.rows.map(row => [row.key, row]))
+
+  const asked = new Map<string, PersonRowDrawn<P>>()
+  for (const item of people) {
+    const key = keyOf(item)
+    const opens = onOpen?.(item) != null
+    const look = personLook(item, opens)
+    asked.set(key, { key, item, opens, look, shown: true, fresh: false })
+  }
+  const changed = new Set<string>()
+  for (const { key, look, shown } of was?.rows ?? [])
+    if (shown && asked.has(key) && asked.get(key)!.look !== look)
+      changed.add(key)
+  // Who of them can be seen, asked once for a read: the rest wait for nothing.
+  const differs =
+    changed.size > 0 ||
+    (was != null &&
+      (was.rows.some(({ key, shown }) => shown && !asked.has(key)) ||
+        [...asked.keys()].some(key => !wasRows.has(key))))
+  if (differs && sighted.current?.people !== people)
+    sighted.current = {
+      people,
+      sight: rowsInSight(
+        view.current as unknown as Element | null,
+        drawn.current
+      )
+    }
+  const sight = sighted.current?.sight
+  const eased = new Set(
+    [...changed].filter(key => sight == null || sight.rows.has(key))
+  )
+  const waits = eased.size > 0 && wait.current !== 'over'
+
+  const { entries, gone } = useLeaving(
+    waits && was != null ? was.people : people,
+    keyOf
+  )
+  // Nothing is dragged here: every new order is the server's own.
+  const dropped = useRef(false)
+  const { rows: ordered, layout } = useReorderedRows(entries, dropped, true)
+  // Android draws the old order once more, and with it the old looks.
+  const holds = ordered !== entries && was != null
+  const listed = new Set(entries.map(({ key }) => key))
+  /** Who joins below what can be seen. */
+  const unseen = new Set<string>()
+  const rows: ReadonlyArray<PersonRowDrawn<P>> = holds
+    ? // Not one who has gone since. Who looks the same is given as the newest
+      // read has them, as in the render before, so that no row is drawn anew.
+      was.rows.flatMap(row => {
+        if (!listed.has(row.key)) return []
+        const next = asked.get(row.key)
+        return [next?.look === row.look ? { ...row, item: next.item } : row]
+      })
+    : entries.flatMap(({ key, item, shown }, index) => {
+        if (!shown && sight?.below.has(key) === true) return []
+        // Who was never drawn comes, unless it is below what can be seen: the
+        // row before it is, or the card goes on from there.
+        const before = entries[index - 1]?.key
+        if (
+          was != null &&
+          !wasRows.has(key) &&
+          before != null &&
+          (sight?.below.has(before) === true || unseen.has(before))
+        )
+          unseen.add(key)
+        const fresh = was != null && !wasRows.has(key) && !unseen.has(key)
+        const stays = !shown || (waits && (changed.has(key) || !asked.has(key)))
+        const row = (stays ? wasRows : asked).get(key) ?? asked.get(key)
+        const { opens, look } = row ?? { opens: false, look: '' }
+        return [{ key, item: row?.item ?? item, opens, look, shown, fresh }]
+      })
+
+  const order = rows.map(row => row.key)
+  // Only what can be seen slides. Android is told who will in the render
+  // before, which draws the old order: it goes by the one to come.
+  const seen =
+    layout != null
+      ? slidesInSight(
+          view.current as unknown as Element | null,
+          drawn.current,
+          holds ? entries.map(({ key }) => key) : order
+        )
+      : undefined
+  // A browser's slide scales a row by its old height over its new one, so
+  // there it still eases.
+  const farChange = (key: string): 'eases' | 'stands' =>
+    (layout == null ? sight?.below.has(key) === true : Platform.OS !== 'web')
+      ? 'stands'
+      : 'eases'
+  // Asks for what a press does as it comes, so that no row is drawn anew for
+  // a new `onOpen` that opens the same people.
+  const open = useStableCallback((person: PersonPresentation) => {
+    onOpen?.(person as P)?.()
+  })
+
+  const draw = (next: RowWait | 'over'): void => {
+    wait.current = next
+    drawAgain()
+  }
+  // Set as the copies are to take their rows' places, until that is drawn.
+  const leads = useRef(false)
+  /** Counts the waits, so that one that is over draws nothing. */
+  const turn = useRef(0)
+  /**
+   * Has the thread that draws say when the copies stand there, before the new
+   * looks are drawn: a frame counted here can pass before it has them, and a
+   * row then stood at its end for a frame, before it eased.
+   */
+  const awaitCopies = (): void => {
+    const mine = turn.current
+    const over = (): void => {
+      if (turn.current === mine) draw('over')
+    }
+    scheduleOnUI(() => {
+      'worklet'
+      requestAnimationFrame(() => {
+        scheduleOnRN(over)
+      })
+    })
+  }
+  useLayoutEffect(() => {
+    drawn.current = order
+    if (waits && leads.current) {
+      leads.current = false
+      awaitCopies()
+    }
+    if (waits || holds) return
+    for (const { key, shown } of entries)
+      if (!shown && sight?.below.has(key) === true) gone(key)
+    last.current = { people, rows }
+    wait.current = undefined
+    sighted.current = undefined
+    turn.current++
+    start.drop()
+  })
+  const awaited = waits ? [...eased].join(' ') : undefined
+  useLayoutEffect(() => {
+    if (awaited == null) return
+    turn.current++
+    leads.current = false
+    wait.current = 'copy'
+    readied.current = new Set(awaited.split(' '))
+    start.begin(COPY_FRAMES, () => {
+      if (Platform.OS === 'web') {
+        draw('over')
+        return
+      }
+      leads.current = true
+      draw('whole')
+    })
+  }, [awaited, start])
+
+  return (
+    <Card flush ref={view}>
+      {rows.flatMap(({ key, item, opens, look, shown, fresh }, index) => {
+        const row = (
+          <CardRow
+            key={`row ${key}`}
+            id={key}
+            person={item}
+            look={look}
+            opens={opens}
+            shown={shown}
+            fresh={fresh}
+            waits={
+              (waits || holds) && eased.has(key)
+                ? (wait.current === 'whole' || holds) &&
+                  readied.current.has(key)
+                  ? 'whole'
+                  : 'copy'
+                : undefined
+            }
+            atOnce={
+              changed.has(key) && !eased.has(key) ? farChange(key) : undefined
+            }
+            layout={seen?.rows.has(key) === false ? undefined : layout}
+            onOpen={open}
+            onGone={gone}
+          />
+        )
+        // Named by its place: between two rows that change places it slides
+        // along with them. The look is `CardDivider`'s.
+        return index === 0
+          ? [row]
+          : [
+              <CardLine
+                key={`line ${index}`}
+                layout={seen?.lines.has(index) === false ? undefined : layout}
+              />,
+              row
+            ]
+      })}
+    </Card>
+  )
+}
+
+interface CardRowProps {
+  id: string
+  person: PersonPresentation
+  look: string
+  opens: boolean
+  shown: boolean
+  fresh: boolean
+  waits: RowWait | undefined
+  atOnce: 'eases' | 'stands' | undefined
+  layout: BaseAnimationBuilder | undefined
+  onOpen: (person: PersonPresentation) => void
+  onGone: (id: string) => void
+}
+
+/**
+ * One person's row in a card, drawn again only as something of its own
+ * changes: a card is drawn several times for each read it eases to.
+ */
+const CardRow = memo(function CardRow({
+  id,
+  person,
+  look,
+  opens,
+  shown,
+  fresh,
+  waits,
+  atOnce,
+  layout,
+  onOpen,
+  onGone
+}: CardRowProps): React.ReactElement {
+  const press = useCallback(() => {
+    onOpen(person)
+  }, [onOpen, person])
+  // Kept while the row waits or slides, which its box alone is drawn for.
+  const content = useMemo(
+    () => <PersonRow person={person} onPress={opens ? press : undefined} />,
+    [person, opens, press]
+  )
+  return (
+    <EasedRow
+      testID="person-row"
+      look={look}
+      opens={opens}
+      shown={shown}
+      appear={fresh}
+      waits={waits}
+      atOnce={atOnce}
+      layout={layout}
+      onGone={() => {
+        onGone(id)
+      }}
+    >
+      {content}
+    </EasedRow>
+  )
+})
+
+/** The line between two rows, which slides along with them. */
+const CardLine = memo(function CardLine({
+  layout
+}: {
+  layout: BaseAnimationBuilder | undefined
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <Animated.View testID="person-line" layout={layout} style={styles.line} />
+  )
+})
+
+/**
+ * Everything a person's row shows, by which it fades to its new self. Not
+ * the picture's address, which is signed anew on every read.
+ */
+const personLook = (person: PersonPresentation, opens: boolean): string =>
+  [
+    person.shortName,
+    peopleSubtitle(person),
+    person.affiliations,
+    inheritedPill(person),
+    jerseyLabel(person),
+    opens,
+    person.avatarUrl == null
+  ].join('\n')
+
+const jerseyLabel = ({ jersey }: PersonPresentation): string | undefined =>
+  jersey == null || jersey.trim() === '' ? undefined : `#${jersey.trim()}`
+
 /** Shared member/public presentation; callers alone supply navigation. */
-type PersonPresentation = Pick<
+export type PersonPresentation = Pick<
   RosterEntry,
   | 'userId'
   | 'shortName'
@@ -181,11 +541,7 @@ export function PersonRow({
       }}
       badgeLabel={inheritedPill(person)}
       badgeTone="neutral"
-      trailing={
-        person.jersey == null || person.jersey.trim() === ''
-          ? undefined
-          : `#${person.jersey.trim()}`
-      }
+      trailing={jerseyLabel(person)}
       // None when there is nothing to say: the badge of a row with no second
       // line may go under the name.
       detailContent={
@@ -240,5 +596,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
   section: {
     gap: theme.rem(theme.spaceMdRem)
   },
-  emptyAdd: { alignSelf: 'center' as const }
+  emptyAdd: { alignSelf: 'center' as const },
+  line: {
+    height: 1,
+    marginHorizontal: theme.rem(theme.cardContentInsetRem),
+    backgroundColor: theme.defaultBorderColor
+  }
 }))

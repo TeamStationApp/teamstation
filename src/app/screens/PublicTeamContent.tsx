@@ -6,17 +6,11 @@ import { localityLabel } from '../../common/locality'
 import type { GroupDetail, PublicGame } from '../../common/publicGroups'
 import { ROLE_FLAGS } from '../../common/roles'
 import type { SponsorRowsQuery } from '../../common/sponsors/types'
-import {
-  Card,
-  GameRow,
-  ListCard,
-  ScheduleRow,
-  SectionHeader
-} from '../components'
+import { Card, GameRow, ScheduleRow, SectionHeader } from '../components'
 import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
-import { PersonRow } from '../components/PeopleList'
+import { PeopleCard, type PersonPresentation } from '../components/PeopleList'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { type PagedRows, usePagedList } from '../hooks/usePagedList'
 import { useScreenScope } from '../hooks/useScreenScope'
@@ -128,44 +122,82 @@ export function PublicTeamContent({
           Participating division: {division.name}
         </Text>
       ))}
-      {(['admin', 'staff'] as const).map(section => {
-        const people = detail.staff.filter(
-          person => person.roles.includes('admin') === (section === 'admin')
-        )
-        if (people.length === 0) return null
-        return (
+      <PublicStaff staff={detail.staff} />
+    </View>
+  )
+}
+
+type PublicPerson = PersonPresentation & {
+  /** Names the person's row among their section's. */
+  key: string
+}
+const publicKey = (person: PublicPerson): string => person.key
+
+/**
+ * One section's people, as their rows show them. An older server sends no
+ * ids: a person is then told by their name, and by how many of that name come
+ * before them. Encoded, as a row's key holds no space.
+ */
+function publicPeople(
+  staff: GroupDetail['staff'],
+  section: 'admin' | 'staff'
+): PublicPerson[] {
+  const named = new Map<string, number>()
+  return staff
+    .filter(person => person.roles.includes('admin') === (section === 'admin'))
+    .map(person => {
+      const before = named.get(person.name) ?? 0
+      if (person.userId === '') named.set(person.name, before + 1)
+      return {
+        key:
+          person.userId === ''
+            ? `${encodeURIComponent(person.name)}:${before}`
+            : person.userId,
+        userId: person.userId,
+        shortName: person.name,
+        section,
+        isHeadCoach: person.isHeadCoach,
+        staffRoles: ROLE_FLAGS.filter(role => person.roles.includes(role)),
+        avatarUrl: person.avatarUrl,
+        inheritedFrom: person.inheritedFrom ?? null,
+        jersey: null,
+        positions: []
+      }
+    })
+}
+
+/** The team's Admins and Staff, as rows that open nothing. */
+function PublicStaff({
+  staff
+}: {
+  staff: GroupDetail['staff']
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const sections = useMemo(
+    () =>
+      (['admin', 'staff'] as const).map(section => ({
+        section,
+        people: publicPeople(staff, section)
+      })),
+    [staff]
+  )
+  return (
+    <>
+      {sections.map(({ section, people }) =>
+        people.length === 0 ? null : (
           <View key={section} style={styles.section} testID="public-staff">
             <SectionHeader
               title={section === 'admin' ? 'Admins' : 'Staff'}
               note={String(people.length)}
             />
-            <ListCard>
-              {people.map((person, index) => (
-                <PersonRow
-                  key={index}
-                  person={{
-                    userId: person.userId,
-                    shortName: person.name,
-                    section,
-                    isHeadCoach: person.isHeadCoach,
-                    staffRoles: ROLE_FLAGS.filter(role =>
-                      person.roles.includes(role)
-                    ),
-                    avatarUrl: person.avatarUrl,
-                    inheritedFrom: person.inheritedFrom ?? null,
-                    jersey: null,
-                    positions: []
-                  }}
-                />
-              ))}
-            </ListCard>
+            <PeopleCard people={people} keyOf={publicKey} />
           </View>
         )
-      })}
-      {detail.staff.length === 0 && (
+      )}
+      {staff.length === 0 && (
         <Text style={styles.hint}>No public staff listed.</Text>
       )}
-    </View>
+    </>
   )
 }
 
