@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
-import { Chat2UI } from '../../../../src/test/chat2Ui'
+import { APP_STARTED_BY_LINK, Chat2UI } from '../../../../src/test/chat2Ui'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import {
   frames,
@@ -21,10 +21,12 @@ import {
   videoSize
 } from '../../../core/video'
 import type { Chat2Fixture, Chat2Surface } from '../../../fixtures/chat2Fixture'
+import { onceMoreOnTimeout } from '../../../rigs/app/appearance'
 import { appLink } from '../../../rigs/app/pointAtStack'
 import { exactText, type PublicNode } from '../../../rigs/chat2Maestro'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { type ImeDevice, type ImeMode, observeAndroidIme } from './androidIme'
+import { iphoneVariant } from './conversationAppearance'
 
 /** The sizes the chat2 web surfaces had: a desktop, a phone-width window, a touch phone, a 320 px phone. */
 export const WEB_SURFACES: Record<
@@ -102,6 +104,11 @@ export async function conversationUi(
     // A browser of this run's own, as a fresh profile was.
     fields.freshBrowserProfile = 'harness'
   }
+  if (surface === 'ios')
+    fields.nativeVariant = iphoneVariant(
+      onceMoreOnTimeout(ctx.attached('phone'), ctx.degrade),
+      f.appId
+    )
   Object.assign(ui, fields)
   const device = fields.device as Chat2UI['device'] & Record<string, any>
   Object.assign(ui, {
@@ -168,7 +175,7 @@ export async function conversationUi(
         if (!(await ui.visible(routed, 45000))) {
           await device.stopApp({ appId: f.appId })
           ui.steps.push({
-            name: 'App started by its unrouted link',
+            name: APP_STARTED_BY_LINK,
             path,
             outcome: 'passed'
           })

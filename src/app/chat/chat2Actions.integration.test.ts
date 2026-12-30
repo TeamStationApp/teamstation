@@ -1562,14 +1562,17 @@ describe('chat native capture readiness transport', function () {
             args.text === 'Cancel reply'
           )
             throw Object.assign(new Error('Absent'), { code: 'COMMAND_FAILED' })
-          if (typeof args.id === 'string')
+          if (typeof args.id === 'string') {
+            // Asked for by its anchored id, a node answers its own.
+            const id = args.id.replace(/^\^|\$$/g, '')
             return {
               element: {
-                id: args.id,
+                id,
                 enabled: true,
-                bounds: args.id === 'chat-composer' ? input : band
+                bounds: id === 'chat-composer' ? input : band
               }
             }
+          }
           const text = String(args.text)
           if (!(text in buttons))
             throw new Error('Unexpected public control query')
@@ -1746,17 +1749,24 @@ describe('chat native capture readiness transport', function () {
       ])
     })
   })
-  it('requires exact frames when focused positive keyboard proof was not requested', async function () {
+  it('takes a blinking caret for a change of the composer when no focused field was asked for', async function () {
     await withSlowMetadata(async () => {
       const { ui } = composer('caret')
       await captureFailure(
         observeComposerCaptureReady(ui, { focused: false, reply: true })
       )
-      for (const sample of captureObservation(ui).samples) {
+      const { samples } = captureObservation(ui)
+      for (const sample of samples)
         expect(sample.rawPairStable).not.equals(true)
-        for (const frame of sample.rawFrames ?? [])
-          expect(frame.comparison).equals(undefined)
-      }
+      const compared = samples
+        .flatMap(sample => sample.rawFrames ?? [])
+        .flatMap(frame => (frame.comparison == null ? [] : [frame.comparison]))
+      expect(compared).not.deep.equals([])
+      for (const comparison of compared)
+        expect(comparison).deep.include({
+          accepted: false,
+          reason: 'the composer changed'
+        })
     })
   })
   for (const mode of [

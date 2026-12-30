@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { after, describe, it } from 'mocha'
 
+import { APP_STARTED_BY_LINK } from '../../../../src/test/chat2Ui'
 import type { HarnessContext } from '../../../core/spec'
 import type { Chat2Fixture } from '../../../fixtures/chat2Fixture'
 import type { AndroidCaptureIme } from '../../../rigs/chat2Maestro'
@@ -118,5 +119,59 @@ describe('conversationUi: the Android IME from Mason keyboardVisible', function 
     expect(reads()).equals(2)
     expect(read.bounds).deep.equals(FRAME)
     expect(JSON.parse(readFileSync(read.rawPath, 'utf8'))).deep.equals(SHOWN)
+  })
+})
+
+describe('conversationUi: on a phone', function () {
+  const runDir = mkdtempSync(join(tmpdir(), 'conversation-ui-'))
+  after(function () {
+    rmSync(runDir, { recursive: true, force: true })
+  })
+
+  /** The chat UI on a fake phone that records what it is asked. */
+  async function phoneUi(
+    surface: 'ios' | 'android'
+  ): Promise<{ ui: any; calls: string[] }> {
+    const calls: string[] = []
+    const ctx = {
+      runDir,
+      stack: { origin: 'https://stack.example.test' },
+      attached: () => ({
+        platformInfo: async () => ({ platform: surface }),
+        stopApp: async ({ appId }: { appId: string }) => {
+          calls.push('stop ' + appId)
+        }
+      })
+    } as unknown as HarnessContext
+    const fixture = { appId: 'app.example.test' } as unknown as Chat2Fixture
+    const { ui } = await conversationUi(ctx, fixture, surface, 'variants')
+    Object.assign(ui, {
+      openNativeLink: async (path: string) => {
+        calls.push('link ' + path)
+      },
+      visible: async () => false
+    })
+    return { ui, calls }
+  }
+
+  it('starts the stopped app by a link it dropped twice, and says so', async function () {
+    const { ui, calls } = await phoneUi('ios')
+    await ui.open('/chat')
+    expect(calls).deep.equals([
+      'link /chat',
+      'link /chat',
+      'stop app.example.test',
+      'link /chat'
+    ])
+    expect(ui.steps.at(-1)).deep.equals({
+      name: APP_STARTED_BY_LINK,
+      path: '/chat',
+      outcome: 'passed'
+    })
+  })
+
+  it('sets an iPhone’s variants through Mason, and no Android phone’s', async function () {
+    expect((await phoneUi('ios')).ui.nativeVariant).a('function')
+    expect((await phoneUi('android')).ui.nativeVariant).equals(undefined)
   })
 })
