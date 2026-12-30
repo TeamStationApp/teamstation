@@ -42,7 +42,9 @@ export interface Crossover {
 
 /**
  * Finds what makes a run's game a crossover, or null for a division's own
- * game: its away team plays in another division of its division's group.
+ * game: its away team plays in another division of its division's group. Of
+ * several, that is the one that asks for the most interleague games, the first
+ * on a tie, as the engine has it (`RunContext::groupDivision`).
  */
 export function crossoversOf(
   snap: Snapshot
@@ -69,10 +71,17 @@ export function crossoversOf(
     // A team of both divisions plays the division's own game, unless the
     // engine placed it as a crossover.
     if (groupId == null && divisions.includes(divisionId)) return null
-    const other = divisions.find(
+    const asks = (id: string): number => group.interleagueGames[id] ?? 0
+    const others = divisions.filter(
       id => id !== divisionId && groupOf.get(id) === group
     )
-    return other == null ? null : { divisionId: other, group }
+    if (others.length === 0) return null
+    return {
+      divisionId: others.reduce((most, id) =>
+        asks(id) > asks(most) ? id : most
+      ),
+      group
+    }
   }
 }
 

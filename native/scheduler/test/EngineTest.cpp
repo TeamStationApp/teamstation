@@ -1725,6 +1725,56 @@ TEST_CASE("a division at 0 plays no crossover, and one that asks alone has too f
   }
 }
 
+TEST_CASE("a team of two of the group's divisions plays its crossovers for the one that asks for more") {
+  // l0 asks for none and l1 for two of its four games: the team of both plays
+  // l1's two crossovers, whichever of its divisions the run lists first.
+  for (const bool last : {false, true}) {
+    Run run = fixtures::groupOf({4, 4, 4}, {0, 2, 2}, 2);
+    if (last) std::swap(run.divisions[0], run.divisions[1]);
+    const std::string both = "tem_l1_1";
+    for (fixtures::Division& division : run.divisions)
+      if (division.id == "sea_l0") division.participants[0] = both;
+    const json::Value built = fixtures::build(run);
+    const json::Value& option = firstOption(built);
+    CHECK(option.find("unmet")->array.empty());
+    int crossovers = 0;
+    std::map<std::string, int> own;
+    for (const Played& game : playedIn(option)) {
+      if (game.home != both && game.away != both) continue;
+      if (game.crossover)
+        ++crossovers;
+      else
+        ++own[game.division];
+    }
+    CHECK(crossovers == 2);
+    CHECK(own["sea_l0"] == 2);
+    CHECK(own["sea_l1"] == 2);
+    const json::Value& group = built.find("groups")->array.front();
+    CHECK(fixtures::number(group.find("wanted")) == 8);
+    CHECK(fixtures::number(group.find("placed")) == 8);
+
+    // Published, those games count toward the same division's number.
+    run.fixed = published(option);
+    const json::Value again = fixtures::build(run);
+    CHECK(firstOption(again).find("games")->array.empty());
+    CHECK(firstOption(again).find("unmet")->array.empty());
+
+    // They take none of the other division's games: one cancelled comes back.
+    const auto cancelled =
+        std::find_if(run.fixed.begin(), run.fixed.end(), [&](const fixtures::Game& game) {
+          return game.division == "sea_l0" && (game.home == both || game.away == both);
+        });
+    REQUIRE(cancelled != run.fixed.end());
+    run.fixed.erase(cancelled);
+    const json::Value back = fixtures::build(run);
+    const auto placed = playedIn(firstOption(back));
+    REQUIRE(placed.size() == 1);
+    CHECK(placed[0].division == "sea_l0");
+    CHECK((placed[0].home == both || placed[0].away == both));
+    CHECK(firstOption(back).find("unmet")->array.empty());
+  }
+}
+
 TEST_CASE("a fixed crossover counts toward each side's own number and what the two may meet") {
   Run run = fixtures::groupOf({4, 4}, {2, 2}, 4);
   run.groups[0].each = {3, 2};

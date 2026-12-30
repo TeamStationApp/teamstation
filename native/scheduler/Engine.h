@@ -395,6 +395,9 @@ struct RunContext {
   }
   const DivisionContext* divisionOf(const std::string& id) const;
   bool playsIn(int team, int division) const;
+  // The division of a group a team plays its crossovers for: of several, the
+  // one that asks for the most, the first on a tie. -1 when it has none there.
+  int groupDivision(int team, int group) const;
   // The division of the same group a team visits `division` from; -1 when it
   // plays in `division` itself, or in none of the group's.
   int visitsFrom(int team, int division) const;
@@ -506,8 +509,9 @@ struct Targets {
 
 // A team's fixed games that count toward its division's target: those inside
 // the division but exhibitions, which hold their time and count toward none,
-// and its fixed crossovers beyond its `interleague`, each in the place
-// of a game inside the division, so that no team plays more than its total.
+// and in its `groupDivision` its fixed crossovers beyond the `interleague`,
+// each in the place of a game inside the division, so that no team plays more
+// than its total.
 struct TeamCounts {
   int regular = 0;
 };
@@ -532,7 +536,7 @@ std::vector<Matchup> divisionMatchups(const RunContext& context,
                                     const DivisionContext& division,
                                     const Targets& targets, uint32_t seed);
 
-// A team of a division group, under one of the group's divisions.
+// A team of a division group, under its `groupDivision`.
 struct GroupTeam {
   int team = 0;
   int division = 0;

@@ -303,14 +303,19 @@ bool RunContext::playsIn(int team, int division) const {
          contains(divisionsOf[team], division);
 }
 
-int RunContext::visitsFrom(int team, int division) const {
-  const int group = input->divisions[division].group;
-  if (group < 0 || team < 0 || team >= static_cast<int>(divisionsOf.size()) ||
-      contains(divisionsOf[team], division))
-    return -1;
+int RunContext::groupDivision(int team, int group) const {
+  if (group < 0 || team < 0 || team >= static_cast<int>(divisionsOf.size())) return -1;
+  int most = -1;
   for (const int own : divisionsOf[team])
-    if (input->divisions[own].group == group) return own;
-  return -1;
+    if (input->divisions[own].group == group &&
+        (most < 0 || input->divisions[own].interleague > input->divisions[most].interleague))
+      most = own;
+  return most;
+}
+
+int RunContext::visitsFrom(int team, int division) const {
+  return playsIn(team, division) ? -1
+                                 : groupDivision(team, input->divisions[division].group);
 }
 
 Crossing RunContext::crossingOf(const std::string& divisionId, int home, int away) const {

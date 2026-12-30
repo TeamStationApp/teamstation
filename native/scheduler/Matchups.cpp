@@ -75,7 +75,10 @@ std::unordered_map<int, TeamCounts> fixedCounts(const Division& division,
   if (division.group >= 0)
     for (const auto& [team, held] : fixedHosting(context, division.group)) {
       const auto found = counts.find(team);
-      if (found != counts.end())
+      if (found == counts.end()) continue;
+      // They are those of one of its divisions, and take no game of another's.
+      const int own = context.groupDivision(team, division.group);
+      if (context.input->divisions[own].id == division.id)
         found->second.regular += std::max(0, held.games() - division.interleague);
     }
   return counts;
@@ -296,7 +299,8 @@ std::vector<GroupTeam> groupTeams(const RunContext& context, int group) {
   for (const DivisionContext& division : context.divisions) {
     if (division.division->group != group) continue;
     for (const int team : division.teams)
-      if (context.isActive(team) && seen.insert(team).second)
+      if (context.isActive(team) &&
+          context.groupDivision(team, group) == division.index && seen.insert(team).second)
         out.push_back({team, division.index});
   }
   return out;

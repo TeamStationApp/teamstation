@@ -146,6 +146,26 @@ describe('the checks of a run of several leagues', () => {
     expect(crossoversOf(snap)(game())).equals(null)
   })
 
+  it('takes a visitor of two divisions of the group for the one that asks for more', () => {
+    const NORTH = 'sea_Northside_Majors'
+    const visitor = 'tem_Eastside_Majors_1'
+    const from = (east: number, north: number): string | undefined => {
+      const snap = run()
+      const [group] = snap.run!.groups
+      group.divisionIds.push(NORTH)
+      group.interleagueGames = { [WEST]: 3, [EAST]: east, [NORTH]: north }
+      snap.engine.divisions.push({
+        ...snap.engine.divisions[0],
+        id: NORTH,
+        participants: [visitor, 'tem_Northside_Majors_1']
+      })
+      return crossoversOf(snap)(game())?.divisionId
+    }
+    expect(from(0, 4)).equals(NORTH)
+    expect(from(4, 2)).equals(EAST)
+    expect(from(3, 3)).equals(EAST)
+  })
+
   it('accepts a crossover added by hand, and refuses a visitor from outside the group', () => {
     expect(refusal(game())).equals(null)
     const notTheirs = 'Choose two of Westside_Majors’s teams'
