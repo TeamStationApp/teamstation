@@ -1,0 +1,107 @@
+--- a/ios/Video/RCTVideo.swift
++++ b/ios/Video/RCTVideo.swift
+@@ -405,10 +405,15 @@
+     @objc
+     func audioRouteChanged(notification: NSNotification!) {
+         if let userInfo = notification.userInfo {
+-            let reason: AVAudioSession.RouteChangeReason! = userInfo[AVAudioSessionRouteChangeReasonKey] as? AVAudioSession.RouteChangeReason
++            // The reason comes as a number: cast to the enum itself, it is always nil.
++            let reasonValue = userInfo[AVAudioSessionRouteChangeReasonKey] as? UInt
++            let reason = reasonValue.flatMap { AVAudioSession.RouteChangeReason(rawValue: $0) }
+             //            let previousRoute:NSNumber! = userInfo[AVAudioSessionRouteChangePreviousRouteKey] as? NSNumber
+             if reason == .oldDeviceUnavailable, let onVideoAudioBecomingNoisy {
+-                onVideoAudioBecomingNoisy(["target": reactTag as Any])
++                // iOS says so off the main thread, where the event is not safe to send.
++                DispatchQueue.main.async {
++                    onVideoAudioBecomingNoisy(["target": self.reactTag as Any])
++                }
+             }
+         }
+     }
+@@ -1547,12 +1552,15 @@
+         sendProgressUpdate()
+     }
+
+-    func handleReadyForDisplay(changeObject _: Any, change _: NSKeyValueObservedChange<Bool>) {
++    func handleReadyForDisplay(changeObject _: Any, change: NSKeyValueObservedChange<Bool>) {
+         if _isBuffering {
+             _isBuffering = false
+         }
++        // Sent when the picture goes as well as when it comes: the app tells
++        // the two apart.
+         onReadyForDisplay?([
+             "target": reactTag as Any,
++            "isReadyForDisplay": change.newValue ?? true,
+         ])
+     }
+
+--- a/src/specs/VideoNativeComponent.ts
++++ b/src/specs/VideoNativeComponent.ts
+@@ -396,7 +396,9 @@
+   onVideoFullscreenPlayerDidPresent?: DirectEventHandler<{}>; // ios, android
+   onVideoFullscreenPlayerWillDismiss?: DirectEventHandler<{}>; // ios, android
+   onVideoFullscreenPlayerDidDismiss?: DirectEventHandler<{}>; // ios, android
+-  onReadyForDisplay?: DirectEventHandler<{}>;
++  onReadyForDisplay?: DirectEventHandler<
++    Readonly<{isReadyForDisplay?: boolean}>
++  >;
+   onPlaybackRateChange?: DirectEventHandler<OnPlaybackRateChangeData>; // all
+   onVolumeChange?: DirectEventHandler<OnVolumeChangeData>; // android, ios
+   onVideoExternalPlaybackChange?: DirectEventHandler<OnExternalPlaybackChangeData>;
+--- a/src/types/events.ts
++++ b/src/types/events.ts
+@@ -256,7 +256,7 @@
+   onPlaybackRateChange?: (e: OnPlaybackRateChangeData) => void; //All
+   onVolumeChange?: (e: OnVolumeChangeData) => void; //Android, iOS
+   onProgress?: (e: OnProgressData) => void; //All
+-  onReadyForDisplay?: () => void; //Android, iOS
++  onReadyForDisplay?: (e?: {isReadyForDisplay?: boolean}) => void; //Android, iOS (the value: iOS only)
+   onReceiveAdEvent?: (e: OnReceiveAdEventData) => void; //Android, iOS
+   onRestoreUserInterfaceForPictureInPictureStop?: () => void; //iOS
+   onSeek?: (e: OnSeekData) => void; //Android, iOS, Windows UWP
+--- a/src/Video.tsx
++++ b/src/Video.tsx
+@@ -620,10 +620,13 @@
+       [onVolumeChange],
+     );
+
+-    const _onReadyForDisplay = useCallback(() => {
+-      hasPoster && setShowPoster(false);
+-      onReadyForDisplay?.();
+-    }, [setShowPoster, hasPoster, onReadyForDisplay]);
++    const _onReadyForDisplay = useCallback(
++      (e: NativeSyntheticEvent<Readonly<{isReadyForDisplay?: boolean}>>) => {
++        hasPoster && setShowPoster(false);
++        onReadyForDisplay?.(e.nativeEvent);
++      },
++      [setShowPoster, hasPoster, onReadyForDisplay],
++    );
+
+     const _onPictureInPictureStatusChanged = useCallback(
+       (e: NativeSyntheticEvent<OnPictureInPictureStatusChangedData>) => {
+--- a/lib/specs/VideoNativeComponent.d.ts
++++ b/lib/specs/VideoNativeComponent.d.ts
+@@ -340,7 +340,9 @@
+     onVideoFullscreenPlayerDidPresent?: DirectEventHandler<{}>;
+     onVideoFullscreenPlayerWillDismiss?: DirectEventHandler<{}>;
+     onVideoFullscreenPlayerDidDismiss?: DirectEventHandler<{}>;
+-    onReadyForDisplay?: DirectEventHandler<{}>;
++    onReadyForDisplay?: DirectEventHandler<Readonly<{
++        isReadyForDisplay?: boolean;
++    }>>;
+     onPlaybackRateChange?: DirectEventHandler<OnPlaybackRateChangeData>;
+     onVolumeChange?: DirectEventHandler<OnVolumeChangeData>;
+     onVideoExternalPlaybackChange?: DirectEventHandler<OnExternalPlaybackChangeData>;
+--- a/lib/types/events.d.ts
++++ b/lib/types/events.d.ts
+@@ -227,7 +227,9 @@
+     onPlaybackRateChange?: (e: OnPlaybackRateChangeData) => void;
+     onVolumeChange?: (e: OnVolumeChangeData) => void;
+     onProgress?: (e: OnProgressData) => void;
+-    onReadyForDisplay?: () => void;
++    onReadyForDisplay?: (e?: {
++        isReadyForDisplay?: boolean;
++    }) => void;
+     onReceiveAdEvent?: (e: OnReceiveAdEventData) => void;
+     onRestoreUserInterfaceForPictureInPictureStop?: () => void;
+     onSeek?: (e: OnSeekData) => void;

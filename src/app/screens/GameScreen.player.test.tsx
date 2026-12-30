@@ -19,6 +19,7 @@ import { type PaneFrame, PaneFrameProvider } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
 import type { AnglesChange } from '../navigation/gameAngles'
 import { sameMoment } from '../player/angleSwitch'
+import { attachHls } from '../player/attachHls'
 import { HAVE_METADATA } from '../player/videoHandle'
 import { resumeSecondsAt } from '../player/wallClock'
 import { MAPPING_WAIT_MS } from '../player/wallMapping'
@@ -1467,6 +1468,338 @@ describe('Videos tab autoplay', function () {
       if (canPlay != null) Object.defineProperty(proto, 'canPlayType', canPlay)
       else Reflect.deleteProperty(proto, 'canPlayType')
     }
+  })
+
+  /**
+   * The app's absence, as the phone's handle tells the page: a browser's
+   * element has neither `interrupted`, `leftOffSec` nor `pausedPlaceSec`, so
+   * they are put on it.
+   */
+  describe('after the app’s absence', function () {
+    this.timeout(20000)
+
+    const realNow = Date.now
+    let canPlay: PropertyDescriptor | undefined
+    let asks = 0
+    /** The next attachment finds its address refused already. */
+    let refusedAtOnce = false
+    beforeEach(function () {
+      asks = 0
+      refusedAtOnce = false
+      canPlay = Object.getOwnPropertyDescriptor(proto, 'canPlayType')
+      Object.defineProperty(proto, 'canPlayType', {
+        configurable: true,
+        value: () => 'maybe'
+      })
+    })
+    afterEach(function () {
+      Date.now = realNow
+      if (canPlay != null) Object.defineProperty(proto, 'canPlayType', canPlay)
+      else Reflect.deleteProperty(proto, 'canPlayType')
+    })
+
+    const attach: typeof attachHls = (handle, url, onGiveUp, given) => {
+      const detach = attachHls(handle, url, onGiveUp, given)
+      if (refusedAtOnce) {
+        refusedAtOnce = false
+        // The player that failed still reads as open; the next one is not.
+        onGiveUp?.()
+        ready = 0
+      }
+      return detach
+    }
+    const open = async (status: 'live' | 'ready'): Promise<Page> =>
+      await page(
+        [{ ...videoOf('v1', START), status }],
+        { autoPlay: false, attach },
+        {
+          playback: async videoId => {
+            asks += 1
+            return {
+              ...playable(videoId),
+              url: `/media/${videoId}/master.m3u8?ask=${asks}`
+            }
+          }
+        }
+      )
+    const mark = (
+      interrupted: boolean,
+      leftOffSec: number | null,
+      pausedPlaceSec: number | null = null
+    ): void => {
+      Object.defineProperties(inline(), {
+        interrupted: { configurable: true, value: interrupted },
+        leftOffSec: { configurable: true, value: leftOffSec },
+        pausedPlaceSec: { configurable: true, value: pausedPlaceSec }
+      })
+    }
+    const says = async (name: string): Promise<void> => {
+      await act(async () => {
+        inline().dispatchEvent(new window.Event(name))
+      })
+    }
+    const reaches = async (sec: number): Promise<void> => {
+      inline().currentTime = sec
+      await says('timeupdate')
+    }
+    const plays = async (): Promise<void> => {
+      await act(async () => {
+        await inline().play()
+      })
+      await says('play')
+    }
+    const pauses = async (): Promise<void> => {
+      inline().pause()
+      await says('pause')
+    }
+    /** The system stops it, and the player then loses its place. */
+    const stoppedByAbsence = async (
+      leftOffSec: number | null
+    ): Promise<void> => {
+      mark(true, leftOffSec)
+      await pauses()
+      if (leftOffSec != null) await reaches(leftOffSec + 13)
+    }
+    /**
+     * The player gives up on its address, its patience run out, and the next
+     * one is a source not yet open: a fresh handle, paused at nought.
+     */
+    const givesUp = async (): Promise<void> => {
+      const video = inline()
+      const asked = asks
+      Object.defineProperty(video, 'error', {
+        configurable: true,
+        get: () => ({ code: 2 })
+      })
+      await act(async () => {
+        video.dispatchEvent(new window.Event('error'))
+        Date.now = () => realNow() + 6 * 60_000
+        await new Promise(resolve => setTimeout(resolve, 1200))
+      })
+      Date.now = realNow
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
+      expect(asks, 'a new address was asked for').equals(asked + 1)
+      expect(inline().src).includes(`ask=${asks}`)
+      Object.defineProperty(inline(), 'error', {
+        configurable: true,
+        get: () => null
+      })
+      mark(false, null)
+      inline().pause()
+      inline().currentTime = 0
+    }
+    /** Another screen over the game, and `meanwhile` before it goes again. */
+    const coveredFor = async (
+      view: Page,
+      meanwhile?: () => void
+    ): Promise<void> => {
+      sceneShown = false
+      await view.rerender({})
+      expect(inline().paused, 'stood down').equals(true)
+      meanwhile?.()
+      sceneShown = true
+      await view.rerender({})
+    }
+    const opens = async (): Promise<void> => {
+      ready = 4
+      await says('loadedmetadata')
+    }
+    /**
+     * Its address is refused while another screen covers the page, which its
+     * player says at once when it is shown again.
+     */
+    const refusedWhileCovered = async (view: Page): Promise<void> => {
+      const asked = asks
+      await coveredFor(view, () => {
+        refusedAtOnce = true
+      })
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 50))
+      })
+      expect(asks, 'a new address was asked for').equals(asked + 1)
+      expect(inline().src).includes(`ask=${asks}`)
+      mark(false, null)
+      inline().pause()
+      inline().currentTime = 0
+    }
+
+    for (const status of ['live', 'ready'] as const)
+      for (const then of ['opens', 'is given up on', 'is covered'] as const) {
+        const next = async (view: Page): Promise<void> => {
+          if (then === 'is given up on') await givesUp()
+          if (then === 'is covered') await coveredFor(view)
+          await opens()
+        }
+        it(`U19 plays a ${status} video on where it was left when its next address ${then}`, async function () {
+          const view = await open(status)
+          await plays()
+          await reaches(37.5)
+          await stoppedByAbsence(37.5)
+          ready = 0
+          await givesUp()
+          await next(view)
+          expect(inline().currentTime).equals(37.5)
+          expect(inline().paused).equals(false)
+        })
+
+        it(`U19 leaves a ${status} video the viewer paused paused when its next address ${then}`, async function () {
+          const view = await open(status)
+          await plays()
+          await reaches(37.5)
+          await pauses()
+          ready = 0
+          await givesUp()
+          await next(view)
+          expect(inline().paused).equals(true)
+          if (status === 'ready') expect(inline().currentTime).equals(37.5)
+          else if (then !== 'is covered')
+            expect(inline().currentTime, 'no place kept').equals(0)
+        })
+
+        it(`U47 plays a ${status} video on where it was left when its address was refused under a cover and the next one ${then}`, async function () {
+          const view = await open(status)
+          await plays()
+          await reaches(37.5)
+          await stoppedByAbsence(37.5)
+          await refusedWhileCovered(view)
+          await next(view)
+          expect(inline().currentTime).equals(37.5)
+          expect(inline().paused).equals(false)
+        })
+
+        it(`U47 leaves a ${status} video the viewer paused there, paused, when its address was refused under a cover and the next one ${then}`, async function () {
+          const view = await open(status)
+          await plays()
+          await reaches(37.5)
+          await pauses()
+          await refusedWhileCovered(view)
+          await next(view)
+          expect(inline().currentTime).equals(37.5)
+          expect(inline().paused).equals(true)
+        })
+
+        it(`U19 opens a ${status} video paused around an absence at its paused place, paused, when its next address ${then}`, async function () {
+          const view = await open(status)
+          await plays()
+          await reaches(37.5)
+          await pauses()
+          mark(false, null, 37.5)
+          ready = 0
+          await givesUp()
+          await next(view)
+          expect(inline().currentTime).equals(37.5)
+          expect(inline().paused).equals(true)
+          await plays()
+          expect(inline().currentTime, 'and plays on from there').equals(37.5)
+        })
+      }
+
+    for (const then of ['opens', 'is covered'] as const)
+      it(`U47 plays a live game left while still opening when its address was refused under a cover and the next one ${then}`, async function () {
+        ready = 0
+        const view = await open('live')
+        await plays()
+        await stoppedByAbsence(null)
+        await refusedWhileCovered(view)
+        if (then === 'is covered') await coveredFor(view)
+        await opens()
+        expect(inline().paused).equals(false)
+      })
+
+    it('U19 keeps no place for a live game paused in front, on a phone too', async function () {
+      await open('live')
+      await plays()
+      await reaches(37.5)
+      await pauses()
+      mark(false, null, null)
+      ready = 0
+      await givesUp()
+      await opens()
+      expect(inline().currentTime).equals(0)
+      expect(inline().paused).equals(true)
+    })
+
+    it('U19 keeps no place for a live game left while still opening', async function () {
+      ready = 0
+      await open('live')
+      await plays()
+      await pauses()
+      mark(false, null, null)
+      await givesUp()
+      inline().currentTime = 100
+      await opens()
+      expect(inline().currentTime, 'where it opens').equals(100)
+      expect(inline().paused).equals(true)
+    })
+
+    it('U19 rejoins a live game at its live point when a reload had stopped it, not the viewer', async function () {
+      await open('live')
+      await plays()
+      await reaches(37.5)
+      // Stopped for the reload, which tells nobody, and then left.
+      inline().pause()
+      mark(false, null, 37.5)
+      ready = 0
+      await givesUp()
+      await opens()
+      expect(inline().currentTime).equals(0)
+      expect(inline().paused).equals(false)
+    })
+
+    it('U19 rejoins a live game no absence stopped at its live point', async function () {
+      await open('live')
+      await plays()
+      await reaches(37.5)
+      ready = 0
+      await givesUp()
+      await opens()
+      expect(inline().currentTime).equals(0)
+      expect(inline().paused).equals(false)
+    })
+
+    for (const status of ['live', 'ready'] as const)
+      it(`U23 plays a ${status} video on where it was left when another screen covered it before the return played it`, async function () {
+        const view = await open(status)
+        await plays()
+        await reaches(30)
+        await stoppedByAbsence(30)
+        await coveredFor(view, () => {
+          // The page's pause ended the absence's claim on it.
+          mark(false, null)
+        })
+        await opens()
+        expect(inline().currentTime).equals(30)
+        expect(inline().paused).equals(false)
+      })
+
+    it('U23 joins a live game left while still opening as one that has not played', async function () {
+      ready = 0
+      const view = await open('live')
+      await plays()
+      await stoppedByAbsence(null)
+      await coveredFor(view, () => {
+        mark(false, null)
+      })
+      // Where the stream opens; a resume at its first moment would write 0.
+      inline().currentTime = 100
+      await opens()
+      expect(inline().currentTime).equals(100)
+      expect(inline().paused).equals(false)
+    })
+
+    it('U23 leaves a video the viewer paused before leaving paused', async function () {
+      const view = await open('ready')
+      await plays()
+      await reaches(30)
+      await pauses()
+      mark(false, null)
+      await coveredFor(view)
+      await opens()
+      expect(inline().currentTime).equals(30)
+      expect(inline().paused).equals(true)
+    })
   })
 
   it('starts a paused recording at its saved position when Videos is selected again', async function () {

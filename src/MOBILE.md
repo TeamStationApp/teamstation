@@ -389,7 +389,34 @@ is a type change and nothing else.
 player, and it **owns the playhead** rather than reporting it: the quarter-speed
 crawl integrates against `currentTime` frame by frame and the angle switch reads
 it at the instant of the swap, while the player offers a promise and a callback
-four times a second.
+four times a second. When the app comes back to the front the handle plays on,
+from where it stopped, a picture that was playing when the app left, and leaves
+one the viewer or the app had paused as it was; a full-screen tile waits for the
+grid to start it with the others. A stop under Control Center is played on too.
+On an iPhone a stop because the audio route was lost (headphones disconnected)
+with the picture in sight is a pause, unless it went with the other screen
+(AirPlay ended from Control Center): the return then plays the game on, on the
+phone. An iPhone's live game can come back playing with no picture and no error:
+when AVPlayer has not said within a second of playing that it has a picture to
+show, the stream is loaded again, once, at that place. A pause or Control Center
+meanwhile only puts that second off to the next play. One that comes back paused
+after at least five seconds out of sight has two seconds to say so, begun again
+on each return until it has, and stays paused. The table above `leftAt` in
+`nativeVideoHandle.ts` lists what a return does from each state. AVPlayer also
+says when its picture goes; the app's patch of react-native-video passes on
+which of the two it was, and only a picture that came counts. `ios/patches/`
+holds one patch for this and one for the grid, and `pod install` puts on
+whichever is missing: change neither once it has landed, or a checkout that has
+the old one no longer installs, but add another. A reload the live watch makes
+by itself, in front too, plays once it has a picture: told to play at once, it
+is stopped by the last word of the player it replaces. While the picture is on
+another screen it plays at once, as the phone may never say that it has one. A
+picture paused before or during the absence, or just after it, keeps its place
+until it plays: a position the player reports from somewhere else, as a live
+AVPlayer does when it fails on the return, is not believed, a reload puts the
+picture back at the place, and a player that moved without failing is sent back
+when it is played. A new address for it opens there too, still paused
+(`pausedPlaceSec`).
 
 Two things about that are worth knowing before changing it:
 

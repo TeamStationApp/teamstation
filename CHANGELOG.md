@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
 - changed: On the Roster tab of a game's rosters, the players' cards stand as far apart as on the Lineup tab beside it, with the same margins at the sides
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
@@ -64,6 +65,12 @@
 - changed: A field's text colour eases as the field turns read-only and back, on every platform
 - changed: A text field's border eases as the field takes focus or shows an error, its error line grows in and closes, and on the web the time fields of a day turned off in a week of hours dim smoothly
 - fixed: In the Android app, a field that can be edited again after being read-only gets its solid border back, instead of staying dashed
+- fixed: On the phone apps, a video that was playing when you left the app plays on from where it stopped when you come back, instead of staying paused until you tap it; one you paused stays paused
+- fixed: On an iPhone, a live game that comes back as a black picture after you have been away from the app loads itself again and plays on from where you left it, instead of staying black
+- fixed: On an iPhone, a live game you paused before leaving the app is still at the moment you paused it when you come back, instead of moving on by up to half a minute or staying black
+- fixed: On the phone apps, a live game you paused before or while you were away from the app keeps that moment when its video address has run out by the time you come back, instead of going to the live moment
+- fixed: On the phone apps, a live game loaded again after a lost connection plays on by itself, instead of sometimes standing paused until you tap it
+- fixed: On the phone apps, a live game whose player failed while you were away from the app loads itself again when you go back to its page from another one, instead of staying black
 - fixed: In the phone apps, with Reduce Motion turned on while a screen is open, a message or panel that comes again on it stays, instead of fading in and then vanishing
 - fixed: In the iPhone app, a schedule block's edge held and dragged in a week of hours stays under the finger, instead of ending up to an hour short of it
 - changed: In a chat, deleting your own message removes it at once instead of after the server answers; if the delete fails, the message comes back and the chat says it did not go through

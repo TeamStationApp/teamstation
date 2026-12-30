@@ -33,17 +33,25 @@ if linkage != nil
   use_frameworks! :linkage => linkage.to_sym
 end
 
-# This native option belongs to the multi-camera player. Apply it to the local
-# CocoaPod source on every clean install; an incompatible update must surface.
+# The app's own changes to the CocoaPod source: the multi-camera player's
+# transport option, and what a return to the app hears from an iPhone's player.
+# Applied on every clean install; an incompatible update must surface. Each is
+# looked for and applied by itself, so a checkout that has only the first gets
+# the second: their hunks must not overlap, and a change goes in a new patch.
 video_package = File.dirname(Pod::Executable.execute_command('node', ['-p',
   'require.resolve("react-native-video/package.json", {paths: [process.argv[1]]})',
   __dir__]).strip)
-transport_patch = File.join(__dir__, 'patches/react-native-video-grid-transport.patch')
+video_patches = [
+  'patches/react-native-video-grid-transport.patch',
+  'patches/react-native-video-app-return.patch'
+]
 Dir.chdir(video_package) do
-  args = ['-s', '-f', '-p1', '-i', transport_patch]
-  unless system('patch', '--dry-run', '-R', *args, out: File::NULL, err: File::NULL)
-    Pod::Executable.execute_command('patch', ['--dry-run', *args])
-    Pod::Executable.execute_command('patch', args)
+  video_patches.each do |video_patch|
+    args = ['-s', '-f', '-p1', '-i', File.join(__dir__, video_patch)]
+    unless system('patch', '--dry-run', '-R', *args, out: File::NULL, err: File::NULL)
+      Pod::Executable.execute_command('patch', ['--dry-run', *args])
+      Pod::Executable.execute_command('patch', args)
+    end
   end
 end
 

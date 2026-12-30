@@ -156,4 +156,35 @@ describe('U25 SponsorReel.native', function () {
     await draw({ wall, frames, paused: false, muted: false })
     expect([video.props.paused, video.props.muted]).deep.equals([false, false])
   })
+
+  it('U20 plays on at the game’s moment after the app’s absence, not carried on by the time away', async function () {
+    const realNow = Date.now
+    let now = realNow()
+    Date.now = () => now
+    try {
+      const frames = manualFrames()
+      const wall = { now: (START + 4000) as number | null }
+      await draw({ wall, frames })
+      const video = drawnVideos[0]
+      await act(async () => {
+        ;(video.props.onLoad as () => void)()
+      })
+      expect(seeks()).deep.equals([4])
+      // The system's stop pauses the game, and the reel with it.
+      await draw({ wall, frames, paused: true })
+      expect(video.props.paused).equals(true)
+      now += 90_000
+      await step(frames)
+      expect(seeks()).deep.equals([4])
+      // The return plays the game, from the same moment.
+      await draw({ wall, frames, paused: false })
+      await step(frames)
+      expect(video.props.paused).equals(false)
+      expect(seeks().at(-1)).equals(4)
+      await step(frames)
+      expect(seeks()).deep.equals([4, 4])
+    } finally {
+      Date.now = realNow
+    }
+  })
 })
