@@ -26,6 +26,7 @@ import {
   type GamePlayer,
   type GameState,
   isEmptySpot,
+  isSelfPitch,
   type Position,
   positionsFor,
   type Side,
@@ -515,7 +516,9 @@ const APPLY: {
       for (const held of ALL_POSITIONS)
         if (defense[held] === player) defense[held] = null
       const holder = defense[position]
-      if (holder != null && holder !== player) displaced.add(holder)
+      // The team pitching to itself is nobody to take off the field.
+      if (holder != null && holder !== player && !isSelfPitch(holder))
+        displaced.add(holder)
       defense[position] = player
       placed.delete(player)
       placed.set(player, position)

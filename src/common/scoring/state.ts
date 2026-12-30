@@ -159,6 +159,10 @@ export type PlayerRef = ReturnType<typeof asPlayerRef>
  */
 export const SELF_PITCH_ID = 0
 export const SELF_PITCH: PlayerRef = { id: SELF_PITCH_ID, fullName: 'Team' }
+
+/** Whether who a side's defense, or the field's copy of it, holds is the stand-in. */
+export const isSelfPitch = (id: number | null | undefined): boolean =>
+  id === SELF_PITCH_ID
 const asCount = asObject({ balls: asNumber, strikes: asNumber, outs: asNumber })
 type CreditKind =
   | 'f_assist'

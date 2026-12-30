@@ -33,6 +33,7 @@ import {
   type GameState,
   type GameTeam,
   isEmptySpot,
+  isSelfPitch,
   lineupsOf,
   type PlayerRef,
   type PlayEvent,
@@ -281,16 +282,21 @@ export function emptySpotRefusal(
 const MAX_EMPTY_SPOTS = 25
 
 /**
- * `sides` without the empty spots the game cannot take as outs: those of a
- * lineup saved under rules that are no longer the game's, and those of an
- * order with no batter or too many of them, which a replay would never play
- * through (`validateRoster` refuses it). Whoever was due stays due.
+ * `sides` without what the game's rules, changed since a lineup was saved,
+ * no longer allow, and a replay would refuse (`validateRoster`,
+ * `selfPitchRefusal`): the empty spots the game cannot take as outs, those of
+ * an order with no batter or too many of them included, and a team pitching
+ * to itself, whose P is then empty. Whoever was due stays due.
  */
 export function withAllowedSpots(
   sides: GameSetup['sides'],
   rules: GameRulesForGame
 ): GameSetup['sides'] {
-  const allowed = (side: GameSetup['sides'][Side]): typeof side => {
+  const pitching = (side: GameSetup['sides'][Side]): typeof side =>
+    isSelfPitch(side.defense.P) && !isSoftball(rules.rules)
+      ? { ...side, defense: { ...side.defense, P: null } }
+      : side
+  const batting = (side: GameSetup['sides'][Side]): typeof side => {
     const { battingOrder, battingIndex } = side
     const order = battingOrder.filter(id => !isEmptySpot(id))
     const empty = battingOrder.length - order.length
@@ -306,7 +312,10 @@ export function withAllowedSpots(
       battingIndex: (battingIndex - ahead) % Math.max(1, order.length)
     }
   }
-  return { away: allowed(sides.away), home: allowed(sides.home) }
+  return {
+    away: batting(pitching(sides.away)),
+    home: batting(pitching(sides.home))
+  }
 }
 
 /**
@@ -380,8 +389,8 @@ export function validateRoster(
 
 /**
  * Why `sides` cannot be played under `rules` for its self-pitch stand-in, or
- * undefined when they can. The stand-in pitches only where the rules do not
- * fold like Baseball, however a setup puts it at P: a roster save as a
+ * undefined when they can. The stand-in pitches only in a softball game,
+ * however a setup puts it at P: a roster save as a
  * position action (`apply.ts`), or a posted record's stored setup.
  */
 export function selfPitchRefusal(

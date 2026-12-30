@@ -3,7 +3,11 @@ import { emptySpotIsOut } from '../../common/gameRules/play'
 import type { PlayerNamePrivacy } from '../../common/playerNamePrivacy'
 import { JERSEY_MAX_LENGTH } from '../../common/playerSettings'
 import { rulesOf } from '../../common/scoring/gameRules'
-import { EMPTY_SPOT, isEmptySpot } from '../../common/scoring/state'
+import {
+  EMPTY_SPOT,
+  isEmptySpot,
+  isSelfPitch
+} from '../../common/scoring/state'
 import { asGumboId } from '../../common/userId'
 import type { GameChangerLineup, GameChangerPlayer } from './lineupQrCodec'
 import { EMPTY_SPOT_ID } from './lineupQrIds'
@@ -310,7 +314,8 @@ export async function applyLineupQr(
     // A scanned player who already took this place (a half-built code can
     // name two pitchers) loses it to the later one but stays in the order.
     const holder = team.defense[position]
-    if (holder != null && !scanned.has(holder)) bench.add(holder)
+    if (holder != null && !isSelfPitch(holder) && !scanned.has(holder))
+      bench.add(holder)
     team.defense[position] = id
   }
 

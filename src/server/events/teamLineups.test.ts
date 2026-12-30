@@ -4,7 +4,8 @@ import { describe, it } from 'mocha'
 import {
   asLineup,
   type Lineup,
-  type LineupPerson
+  type LineupPerson,
+  SELF_PITCHER
 } from '../../common/scoring/lineupHistory'
 import { type Position, POSITIONS } from '../../common/scoring/state'
 import { defaultOf, storedLineupOf } from './teamLineups'
@@ -73,5 +74,26 @@ describe('a team’s stored default lineup', function () {
       { gumboId: 1, jersey: '1' },
       { gumboId: null, name: 'Guest', jersey: '' }
     ])
+  })
+
+  it('leaves nobody at P for a team that pitched to itself', function () {
+    const stored = storedLineupOf({
+      ...baseball,
+      defense: { ...baseball.defense, P: { ...SELF_PITCHER } }
+    })
+    expect(stored.defense.P).equals(null)
+    expect(stored.defense.C).deep.equals({
+      gumboId: null,
+      name: 'Guest',
+      jersey: ''
+    })
+    expect(Object.keys(stored.defense).sort()).deep.equals(NINE)
+    // A made-up pitcher of any other name is somebody.
+    expect(
+      storedLineupOf({
+        ...baseball,
+        defense: { ...baseball.defense, P: person(null, 'Guest') }
+      }).defense.P
+    ).deep.equals({ gumboId: null, name: 'Guest', jersey: '' })
   })
 })

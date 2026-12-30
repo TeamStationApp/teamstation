@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PixelRatio, Platform, Pressable, Text, View } from 'react-native'
 
+import { isSelfPitch, SELF_PITCH } from '../../common/scoring/state'
 import { FadingOver } from '../components/FadeLayers'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -183,7 +184,8 @@ export function defenseControlsPlacement(
 /**
  * Every position remains visible while only the roster scrolls. An assigned
  * card drags with no hold, so its player moves to an empty position or swaps
- * with the fielder at an occupied one; a tap clears it.
+ * with the fielder at an occupied one; a tap clears it. A team pitching to
+ * itself reads "Team" at P, and nobody is there to drag.
  */
 export function DefensiveField({
   defense,
@@ -344,8 +346,14 @@ export function DefensiveField({
             const id = defense[position]
             const [x, y] = locations[position]
             const assigned = id != null
-            const name = assigned ? display(id) : 'Unassigned'
-            const said = assigned ? spoken(id) : 'Unassigned'
+            const named = (of: (id: number) => string): string =>
+              !assigned
+                ? 'Unassigned'
+                : isSelfPitch(id)
+                  ? SELF_PITCH.fullName
+                  : of(id)
+            const name = named(display)
+            const said = named(spoken)
             const textColor = assigned
               ? surface.activeText
               : surface.badges.red.text
@@ -437,7 +445,7 @@ export function DefensiveField({
               >
                 <RosterDrag
                   targetId={`defense-${position}`}
-                  playerId={assigned ? id : undefined}
+                  playerId={assigned && !isSelfPitch(id) ? id : undefined}
                   immediate
                   fixed
                   value={assigned ? said : undefined}

@@ -1916,6 +1916,36 @@ describe('the phone outbox', function () {
     ])
   })
 
+  it('draws a queued save of a team that pitches to itself as the server will', function () {
+    const team = { gumboId: null, name: 'Team', jersey: '' }
+    const ruth = { gumboId: 7, name: 'Ruth', jersey: '3' }
+    const pitcherAfter = (
+      held: unknown,
+      save: Record<string, unknown>
+    ): unknown => {
+      const drawn = appliedLineups(
+        { home: { current: { batters: [], defense: { P: held } } } },
+        {
+          side: 'home',
+          players: [{ gumboId: 7, fullName: 'Ruth', jersey: '3' }],
+          battingOrder: [0],
+          defense: {},
+          ...save
+        },
+        'local-d'
+      )
+      return (drawn.home as { current: { defense: { P: unknown } } }).current
+        .defense.P
+    }
+    expect(pitcherAfter(ruth, { selfPitch: true })).deep.equals(team)
+    expect(pitcherAfter(team, { selfPitch: false })).equals(null)
+    // One an older app queued says nothing of it.
+    expect(pitcherAfter(team, {})).deep.equals(team)
+    expect(pitcherAfter(team, { defense: { P: 0 } })).deep.equals(ruth)
+    expect(pitcherAfter(ruth, {})).equals(null)
+    expect(pitcherAfter(null, {})).equals(null)
+  })
+
   it('does not send a later post of a game while an earlier one waits, and sends another game’s (Chain order)', async function () {
     const failing = new Set(['g1'])
     const p = phone(

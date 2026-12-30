@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { asRosterEntry, type RosterEntry } from '../../common/api'
-import { EMPTY_SPOT } from '../../common/scoring/state'
+import { EMPTY_SPOT, SELF_PITCH_ID } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { softballGame } from '../../test/softballRules'
 import { createDevelopmentSession } from './developmentSession'
@@ -229,6 +229,32 @@ describe('lineup QR export', function () {
         away.defense[position] == null
       )
     expect(back.players).has.length(10)
+  })
+})
+
+describe('a team pitching to itself in a lineup QR code', function () {
+  it('is left out of a shared code, and a scanned pitcher replaces it with nobody benched', async function () {
+    const state = session()
+    const team = state.liveData.boxscore.teams.away
+    const pitcher = team.defense.P!
+    const lineup = lineupQrOf(state, 'away')
+    team.defense.P = SELF_PITCH_ID
+    const shared = lineupQrOf(state, 'away')
+    expect(shared.h).has.length(team.battingOrder.length)
+    expect(shared.n).deep.equals([])
+    expect(shared.h.map(player => player.p)).not.includes(4)
+    const scan = await applyLineupQr(state, 'away', lineup, ROSTER, undefined)
+    expect(scan.draft.liveData.boxscore.teams.away.defense.P).equals(pitcher)
+    expect(scan.benched).deep.equals([])
+  })
+  it('goes on through a scanned code that names no pitcher', async function () {
+    const state = session()
+    state.liveData.boxscore.teams.away.defense.P = SELF_PITCH_ID
+    const shared = decodeLineupQr(encodeLineupQr(lineupQrOf(state, 'away')))
+    const scan = await applyLineupQr(state, 'away', shared, ROSTER, undefined)
+    expect(scan.draft.liveData.boxscore.teams.away.defense.P).equals(
+      SELF_PITCH_ID
+    )
   })
 })
 

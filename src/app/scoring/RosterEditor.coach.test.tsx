@@ -6,7 +6,7 @@ import { Text } from 'react-native'
 
 import { asRosterEntry } from '../../common/api'
 import { applyAction } from '../../common/scoring/session'
-import { copyState } from '../../common/scoring/state'
+import { copyState, SELF_PITCH_ID } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { expectEases, layOutAll } from '../../test/easedIn'
 import { preferMotion, settle } from '../../test/gameFormDom'
@@ -18,6 +18,7 @@ import {
   ModalPresenceProvider
 } from '../components/modalPresence'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { DefensiveField } from './DefensiveField'
 import { guestRenames } from './guestRenames'
 import { gameFixture } from './isUnscoredGame.test'
 import { RosterEditor, type RosterEditorDraft } from './RosterEditor'
@@ -39,6 +40,24 @@ const click = async (label: string): Promise<void> => {
     found!.click()
   })
   await settle()
+}
+/** The drawn field's own drop, read from React's tree: no box here has a size. */
+function placeOf(
+  within: HTMLElement
+): React.ComponentProps<typeof DefensiveField>['onPlace'] {
+  interface Fiber {
+    type?: unknown
+    memoizedProps?: unknown
+    return?: Fiber | null
+  }
+  const drawn = within.querySelector('[data-testid="Defensive field"]')!
+  const key = Object.keys(drawn).find(name => name.startsWith('__reactFiber$'))!
+  let fiber: Fiber | null | undefined = (
+    drawn as unknown as Record<string, Fiber>
+  )[key]
+  while (fiber != null && fiber.type !== DefensiveField) fiber = fiber.return
+  return (fiber!.memoizedProps as React.ComponentProps<typeof DefensiveField>)
+    .onPlace
 }
 const saveDisabled = (): string | null =>
   node('Save Rosters')!.getAttribute('aria-disabled')
@@ -663,6 +682,46 @@ describe('the roster screen for a coach', function () {
         '[data-roster-target^="defense-"][data-roster-player]'
       )
     ).lengthOf(0)
+    expect(saveDisabled()).equals(null)
+  })
+
+  it('reads Team at P for his team pitching to itself: a tap empties it, and Cancel brings it back', async function () {
+    const session = copyState(state.session)
+    session.liveData.boxscore.teams.home.defense.P = SELF_PITCH_ID
+    await mount({ state: initialScoringState(session) })
+    await click('Defense')
+    const square = (): HTMLElement =>
+      host.querySelector('[data-roster-target="defense-P"]')!
+    expect(square().getAttribute('aria-description')).equals('Team')
+    expect(square().getAttribute('data-roster-player')).equals(null)
+    expect(host.textContent).not.includes('Team pitches to itself')
+    await click('Clear P')
+    expect(square().getAttribute('aria-label')).equals('Assign P')
+    expect(saveDisabled()).equals(null)
+    await click('Cancel')
+    expect(square().getAttribute('aria-description')).equals('Team')
+    await click('Clear Defense')
+    expect(square().getAttribute('aria-label')).equals('Assign P')
+  })
+
+  it('gives P to a fielder dropped on Team, and leaves the place they came from empty', async function () {
+    const session = copyState(state.session)
+    session.liveData.boxscore.teams.home.defense.P = SELF_PITCH_ID
+    await mount({ state: initialScoringState(session) })
+    await click('Defense')
+    const catcher = home.defense.C!
+    const holder = (position: string): string | null =>
+      host
+        .querySelector(`[data-roster-target="defense-${position}"]`)!
+        .getAttribute('data-roster-player')
+    expect(holder('C')).equals(String(catcher))
+    await act(async () => {
+      placeOf(host)(catcher, 'P')
+    })
+    await settle()
+    expect(holder('P')).equals(String(catcher))
+    expect(holder('C')).equals(null)
+    expect(node('Assign C')).not.equals(null)
     expect(saveDisabled()).equals(null)
   })
 

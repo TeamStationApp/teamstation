@@ -28,6 +28,7 @@ import {
   type GameState,
   isEmptySpot,
   isPosition,
+  isSelfPitch,
   LINEUP_KINDS,
   type Optional,
   type PlayerRef,
@@ -1433,6 +1434,8 @@ export function promptContext(state: GameState): string {
   // A scorer names a player by first name or by the number on the shirt.
   const name = (ref: PlayerRef | null): string => {
     if (ref == null) return 'nobody'
+    // A team pitching to itself has no tag: no play is credited to it.
+    if (isSelfPitch(ref.id)) return ref.fullName
     const player = players[ref.id]
     const jersey = player?.jersey.trim() ?? ''
     return `${modelNameOf(state, player ?? ref)}${jersey === '' ? '' : ` #${jersey}`} ${writtenTag(state.meta.tagOrder.indexOf(ref.id))}`
@@ -1520,6 +1523,7 @@ export function keyterms(state: GameState, side?: Side): string[] {
   for (const ref of refs) {
     if (ref == null) continue
     const id = typeof ref === 'number' ? ref : ref.id
+    if (isSelfPitch(id)) continue
     const player = players[id] ?? (typeof ref === 'number' ? undefined : ref)
     if (player != null) add(modelNameOf(state, player))
   }

@@ -9,7 +9,12 @@ import {
   type DefaultLineups,
   withVisibleDefaults
 } from '../../common/scoring/startingSetup'
-import { copyState, isPosition, setupOf } from '../../common/scoring/state'
+import {
+  copyState,
+  isPosition,
+  SELF_PITCH_ID,
+  setupOf
+} from '../../common/scoring/state'
 import { createPlayers, type FieldPlayer } from '../field/fieldModel'
 import { lstrings, sprintf } from '../locales/strings'
 import { fieldingSide } from './scoringSelectors'
@@ -96,7 +101,7 @@ export function withSidesFilledSince(
     side: 'away' | 'home'
   ): unknown[] => {
     const { battingOrder, defense } = session.liveData.boxscore.teams[side]
-    return [...battingOrder, ...POSITIONS.map(at => defense[at])].filter(
+    return [...battingOrder, ...ALL_POSITIONS.map(at => defense[at])].filter(
       id => id != null
     )
   }
@@ -285,6 +290,14 @@ export function assignDefender(
   for (const slot of ALL_POSITIONS)
     if (team.defense[slot] === id) team.defense[slot] = null
   team.defense[position] = id
+  return next
+}
+/** The fielding team pitching to itself: the scoring stand-in at P. */
+export function assignSelfPitch(
+  session: ScoringSessionState
+): ScoringSessionState {
+  const next = copyState(session)
+  next.liveData.boxscore.teams[fieldingSide(next)].defense.P = SELF_PITCH_ID
   return next
 }
 export function emptyDefensePlayers(

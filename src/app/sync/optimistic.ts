@@ -7,7 +7,7 @@ import {
   sameScoringMutation,
   type ScoringMutation
 } from '../../common/scoring/scoringMutation'
-import { EMPTY_SPOT, positionsIn } from '../../common/scoring/state'
+import { EMPTY_SPOT, positionsIn, SELF_PITCH } from '../../common/scoring/state'
 import { namesIn, withNames } from '../../common/scoring/storedNames'
 import { userIdOfGumbo } from '../../common/userId'
 
@@ -57,18 +57,37 @@ export function appliedLineups(
         }
   }
   const defense = objectOf(body.defense)
+  // As the server reads the save: one that says nothing of a team pitching
+  // to itself leaves it so while it names nobody at P.
+  const held = objectOf(
+    objectOf(objectOf(objectOf(lineups[side]).current).defense).P
+  )
+  const selfPitch =
+    typeof body.selfPitch === 'boolean'
+      ? body.selfPitch
+      : defense.P == null &&
+        held.gumboId === null &&
+        held.name === SELF_PITCH.fullName
   const current = {
     batters: arrayOf(body.battingOrder).map(at =>
       at === EMPTY_SPOT
         ? { gumboId: null, name: '', jersey: '', empty: true }
         : person(at)
     ),
-    defense: Object.fromEntries(
-      positionsIn(defense).map(position => [
-        position,
-        person(defense[position])
-      ])
-    )
+    defense: {
+      ...Object.fromEntries(
+        positionsIn(defense).map(position => [
+          position,
+          person(defense[position])
+        ])
+      ),
+      ...(selfPitch
+        ? {
+            // As a stored lineup names it (`SELF_PITCHER`).
+            P: { gumboId: null, name: SELF_PITCH.fullName, jersey: '' }
+          }
+        : {})
+    }
   }
   return {
     ...lineups,

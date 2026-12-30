@@ -17,8 +17,9 @@ import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { storedRecordOf } from '../../common/scoring/gumbo'
 import { baseIds, freshGame, overrideOf } from '../../common/scoring/rules'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
-import { EMPTY_SPOT, setupOf } from '../../common/scoring/state'
+import { EMPTY_SPOT, SELF_PITCH_ID, setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { fadeDone } from '../../test/drawnFade'
 import { pass, untilGone } from '../../test/easedIn'
 import { propsOf } from '../../test/fiberProps'
 import { stubFieldInsets } from '../../test/fieldInsetsStub'
@@ -3462,6 +3463,69 @@ describe('scoring screen field wiring', function () {
       more.props.onChoose({ action: 'Hit by Pitch' })
     })
     expect(props().summary).to.be.a('string')
+  })
+  it('never offers a Baseball game a team that pitches to itself', async function () {
+    await mount()
+    const pitcher = field().players.find(player => player.label === 'P')!
+    await step(() => field().onPlayerTap?.(pitcher.id))
+    expect(document.querySelector('[aria-label^="Assign P "]')).not.equals(null)
+    expect(
+      document.querySelector('[aria-label^="Team pitches to itself"]')
+    ).equals(null)
+  })
+  it('puts the team at P from the field, shows it chosen, and gives P back to a player', async function () {
+    const session = scoringSession(gameFixture)
+    const softball = freshGame(
+      session.gamePk,
+      session.gameData.teams,
+      setupOf(session),
+      undefined,
+      softballGame({ homeRunLimit: 1, fielders: 9 })
+    )
+    const live = ScoringSession.start(memoryStore(), 'g1', softball)
+    await mount({ open: async () => live })
+    const pitcher = (): number | null | undefined =>
+      live.state.liveData.boxscore.teams.home.defense.P
+    const before = pitcher()!
+    const card =
+      '[aria-label^="Team pitches to itself"]:not([aria-hidden="true"] *)'
+    const click = async (selector: string): Promise<void> => {
+      await step(() => {
+        document.querySelector<HTMLElement>(selector)!.click()
+      })
+      await untilGone('Defensive roster')
+    }
+    const tapOn = async (label: string): Promise<void> => {
+      const shown = field().players.find(player => player.label === label)!
+      await step(() => field().onPlayerTap?.(shown.id))
+    }
+    await tapOn('C')
+    expect(document.querySelector(card)).equals(null)
+    await step(() => {
+      document.querySelector<HTMLElement>('[aria-label="Cancel"]')!.click()
+    })
+    await untilGone('Defensive roster')
+    await tapOn('P')
+    await click(card)
+    expect(pitcher()).equals(SELF_PITCH_ID)
+    expect(props().canPitch).equals(true)
+    expect(props().accessibilitySummary).includes('Pitcher Team')
+    // The square on the field opens the sheet again, the card chosen.
+    await tapOn('P')
+    expect(document.querySelector(card)!.getAttribute('aria-selected')).equals(
+      'true'
+    )
+    const length = live.actions.length
+    await click(card)
+    expect(live.actions).has.length(length)
+    await tapOn('P')
+    await click(
+      `[aria-label^="Assign P "][aria-label*="${
+        session.gameData.players[before].jersey
+      } "]`
+    )
+    expect(pitcher()).equals(before)
+    expect(props().accessibilitySummary).not.includes('Pitcher Team')
   })
   it('assigns current defense from the field, reuses placeholder quantity and dismisses complete warnings', async function () {
     const session = scoringSession(gameFixture)

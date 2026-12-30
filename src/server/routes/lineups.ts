@@ -24,6 +24,7 @@ import {
   unauthorized
 } from '../../common/errors'
 import { asExternalIdAt } from '../../common/externalIds'
+import { isSoftball } from '../../common/gameRules/types'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -64,7 +65,9 @@ import {
   type GameSetup,
   type GameState,
   isEmptySpot,
+  isSelfPitch,
   positionsFor,
+  SELF_PITCH_ID,
   setupOf,
   type Side
 } from '../../common/scoring/state'
@@ -1098,12 +1101,19 @@ function sideActions(
   team.battingOrder = body.battingOrder.map(index =>
     isEmptySpot(index) ? EMPTY_SPOT : ids[index]
   )
+  // An older app says nothing of a team that pitches to itself, and its save
+  // leaves one as it is unless it puts somebody at P.
+  const selfPitch =
+    body.selfPitch ?? (body.defense.P == null && isSelfPitch(team.defense.P))
+  if (selfPitch && !isSoftball(rulesOf(state).rules))
+    throw badRequest("A team cannot pitch to itself under this game's rules")
   team.defense = Object.fromEntries(
     positionsFor(rulesOf(state).rules).map(position => {
       const index = body.defense[position]
       return [position, index == null ? null : ids[index]]
     })
   )
+  if (selfPitch) team.defense.P = SELF_PITCH_ID
   const runners = body.runners ?? []
   if (
     held &&

@@ -1,4 +1,4 @@
-import { isEmptySpot } from '../../common/scoring/state'
+import { isEmptySpot, isSelfPitch } from '../../common/scoring/state'
 import type { GameChangerLineup, GameChangerPlayer } from './lineupQrCodec'
 import {
   EMPTY_SPOT_ID,
@@ -56,8 +56,8 @@ function namesOf(player: ScoringPlayer): { f: string; l: string } {
  * order with each batter's place on the field, and the fielders who do not
  * bat. A batter with no place is a DH for as many as there are fielders who
  * do not bat, and an EH after that. An empty spot keeps its place as a batter
- * nobody is. Bench players are left out, and an
- * incomplete lineup is shared as it stands.
+ * nobody is. Bench players are left out, as is a team pitching to itself,
+ * which a code has no word for, and an incomplete lineup is shared as it stands.
  */
 export function lineupQrOf(
   draft: ScoringSessionState,
@@ -66,7 +66,7 @@ export function lineupQrOf(
   const team = draft.liveData.boxscore.teams[side]
   const placeOf = new Map<number, Position>()
   for (const [position, id] of Object.entries(team.defense))
-    if (id != null) placeOf.set(id, position as Position)
+    if (id != null && !isSelfPitch(id)) placeOf.set(id, position as Position)
   const player = (id: number, p: number): GameChangerPlayer => {
     const person = draft.gameData.players[id]
     return {

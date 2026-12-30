@@ -32,6 +32,7 @@ import {
   type GameState,
   isPosition,
   POSITIONS,
+  SELF_PITCH_ID,
   setupOf
 } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
@@ -1066,6 +1067,52 @@ describe('Coach Game (U25)', function () {
       () => document.body.textContent!.includes('Unable to save the lineup'),
       'the failure'
     )
+  })
+
+  it('keeps a team pitching to itself through a refused save, and saves it again', async function () {
+    const rules = softballGame({ homeRunLimit: 1 })
+    const held = server({ rules })
+    const store = memoryStore()
+    const scored = await ScoringSession.open(store, held.game.id, {
+      gamePk: held.game.id,
+      teams: teamsOf(held.game),
+      setup: startingSetup(held.game, roster('away'), roster('home')),
+      rules
+    })
+    const setup = setupOf(scored.resumable().state)
+    setup.sides.home.defense.P = SELF_PITCH_ID
+    const applied = scored.apply({ type: 'lineup', kind: 'roster', setup })
+    expect(applied.problems, JSON.stringify(applied.problems)).deep.equals([])
+    await scored.flush()
+    held.client.gameEvents = async () => {
+      held.reads.events++
+      return store.games.get(held.game.id)!
+    }
+    held.answer = async () => {
+      throw new HttpError('conflict', 'Finish the current play first')
+    }
+    await coach(held)
+    const atP = async (): Promise<string | null> => {
+      await click('Defense', 'tab')
+      return document
+        .querySelector('[data-roster-target="defense-P"]')!
+        .getAttribute('aria-description')
+    }
+    expect(await atP()).equals('Team')
+    await stageChange()
+    for (const saves of [1, 2]) {
+      await click('Save Rosters')
+      await waitFor(
+        () =>
+          held.saved.length === saves &&
+          document.body.textContent!.includes('Finish the current play first'),
+        'the refusal'
+      )
+      expect(held.saved.at(-1)!.selfPitch).equals(true)
+      expect(held.saved.at(-1)!.defense).not.have.property('P')
+      expect(await atP()).equals('Team')
+      expect(saveDisabled()).equals(false)
+    }
   })
 
   it('keeps a later save on screen when an earlier one is refused, and reads the server’s lineups', async function () {
@@ -3475,6 +3522,25 @@ describe('a coach’s lineup save', function () {
     )
     expect(other.nextBatter).equals(undefined)
     expect(other.runners).equals(undefined)
+  })
+
+  it('says whether the team pitches to itself, with nobody at P', function () {
+    const draft = copyState(game)
+    const team = draft.liveData.boxscore.teams.away
+    const pitcher = team.defense.P!
+    const body = lineupsBody(draft, 'away', 'd1')
+    expect(body.selfPitch).equals(false)
+    expect(body.defense.P).equals(team.players.indexOf(pitcher))
+    team.defense.P = SELF_PITCH_ID
+    const itself = lineupsBody(draft, 'away', 'd1')
+    expect(itself.selfPitch).equals(true)
+    expect(itself.defense).not.have.property('P')
+    expect(itself.defense.C).equals(body.defense.C)
+    // Clear ends it.
+    team.defense.P = null
+    const cleared = lineupsBody(draft, 'away', 'd1')
+    expect(cleared.selfPitch).equals(false)
+    expect(cleared.defense).not.have.property('P')
   })
 
   it('saves an empty spot in its place in the order', function () {
