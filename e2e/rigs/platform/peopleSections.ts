@@ -139,7 +139,8 @@ export async function badgeRows(
         each => each.childElementCount === 0 && each.textContent !== ''
       )
     const cut = (node: Element): boolean => node.scrollWidth > node.clientWidth
-    const picture = '[data-testid="emblem"]'
+    // The tile of initials, or a photo.
+    const picture = '[data-testid="emblem"], img'
     const rows: BadgeRow[] = []
     for (const badge of document.querySelectorAll(
       '[data-testid="settings-pill-badge"]'
