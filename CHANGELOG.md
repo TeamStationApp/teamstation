@@ -529,7 +529,9 @@
 - changed: Tests: nothing checks what the app does with Reduce Motion on any more; the tests that only use the setting to hold a page still are kept
 - changed: Tests: large text is tested up to a phone's largest ordinary size, 1.35 times on an iPhone and 1.3 on Android; the unit tests' cases for the accessibility sizes, which the apps do not support, are gone
 - added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
+- added: In the Auto-Scheduler's preview, a game can be added to a group of divisions: Add game lists each group under the divisions, and then the teams of all of its divisions
 - changed: In the Auto-Scheduler's preview, each game shows when it starts and ends in a short form, such as 9 - 11 AM, and does the same for the time at a field in another time zone
+- changed: Add game's lists of divisions, teams and fields open as full pages that scroll, with long names shown whole
 - fixed: On the web, switching tabs on Set Team Rosters in a short window no longer shifts the team and tab pills sideways as the header's scroll bar comes and goes; the header shows no scroll bar
 - fixed: On the web, in a browser whose scroll bar takes room, a player's settings opened from a game's rosters no longer narrow as "Saved." makes them long enough to scroll; the sheet keeps the bar's room from the start
 - fixed: The scoring screen no longer offers Undo Last play, or names a roster change as the last play, when the only thing new is a roster changed elsewhere, even after the pitch scored on top of it is undone; Undo names the last thing somebody scored

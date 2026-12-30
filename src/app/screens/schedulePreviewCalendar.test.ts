@@ -2,10 +2,14 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { PlannedGame } from '../../common/autoScheduler/types'
-import { editedGames } from '../../common/schedulePreviews'
+import {
+  editedGames,
+  type SchedulePreview
+} from '../../common/schedulePreviews'
 import { MAIN_FIELD } from '../../common/venues'
 import {
   ALL_GAMES,
+  awayTeams,
   calendarWeeks,
   dayHeader,
   fieldLabels,
@@ -13,9 +17,12 @@ import {
   filterChoices,
   filteredGames,
   firstDayOf,
+  gameScopes,
   type GameWords,
+  homeTeams,
   mondayOnOrBefore,
   normalizeFilter,
+  playsOn,
   sameFilter,
   sameWeekWords,
   weekAnchor,
@@ -653,5 +660,109 @@ describe('the schedule preview calendar', () => {
       })
       expect(week.rows[0][5]).not.equals(undefined)
     })
+  })
+})
+
+describe('what Add game offers', () => {
+  const division = (
+    id: string,
+    leagueId: string,
+    participants: string[],
+    fieldIds?: string[]
+  ): SchedulePreview['divisions'][number] => ({
+    id,
+    name: 'Majors',
+    leagueId,
+    timezone: 'UTC',
+    gameMinutes: 90,
+    startsOn: undefined,
+    participants,
+    ...(fieldIds != null && { fieldIds })
+  })
+  /** Hawks play in both Majors; Bears in a division of no group. */
+  const RUN = {
+    teams: PREVIEW.teams,
+    leagues: [
+      { id: 'lea_w', name: 'Westside' },
+      { id: 'lea_e', name: 'Eastside' }
+    ],
+    divisions: [
+      division('sea_w', 'lea_w', ['tem_hawks', 'tem_owls'], ['fld_w']),
+      division('sea_e', 'lea_e', ['tem_foxes', 'tem_hawks'], ['fld_e']),
+      division('sea_alone', 'lea_e', ['tem_bears'])
+    ],
+    groups: [
+      { id: 'grp_one', name: 'Majors', divisionIds: ['sea_w', 'sea_e'] },
+      // Its other division is no longer in the preview.
+      { id: 'grp_left', name: 'Left', divisionIds: ['sea_alone', 'sea_gone'] }
+    ]
+  }
+  const scopes = gameScopes(RUN)
+  const [west, , alone, majors] = scopes
+  const named = (teams: ReturnType<typeof homeTeams>): string[] =>
+    teams.map(({ label, detail }) =>
+      detail == null ? label : `${label}, ${detail}`
+    )
+
+  it('lists the divisions, then each group of two or more by its divisions', () => {
+    expect(scopes.map(({ label, detail }) => [label, detail])).deep.equals([
+      ['Majors · Westside', undefined],
+      ['Majors · Eastside', undefined],
+      ['Majors · Eastside', undefined],
+      ['Majors', 'Majors · Westside, Majors · Eastside']
+    ])
+    expect(new Set(scopes.map(({ id }) => id)).size).equals(4)
+    expect(
+      gameScopes({ ...RUN, groups: undefined }).every(({ crosses }) => !crosses)
+    ).equals(true)
+  })
+
+  it('offers a division its own home teams, and the grouped divisions’ as visitors', () => {
+    expect(named(homeTeams(RUN, west))).deep.equals(['Demo Hawks', 'Demo Owls'])
+    const [home] = homeTeams(RUN, west)
+    for (const chosen of [undefined, home])
+      // Hawks are listed once, as the division's own.
+      expect(named(awayTeams(RUN, west, chosen))).deep.equals([
+        'Demo Hawks',
+        'Demo Owls',
+        'Demo Foxes, Majors · Eastside'
+      ])
+    expect(named(awayTeams(RUN, alone, undefined))).deep.equals(['Demo Bears'])
+  })
+
+  it('offers a group every team at home, once for each of its divisions', () => {
+    const homes = homeTeams(RUN, majors)
+    expect(named(homes)).deep.equals([
+      'Demo Hawks, Majors · Westside',
+      'Demo Owls, Majors · Westside',
+      'Demo Foxes, Majors · Eastside',
+      'Demo Hawks, Majors · Eastside'
+    ])
+    expect(new Set(homes.map(({ id }) => id)).size).equals(4)
+    expect(awayTeams(RUN, majors, undefined)).deep.equals(homes)
+  })
+
+  it('leaves a group’s home division out of the visitors, and a team of both', () => {
+    const [, owls, foxes] = homeTeams(RUN, majors)
+    expect(named(awayTeams(RUN, majors, owls))).deep.equals([
+      'Demo Foxes, Majors · Eastside'
+    ])
+    expect(named(awayTeams(RUN, majors, foxes))).deep.equals([
+      'Demo Owls, Majors · Westside'
+    ])
+  })
+
+  it('offers the fields of the home team’s division, or of all until it is chosen', () => {
+    const [hawks, , foxes] = homeTeams(RUN, majors)
+    const fields = (
+      ...of: [Parameters<typeof playsOn>[1], Parameters<typeof playsOn>[2]]
+    ): string[] =>
+      ['fld_w', 'fld_e', 'fld_x'].filter(id => playsOn(RUN, ...of, id))
+    expect(fields(majors, undefined)).deep.equals(['fld_w', 'fld_e'])
+    expect(fields(majors, hawks)).deep.equals(['fld_w'])
+    expect(fields(majors, foxes)).deep.equals(['fld_e'])
+    expect(fields(west, undefined)).deep.equals(['fld_w'])
+    // An older preview does not say.
+    expect(fields(alone, undefined)).deep.equals(['fld_w', 'fld_e', 'fld_x'])
   })
 })
