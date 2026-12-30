@@ -16,8 +16,10 @@ import {
   named,
   type Node,
   percentOf,
+  rowHeight,
   tapStep,
-  viewportOf
+  viewportOf,
+  wordsOf
 } from './restoredDeviceLogic'
 
 const SCREEN = { x: 0, y: 0, width: 400, height: 800 }
@@ -79,6 +81,43 @@ describe('restored team page phone steps', () => {
         'League admin'
       )
     ).equals(undefined)
+  })
+
+  it('measures the row of a name, not a smaller button that shares it', () => {
+    const button = (height: number): Node => ({
+      type: 'Button',
+      text: 'Babe Ruth',
+      bounds: { x: 0, y: 100, width: 300, height }
+    })
+    const words: Node = {
+      type: 'StaticText',
+      text: 'Babe Ruth',
+      bounds: { x: 0, y: 0, width: 300, height: 90 }
+    }
+    expect(
+      rowHeight(screen(button(32), button(72), words), 'Babe Ruth')
+    ).equals(72)
+    expect(rowHeight(screen(words), 'Babe Ruth')).equals(undefined)
+    expect(
+      rowHeight(screen({ type: 'Button', text: 'Babe Ruth' }), 'Babe Ruth')
+    ).equals(undefined)
+  })
+
+  it('finds the words of a row, not the button that bears them too', () => {
+    const words = { x: 87, y: 2120, width: 819, height: 61 }
+    const row: Node = {
+      type: 'android.widget.Button',
+      accessibilityText: 'Babe Ruth',
+      bounds: { x: 45, y: 2078, width: 990, height: 145 },
+      children: [
+        { type: 'android.widget.TextView', text: 'Babe Ruth', bounds: words }
+      ]
+    }
+    expect(wordsOf(screen(row), 'Babe Ruth')).deep.equals(words)
+    // iOS reads the row as one button.
+    expect(wordsOf(screen({ ...row, children: [] }), 'Babe Ruth')).equals(
+      undefined
+    )
   })
 
   it('names points and percentages as maestro-d takes them', () => {
