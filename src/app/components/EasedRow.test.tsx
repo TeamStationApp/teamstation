@@ -1,0 +1,622 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+import { Platform } from 'react-native'
+
+import { asRosterEntry, type RosterEntry } from '../../common/api'
+import { userIdOfGumbo } from '../../common/userId'
+import { propsOf } from '../../test/fiberProps'
+import {
+  FRAME_MS,
+  type FrameClock,
+  installFrameClock,
+  runFrames
+} from '../../test/frameClock'
+import { mount, preferMotion, redraw, unmount } from '../../test/gameFormDom'
+import {
+  boxOf,
+  boxProps,
+  contentOf,
+  copiesOf,
+  DIVIDER,
+  drawnAt,
+  layOutRows,
+  LINE,
+  linesMove,
+  moves,
+  strengthOf,
+  UNDER
+} from '../../test/peopleRows'
+import { RowMotion } from './EasedRow'
+import { PeopleCard } from './PeopleList'
+
+type Phone = 'ios' | 'android'
+
+const LEAGUE = { level: 'league', role: 'admin' } as const
+const someone = (
+  id: number,
+  shortName: string,
+  more: Partial<RosterEntry> = {}
+): RosterEntry => ({
+  ...asRosterEntry({
+    userId: userIdOfGumbo(id),
+    shortName,
+    jersey: null,
+    positions: [],
+    isPlayer: false,
+    role: 'member',
+    section: 'admin',
+    staffRoles: [],
+    inheritedFrom: null
+  }),
+  ...more
+})
+const ruth = someone(1, 'Babe Ruth', { inheritedFrom: LEAGUE })
+const guerrero = someone(2, 'Vladimir Guerrero', { inheritedFrom: LEAGUE })
+const plain = { ...guerrero, inheritedFrom: null }
+const piazza = someone(3, 'Mike Piazza')
+
+const PHOTO = 'https://img.example.test/face'
+
+let clock: FrameClock | undefined
+let restores: Array<() => void> = []
+afterEach(async () => {
+  await unmount()
+  clock?.restore()
+  clock = undefined
+  for (const restore of restores.reverse()) restore()
+  restores = []
+})
+
+type Opens = (person: RosterEntry) => (() => void) | undefined
+const card = (
+  people: RosterEntry[],
+  onOpen: Opens = () => () => undefined
+): React.ReactElement => (
+  <PeopleCard people={people} keyOf={person => person.userId} onOpen={onOpen} />
+)
+
+/** Draws a card whose frames then run only as a test says. */
+async function open(
+  people: RosterEntry[],
+  {
+    phone,
+    onOpen,
+    cardTop
+  }: { phone?: Phone; onOpen?: Opens; cardTop?: number } = {}
+): Promise<void> {
+  restores.push(preferMotion(false), layOutRows(undefined, cardTop))
+  if (phone != null) {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', { ...os, value: phone })
+    restores.push(() => {
+      Object.defineProperty(Platform, 'OS', os)
+    })
+  }
+  await mount(card(people, onOpen))
+  clock = installFrameClock(performance.now())
+}
+
+/** Runs frames, and draws what each changed before the next. */
+async function frame(count = 1): Promise<void> {
+  for (let at = 0; at < count; at++) await runFrames(clock!, FRAME_MS)
+}
+/**
+ * Frames until a row takes its new look: 3 for the copy's picture and, on the
+ * phones, two to hear that the copy is in the row's place.
+ */
+const waitOn = (phone: Phone | undefined): number => (phone == null ? 3 : 5)
+/** Longer than anything a row plays. */
+const PLAYED = 40
+
+interface Look {
+  height: number
+  /** How strong what the row shows now is, and the copy over it. */
+  live: number
+  copy: number | undefined
+  copies: number
+  words: string
+}
+function look(box: HTMLElement): Look {
+  const copies = copiesOf(box)
+  return {
+    height: drawnAt(box),
+    live: strengthOf(contentOf(box)),
+    copy: copies.length === 0 ? undefined : strengthOf(copies[0]),
+    copies: copies.length,
+    words: contentOf(box).textContent ?? ''
+  }
+}
+/** How a row looks after each of the next frames. */
+async function watch(box: HTMLElement, frames = PLAYED): Promise<Look[]> {
+  const seen: Look[] = []
+  for (let at = 0; at < frames; at++) {
+    await frame()
+    seen.push(look(box))
+  }
+  return seen
+}
+/** Checks heights that go one way from `from` to `to`, through some between. */
+function expectEased(heights: number[], from: number, to: number): void {
+  const drawn = heights.filter(height => !Number.isNaN(height))
+  const way = Math.sign(to - from)
+  drawn.reduce((last, next) => {
+    expect((next - last) * way, `${last} to ${next}`).gte(-0.001)
+    return next
+  }, from)
+  expect(
+    drawn.some(height => height !== from && height !== to),
+    `between ${from} and ${to}: ${drawn.join()}`
+  ).equals(true)
+  for (const height of drawn)
+    expect(height).within(Math.min(from, to) - 0.01, Math.max(from, to) + 0.01)
+}
+
+for (const phone of [undefined, 'ios', 'android'] as const)
+  describe(`a person’s row on ${phone ?? 'the web'}`, () => {
+    it('is two views at rest, with nothing of Reanimated’s made for it', async () => {
+      await open([ruth, guerrero], { phone })
+      expect(propsOf(RowMotion)).deep.equals([])
+      for (const name of ['Babe Ruth', 'Vladimir Guerrero']) {
+        const { layout, style } = boxProps(name)
+        expect(layout).equals(undefined)
+        expect(JSON.stringify(style)).not.includes('height')
+        expect(boxOf(name).style.height).equals('')
+        expect(boxOf(name).childElementCount).equals(1)
+      }
+      // The same people again, their pictures signed anew.
+      await redraw(card([{ ...ruth }, { ...guerrero }]))
+      await frame(PLAYED)
+      expect(propsOf(RowMotion)).deep.equals([])
+    })
+
+    it('waits three frames under a faint copy, then eases from its old height', async () => {
+      await open([ruth, guerrero], { phone })
+      const box = boxOf('Vladimir Guerrero')
+      await redraw(card([ruth, plain]))
+      expect(propsOf(RowMotion)).has.length(1)
+      const waiting = [look(box), ...(await watch(box, 2))]
+      for (const seen of waiting) {
+        expect(seen.words).includes('League admin')
+        expect(seen).deep.include({ live: 1, copy: 0.02, copies: 1 })
+      }
+      const [copy] = copiesOf(box)
+      expect(copy.getAttribute('aria-hidden')).equals('true')
+      expect(getComputedStyle(copy).position).equals('absolute')
+      expect(getComputedStyle(copy).pointerEvents).equals('none')
+      expect(copy.hasAttribute('inert')).equals(phone == null)
+      // The phones have the copy take the row's place ahead of that.
+      await frame(waitOn(phone) - 2)
+      const changed = look(box)
+      expect(changed.words).not.includes('League admin')
+      expect(changed).deep.include({ height: UNDER, live: 0.02, copy: 1 })
+      expect(copiesOf(box)[0]).equals(copy)
+      const played = await watch(box)
+      expectEased(
+        played.map(({ height }) => height),
+        UNDER,
+        LINE
+      )
+      for (const { live, copy: strength } of played) {
+        expect(live).gte(0.02)
+        if (strength != null) expect(live + strength).gte(0.5)
+      }
+      expect(played.at(-1)).deep.include({ live: 1, copies: 0 })
+      expect(['', 'auto']).includes(box.style.height)
+      expect(getComputedStyle(contentOf(box)).position).not.equals('absolute')
+      expect(propsOf(RowMotion)).has.length(1)
+      // And back, from a row that has moved before.
+      await redraw(card([ruth, guerrero]))
+      await frame(waitOn(phone))
+      expect(look(box)).deep.include({ height: LINE, live: 0.02, copy: 1 })
+      expectEased(
+        (await watch(box)).map(({ height }) => height),
+        LINE,
+        UNDER
+      )
+    })
+
+    if (phone != null)
+      it('is given no height until it eases', async () => {
+        await open([ruth, guerrero], { phone })
+        const box = boxOf('Vladimir Guerrero')
+        await redraw(card([ruth, plain]))
+        // One rounded to a pixel, given in the frame before the new look,
+        // moved everything below the row before anything else moved.
+        for (let at = 0; at < waitOn(phone); at++) {
+          await frame()
+          expect(['', 'auto'], `frame ${at}`).includes(box.style.height)
+          expect(drawnAt(box)).equals(UNDER)
+        }
+        await frame(2)
+        expect(Number.parseFloat(box.style.height)).lessThan(UNDER)
+      })
+
+    if (phone != null)
+      it('takes its new look only once its copy is drawn in its place, however late', async () => {
+        await open([ruth, guerrero], { phone })
+        const box = boxOf('Vladimir Guerrero')
+        await redraw(card([ruth, plain]))
+        await frame(2)
+        // The thread that draws is held up from the render that has the copy
+        // take the row's place.
+        const late: FrameRequestCallback[] = []
+        const request = globalThis.requestAnimationFrame
+        globalThis.requestAnimationFrame = callback =>
+          copiesOf(box)[0].style.opacity === '1'
+            ? late.push(callback)
+            : request(callback)
+        await frame(6)
+        globalThis.requestAnimationFrame = request
+        expect(late).has.length.gte(1)
+        expect(contentOf(box).textContent).includes('League admin')
+        expect(drawnAt(box)).equals(UNDER)
+        for (const callback of late) request(callback)
+        await frame(2)
+        expect(contentOf(box).textContent).not.includes('League admin')
+        const played = await watch(box)
+        expect(played[0].height).within(LINE + 0.01, UNDER)
+        expect(played.at(-1)).deep.include({ copies: 0, live: 1, height: LINE })
+      })
+
+    it('is drawn again by no render while its height still eases', async () => {
+      await open([ruth, guerrero], { phone })
+      const box = boxOf('Vladimir Guerrero')
+      await redraw(card([ruth, plain]))
+      await frame(waitOn(phone))
+      const [copy] = copiesOf(box)
+      const seen = await watch(box, 11)
+      // Its copy is gone from sight by now, and its height is still on its way.
+      expect(seen.at(-1)!.copy).equals(0)
+      expect(copy.isConnected).equals(true)
+      expect(seen.at(-1)!.height).within(LINE + 0.01, UNDER - 0.01)
+      expect((await watch(box, 12)).at(-1)).deep.include({
+        copies: 0,
+        live: 1,
+        height: LINE
+      })
+    })
+
+    it('makes a new copy for a read that comes after its old one has faded', async () => {
+      await open([ruth, guerrero], { phone })
+      const box = boxOf('Vladimir Guerrero')
+      await redraw(card([ruth, plain]))
+      const faded = await watch(box, waitOn(phone) + 11)
+      expect(faded.at(-1)).deep.include({ copy: 0, copies: 1 })
+      await redraw(card([ruth, { ...plain, shortName: 'Ty Cobb' }]))
+      const waits = look(box)
+      expect(waits.copies).equals(1)
+      expect(copiesOf(box)[0].textContent).not.includes('League admin')
+      await frame(waitOn(phone))
+      expect(look(box)).deep.include({ copies: 1, copy: 1, live: 0.02 })
+      expect((await watch(box)).at(-1)).deep.include({
+        copies: 0,
+        live: 1,
+        height: LINE
+      })
+    })
+
+    it('gives the row its place back when its change is taken back in its last frame', async () => {
+      await open([ruth, guerrero], { phone })
+      const box = boxOf('Vladimir Guerrero')
+      await redraw(card([ruth, plain]))
+      await frame(phone == null ? 2 : 3)
+      await redraw(card([ruth, guerrero]))
+      for (const seen of [look(box), ...(await watch(box))]) {
+        expect(seen.height).equals(UNDER)
+        expect(seen.words).includes('League admin')
+        expect(seen.live + (seen.copy ?? 0)).gte(0.5)
+      }
+      expect(look(box)).deep.include({ copies: 0, live: 1 })
+      expect(getComputedStyle(contentOf(box)).position).not.equals('absolute')
+    })
+
+    it('keeps its views, its focus and its picture through a new look and a new place', async () => {
+      const photo = { avatarUrl: PHOTO }
+      await open([ruth, { ...guerrero, ...photo }], { phone })
+      const box = boxOf('Vladimir Guerrero')
+      const button = box.querySelector<HTMLElement>('[role="button"]')!
+      const views = [
+        box,
+        contentOf(box),
+        button,
+        contentOf(box).querySelector('img')!
+      ]
+      const now = (): Element[] => [
+        box,
+        contentOf(box),
+        contentOf(box).querySelector('[role="button"]')!,
+        contentOf(box).querySelector('img')!
+      ]
+      button.focus()
+      const holds = async (people: RosterEntry[]): Promise<void> => {
+        await redraw(card(people))
+        for (let at = 0; at < PLAYED; at++) {
+          expect(now()).deep.equals(views)
+          expect(box.isConnected).equals(true)
+          expect(document.activeElement).equals(button)
+          await frame()
+        }
+      }
+      await holds([ruth, { ...plain, ...photo }])
+      await holds([{ ...plain, ...photo }, ruth])
+      await holds([ruth, { ...guerrero, ...photo }])
+    })
+
+    it('opens once for a press begun before a read changes it and let go after', async () => {
+      let opened = 0
+      const opens: Opens = () => () => {
+        opened++
+      }
+      await open([ruth, guerrero], { phone, onOpen: opens })
+      const button =
+        boxOf('Vladimir Guerrero').querySelector('[role="button"]')!
+      const mouse = async (type: string): Promise<void> => {
+        await act(async () => {
+          button.dispatchEvent(
+            new window.MouseEvent(type, {
+              bubbles: true,
+              cancelable: true,
+              button: 0,
+              detail: 1
+            })
+          )
+        })
+      }
+      await mouse('mousedown')
+      await redraw(card([ruth, plain], opens))
+      await frame(8)
+      await mouse('mouseup')
+      await mouse('click')
+      expect(opened).equals(1)
+    })
+
+    it('grows from nothing as its person joins, and eases on when they change', async () => {
+      await open([ruth, guerrero], { phone })
+      await redraw(card([piazza, ruth, guerrero]))
+      const box = boxOf('Mike Piazza')
+      expect(look(box).height).lessThan(1)
+      expect(look(box).live).equals(0.02)
+      expect(moves(['Mike Piazza', 'Babe Ruth'])).deep.equals([false, false])
+      expectEased(
+        (await watch(box)).map(({ height }) => height),
+        0,
+        LINE
+      )
+      await redraw(card([{ ...piazza, inheritedFrom: LEAGUE }, ruth, guerrero]))
+      await frame(waitOn(phone))
+      expect(look(box).height).equals(LINE)
+      const played = await watch(box)
+      expectEased(
+        played.map(({ height }) => height),
+        LINE,
+        UNDER
+      )
+      expect(['', 'auto']).includes(box.style.height)
+    })
+
+    it('collapses as its person leaves, and grows back from there', async () => {
+      await open([ruth, piazza], { phone })
+      const box = boxOf('Mike Piazza')
+      await redraw(card([ruth]))
+      expect(box.getAttribute('aria-hidden')).equals('true')
+      await frame(8)
+      const { height, live } = look(box)
+      expect(height).within(1, LINE - 1)
+      await redraw(card([ruth, piazza]))
+      expect(boxOf('Mike Piazza')).equals(box)
+      await frame()
+      // One frame's step of an ease that starts fast.
+      expect(look(box).height).closeTo(height, 16)
+      expect(look(box).live).gte(live)
+      expectEased(
+        (await watch(box)).map(each => each.height),
+        height - 8,
+        LINE
+      )
+      expect(look(box).live).equals(1)
+      await redraw(card([ruth]))
+      expectEased(
+        (await watch(box)).map(each => each.height),
+        LINE,
+        0
+      )
+      expect(box.isConnected).equals(false)
+    })
+
+    it('comes back with what is new about its person', async () => {
+      await open([ruth, piazza], { phone })
+      const box = boxOf('Mike Piazza')
+      await redraw(card([ruth]))
+      await frame(8)
+      const { height } = look(box)
+      await redraw(card([ruth, { ...piazza, inheritedFrom: LEAGUE }]))
+      expect(look(box).words).includes('League admin')
+      // Nothing of the old look is whole by now, to be a copy of.
+      expect(look(box).copies).equals(0)
+      expectEased(
+        (await watch(box)).map(each => each.height),
+        height - 8,
+        UNDER
+      )
+      expect(look(box)).deep.include({ live: 1, copies: 0 })
+    })
+
+    it('shows only the newest of two reads that come before its turn', async () => {
+      await open([ruth, guerrero], { phone })
+      const box = boxOf('Vladimir Guerrero')
+      const words = new Set<string>()
+      const read = async (frames: number): Promise<void> => {
+        for (const seen of await watch(box, frames)) {
+          words.add(seen.words)
+          expect(seen.copies).lte(1)
+        }
+      }
+      await redraw(card([ruth, { ...guerrero, shortName: 'Ty Cobb' }]))
+      await read(2)
+      await redraw(card([ruth, { ...guerrero, shortName: 'Mike Trout' }]))
+      await read(PLAYED)
+      expect([...words].some(each => each.includes('Ty Cobb'))).equals(false)
+      expect([...words].at(-1)).includes('Mike Trout')
+      // One that takes the change back before its turn leaves nothing.
+      await redraw(card([ruth, { ...guerrero, shortName: 'Ty Cobb' }]))
+      await frame(2)
+      await redraw(card([ruth, { ...guerrero, shortName: 'Mike Trout' }]))
+      expect(look(box)).deep.include({ copies: 0, live: 1 })
+    })
+
+    it('crosses at once for a read that comes in the render of its turn', async () => {
+      await open([ruth, guerrero], { phone })
+      await redraw(card([ruth, plain]))
+      await frame(waitOn(phone) - 1)
+      // One render for both, so Babe Ruth's row has waited under no copy.
+      await act(async () => {
+        await frame()
+        await redraw(card([{ ...ruth, shortName: 'Ty Cobb' }, plain]))
+      })
+      const box = boxOf('Ty Cobb')
+      expect(look(box)).deep.include({ live: 0.02, copy: 1, copies: 1 })
+      expect(copiesOf(box)[0].textContent).includes('Babe Ruth')
+      expect((await watch(box)).at(-1)).deep.include({ live: 1, copies: 0 })
+    })
+
+    it('eases on from where it is when a read comes as it plays', async () => {
+      await open([ruth, guerrero], { phone })
+      const box = boxOf('Vladimir Guerrero')
+      await redraw(card([ruth, plain]))
+      await frame(6)
+      await redraw(card([ruth, guerrero]))
+      let last = look(box).height
+      for (const seen of await watch(box)) {
+        expect(seen.copies).lte(1)
+        expect(seen.live).gte(0.02)
+        if (Number.isNaN(seen.height)) continue
+        expect(Math.abs(seen.height - last), 'one frame’s step').lessThan(7)
+        last = seen.height
+      }
+      expect(last).closeTo(UNDER, 0.6)
+      expect(look(box)).deep.include({ copies: 0, live: 1 })
+      expect(look(box).words).includes('League admin')
+    })
+
+    it('covers its new picture for three frames more as it begins to open', async () => {
+      await open([ruth], { phone, onOpen: () => undefined })
+      const box = boxOf('Babe Ruth')
+      const content = contentOf(box)
+      await redraw(card([ruth]))
+      await frame(waitOn(phone))
+      expect(box.querySelector('[role="button"]')).not.equals(null)
+      expect(contentOf(box)).equals(content)
+      expect(look(box)).deep.include({ live: 0.02, copy: 1 })
+      for (const seen of await watch(box, 2))
+        expect(seen).deep.include({ live: 0.02, copy: 1 })
+      const played = await watch(box)
+      expect(played.at(-1)).deep.include({ live: 1, copies: 0 })
+      // Changed again while its fades still wait, they come all the same.
+      await redraw(card([ruth], () => undefined))
+      await frame(waitOn(phone) + 1)
+      await redraw(card([{ ...ruth, shortName: 'Ty Cobb' }], () => undefined))
+      const again = await watch(box)
+      expect(again.at(-1)).deep.include({ live: 1, copies: 0 })
+      expect(again.at(-1)!.words).includes('Ty Cobb')
+    })
+  })
+
+describe('rows that change places as one changes its look', () => {
+  const after = [plain, ruth]
+
+  it('has the new look and the new order in one render, and slides in no other', async () => {
+    for (const phone of [undefined, 'ios', 'android'] as const) {
+      await open([ruth, guerrero], { phone })
+      const box = boxOf('Vladimir Guerrero')
+      const seen: string[] = []
+      await redraw(card(after))
+      let slid = 0
+      for (let at = 0; at < 12; at++) {
+        const boxes = [
+          ...document.querySelectorAll('[data-testid="person-row"]')
+        ]
+        const state = `${boxes.indexOf(box)} ${look(box).words.includes('League admin') ? 'old' : 'new'}`
+        if (seen.at(-1) !== state) seen.push(state)
+        if (moves(['Babe Ruth'])[0]) slid++
+        expect(linesMove()).deep.equals(moves(['Babe Ruth']))
+        await frame()
+      }
+      expect(seen, phone).deep.equals(['1 old', '0 new'])
+      expect(slid, phone).greaterThan(0)
+      await redraw(card([...after]))
+      expect(moves(['Babe Ruth', 'Vladimir Guerrero'])).deep.equals([
+        false,
+        false
+      ])
+      await unmount()
+      clock?.restore()
+      for (const restore of restores.reverse()) restore()
+      restores = []
+    }
+  })
+
+  const teamOf = (count: number): RosterEntry[] =>
+    Array.from({ length: count }, (_, at) => someone(at + 1, `Player ${at}`))
+  /** A team with its last person first, and then as it was. */
+  const bothWays = (team: RosterEntry[]): RosterEntry[][] => [
+    [team.at(-1)!, ...team.slice(0, -1)],
+    team
+  ]
+  const placeOf = (name: string): { top: number; bottom: number } => {
+    const { top, height } = boxOf(name).getBoundingClientRect()
+    return { top, bottom: top + height }
+  }
+
+  it('slides in a browser only what can be seen to', async () => {
+    // The page is scrolled by eight rows, each with the line above it.
+    const team = teamOf(26)
+    const names = team.map(person => person.shortName)
+    await open(team, { cardTop: -8 * (LINE + DIVIDER) })
+    // An eighth of the window counts as in sight on either side of it. Five
+    // people at the top never come that near, nor five at the end.
+    const near = window.innerHeight / 8
+    expect(placeOf('Player 5').bottom).lessThan(-near)
+    expect(placeOf('Player 6').bottom).within(-near, 0)
+    expect(placeOf('Player 19').top).within(
+      window.innerHeight,
+      window.innerHeight + near
+    )
+    expect(placeOf('Player 20').top).greaterThan(window.innerHeight + near)
+    for (const next of bothWays(team)) {
+      await redraw(card(next))
+      const move = moves(names)
+      // Who can be seen, who comes or goes a place at the edge, and who
+      // passes from one end of the card to the other.
+      expect(names.filter((_, at) => move[at])).deep.equals([
+        ...names.slice(5, 20),
+        'Player 25'
+      ])
+      const lines = linesMove()
+      expect(lines).has.length(25)
+      expect(lines.flatMap((line, at) => (line ? [at + 1] : []))).deep.equals(
+        Array.from({ length: 13 }, (_, at) => at + 7)
+      )
+    }
+  })
+
+  it('slides every row on a phone, however far below the window', async () => {
+    const team = teamOf(20)
+    const names = team.map(person => person.shortName)
+    await open(team, { phone: 'ios' })
+    expect(placeOf('Player 13').top).greaterThan(window.innerHeight * 1.125)
+    for (const next of bothWays(team)) {
+      await redraw(card(next))
+      expect(moves(names)).deep.equals(names.map(() => true))
+      expect(linesMove()).deep.equals(names.slice(1).map(() => true))
+    }
+  })
+
+  it('waits for no copy where a read only changes places', async () => {
+    await open([ruth, guerrero])
+    await redraw(card([guerrero, ruth]))
+    expect(moves(['Babe Ruth', 'Vladimir Guerrero'])).deep.equals([true, true])
+    expect(copiesOf(boxOf('Babe Ruth'))).deep.equals([])
+    expect(propsOf(RowMotion)).deep.equals([])
+  })
+})
