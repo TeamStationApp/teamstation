@@ -336,14 +336,18 @@ export async function openWeb(
   const m = web.m
   revealCoveredTaps(m)
   const { token } = await signedInClient(chat.origin, chat.people[key])
-  await web.page.browserContext().setCookie({
-    name: 'ts_session',
-    value: token,
-    domain: new URL(chat.origin).hostname,
-    path: '/',
-    httpOnly: true,
-    secure: true,
-    sameSite: 'Lax'
+  await m.setCookies({
+    cookies: [
+      {
+        name: 'ts_session',
+        value: token,
+        domain: new URL(chat.origin).hostname,
+        path: '/',
+        httpOnly: true,
+        secure: true,
+        sameSite: 'Lax'
+      }
+    ]
   })
   await m.grantPermissions({
     origin: chat.origin,
@@ -367,40 +371,46 @@ export async function settle(
   provider: Provider,
   ready: string
 ): Promise<void> {
-  const { m, page } = web
+  const { m } = web
   let approved = false
   let readySince: number | undefined
   const deadline = Date.now() + 90000
   while (Date.now() < deadline) {
-    const texts = await page.evaluate(() =>
-      [...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')].map(
-        // No `??` in the page: it has no sucrase helpers.
-        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
-        dialog => (dialog.textContent === null ? '' : dialog.textContent)
-      )
+    const shown = await web.web.evaluate(
+      (readyCss: string) => ({
+        dialogs: [
+          ...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')
+        ].map(dialog => String(dialog.textContent)),
+        age: document.querySelector('[data-testid="chat-age-adult"]') !== null,
+        notificationAsk:
+          document.querySelector('[data-testid="notification-ask-not-now"]') !==
+          null,
+        codes: [
+          ...document.querySelectorAll('[aria-label^="Six-digit code "]')
+        ].map(node => String(node.getAttribute('aria-label'))),
+        ready: document.querySelector(readyCss) !== null
+      }),
+      ready
     )
+    const code = sixDigits(shown.codes)
     if (
-      texts.some(
+      shown.dialogs.some(
         text =>
           text.includes('asks to read your chats') && text.includes('Later')
       )
     ) {
       await m.tapOn({ text: '^Later$', timeout: 5000 })
       readySince = undefined
-    } else if ((await page.$('[data-testid="chat-age-adult"]')) != null) {
+    } else if (shown.age) {
       await m.tapOn({ id: 'chat-age-adult' })
       readySince = undefined
-    } else if (
-      (await page.$('[data-testid="notification-ask-not-now"]')) != null
-    ) {
+    } else if (shown.notificationAsk) {
       await dismissNotificationAskOn(m, 2000)
       readySince = undefined
-    } else if (!approved && (await linkCode(web)) != null) {
-      const code = await linkCode(web)
-      assert(code != null)
+    } else if (!approved && code != null) {
       await provider.approve(code)
       approved = true
-    } else if ((await page.$(ready)) != null) {
+    } else if (shown.ready) {
       if (readySince != null && Date.now() - readySince > 1500) return
       readySince ??= Date.now()
     }
@@ -409,22 +419,23 @@ export async function settle(
   throw new Error('The signed-in synthetic chat did not open: ' + ready)
 }
 
-/** The six-digit code a browser shows when it asks to be linked. */
-export async function linkCode(web: WebSession): Promise<string | undefined> {
-  const labels = await web.page.$$eval(
-    '[aria-label^="Six-digit code "]',
-    nodes =>
-      nodes.map(node => {
-        const label = node.getAttribute('aria-label')
-        // No `??` in the page: it has no sucrase helpers.
-        // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
-        return label === null ? '' : label
-      })
-  )
+/** The digits of the first label that reads as a link code. */
+function sixDigits(labels: string[]): string | undefined {
   const match = labels
     .map(label => /^Six-digit code (\d{3})\s?(\d{3})$/.exec(label))
     .find(Boolean)
   return match == null ? undefined : match[1] + match[2]
+}
+
+/** The six-digit code a browser shows when it asks to be linked. */
+export async function linkCode(web: WebSession): Promise<string | undefined> {
+  return sixDigits(
+    await web.web.evaluate(() =>
+      [...document.querySelectorAll('[aria-label^="Six-digit code "]')].map(
+        node => String(node.getAttribute('aria-label'))
+      )
+    )
+  )
 }
 
 /** Taps `selector` when it is on screen within `timeout`; a screen without it is the ordinary case. */
