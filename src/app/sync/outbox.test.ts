@@ -7,10 +7,13 @@ import { expect } from 'chai'
 
 import {
   asRosterEntry,
+  liveEventsBody,
+  parseStoredGame,
   REQUEST_DEADLINE_MS,
   type SaveLineupsBody,
   TeamStationClient
 } from '../../common/api'
+import { mulberry32, randomIndex } from '../../common/autoScheduler/random'
 import { HttpError } from '../../common/errors'
 import {
   answeredRules,
@@ -25,26 +28,48 @@ import type { NewRosterPlayer } from '../../common/playerSettings'
 import { FOLD_VERSION } from '../../common/scoring/actions'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { FINAL_INDEX, recordOf } from '../../common/scoring/gumbo'
+import { readLineups } from '../../common/scoring/lineupHistory'
+import {
+  priorRunners,
+  returnPriorRunner
+} from '../../common/scoring/priorRunner'
+import { baseIds } from '../../common/scoring/rules'
 import {
   sameScoringMutation,
+  scoringFingerprintInput,
   type ScoringMutation
 } from '../../common/scoring/scoringMutation'
 import {
+  type EventStore,
   type LineupRecovery,
+  samePlayAction,
   type SaveChange,
   type SaveHandoff,
   ScoringSession,
-  type SessionLog
+  type SessionContext,
+  type SessionLog,
+  type StoredGame
 } from '../../common/scoring/session'
-import { copyState, setupOf } from '../../common/scoring/state'
+import {
+  copyState,
+  EMPTY_SPOT,
+  type GameSetup,
+  setupOf
+} from '../../common/scoring/state'
+import { withoutNames } from '../../common/scoring/storedNames'
+import { swappedDocuments } from '../../common/scoring/swapDocuments'
 import { playForWire } from '../../common/scoring/wireRecord'
+import { foldsAlike } from '../../common/servedGameRules'
 import { userIdOfGumbo } from '../../common/userId'
+import { lineupsDigest } from '../../server/events/teamLineups'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { prepareOffline } from '../../test/offlineSetTesting'
-import { scoringSession } from '../../test/scoringSession'
+import { playTimes } from '../../test/playTimes'
+import { scoringRoster, scoringSession } from '../../test/scoringSession'
 import { ipride, softballGame } from '../../test/softballRules'
 import { candidateNames } from '../scoring/candidateNames'
 import { shortPlayerNames } from '../scoring/currentSetup'
+import { startingSetup } from '../scoring/developmentSession'
 import { guestRenames, sendGuestRenames } from '../scoring/guestRenames'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
 import {
@@ -53,7 +78,7 @@ import {
   editLocalPlayerDraft,
   emptyPlayerDraft
 } from '../scoring/playerDraft'
-import { memoryStore } from '../scoring/scoringSource'
+import { memoryStore, rebuildGameEvents } from '../scoring/scoringSource'
 import {
   cacheFileName,
   type DocumentStore,
@@ -9809,7 +9834,11 @@ describe('the phone outbox', function () {
       currentPlay: play(3) as unknown as CurrentPlay,
       ...(rules == null ? {} : { rules }),
       scoringBase: null,
-      scoringMutation: { at: 9, id: 'rebuilt', revision: 0, frontier: 3 }
+      scoringMutation: { at: 9, id: 'rebuilt', revision: 0, frontier: 3 },
+      deviceLineupRecovery: {
+        baseline: { generation: 1, plays: [] },
+        context: { gamePk: 'g1', rules: rules ?? BASEBALL_GAME_RULES }
+      } as unknown as LineupRecovery
     })
     const at = (sent: Sent): number[] =>
       (sent.body as SaveChange).plays.map(gumbo => gumbo.about.atBatIndex)
@@ -10872,6 +10901,4428 @@ describe('the phone outbox', function () {
         expect(at(sent[1])).deep.equals([0, 1, 2])
         expect(r.p.rows()).deep.equals([])
       })
+    })
+  })
+
+  describe('a move between pitches queued behind another scorer’s play', function () {
+    type Action = Parameters<ScoringSession['apply']>[0]
+    const STEAL = 'The play moved on, so the steal was not recorded.'
+    const MOVE = "The play moved on, so the runner's move was not recorded."
+    const RULES_CHANGED = "This game's rules changed since it was opened"
+    // Their home-run limits differ, so the two fold otherwise.
+    const SOFTBALL = softballGame({ homeRunLimit: 1 })
+    const OWN_REBUILT = 'beaten by the phone’s own rebuilt save'
+    const SOFTBALL_LOCKED = softballGame({ homeRunLimit: 5 })
+    const STALE_LINEUPS =
+      'Somebody else changed the lineups since this game was read'
+    const plunk: Action = { type: 'result', eventType: 'hit_by_pitch' }
+    const walk: Action = { type: 'result', eventType: 'intent_walk' }
+    const close: Action = { type: 'gameFlow', kind: 'closePlay' }
+    const pitch = (call: 'B' | 'C' | 'F'): Action => ({ type: 'pitch', call })
+    const start = setupOf(scoringSession(gameFixture))
+    const [first, second] = start.sides.away.battingOrder
+    const move = (
+      runner: number,
+      to: '2B' | '3B',
+      reason: 'Steal' | 'Defensive Indifference' | 'Other' = 'Steal'
+    ): Action => ({ type: 'runnerMovement', runner, to, reason })
+    const teams = {
+      away: { id: gameFixture.awayTeamId, name: gameFixture.awayTeamName },
+      home: { id: gameFixture.homeTeamId, name: gameFixture.homeTeamName }
+    }
+    const context = {
+      gamePk: 'g1',
+      teams,
+      setup: start,
+      fenceDistanceFt: 400,
+      rules: BASEBALL_GAME_RULES
+    }
+
+    /** The server's game after a save it took. */
+    interface Taken {
+      stored: StoredGame
+      sides: SessionContext
+      /** Whether the save scored, rather than only changing a lineup. */
+      scored: boolean
+      /** Whose scoring it left the game on. */
+      by: 'A' | 'B'
+    }
+
+    /** A save of scorer A's that lost, and whose save the game stood on. */
+    interface Beaten {
+      body: SaveChange
+      by: 'A' | 'B'
+      /** How many saves the server had taken. */
+      at: number
+    }
+
+    /**
+     * One game with `before` played in it: scorer A on a phone, and scorer B
+     * on the same server, which judges each save as the real one does, and
+     * names `readerNames` in full in every read. Played under `rules`, from
+     * the lineups `setup`.
+     */
+    async function rivals(
+      before: Action[] = [plunk, close],
+      readerNames: Record<string, string> = {},
+      {
+        rules = BASEBALL_GAME_RULES,
+        setup = start,
+        /** Rebuilds with the app's own `rebuildGameEvents`. */
+        ownRebuild = false
+      } = {}
+    ): Promise<{
+      p: ReturnType<typeof phone>
+      a: ScoringSession
+      /** Scores each action on A's phone, a save for each. */
+      score: (...actions: Action[]) => Promise<void>
+      /** Scores the actions as one save of B's. */
+      rival: (...actions: Action[]) => Promise<void>
+      online: { value: boolean }
+      /** Changes what the server answers a read, or refuses it. */
+      reading: {
+        value?: (
+          path: string
+        ) => Answer | undefined | Promise<Answer | undefined>
+      }
+      /** Runs as each POST from the phone arrives. */
+      posting: {
+        value?: (sent: Sent) => Answer | undefined | Promise<Answer | undefined>
+      }
+      /** The network back: what the phone sent for the queue to empty. */
+      reconnect: () => Promise<{ posts: Sent[]; reads: number }>
+      /** The server's game, read afresh. */
+      server: () => Promise<ScoringSession>
+      /** What the scorer was told, in order. */
+      told: () => Array<string | undefined>
+      /** The server's game after each save it took, and after a reset. */
+      taken: Taken[]
+      /** A's saves that lost. */
+      beaten: Beaten[]
+      /** A's saves refused because the lineups had moved. */
+      stale: Beaten[]
+      /** Makes one write of the phone's file fail: the `nth` from now on. */
+      failWrite: (nth: number) => { done: boolean }
+      /** How many of the next saves it takes are not answered. */
+      lose: { value: number }
+      /** A device's session on the game as it stands, kept in `store`. */
+      device: (store?: EventStore) => Promise<ScoringSession>
+      /**
+       * The saves rebuilt from a log, by scoring identity, each with the
+       * bodies then queued.
+       */
+      rebuilt: Map<string, unknown[]>
+      /** The server's game cleared, its sides exchanged, by somebody else. */
+      reset: () => void
+      /** The game now locks these rules: it refuses a save folded otherwise. */
+      lock: (locked: GameRulesForGame) => void
+      /** The server as a browser with no queue reaches it. */
+      browser: EventStore
+    }> {
+      let game: Record<string, unknown> = {
+        ...gameFixture,
+        generation: 1,
+        fenceDistanceFt: 400,
+        ...(rules === BASEBALL_GAME_RULES ? {} : { rules })
+      }
+      let sides: SessionContext = { ...context, setup, rules }
+      const taken: Taken[] = []
+      const beaten: Beaten[] = []
+      let author: 'A' | 'B' = 'B'
+      const keep = (scored: boolean): void => {
+        taken.push({
+          stored: parseStoredGame(JSON.parse(JSON.stringify(held))),
+          sides,
+          scored,
+          by: author
+        })
+      }
+      const lose = { value: 0 }
+      const stored = (raw: unknown): GumboPlay => withoutNames(raw as GumboPlay)
+      /** The game with its lineups' digest, as the server works it out. */
+      const digested = (
+        events: Record<string, unknown>
+      ): Record<string, unknown> => {
+        const read = readLineups(
+          {
+            plays: (events.plays as Array<{ gumbo: unknown }>).map(row =>
+              stored(row.gumbo)
+            ),
+            currentPlay:
+              events.currentPlay == null
+                ? null
+                : (withoutNames(events.currentPlay) as CurrentPlay)
+          },
+          {
+            gamePk: 'g1',
+            teams: sides.teams,
+            fenceDistanceFt: 400,
+            rules: sides.rules
+          }
+        )
+        return {
+          ...events,
+          lineupsDigest: lineupsDigest(
+            read.sides,
+            read.bench,
+            read.courtesy,
+            read.due,
+            read.deferred
+          )
+        }
+      }
+      /** The lineup changes a game's own plays hold, as `postPlays` compares them. */
+      const authoredLineups = (
+        plays: unknown[],
+        current: unknown
+      ): string | null => {
+        const open = (current as CurrentPlay | null | undefined)?.about
+          .atBatIndex
+        const timeline = [
+          ...plays.filter(
+            play => (play as GumboPlay).about.atBatIndex !== open
+          ),
+          ...(current == null ? [] : [current])
+        ].map(play => recordOf(stored(play), sides.teams))
+        const from = timeline.findIndex(record => record != null)
+        const records = from < 0 ? [] : timeline.slice(from)
+        if (records.length === 0 || records.some(record => record == null))
+          return null
+        return scoringFingerprintInput([
+          records[0]!.setupBefore,
+          records.flatMap(record =>
+            record!.actions.flatMap((action, index) =>
+              action.type === 'lineup'
+                ? [{ action, time: record!.actionTimes?.[index] }]
+                : []
+            )
+          )
+        ])
+      }
+      /** Whether a save with scoring holds the very lineup changes stored. */
+      const matchingAuthoredLineups = (body: SaveChange): boolean => {
+        if (body.scoringMutation == null || body.scoringHistory == null)
+          return false
+        const own = authoredLineups(
+          (held.plays as Array<{ gumbo: unknown }>).map(row => row.gumbo),
+          held.currentPlay
+        )
+        return (
+          own != null &&
+          own === authoredLineups(body.scoringHistory, body.currentPlay)
+        )
+      }
+      let held = digested({
+        plays: [],
+        currentPlay: null,
+        playsDigest: 'plays-0',
+        generation: 1,
+        scoringMutation: null
+      })
+      const stale: Beaten[] = []
+      const judge = (
+        body: SaveChange,
+        scorer: 'A' | 'B',
+        names?: Readonly<Record<string, string>>
+      ): Answer => {
+        if (body.generation != null && body.generation !== held.generation)
+          return refusal(409, 'conflict', 'The game was cleared', {
+            stale: true,
+            generation: held.generation
+          })
+        const same = sameScoringMutation(
+          body.scoringBase,
+          held.scoringMutation as ScoringMutation | null
+        )
+        if (!same && body.scoringMutation == null)
+          return refusal(409, 'conflict', 'The game moved on', { stale: true })
+        // The same save again, its answer lost.
+        if (
+          body.scoringMutation != null &&
+          sameScoringMutation(
+            body.scoringMutation,
+            held.scoringMutation as ScoringMutation | null
+          )
+        )
+          return { body: held }
+        if (!same) {
+          if (scorer === 'A')
+            beaten.push({ body, by: author, at: taken.length })
+          return { body: { ...held, superseded: true } }
+        }
+        const folded = asGameRulesForGame(body.rules) ?? BASEBALL_GAME_RULES
+        if (!foldsAlike(folded, sides.rules))
+          return refusal(409, 'conflict', RULES_CHANGED, {
+            stale: true,
+            reason: 'rulesChanged',
+            rules: sides.rules
+          })
+        if (
+          body.lineupsBase !== undefined &&
+          body.lineupsBase !== held.lineupsDigest &&
+          !matchingAuthoredLineups(body)
+        ) {
+          if (scorer === 'A' && body.scoringHistory != null)
+            stale.push({ body, by: author, at: taken.length })
+          return refusal(409, 'conflict', STALE_LINEUPS, { stale: true })
+        }
+        let id = 0
+        held = digested(
+          appliedEvents(held, body, {
+            gameId: 'g1',
+            plays: `plays-${String(body.scoringMutation?.id)}`,
+            lineups: null,
+            newPlayId: () => `evt_${id++}`,
+            names
+          })
+        )
+        if (body.scoringMutation != null) author = scorer
+        keep(body.scoringMutation != null)
+        return { body: held }
+      }
+      /** Exchanges the sides and clears the plays the phone confirmed. */
+      const reset = (body: Record<string, unknown>): Answer => {
+        if (body.playsDigest !== held.playsDigest)
+          return refusal(409, 'conflict', "This game's plays changed.")
+        const done = swappedDocuments(
+          { game, lineups: null, events: held },
+          'reset',
+          'D0'
+        )
+        game = done.game
+        sides = {
+          ...sides,
+          teams: { away: sides.teams.home, home: sides.teams.away },
+          setup: {
+            ...sides.setup,
+            sides: {
+              away: sides.setup.sides.home,
+              home: sides.setup.sides.away
+            }
+          }
+        }
+        held = digested({
+          scoringMutation: null,
+          playsDigest: 'cleared',
+          ...done.events
+        })
+        keep(true)
+        return { body: { ...done.answer, lineupsDigest: held.lineupsDigest } }
+      }
+      const online = { value: true }
+      const reading: {
+        value?: (
+          path: string
+        ) => Answer | undefined | Promise<Answer | undefined>
+      } = {}
+      const posting: {
+        value?: (sent: Sent) => Answer | undefined | Promise<Answer | undefined>
+      } = {}
+      const answers = new Map<string, { body: string; answer: Answer }>()
+      const rebuilt = new Map<string, unknown[]>()
+      const noteRebuilt = (change: SaveChange | null): SaveChange | null => {
+        if (change != null)
+          rebuilt.set(
+            String(change.scoringMutation?.id),
+            p.rows().map(({ body }) => JSON.parse(String(body)))
+          )
+        return change
+      }
+      /** Plays a log on the server's game, as `rebuildGameEvents` does. */
+      const rebuildEvents: OutboxOptions['rebuildEvents'] = async (
+        _gameId,
+        log,
+        _signal,
+        under = sides.rules
+      ) => {
+        if (!online.value) throw new HttpError('offline', 'No signal')
+        const { actions, times } = log
+        if (ownRebuild)
+          return noteRebuilt(
+            await rebuildGameEvents(
+              'g1',
+              log,
+              {
+                game: async () => game as unknown as typeof gameFixture,
+                roster: async id =>
+                  scoringRoster(id === gameFixture.awayTeamId ? 1 : 10),
+                defaults: async () => ({}),
+                server: async () =>
+                  parseStoredGame(JSON.parse(JSON.stringify(held)))
+              },
+              under
+            )
+          )
+        let at = new Date(0)
+        const again = await ScoringSession.open(
+          {
+            load: async () => parseStoredGame(JSON.parse(JSON.stringify(held))),
+            save: async () => {
+              throw new Error('A rebuild saves nothing')
+            }
+          },
+          'g1',
+          { ...sides, rules: under },
+          { now: () => at, setTimer: () => null, clearTimer: () => undefined }
+        )
+        const from = again.actions
+        if (from.some((action, i) => !samePlayAction(action, actions[i] ?? {})))
+          return null
+        for (const [index, action] of actions.entries()) {
+          if (index < from.length) continue
+          const time = times[index]!
+          if (new Date(time) > at) at = new Date(time)
+          if (again.apply(action, { time }).problems.length > 0) return null
+        }
+        return noteRebuilt(again.wholeChange())
+      }
+      const handler: Handler = async sent => {
+        if (!online.value) return 'offline'
+        if (sent.method === 'GET') {
+          const forced = await reading.value?.(sent.path)
+          if (forced != null) return forced
+          if (sent.path === '/games/g1') return { body: game }
+          if (sent.path === '/games/g1/lineups')
+            return {
+              body: {
+                away: side(sides.teams.away.id),
+                home: side(sides.teams.home.id),
+                digest: held.lineupsDigest,
+                generation: game.generation
+              }
+            }
+          if (sent.path === '/games/g1/events')
+            return { body: { ...held, readerNames } }
+          return refusal(404, 'notFound', 'Not found')
+        }
+        const forced = await posting.value?.(sent)
+        if (forced != null) return forced
+        const before = answers.get(sent.key!)
+        const text = JSON.stringify(sent.body)
+        if (before != null && before.body !== text)
+          return refusal(
+            409,
+            'idempotencyKeyReused',
+            'This Idempotency-Key was already sent with another request'
+          )
+        const answer =
+          before?.answer ??
+          (sent.path.endsWith('/swap-sides')
+            ? reset(sent.body as Record<string, unknown>)
+            : judge(sent.body as SaveChange, 'A'))
+        // A refusal keeps nothing under its key: the client sends the save
+        // again with its whole history, as the server may need to judge it.
+        if (answer !== 'offline' && answer.status == null)
+          answers.set(sent.key!, { body: text, answer })
+        if (lose.value === 0) return answer
+        lose.value--
+        return 'offline'
+      }
+      const p = phone(handler, undefined, { rebuildEvents })
+      const notices: OutboxNotice[] = []
+      p.client.subscribeOutboxNotices(notice => notices.push(notice))
+      let now = Date.parse('2026-09-25T12:00:00Z')
+      const options = {
+        now: () => new Date((now += 1000)),
+        setTimer: () => null,
+        clearTimer: () => undefined
+      }
+      const savedBy =
+        (
+          scorer: 'A' | 'B'
+        ): ((
+          id: string,
+          change: SaveChange
+        ) => ReturnType<EventStore['save']>) =>
+        async (_id, change) => {
+          const answer = judge(
+            liveEventsBody(change) as unknown as SaveChange,
+            scorer,
+            change.names
+          )
+          const { body, status } = answer as Exclude<Answer, 'offline'>
+          if (status != null) {
+            const { message, details } = body as Record<string, unknown>
+            throw new HttpError('conflict', String(message), details)
+          }
+          return {
+            ...parseStoredGame(body),
+            superseded: (body as Record<string, unknown>).superseded === true
+          }
+        }
+      const direct: EventStore = {
+        load: async () => parseStoredGame(JSON.parse(JSON.stringify(held))),
+        save: savedBy('B')
+      }
+      const open = async (
+        store: EventStore = direct
+      ): Promise<ScoringSession> =>
+        await ScoringSession.open(store, 'g1', sides, options)
+      const rival = async (...actions: Action[]): Promise<void> => {
+        const b = await open()
+        for (const action of actions)
+          expect(b.apply(action).problems, action.type).deep.equals([])
+        await b.flush()
+        expect(b.pending).equals(0)
+      }
+      await rival(
+        {
+          type: 'lineup',
+          kind: 'roster',
+          setup,
+          confirmed: ['away', 'home']
+        },
+        ...before
+      )
+      await p.client.game('g1')
+      await p.client.gameLineups('g1')
+      const queue: EventStore = {
+        load: async id => await p.client.gameEvents(id),
+        save: async (id, change) => await p.client.saveGameEvents(id, change)
+      }
+      const a = await open(queue)
+      const network = (): void => {
+        if (!online.value) throw new HttpError('offline', 'No signal')
+      }
+      return {
+        p,
+        a,
+        taken,
+        beaten,
+        stale,
+        failWrite: nth => {
+          const file = executors[executors.length - 1]
+          const { transaction } = file
+          const fault = { done: false }
+          let left = nth
+          file.transaction = async work =>
+            await transaction(
+              async tx =>
+                await work({
+                  execute: async (sql, params) => {
+                    if (!/^\s*select/i.test(sql) && --left === 0) {
+                      fault.done = true
+                      throw new Error('database is locked')
+                    }
+                    return await tx.execute(sql, params)
+                  }
+                })
+            )
+          return fault
+        },
+        lose,
+        device: async (store = queue) => await open(store),
+        rebuilt,
+        reset: () => {
+          reset({ playsDigest: held.playsDigest })
+        },
+        lock: locked => {
+          sides = { ...sides, rules: locked }
+          game = { ...game, rules: locked }
+        },
+        browser: {
+          load: async () => {
+            network()
+            return parseStoredGame(
+              JSON.parse(JSON.stringify({ ...held, readerNames }))
+            )
+          },
+          save: async (id, change) => {
+            network()
+            const answer = await savedBy('A')(id, change)
+            if (lose.value === 0) return answer
+            lose.value--
+            throw new HttpError('offline', 'The answer was lost')
+          }
+        },
+        score: async (...actions) => {
+          for (const action of actions) {
+            expect(a.apply(action).problems, action.type).deep.equals([])
+            await a.flush()
+          }
+        },
+        rival,
+        online,
+        reading,
+        posting,
+        reconnect: async () => {
+          const from = p.sent.length
+          online.value = true
+          p.client.wakeOutbox(true)
+          await p.client.drainOutbox()
+          const sent = p.sent.slice(from)
+          return {
+            posts: sent.filter(call => call.method === 'POST'),
+            reads: sent.filter(
+              call => call.method === 'GET' && call.path === '/games/g1/events'
+            ).length
+          }
+        },
+        server: async () => await open(),
+        told: () =>
+          notices
+            .filter(notice => notice.reconcileScoring !== true)
+            .map(notice => notice.message)
+      }
+    }
+
+    const playsOf = (session: ScoringSession): Action[] =>
+      session.actions.filter(action => action.type !== 'lineup')
+    const swapped = (order: number[]): number[] => {
+      const next = [...order]
+      ;[next[4], next[5]] = [next[5], next[4]]
+      return next
+    }
+    const reorder: Action = {
+      type: 'lineup',
+      kind: 'battingOrder',
+      side: 'away',
+      order: swapped(start.sides.away.battingOrder)
+    }
+    const awayOrder = (session: ScoringSession): number[] =>
+      setupOf(session.state).sides.away.battingOrder
+
+    it('rebuilds a steal on the pitch that won, as a new request read for once (U12, U14)', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(move(first, '2B'))
+      const [row] = game.p.rows()
+      await game.rival(pitch('B'))
+      const { posts, reads } = await game.reconnect()
+      expect(posts).has.length(2)
+      expect(reads).equals(1)
+      const [lost, rebuilt] = posts.map(post => post.body as SaveChange)
+      expect(posts[0].key).equals(row.idempotency_key)
+      expect(posts[1].key).not.equals(posts[0].key)
+      expect(rebuilt.scoringMutation!.id).not.equals(lost.scoringMutation!.id)
+      expect(rebuilt.scoringBase).not.deep.equals(lost.scoringBase)
+      expect(rebuilt).not.has.any.keys('names', 'deviceLineupRecovery', 'log')
+      const held = await game.server()
+      expect(playsOf(held)).deep.equals([
+        plunk,
+        close,
+        pitch('B'),
+        move(first, '2B')
+      ])
+      expect(game.p.rows()).deep.equals([])
+      expect(game.told()).deep.equals([])
+      // The screen left open reads the server's game, the steal in it once.
+      expect(await game.a.reload()).equals(true)
+      expect(playsOf(game.a)).deep.equals(playsOf(held))
+    })
+
+    it('makes two queued steals one save’s (U12)', async () => {
+      const game = await rivals([plunk, close, plunk, close])
+      game.online.value = false
+      await game.score(move(first, '3B'), move(second, '2B'))
+      expect(game.p.rows()).has.length(2)
+      await game.rival(pitch('B'))
+      const { reads } = await game.reconnect()
+      expect(reads).equals(1)
+      expect(playsOf(await game.server()).slice(4)).deep.equals([
+        pitch('B'),
+        move(first, '3B'),
+        move(second, '2B')
+      ])
+      expect(game.told()).deep.equals([])
+    })
+
+    it('says nothing when the other scorer recorded the steal too (U12)', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(move(first, '2B'))
+      await game.rival(pitch('B'), move(first, '2B'))
+      await game.reconnect()
+      expect(playsOf(await game.server()).slice(2)).deep.equals([
+        pitch('B'),
+        move(first, '2B')
+      ])
+      expect(game.told()).deep.equals([])
+    })
+
+    it('tells of a steal saved with a pitch, reading nothing (U12)', async () => {
+      const game = await rivals()
+      game.online.value = false
+      game.a.apply(move(first, '2B'))
+      game.a.apply(pitch('C'))
+      await game.a.flush()
+      expect(game.p.rows()).has.length(1)
+      await game.rival(pitch('B'))
+      expect((await game.reconnect()).reads).equals(0)
+      expect(playsOf(await game.server()).slice(2)).deep.equals([pitch('B')])
+      expect(game.told()).deep.equals([STEAL])
+    })
+
+    for (const fits of [true, false])
+      it(`keeps a lineup change saved with a steal that is ${fits ? 'recorded' : 'told'} (U12)`, async () => {
+        const game = await rivals()
+        game.online.value = false
+        game.a.apply(reorder)
+        game.a.apply(move(first, '2B'))
+        await game.a.flush()
+        expect(game.p.rows()).has.length(1)
+        const won = fits ? pitch('B') : move(first, '2B', 'Other')
+        await game.rival(won)
+        expect((await game.reconnect()).reads).equals(1)
+        const held = await game.server()
+        expect(awayOrder(held)).deep.equals(reorder.order)
+        expect(playsOf(held).slice(2)).deep.equals(
+          fits ? [won, move(first, '2B')] : [won]
+        )
+        expect(game.p.rows()).deep.equals([])
+        expect(game.told()).deep.equals(fits ? [] : [STEAL])
+      })
+
+    it('records a steal and the substitution queued after it (U12)', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(move(first, '2B'), reorder)
+      expect(game.p.rows()).has.length(2)
+      await game.rival(pitch('B'))
+      await game.reconnect()
+      const held = await game.server()
+      expect(playsOf(held).slice(2)).deep.equals([
+        pitch('B'),
+        move(first, '2B')
+      ])
+      expect(awayOrder(held)).deep.equals(reorder.order)
+      expect(game.p.rows()).deep.equals([])
+      expect(game.told()).deep.equals([])
+    })
+
+    describe('with a roster saved between the plays', () => {
+      const spare = 9001
+      const pinch: Action = {
+        type: 'lineup',
+        kind: 'pinchRunner',
+        side: 'away',
+        player: spare,
+        base: '2B'
+      }
+
+      /** Scorer A's whole roster, a bench player on it, saved after the plays. */
+      async function rostered(): ReturnType<typeof rivals> {
+        const game = await rivals()
+        const setup = copyState(start)
+        setup.players[spare] = { ...setup.players[first], id: spare }
+        setup.sides.away.players.push(spare)
+        setup.tagOrder.push(spare)
+        await game.score({
+          type: 'lineup',
+          kind: 'roster',
+          setup,
+          confirmed: ['away', 'home']
+        })
+        await game.p.client.drainOutbox()
+        expect(game.p.rows()).deep.equals([])
+        game.online.value = false
+        return game
+      }
+
+      for (const [name, change] of [
+        ['pinch runner', pinch],
+        ['batting order', reorder]
+      ] as const)
+        it(`records a steal and the ${name} queued after it (U12)`, async () => {
+          const game = await rostered()
+          await game.score(move(first, '2B'), change)
+          expect(game.p.rows()).has.length(2)
+          await game.rival(pitch('B'))
+          await game.reconnect()
+          expect(game.p.rows()).deep.equals([])
+          const held = await game.server()
+          expect(playsOf(held).slice(2)).deep.equals([
+            pitch('B'),
+            move(first, '2B')
+          ])
+          expect(held.state.liveData.linescore.offense.second?.id).equals(
+            change === pinch ? spare : first
+          )
+          if (change === reorder)
+            expect(awayOrder(held)).deep.equals(reorder.order)
+          expect(game.told()).deep.equals([])
+        })
+
+      it('does not bring back a pitch that lost with the batting order queued after it', async () => {
+        const game = await rostered()
+        await game.score(pitch('C'), reorder)
+        await game.rival(pitch('B'))
+        await game.reconnect()
+        expect(game.p.rows()).deep.equals([])
+        const held = await game.server()
+        expect(playsOf(held).slice(2)).deep.equals([pitch('B')])
+        expect(awayOrder(held)).deep.equals(reorder.order)
+      })
+    })
+
+    for (const full of [false, true])
+      it(`keeps every pitch the server took when a batting order loses twice${full ? ', read with full names' : ''}`, async () => {
+        const game = await rivals(
+          [plunk, close],
+          full
+            ? Object.fromEntries(
+                start.sides.away.battingOrder.map(id => [
+                  String(id),
+                  `Mookie Betts ${id}`
+                ])
+              )
+            : {}
+        )
+        await game.score(
+          {
+            type: 'lineup',
+            kind: 'roster',
+            setup: copyState(start),
+            confirmed: ['away', 'home']
+          },
+          pitch('B'),
+          pitch('C')
+        )
+        await game.p.client.drainOutbox()
+        game.online.value = false
+        await game.score(reorder)
+        await game.rival(pitch('F'))
+        let posts = 0
+        game.posting.value = async () => {
+          if (++posts === 2) await game.rival(pitch('B'))
+          return undefined
+        }
+        await game.reconnect()
+        expect(posts).equals(3)
+        const held = await game.server()
+        expect(playsOf(held).slice(2)).deep.equals([
+          pitch('B'),
+          pitch('C'),
+          pitch('F'),
+          pitch('B')
+        ])
+        // The roster A saved stands once, where it was.
+        expect(
+          held.actions.map(action =>
+            action.type === 'lineup' ? action.kind : action.type
+          )
+        ).deep.equals([
+          'roster',
+          'result',
+          'gameFlow',
+          'roster',
+          'pitch',
+          'pitch',
+          'pitch',
+          'pitch',
+          'battingOrder'
+        ])
+        expect(awayOrder(held)).deep.equals(reorder.order)
+        expect(game.p.rows()).deep.equals([])
+        expect(game.told()).deep.equals([])
+      })
+
+    describe('with the other scorer’s play on the phone already', () => {
+      /** What the session itself told the scorer, then what the queue did. */
+      const toldBy = (
+        game: Awaited<ReturnType<typeof rivals>>
+      ): Array<string | undefined> => [game.a.takeMoveNotice(), ...game.told()]
+
+      for (const behind of [false, true])
+        it(`keeps the steal and the pitches scored offline after it${behind ? ', queued behind another write' : ''}`, async () => {
+          const game = await rivals()
+          await game.rival(pitch('B'))
+          await game.p.client.gameEvents('g1')
+          game.online.value = false
+          if (behind) {
+            await game.p.client.saveLineups('g1', lineupSave('D0'))
+            game.posting.value = sent =>
+              sent.path.endsWith('/lineups') ? { body: {} } : undefined
+          }
+          await game.score(move(first, '2B'), pitch('C'), pitch('F'))
+          const scored = [pitch('B'), move(first, '2B'), pitch('C'), pitch('F')]
+          expect(playsOf(game.a).slice(2)).deep.equals(scored)
+          await game.reconnect()
+          expect(playsOf(await game.server()).slice(2)).deep.equals(scored)
+          expect(game.p.rows()).deep.equals([])
+          expect(toldBy(game)).deep.equals([undefined])
+        })
+
+      for (const before of [[], [pitch('C')]])
+        it(`records a steal another play beats again${before.length > 0 ? ', made after a pitch that lost' : ''}`, async () => {
+          const game = await rivals()
+          await game.rival(pitch('B'))
+          await game.p.client.gameEvents('g1')
+          game.online.value = false
+          await game.score(...before, move(first, '2B'))
+          await game.rival(pitch('F'))
+          await game.reconnect()
+          expect(playsOf(await game.server()).slice(2)).deep.equals([
+            pitch('B'),
+            pitch('F'),
+            move(first, '2B')
+          ])
+          expect(game.p.rows()).deep.equals([])
+          expect(toldBy(game)).deep.equals([undefined])
+        })
+
+      it('tells once of a steal that cannot follow, and keeps the pitch after it', async () => {
+        const game = await rivals()
+        const other = move(first, '2B', 'Other')
+        await game.rival(other)
+        await game.p.client.gameEvents('g1')
+        game.online.value = false
+        await game.score(move(first, '2B'), pitch('C'))
+        await game.reconnect()
+        expect(playsOf(await game.server()).slice(2)).deep.equals([
+          other,
+          pitch('C')
+        ])
+        expect(toldBy(game)).deep.equals([STEAL])
+      })
+
+      it('keeps the batting order saved with such a steal', async () => {
+        const game = await rivals()
+        await game.rival(pitch('B'))
+        await game.p.client.gameEvents('g1')
+        game.online.value = false
+        game.a.apply(reorder)
+        game.a.apply(move(first, '2B'))
+        await game.a.flush()
+        await game.score(pitch('C'))
+        await game.reconnect()
+        const held = await game.server()
+        expect(playsOf(held).slice(2)).deep.equals([
+          pitch('B'),
+          move(first, '2B'),
+          pitch('C')
+        ])
+        expect(awayOrder(held)).deep.equals(reorder.order)
+        expect(toldBy(game)).deep.equals([undefined])
+      })
+    })
+
+    describe('with the game taken up between two sends, the steal not on it', () => {
+      /**
+       * A batting order and a steal queued behind B's pitch. The order goes
+       * back on that pitch first, and the phone's copy is then without the
+       * steal, still queued: `meanwhile` runs as the steal is sent.
+       */
+      async function reordered(
+        meanwhile: (
+          game: Awaited<ReturnType<typeof rivals>>
+        ) => Promise<Answer | undefined>,
+        ...after: Action[]
+      ): ReturnType<typeof rivals> {
+        const game = await rivals()
+        game.online.value = false
+        await game.score(reorder, move(first, '2B'), ...after)
+        await game.rival(pitch('B'))
+        let posts = 0
+        game.posting.value = async () =>
+          ++posts === 3 ? await meanwhile(game) : undefined
+        await game.reconnect()
+        expect(posts).least(3)
+        game.posting.value = undefined
+        return game
+      }
+      const takeUp = async (
+        game: Awaited<ReturnType<typeof rivals>>
+      ): Promise<void> => {
+        expect(await game.a.reload()).equals(true)
+        expect(playsOf(game.a).slice(2)).deep.equals([pitch('B')])
+      }
+      const settle = async (
+        game: Awaited<ReturnType<typeof rivals>>
+      ): Promise<Action[]> => {
+        game.p.clock.now += 2 * BACKOFF_MS.at(-1)!
+        await game.reconnect()
+        expect(game.p.rows()).deep.equals([])
+        const held = await game.server()
+        expect(awayOrder(held)).deep.equals(reorder.order)
+        return playsOf(held).slice(2)
+      }
+
+      for (const dropped of [false, true])
+        it(`keeps the pitches scored on it${dropped ? ', the signal gone at that send' : ''}, and tells of the steal`, async () => {
+          const game = await reordered(async game => {
+            await takeUp(game)
+            if (dropped) game.online.value = false
+            await game.score(pitch('C'), pitch('F'))
+            return dropped ? 'offline' : undefined
+          })
+          expect(await settle(game)).deep.equals([
+            pitch('B'),
+            pitch('C'),
+            pitch('F')
+          ])
+          expect(game.told()).deep.equals([STEAL])
+        })
+
+      it('keeps a pitch scored on it only after the steal was answered', async () => {
+        const game = await reordered(async game => {
+          await takeUp(game)
+          const { value } = game.posting
+          // No signal for whatever goes next.
+          game.posting.value = async (sent): Promise<Answer> => {
+            await value?.(sent)
+            return 'offline'
+          }
+          return undefined
+        })
+        game.online.value = false
+        await game.score(pitch('C'))
+        expect(await settle(game)).deep.equals([pitch('B'), pitch('C')])
+        expect(game.told()).deep.equals([STEAL])
+      })
+
+      it('records the steal once the scorer makes it again and another pitch beats it', async () => {
+        const game = await reordered(async game => {
+          await takeUp(game)
+          await game.score(move(first, '2B'))
+          game.posting.value = async () => {
+            game.posting.value = undefined
+            await game.rival(pitch('F'))
+            return undefined
+          }
+          return undefined
+        })
+        expect(await settle(game)).deep.equals([
+          pitch('B'),
+          pitch('F'),
+          move(first, '2B')
+        ])
+        expect(game.told()).deep.equals([STEAL])
+      })
+
+      it('asks about the steal made again though the first one was told of', async () => {
+        const game = await reordered(async game => {
+          await takeUp(game)
+          await game.score(move(first, '2B'))
+          // The steal and the pitch after it lose together, then each alone.
+          let posts = 0
+          game.posting.value = async () => {
+            if (++posts === 3) await game.rival(pitch('F'))
+            return undefined
+          }
+          return undefined
+        }, pitch('C'))
+        expect(await settle(game)).deep.equals([
+          pitch('B'),
+          pitch('F'),
+          move(first, '2B')
+        ])
+        expect(game.told()).deep.equals([STEAL])
+      })
+
+      it('records the steal when nobody took the game up', async () => {
+        const game = await reordered(async () => undefined)
+        expect(await settle(game)).deep.equals([pitch('B'), move(first, '2B')])
+        expect(game.told()).deep.equals([])
+      })
+    })
+
+    it('records a steal beaten twice with the batting order queued on it', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(move(first, '2B'), reorder)
+      await game.rival(pitch('B'))
+      let posts = 0
+      game.posting.value = async () => {
+        if (++posts === 2) await game.rival(pitch('F'))
+        return undefined
+      }
+      await game.reconnect()
+      const held = await game.server()
+      expect(playsOf(held).slice(2)).deep.equals([
+        pitch('B'),
+        pitch('F'),
+        move(first, '2B')
+      ])
+      expect(awayOrder(held)).deep.equals(reorder.order)
+      expect(game.p.rows()).deep.equals([])
+      expect(game.told()).deep.equals([])
+    })
+
+    it('leaves a steal scored after a reset to be answered for when its own save loses', async () => {
+      const game = await rivals()
+      const holds = (): unknown[] =>
+        game.p.rows().map(row => {
+          const text = row.lineup_recovery
+          return typeof text === 'string'
+            ? (JSON.parse(text) as { holds?: string }).holds
+            : undefined
+        })
+      game.online.value = false
+      await game.score(move(first, '2B'), pitch('B'))
+      await game.p.client.queueSwap('g1', 'reset')
+      const again = await ScoringSession.open(
+        {
+          load: async id => await game.p.client.gameEvents(id),
+          save: async (id, change) =>
+            await game.p.client.saveGameEvents(id, change)
+        },
+        'g1',
+        {
+          ...context,
+          teams: { away: teams.home, home: teams.away },
+          setup: {
+            ...start,
+            sides: { away: start.sides.home, home: start.sides.away }
+          }
+        },
+        { setTimer: () => null, clearTimer: () => undefined }
+      )
+      for (const action of [
+        plunk,
+        close,
+        move(start.sides.home.battingOrder[0], '2B')
+      ]) {
+        expect(again.apply(action).problems).deep.equals([])
+        await again.flush()
+      }
+      await game.rival(pitch('C'))
+      game.posting.value = sent =>
+        sent.path.endsWith('swap-sides')
+          ? refusal(503, 'unavailable', 'Back soon')
+          : undefined
+      await game.reconnect()
+      expect(game.told()).deep.equals([STEAL])
+      expect(holds()).deep.equals([
+        undefined,
+        undefined,
+        'movement',
+        'movement'
+      ])
+    })
+
+    it('shows a game reset offline as cleared while a lineup change queued ahead goes back', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(reorder)
+      await game.p.client.queueSwap('g1', 'reset')
+      await game.rival(pitch('B'))
+      // As the order is sent, sent again on B's pitch, and the reset sent.
+      const shown: string[] = []
+      game.posting.value = async () => {
+        shown.push(JSON.stringify(await game.p.client.gameEvents('g1')))
+        return undefined
+      }
+      await game.reconnect()
+      expect(shown.map(copy => copy.includes('hit_by_pitch'))).deep.equals([
+        false,
+        false,
+        false
+      ])
+      expect(game.p.rows()).deep.equals([])
+      expect(playsOf(await game.server())).deep.equals([])
+    })
+
+    it('reads a queued record only to recover from it', async () => {
+      const game = await rivals([plunk])
+      game.online.value = false
+      await game.score(close, move(first, '2B'))
+      game.p.sql(
+        `UPDATE outbox SET lineup_recovery = '{"holds":"movement",unread'`
+      )
+      // Scoring on and sending look at every row, and read no record.
+      await game.score(pitch('B'), pitch('C'))
+      const { posts } = await game.reconnect()
+      expect(posts).has.length(1)
+    })
+
+    /**
+     * Scores a game no one planned, every step drawn from `seed`: scorer A on
+     * a phone with its queue, or in a browser with none, and scorer B. Saves
+     * are beaten, more than once, and answers are lost. Says what was wrong
+     * once both are connected, which of A's plays the game kept, by their place
+     * among all A made, and the rule by which it does not hold each other one.
+     * With `softball`, some spots of A's lineup are empty, and the game locks
+     * other rules as A's saves are sent, so they are rebuilt.
+     */
+    async function randomGame(
+      seed: number,
+      softball = false
+    ): Promise<{
+      faults: string[]
+      steps: string[]
+      kept: number[]
+      gone: Record<number, string>
+      /** Recoveries whose read failed for good. */
+      failed: number
+      /** Whether a scorer's own change left a log whose times run back. */
+      ranBack: boolean
+      /** Whether the phone's file failed once. */
+      broke: boolean
+      /** A's saves refused over moved lineups, and those of steals put back. */
+      refused: number
+      putBackRefused: number
+      /** A's saves sent with steals put back. */
+      putBack: number
+      /** Whether a save of scoring waits for A, its lineups changed since. */
+      ordinary: boolean
+      /** Why steals put back wait for A, if they do. */
+      putBackWaits?: string
+      /** Players A added on the phone. */
+      guests: number
+      /** How often the game locked other rules. */
+      locked: number
+      /** Whether a lineup change alone waits for A. */
+      lineupWaits: boolean
+      lineupsTold: number
+      lineupsLost: number
+      /** How many saves made again from a log the server took. */
+      rebuilt: number
+    }> {
+      const random = mulberry32(seed)
+      // What happens between two sends has draws of its own, so the rest of
+      // the game does not turn on how many sends there were.
+      const aside = mulberry32(seed + 1_000_000)
+      let drawn = random
+      const draw = (length: number): number => randomIndex(drawn, length)
+      const faults: string[] = []
+      const steps: string[] = []
+      const queued = draw(4) !== 0 || softball
+      const locks = mulberry32(seed + 6_000_000)
+      const plunk: Action = softball
+        ? walk
+        : { type: 'result', eventType: 'hit_by_pitch' }
+      const setup = copyState(start)
+      if (softball)
+        for (const spot of [3, 5])
+          if (randomIndex(locks, 2) === 0)
+            setup.sides.away.battingOrder[spot] = EMPTY_SPOT
+      const own = {
+        ...context,
+        setup,
+        rules: softball ? SOFTBALL : BASEBALL_GAME_RULES
+      }
+      let locked = 0
+      const game = await rivals(
+        [[plunk, close], [plunk, close, plunk, close], [plunk]][draw(3)],
+        draw(2) === 0
+          ? {}
+          : Object.fromEntries(
+              start.sides.away.battingOrder.map(id => [
+                String(id),
+                `Mookie Betts ${id}`
+              ])
+            ),
+        own
+      )
+      // In every other game, a read of the server's game to recover scoring by
+      // fails for good: once, or from then on. In some, one to recover a lineup
+      // change alone does too.
+      const reads = mulberry32(seed + 2_000_000)
+      const fails = randomIndex(reads, 2) === 0
+      const firstBad = 1 + randomIndex(reads, 2)
+      const lineupsToo = randomIndex(reads, 4) === 0
+      const staysBad = randomIndex(reads, 2) === 0
+      const how = randomIndex(reads, 3)
+      let asked = 0
+      let failed = 0
+      /** Whether the recovery now run could not read the server's game. */
+      let unread = false
+      // In every other game scorer B also changes a lineup between sends, and
+      // in every other one the phone's file fails once as it sends.
+      const storm = mulberry32(seed + 3_000_000)
+      let storms = randomIndex(storm, 2) === 0
+      const breaksAt =
+        randomIndex(storm, 2) === 0 ? 1 + randomIndex(storm, 60) : 0
+      const opens = mulberry32(seed + 4_000_000)
+      const sometimes = (of: number): boolean => randomIndex(opens, of) === 0
+      // And in some A builds on steals put back, or the server refuses them
+      // for good.
+      const more = mulberry32(seed + 5_000_000)
+      const atTimes = (of: number): boolean => randomIndex(more, of) === 0
+      let builds = false
+      let built = false
+      let refuses = atTimes(3)
+      let refusing = 0
+      let guests = 0
+      /** Whether A takes steals back the next time they are sent put back. */
+      let regrets = false
+      /** Whether A scores on the open screen the time after that. */
+      let interrupts = false
+      /** What B scores the next time they are. */
+      let answered: Action | undefined
+      let writes = 0
+      let sends = false
+      let broke = false
+      const file = executors[executors.length - 1]
+      const { transaction } = file
+      file.transaction = async work =>
+        await transaction(
+          async tx =>
+            await work({
+              execute: async (sql, params) => {
+                if (
+                  sends &&
+                  !/^\s*select/i.test(sql) &&
+                  ++writes === breaksAt
+                ) {
+                  broke = true
+                  steps.push('the file failed')
+                  throw new Error('database is locked')
+                }
+                return await tx.execute(sql, params)
+              }
+            })
+        )
+      /**
+       * When B made each lineup change, and of which teams. One goes in among
+       * the plays A was yet to save, or after them, and all keep their own times.
+       */
+      const theirs = new Map<string, string[]>()
+      /** Scorer A's lineup changes, by when each was made, and of which teams. */
+      const changed = new Map<string, string[]>()
+      /** Those A took back before any word of a lineup change. */
+      const unchanged = new Set<string>()
+      let lineupsTold = 0
+      /** The saves of A's sent with steals put back. */
+      const putBack = new Set<string | undefined>()
+      /** Steals sent put back though A had taken them back by then. */
+      const resent = new Set<string>()
+      const { options } = (
+        game.p.client as unknown as {
+          outbox: {
+            options: {
+              readCanonical: (
+                ...args: unknown[]
+              ) => Promise<{ game: unknown; events: unknown }>
+            }
+          }
+        }
+      ).outbox
+      const { readCanonical } = options
+      options.readCanonical = async (...args) => {
+        unread = false
+        const sending = game.p.rows().find(({ state }) => state === 'inflight')
+        const { scoringMutation } = JSON.parse(
+          String(sending?.body)
+        ) as SaveChange
+        const counts = scoringMutation != null || lineupsToo
+        if (counts) asked++
+        if (
+          !fails ||
+          !counts ||
+          asked < firstBad ||
+          (asked > firstBad && !staysBad)
+        )
+          return await readCanonical(...args)
+        // A lineup change alone is held for the scorer, as it always was.
+        if (scoringMutation != null) {
+          failed++
+          unread = true
+        }
+        steps.push('read failed')
+        if (how === 0) throw new HttpError('notFound', 'Not found')
+        const read = await readCanonical(...args)
+        return how === 1
+          ? { ...read, events: { plays: 'x' } }
+          : { ...read, game: null }
+      }
+      let a = queued ? game.a : await game.device(game.browser)
+      /** What A was told: the plays it answers for, and the server's game. */
+      const told: Array<{
+        log: Set<string>
+        at: number
+        beaten: number
+        stale: number
+        unread: boolean
+      }> = []
+      /** Of those, what the queue told. */
+      const queueTold: typeof told = []
+      let standing = new Set<string>()
+      const tell = (log = standing): void => {
+        const { taken, beaten, stale } = game
+        told.push({
+          log,
+          at: taken.length,
+          beaten: beaten.length,
+          stale: stale.length,
+          unread
+        })
+        unread = false
+      }
+      const hear = (): void => {
+        const notice = (
+          a as Partial<Pick<ScoringSession, 'takeMoveNotice'>>
+        ).takeMoveNotice?.()
+        if (notice != null) tell()
+      }
+      game.p.client.subscribeOutboxNotices(({ message }) => {
+        if (message.includes('lineup change')) lineupsTold++
+        if (/the (steal|runner's move) /.test(message)) {
+          tell(answeredFor())
+          queueTold.push(told.at(-1)!)
+        }
+      })
+      const keyOf = (action: Action, time: unknown): string => {
+        const { type, call, eventType, runner, to, reason } =
+          action as unknown as Record<string, unknown>
+        const key = [type, call ?? eventType ?? runner, to, reason]
+        return `${key.join(' ')} ${String(time)}`
+      }
+      /** Each play of a game, by what it is and when it was made. */
+      const plays = (session: ScoringSession): Map<string, Action> =>
+        new Map(
+          session.actions.flatMap((action, index) => {
+            if (
+              action.type === 'lineup' ||
+              (action.type === 'gameFlow' && action.kind === 'closePlay')
+            )
+              return []
+            return [[keyOf(action, session.actionStamps[index]), action]]
+          })
+        )
+      /** When each lineup change of a log was made, and of which teams. */
+      const lineupsOf = (session: ScoringSession): Map<string, string[]> =>
+        new Map(
+          session.actions.flatMap((action, index): Array<[string, string[]]> =>
+            action.type === 'lineup' && session.actionStamps[index] != null
+              ? [
+                  [
+                    String(session.actionStamps[index]),
+                    'side' in action && action.side != null
+                      ? [action.side]
+                      : ['away', 'home']
+                  ]
+                ]
+              : []
+          )
+        )
+      const untimed = (key: string): string =>
+        key.slice(0, key.lastIndexOf(' '))
+      const placed = (keys: string[]): string =>
+        keys.map(key => `${untimed(key)};`).join('')
+      const isSteal = (key: string): boolean => untimed(key).endsWith(' Steal')
+      /** The plays a save's body holds. */
+      const carriedBy = (body: unknown): Set<string> => {
+        const carried = new Set<string>()
+        const look = (value: unknown): void => {
+          if (value == null || typeof value !== 'object') return
+          const { actions, actionTimes } = value as Record<string, unknown>
+          if (Array.isArray(actions) && Array.isArray(actionTimes)) {
+            for (const [index, action] of (actions as Action[]).entries())
+              if (
+                action.type !== 'lineup' &&
+                !(action.type === 'gameFlow' && action.kind === 'closePlay')
+              )
+                carried.add(keyOf(action, actionTimes[index]))
+          } else for (const inner of Object.values(value)) look(inner)
+        }
+        look(body)
+        return carried
+      }
+      /**
+       * The plays a word from the queue answers for: those of the save that
+       * lost last, and of each still queued on it, up to a reset.
+       */
+      const answeredFor = (): Set<string> => {
+        const { body } = game.beaten.at(-1)!
+        const plays = carriedBy(body)
+        // The same steals lost before, as another save, or put back and refused.
+        const line = [...game.beaten, ...game.stale]
+          .filter(each =>
+            moves.some(key => plays.has(key) && carriedBy(each.body).has(key))
+          )
+          .map(each => each.body.scoringMutation)
+        line.push(body.scoringMutation)
+        for (const row of game.p.rows()) {
+          if (row.path === '/games/g1/swap-sides') break
+          if (row.path !== '/games/g1/events') continue
+          const later = JSON.parse(String(row.body)) as SaveChange
+          if (
+            later.scoringBase == null ||
+            !line.some(own => sameScoringMutation(own, later.scoringBase))
+          )
+            continue
+          for (const key of carriedBy(later)) plays.add(key)
+          if (later.scoringMutation != null) line.push(later.scoringMutation)
+        }
+        return new Set([...plays].filter(key => !undone.has(key)))
+      }
+      /** Plays a scorer took back or corrected. */
+      const undone = new Set<string>()
+      /** Those A took back, and how many saves the server had taken by then. */
+      const takenBack = new Map<string, number>()
+      let clock = 0
+      const scored: string[] = []
+      const moves: string[] = []
+      /** A's whole log as each play was made. */
+      const logAt = new Map<string, Set<string>>()
+      /**
+       * Moves of A's not on a game the phone then gave a screen, and how
+       * often A had been told of any by then.
+       */
+      const without = new Map<string, number>()
+      const given = (shown: Map<string, Action>): void => {
+        for (const key of moves)
+          if (!shown.has(key) && !undone.has(key) && !without.has(key))
+            without.set(key, told.length)
+      }
+      const phoneReads = async (): Promise<void> => {
+        const stored = await game.p.client.gameEvents('g1')
+        given(
+          plays(
+            await ScoringSession.open(
+              { load: async () => stored, save: async () => stored },
+              'g1',
+              own
+            )
+          )
+        )
+      }
+      /** A's plays up to each one, as they stood when A made it. */
+      const upTo = new Map<string, string>()
+      /** Each move of A's: where its runner was, and the games taken by then. */
+      const made = new Map<
+        string,
+        { runner: number; base: number; half: string; at: number }
+      >()
+      const halfOf = ({ state }: ScoringSession): string =>
+        `${state.liveData.linescore.currentInning} ${String(state.liveData.linescore.isTopInning)}`
+      /**
+       * Plays A's screen let go as it took up a game with B's change in it, or
+       * with the save under them, which lost to B's.
+       */
+      const dropped = new Set<string>()
+      const taking = async (run: () => Promise<unknown>): Promise<void> => {
+        const before = plays(a)
+        const { length } = game.beaten
+        await run()
+        const after = plays(a)
+        given(after)
+        const news =
+          game.beaten.slice(length).some(({ by }) => by === 'B') ||
+          [...after.keys()].some(
+            key => !before.has(key) && !scored.includes(key)
+          ) ||
+          [...before.keys()].some(
+            key => !after.has(key) && !scored.includes(key)
+          )
+        if (news)
+          for (const key of before.keys()) if (!after.has(key)) dropped.add(key)
+      }
+      /** Whether an action plays before the one ahead of it in the log. */
+      const backward = (
+        times: Array<string | undefined>,
+        except: Pick<ReadonlySet<string>, 'has'> = new Set()
+      ): boolean => {
+        const known = times.filter(time => time != null)
+        return known.some((time, index) => {
+          const last = known[index - 1]
+          return (
+            index > 0 && time < last && !except.has(time) && !except.has(last)
+          )
+        })
+      }
+      const runsBack = (session: ScoringSession): boolean =>
+        backward(
+          (session as unknown as { playbackTimes: Array<string | undefined> })
+            .playbackTimes
+        )
+      let ranBack = false
+      const change = (
+        session: ScoringSession,
+        run: () => Array<{ message: string }>
+      ): boolean => {
+        const before = plays(session)
+        const between = !session.playUnderWay
+        const bases = baseIds(session.state)
+        const half = halfOf(session)
+        const ran = runsBack(session)
+        const lineups = lineupsOf(session)
+        const problems = run()
+        if (session !== a)
+          for (const [at, sides] of lineupsOf(session))
+            if (!lineups.has(at)) theirs.set(at, sides)
+        if (session === a) {
+          const now = lineupsOf(session)
+          for (const [at, sides] of now)
+            if (!lineups.has(at)) changed.set(at, sides)
+          if (lineupsTold === 0)
+            for (const at of lineups.keys()) if (!now.has(at)) unchanged.add(at)
+        }
+        if (!ran && runsBack(session)) ranBack = true
+        const after = plays(session)
+        for (const key of before.keys())
+          if (!after.has(key)) {
+            undone.add(key)
+            if (session === a) takenBack.set(key, game.taken.length)
+          }
+        if (session === a) {
+          standing = new Set(after.keys())
+          for (const [key, action] of after)
+            if (!before.has(key)) {
+              scored.push(key)
+              const all = [...after.keys()]
+              logAt.set(key, new Set(all))
+              upTo.set(key, placed(all.slice(0, all.indexOf(key) + 1)))
+              if (!between || action.type !== 'runnerMovement') continue
+              moves.push(key)
+              made.set(key, {
+                runner: action.runner,
+                base: bases.indexOf(action.runner),
+                half,
+                at: game.taken.length
+              })
+            }
+        }
+        return problems.length === 0
+      }
+      const act = (session: ScoringSession, ...actions: Action[]): boolean =>
+        actions.every(action =>
+          change(session, () => session.apply(action).problems)
+        )
+      const newOrder = (
+        session: ScoringSession,
+        side: 'away' | 'home'
+      ): Action => {
+        const order = [...setupOf(session.state).sides[side].battingOrder]
+        ;[order[6], order[7]] = [order[7], order[6]]
+        return { type: 'lineup', kind: 'battingOrder', side, order }
+      }
+      /** One change to the game, as a scorer makes it, or none that fits. */
+      const scoreOne = (session: ScoringSession): string | undefined => {
+        const kind = draw(100)
+        const which = draw(6)
+        const bases = baseIds(session.state)
+        const done = (name: string, fits: boolean): string | undefined =>
+          fits ? name : undefined
+        if (kind < 40) {
+          const call = (['B', 'C', 'F'] as const)[which % 3]
+          return done(call, act(session, pitch(call)))
+        }
+        if (kind < 68) {
+          if (session.playUnderWay) return undefined
+          const reason = kind < 62 ? 'Steal' : 'Other'
+          if (bases[1] != null && bases[2] == null) {
+            const lead = act(session, move(bases[1], '3B', reason))
+            return done(
+              `lead ${reason}`,
+              lead &&
+                (which < 3 ||
+                  bases[0] == null ||
+                  act(session, move(bases[0], '2B', reason)))
+            )
+          }
+          return done(
+            reason,
+            bases[0] != null &&
+              bases[1] == null &&
+              act(session, move(bases[0], '2B', reason))
+          )
+        }
+        if (kind < 75) return done('plunk', act(session, plunk, close))
+        if (kind < 82)
+          return done(
+            'undo',
+            change(session, () => session.undo().problems)
+          )
+        if (kind < 88) {
+          const side = which < 3 ? 'away' : 'home'
+          return done(`${side} order`, act(session, newOrder(session, side)))
+        }
+        if (kind < 94)
+          return done(
+            'roster',
+            act(session, {
+              type: 'lineup',
+              kind: 'roster',
+              setup: setupOf(session.state),
+              confirmed: ['away', 'home']
+            })
+          )
+        const back = priorRunners(session.state)[0]
+        const corrected =
+          back == null
+            ? null
+            : returnPriorRunner(
+                session.opening,
+                session.actions,
+                session.state,
+                back.runner,
+                back.to
+              )
+        return done(
+          'prior runner',
+          corrected != null &&
+            change(session, () =>
+              session.sync(corrected.log, corrected.retainedEvents, true)
+            )
+        )
+      }
+      const rival = async (): Promise<void> => {
+        const b = await game.server()
+        const did = [scoreOne(b), ...(draw(3) === 0 ? [scoreOne(b)] : [])]
+        await b.flush()
+        steps.push(`B ${did.join('+')}`)
+      }
+      /** A lineup change of B's, and nothing else. */
+      const rivalLineup = async (
+        side: 'away' | 'home' = randomIndex(storm, 2) === 0 ? 'away' : 'home'
+      ): Promise<void> => {
+        const b = await game.server()
+        const order = [...setupOf(b.state).sides[side].battingOrder]
+        ;[order[7], order[8]] = [order[8], order[7]]
+        act(b, { type: 'lineup', kind: 'battingOrder', side, order })
+        await b.flush()
+        steps.push(`B changes the ${side} lineup`)
+      }
+      let saving = false
+      const save = async (): Promise<void> => {
+        saving = true
+        await taking(async () => {
+          await a.flush()
+        })
+        saving = false
+        hear()
+      }
+      /** A takes up the phone's copy, or scores, or both. */
+      const meanwhile = async (when: string): Promise<void> => {
+        const did: string[] = []
+        const how = draw(4)
+        if (how < 2) {
+          await taking(async () => await a.reload())
+          did.push('reload')
+        } else if (how === 2) {
+          await phoneReads()
+          did.push('phone reads')
+        }
+        for (let more = draw(4); more > 0; more--) {
+          const scoredOne = scoreOne(a)
+          await save()
+          if (scoredOne != null) did.push(scoredOne)
+        }
+        steps.push(`${when}: A ${did.join('+')}`)
+      }
+      /** Whether the save first in the queue was put back once, no more. */
+      const onFirstTry = (): boolean =>
+        String(game.p.rows()[0]?.lineup_recovery).includes('"attempts":1')
+      /**
+       * A pitch on the game A's screen shows, which is lost only to a play of
+       * B's, or an Undo of one, that the screen does not know of, or that beat
+       * the steals it shows.
+       */
+      const scoreOnOpenScreen = async (): Promise<void> => {
+        const before = plays(a)
+        if (atTimes(2)) {
+          // A lineup change or a steal on it instead, with the signal gone.
+          const [runner, ahead] = baseIds(a.state)
+          if (atTimes(2)) {
+            act(a, newOrder(a, 'away'))
+            storms = false
+          } else if (runner != null && ahead == null)
+            act(a, move(runner, '2B', 'Steal'))
+          await save()
+          return
+        }
+        const theirs = plays(await game.server())
+        if (!act(a, pitch(sometimes(2) ? 'C' : 'F'))) return
+        const key = scored.at(-1)!
+        await save()
+        const known =
+          !game.beaten.some(
+            ({ body, by }) =>
+              by === 'B' && putBack.has(body.scoringMutation?.id)
+          ) &&
+          [...theirs.keys()].every(each => before.has(each)) &&
+          [...before.keys()].every(
+            each => theirs.has(each) || scored.includes(each)
+          )
+        if (known && !plays(a).has(key))
+          faults.push(`beaten by no play of the other scorer's: ${key}`)
+      }
+      /**
+       * Why the save first in the queue, steals put back, may wait for A: it
+       * holds a play taken back since, or it can go no more.
+       */
+      const mayHold = (server: ScoringSession): string | undefined => {
+        const [head] = game.p.rows()
+        const steals = {
+          save: JSON.parse(String(head.body)) as SaveChange,
+          record: String(head.lineup_recovery)
+        }
+        const carried = [...carriedBy(steals.save)]
+        if (carried.some(key => undone.has(key))) return 'taken back'
+        if (head.message === RULES_CHANGED) return 'other rules'
+        if (refusing > 0) return 'refused for good'
+        if (failed > 0) return 'not read'
+        if (/"attempts":[4-9]/.test(steals.record)) return 'four attempts'
+        const bases = baseIds(server.state)
+        const first = carried
+          .filter(isSteal)
+          .find(key => !plays(server).has(key))
+        const from = first == null ? undefined : made.get(first)
+        return from != null && bases[from.base] !== from.runner
+          ? 'the runner moved'
+          : undefined
+      }
+      /** Whether the save first in the queue is steals put back, held. */
+      const putBackHeld = (): boolean => {
+        const [head] = game.p.rows()
+        return (
+          (head?.state === 'parked' || head?.state === 'dead') &&
+          String(head.lineup_recovery).includes('"lostAs"')
+        )
+      }
+      /**
+       * A builds on the steals put back: an at-bat to its close, a pinch runner
+       * who steals, a player added on the phone, or nothing yet.
+       */
+      const buildOn = async (): Promise<void> => {
+        const which = [0, 0, 0, 1, 1, 2, 3, 3][randomIndex(more, 8)]
+        if (which === 3) return
+        if (which === 0) {
+          if (!atTimes(4)) refuses = true
+          for (const action of [pitch('C'), pitch('C'), pitch('C'), close])
+            if (act(a, action)) await save()
+          if (atTimes(2) && act(a, pitch('B'))) await save()
+          steps.push('A closes an at-bat on the steals')
+          return
+        }
+        const setup = copyState(setupOf(a.state))
+        const [, two, three] = baseIds(a.state)
+        let id = 9001
+        if (which === 2) {
+          if (atTimes(2)) change(a, () => a.undo().problems)
+          const entry = await game.p.client.createGuestPlayer(
+            'g1',
+            'away',
+            newPlayer('Mookie'),
+            'away',
+            { background: true }
+          )
+          id = entry.gumboId!
+          guests++
+          steps.push('A adds a player on the phone')
+        } else if (two == null || three != null) return
+        setup.players[id] = { ...setup.players[first], id }
+        setup.sides.away.players.push(id)
+        setup.tagOrder.push(id)
+        act(a, {
+          type: 'lineup',
+          kind: 'roster',
+          setup,
+          confirmed: ['away', 'home']
+        })
+        await save()
+        if (which === 2) return
+        act(a, {
+          type: 'lineup',
+          kind: 'pinchRunner',
+          side: 'away',
+          player: id,
+          base: '2B'
+        })
+        await save()
+        act(a, move(id, '3B', 'Steal'))
+        await save()
+        steps.push('A pinch runner steals')
+      }
+      const connect = async (beaten: number, calm = false): Promise<void> => {
+        let breaks = calm || !queued ? 0 : 3
+        const between = async (
+          when: string,
+          drops: boolean
+        ): Promise<Answer | undefined> => {
+          // A's own save, sent at once, waits on this answer.
+          if (breaks === 0 || saving) return undefined
+          drawn = aside
+          try {
+            if (draw(3) !== 0) return undefined
+            breaks--
+            const gone = drops && draw(3) === 0
+            if (gone) {
+              game.online.value = false
+              steps.push('signal dropped')
+            }
+            sends = false
+            await meanwhile(when)
+            return gone ? 'offline' : undefined
+          } finally {
+            drawn = random
+            sends = !saving
+          }
+        }
+        game.posting.value = async sent => {
+          if (sent.path === '/games/g1/guest-players')
+            return { status: 201, body: serverEntry(555, 'Mookie') }
+          if (softball && !calm && !saving && randomIndex(locks, 4) === 0) {
+            game.lock(locked++ % 2 === 0 ? SOFTBALL_LOCKED : SOFTBALL)
+            steps.push('other rules locked')
+          }
+          if (beaten > 0) {
+            beaten--
+            await rival()
+          }
+          // The first request once the steals put back are answered for.
+          if (
+            interrupts &&
+            putBack.size > 0 &&
+            !calm &&
+            !saving &&
+            !onFirstTry()
+          ) {
+            interrupts = false
+            sends = false
+            const gone = sometimes(2)
+            if (gone) game.online.value = false
+            await scoreOnOpenScreen()
+            steps.push(
+              `A scores on the open screen${gone ? ', signal dropped' : ''}`
+            )
+            sends = true
+            if (gone) return 'offline'
+          }
+          // Most often as steals put back are sent, which are few.
+          const again = game.p
+            .rows()
+            .some(
+              ({ state, lineup_recovery: record }) =>
+                state === 'inflight' && String(record).includes('"lostAs"')
+            )
+          if (again) {
+            putBack.add((sent.body as SaveChange).scoringMutation?.id)
+            for (const key of carriedBy(sent.body))
+              if (undone.has(key)) resent.add(key)
+          }
+          if (
+            again &&
+            refuses &&
+            !calm &&
+            !saving &&
+            (built || !onFirstTry())
+          ) {
+            refusing++
+            steps.push('the steals refused for good')
+            return refusal(403, 'forbidden', 'No')
+          }
+          if (again && builds && !calm && !saving) {
+            builds = false
+            built = true
+            game.online.value = false
+            sends = false
+            await taking(async () => await a.reload())
+            steps.push('signal dropped: A builds on the steals')
+            await buildOn()
+            interrupts = true
+            if (refuses && atTimes(2)) storms = false
+            if (!refuses || atTimes(4))
+              await rivalLineup(atTimes(4) ? 'away' : 'home')
+            sends = true
+            return 'offline'
+          }
+          if (again && answered != null) {
+            const b = await game.server()
+            if (act(b, answered)) steps.push('B beats the steals again')
+            answered = undefined
+            await b.flush()
+          }
+          if (again && regrets && !calm && !saving) {
+            // A takes back what they made last, the signal gone, and B then
+            // changes a lineup.
+            regrets = false
+            game.online.value = false
+            sends = false
+            if (!sometimes(4)) await taking(async () => await a.reload())
+            for (let more = randomIndex(opens, 3); more > 0; more--) {
+              change(a, () => a.undo().problems)
+              await save()
+            }
+            steps.push('signal dropped: A takes back')
+            // And picks some of them again.
+            const [one, two, three] = baseIds(a.state)
+            if (sometimes(2)) {
+              if (two != null && three == null) {
+                if (act(a, move(two, '3B', 'Steal')))
+                  steps.push('a steal again')
+              } else if (
+                one != null &&
+                two == null &&
+                act(a, move(one, '2B', 'Steal'))
+              )
+                steps.push('a steal again')
+              await save()
+            }
+            // In half, no other scoring comes until the steals are answered
+            // for, so that nothing but steals is there to hold the queue.
+            if (sometimes(2)) breaks = 0
+            else {
+              if (sometimes(4) && act(a, pitch('C'))) await save()
+              interrupts = !sometimes(4)
+            }
+            await rivalLineup()
+            sends = true
+            return 'offline'
+          }
+          if (storms && !calm && randomIndex(storm, again ? 2 : 4) === 0)
+            await rivalLineup()
+          return await between('as it sends', true)
+        }
+        steps.push(`online, ${game.lose.value} answers lost`)
+        for (let tries = 0; tries < 12; tries++) {
+          sends = true
+          await game.reconnect()
+          await between('between sends', false)
+          sends = false
+          if (storms && !calm && randomIndex(storm, 4) === 0)
+            await rivalLineup()
+          // Or once the queue is through with them, its screen not read yet.
+          if (
+            interrupts &&
+            !calm &&
+            putBack.size > 0 &&
+            (game.p.rows().length === 0 || putBackHeld())
+          ) {
+            interrupts = false
+            game.online.value = false
+            await scoreOnOpenScreen()
+            steps.push('A scores on the open screen after them')
+          }
+          await save()
+          if (a.pending === 0 && game.p.rows().length === 0) break
+          game.p.clock.now += 2 * BACKOFF_MS.at(-1)!
+        }
+        game.posting.value = undefined
+        if (putBackHeld() && mayHold(await game.server()) == null)
+          faults.push('a steal put back is held with no reason')
+      }
+      // The games with B's lineup changes open on steals of A's, some with
+      // lineup changes, that a pitch of B's beats.
+      const [onFirst, onSecond] = baseIds(a.state)
+      if (queued && storms && onFirst != null) {
+        game.online.value = false
+        const order = async (side: 'away' | 'home'): Promise<void> => {
+          act(a, newOrder(a, side))
+          steps.push(`A ${side} order`)
+        }
+        // In some, each of two saves holds a steal and a team's lineup, and B
+        // scores again as the steals go back, and changes lineups no more.
+        const twice = onSecond != null && sometimes(2)
+        if (twice) storms = false
+        if (twice || sometimes(3)) await order('away')
+        if (onSecond != null) {
+          if (act(a, move(onSecond, '3B', 'Steal'))) steps.push('A lead Steal')
+          if (twice || sometimes(2)) await save()
+          if (twice || sometimes(2)) await order('home')
+        }
+        if (act(a, move(onFirst, '2B', 'Steal'))) steps.push('A Steal')
+        await save()
+        const b = await game.server()
+        act(b, pitch('B'))
+        await b.flush()
+        steps.push('B B')
+        if (twice) await rivalLineup('away')
+        else if (sometimes(3)) await rivalLineup()
+        regrets = !twice && atTimes(4)
+        builds = !twice && !regrets
+        if (twice)
+          answered = sometimes(2) ? pitch('F') : move(onSecond, '3B', 'Other')
+        await connect(!twice && sometimes(3) ? 2 : 0)
+        regrets = false
+        builds = false
+        interrupts = false
+        answered = undefined
+      }
+      const length = 6 + draw(10)
+      for (let step = 0; step < length; step++) {
+        const kind = draw(100)
+        if (kind < 60) {
+          const did = scoreOne(a)
+          const flushed = draw(5) !== 0
+          if (did != null) steps.push(`A ${did}${flushed ? '' : ' unsaved'}`)
+          if (flushed) await save()
+        } else if (kind < 74) await rival()
+        else if (kind < 90) {
+          // B's play reaches the phone, not yet A's screen, as the signal goes.
+          if (queued && game.online.value && draw(2) === 0) {
+            await rival()
+            await phoneReads()
+            steps.push('phone reads')
+          }
+          game.online.value = false
+          steps.push('offline')
+        } else if (kind < 95) {
+          if (game.online.value) {
+            steps.push(queued ? 'phone reads' : 'browser reads')
+            if (queued && draw(2) === 0) await phoneReads()
+            else await taking(async () => await a.reload())
+          }
+        } else {
+          game.lose.value = draw(2)
+          await connect(draw(4))
+        }
+      }
+      if (queued && draw(5) === 0) {
+        game.online.value = false
+        await save()
+        await game.p.client.queueSwap('g1', 'reset')
+        for (const key of plays(a).keys()) undone.add(key)
+        steps.push('reset')
+        const doc = JSON.parse(
+          String(game.p.document(gameKey('g1'))!.body)
+        ) as Record<string, unknown>
+        const exchanged = doc.homeTeamId !== gameFixture.homeTeamId
+        expect(exchanged).equals(true)
+        a = await ScoringSession.open(
+          {
+            load: async id => await game.p.client.gameEvents(id),
+            save: async (id, saved) =>
+              await game.p.client.saveGameEvents(id, saved)
+          },
+          'g1',
+          {
+            ...own,
+            teams: { away: teams.home, home: teams.away },
+            setup: {
+              ...setup,
+              sides: { away: setup.sides.home, home: setup.sides.away }
+            }
+          },
+          {
+            now: () => new Date(Date.parse('2026-09-26T12:00:00Z') + clock++),
+            setTimer: () => null,
+            clearTimer: () => undefined
+          }
+        )
+        act(a, plunk, close)
+        await save()
+        for (let more = draw(4); more > 0; more--) {
+          const did = scoreOne(a)
+          if (did != null) steps.push(`A ${did}`)
+          await save()
+        }
+      }
+      game.lose.value = draw(3)
+      await connect(draw(4))
+      game.lose.value = 0
+      await connect(0, true)
+      const rows = game.p.rows()
+      // A reset another scorer's play beat is held for the scorer to answer.
+      // So is a lineup change alone that the server refuses and the game does
+      // not take, and a save of scoring, never put back, made on lineups B
+      // changed since.
+      const head = rows[0]
+      const scores =
+        head?.path === '/games/g1/events' &&
+        (JSON.parse(String(head.body)) as SaveChange).scoringMutation != null
+      const held = await game.server()
+      // So is a save put back that can go no more as it is.
+      const putBackWaits = putBackHeld() ? mayHold(held) : undefined
+      const ordinary =
+        putBackWaits != null ||
+        (scores &&
+          head.state === 'parked' &&
+          head.message === STALE_LINEUPS &&
+          !putBackHeld())
+      const lineupWaits =
+        head?.path === '/games/g1/events' && !scores && head.state === 'parked'
+      // And one of other rules, where B has scored since, on the phone or on
+      // A's screen.
+      const screenHolds = a.pending > 0 && a.problem === RULES_CHANGED
+      const through = rows.length === 0 && !screenHolds
+      const waits =
+        screenHolds ||
+        head?.path === '/games/g1/swap-sides' ||
+        ordinary ||
+        lineupWaits ||
+        (head?.state === 'parked' && head.message === RULES_CHANGED)
+      if (!waits && (rows.length > 0 || a.pending > 0))
+        faults.push(
+          `held${String(head?.lineup_recovery).includes('"lostAs"') ? ', a steal put back' : ''}: ${rows.map(row => `${String(row.path)} ${String(row.state)}`).join()} ${a.pending} ${a.problem}`
+        )
+      const kept = plays(held)
+      await taking(async () => await a.reload())
+      if (
+        through &&
+        // The same pitch by both, in the same place, may keep either time.
+        ([...plays(a).keys()].map(untimed).join() !==
+          [...kept.keys()].map(untimed).join() ||
+          baseIds(a.state).join() !== baseIds(held.state).join() ||
+          awayOrder(a).join() !== awayOrder(held).join())
+      )
+        faults.push('the two devices differ')
+      // Each game the server held, against the one before it.
+      const ever = new Set<string>()
+      const games: ScoringSession[] = []
+      let before = new Map<string, Action>()
+      let generation = game.taken[0].stored.generation
+      for (const { stored, sides, scored: bySave } of game.taken) {
+        const read = await ScoringSession.open(
+          { load: async () => stored, save: async () => stored },
+          'g1',
+          sides
+        )
+        games.push(read)
+        if (!ranBack && backward(playTimes(stored, sides), theirs))
+          faults.push('the play times run back')
+        const now = plays(read)
+        const count = read.actions.filter(
+          action =>
+            action.type !== 'lineup' &&
+            !(action.type === 'gameFlow' && action.kind === 'closePlay')
+        ).length
+        if (count !== now.size) faults.push('a play is doubled')
+        if (stored.generation === generation)
+          for (const key of before.keys())
+            if (!now.has(key) && !undone.has(key))
+              faults.push(`the server lost ${key}`)
+        for (const key of now.keys())
+          if (!bySave && !before.has(key))
+            faults.push(`a lineup change brought back ${key}`)
+          else ever.add(key)
+        before = now
+        generation = stored.generation
+      }
+      const lost = game.beaten.map(save => ({
+        carried: carriedBy(save.body),
+        save
+      }))
+      /**
+       * The server took the same play from another save: in the same place, or,
+       * for a move, in the same half inning.
+       */
+      const twin = (key: string): boolean => {
+        const move = made.get(key)
+        return games.some(each =>
+          move == null
+            ? placed([...plays(each).keys()]).startsWith(upTo.get(key)!)
+            : halfOf(each) === move.half &&
+              [...plays(each).keys()].some(
+                other => untimed(other) === untimed(key)
+              )
+        )
+      }
+      /** Why a steal A was told of could not go on the server's game. */
+      const unfit = (key: string): string | undefined =>
+        told
+          .filter(({ log }) => log.has(key))
+          .map(notice => unfitBy(key, notice))
+          .find(rule => rule != null)
+      const unfitBy = (
+        key: string,
+        notice: (typeof told)[number]
+      ): string | undefined => {
+        const beside = [...notice.log].filter(
+          other => !ever.has(other) && other !== key
+        )
+        if (beside.some(other => !isSteal(other)))
+          return 'told: other scoring was lost with it'
+        const refused = game.stale.filter(({ body }) =>
+          carriedBy(body).has(key)
+        ).length
+        if (
+          notice.beaten +
+            refused -
+            lost.findIndex(each => each.carried.has(key)) >
+          3
+        )
+          return 'told: beaten again and again'
+        // Its steal was queued behind one refused at every try, and told with it.
+        const tries = game.stale
+          .slice(0, notice.stale)
+          .map(({ body }) => body.scoringMutation?.id)
+          .filter(id => putBack.has(id))
+        if (tries.filter(id => id === tries.at(-1)).length > 3)
+          return 'told: queued behind one refused again and again'
+        if ([...undone].some(other => ever.has(other)))
+          return 'told: made after an Undo of a saved play'
+        const moved = [key, ...beside].some((other, index, all) => {
+          const { runner, base, half, at } = made.get(other)!
+          // His next steal goes on from where this one left him.
+          if (
+            all.some(
+              one =>
+                made.get(one)!.runner === runner &&
+                scored.indexOf(one) < scored.indexOf(other)
+            )
+          )
+            return false
+          const first = games.findLastIndex(
+            (each, place) =>
+              place < at &&
+              [...plays(each).keys()].every(play => logAt.get(key)!.has(play))
+          )
+          return games
+            .slice(Math.max(first, 0), notice.at)
+            .some(
+              each =>
+                each.playUnderWay ||
+                halfOf(each) !== half ||
+                baseIds(each.state)[base] !== runner
+            )
+        })
+        if (moved) return 'told: the play moved on'
+        if ((without.get(key) ?? Infinity) <= told.indexOf(notice))
+          return 'told: a screen had the game without it'
+        return notice.unread ? 'told: the read failed for good' : undefined
+      }
+      /**
+       * Whether a save of A's lost to B's: to one the server took since the
+       * game it was built on, or along with the save it was built on. A's own
+       * save may have come between.
+       */
+      const toB = ({ body, by, at }: Beaten): boolean => {
+        const { scoringBase } = body
+        const isBase = (one: ScoringMutation | null | undefined): boolean =>
+          scoringBase != null && sameScoringMutation(one, scoringBase)
+        const since = game.taken.findLastIndex(({ stored }) =>
+          isBase(stored.scoringMutation)
+        )
+        if (by === 'B') return true
+        if (since >= 0)
+          return game.taken.slice(since + 1, at).some(each => each.by === 'B')
+        return game.beaten.some(
+          each => isBase(each.body.scoringMutation) && toB(each)
+        )
+      }
+      /** Whether the save in which A took a play back lost to B's. */
+      const undoLost = (key: string): boolean =>
+        game.beaten.some(
+          each =>
+            !carriedBy(each.body).has(key) &&
+            toB(each) &&
+            lost.some(
+              ({ carried, save }) =>
+                carried.has(key) &&
+                each.body.scoringBase != null &&
+                sameScoringMutation(
+                  save.body.scoringMutation,
+                  each.body.scoringBase
+                )
+            )
+        )
+      /**
+       * Whether the save in which A took a play back is one that waits. That
+       * excuses no steal put back that was sent once A had taken it back.
+       */
+      const undoWaits = (key: string): boolean =>
+        waits &&
+        !resent.has(key) &&
+        rows.some(({ path, body }) => {
+          if (path !== '/games/g1/events') return false
+          const sent = JSON.parse(String(body)) as SaveChange
+          return sent.scoringMutation != null && !carriedBy(sent).has(key)
+        })
+      // An Undo of A's stands, unless B scored on the play before it was sent,
+      // or on the game the Undo was made on, or it is held for A to answer.
+      for (const [key, by] of takenBack) {
+        const first = games.findIndex(each => plays(each).has(key))
+        if (
+          kept.has(key) &&
+          first >= by &&
+          !undoLost(key) &&
+          !undoWaits(key) &&
+          !game.beaten.some(({ at }) =>
+            game.taken.slice(first + 1, at).some(each => each.by === 'B')
+          )
+        )
+          faults.push(`recorded though taken back: ${key}`)
+      }
+      const gone: Record<number, string> = {}
+      const why = (key: string): string | undefined => {
+        if (undone.has(key)) return 'taken back'
+        const beats = lost.filter(({ carried }) => carried.has(key))
+        const beaten =
+          beats.length === 0
+            ? dropped.has(key)
+            : beats.some(each => toB(each.save))
+        const heard = told.some(({ log }) => log.has(key))
+        const rule = !beaten
+          ? undefined
+          : !made.has(key)
+            ? 'beaten by the other scorer'
+            : !heard
+              ? undefined
+              : isSteal(key)
+                ? unfit(key)
+                : 'told: not a steal'
+        // Scored after the save under it was rebuilt, on the phone's copy,
+        // which is not written with that: known. One queued by then is in
+        // the rebuilt save or lost by it, and a move is recorded or told.
+        const own =
+          !key.startsWith('runnerMovement') &&
+          beats.some(({ save }) => {
+            const queued = game.rebuilt.get(
+              String(game.taken[save.at - 1].stored.scoringMutation?.id)
+            )
+            return (
+              queued != null && !queued.some(body => carriedBy(body).has(key))
+            )
+          })
+        return (
+          rule ??
+          (twin(key)
+            ? 'recorded from another save'
+            : own
+              ? OWN_REBUILT
+              : undefined)
+        )
+      }
+      /** What the phone holds for the scorer, or the screen has yet to save. */
+      const waiting = new Set([
+        ...rows.flatMap(({ body }) => [...carriedBy(JSON.parse(String(body)))]),
+        ...plays(a).keys()
+      ])
+      for (const [index, key] of scored.entries()) {
+        if (kept.has(key)) continue
+        const rule = why(key)
+        gone[index] =
+          rule ?? (waits ? 'queued behind a write that is held' : 'NO RULE')
+        if (rule == null && through)
+          faults.push(`no rule by which the game does not hold ${key}`)
+        else if (rule == null && !waiting.has(key))
+          faults.push(`dropped though no other scorer's play beat it: ${key}`)
+      }
+      const missing = moves.filter(key => !ever.has(key))
+      if (told.length > missing.length)
+        faults.push(`told ${told.length} of ${missing.length} moves lost`)
+      // The queue's word is of plays lost for good.
+      for (const { log, at } of queueTold) {
+        const then = games.slice(0, at).map(plays)
+        for (const key of log)
+          if (
+            made.has(key) &&
+            kept.has(key) &&
+            !undone.has(key) &&
+            // One the server had by then is not what the word was of.
+            !then.some(each => each.has(key))
+          )
+            faults.push(`told and then recorded: ${key}`)
+      }
+      const everLineups = new Set(
+        games.flatMap(each => [...lineupsOf(each).keys()])
+      )
+      const lineupsLost = [...changed.keys()].filter(
+        at => !everLineups.has(at) && !unchanged.has(at)
+      )
+      if (lineupsTold > lineupsLost.length)
+        faults.push(
+          `told ${lineupsTold} of ${lineupsLost.length} lineup changes lost`
+        )
+      // One word covers every change lost with it. None is owed where another
+      // scorer changed that team's lineup later, whose change stands, or where
+      // a reset cleared the game.
+      if (
+        through &&
+        lineupsTold === 0 &&
+        !steps.includes('reset') &&
+        lineupsLost.some(
+          at =>
+            ![...theirs].some(
+              ([later, sides]) =>
+                later > at &&
+                sides.some(side => changed.get(at)!.includes(side))
+            )
+        )
+      )
+        faults.push('a lineup change lost with no word')
+      return {
+        faults,
+        steps,
+        kept: scored.flatMap((key, index) => (kept.has(key) ? [index] : [])),
+        gone,
+        failed,
+        ranBack,
+        broke,
+        refused: game.stale.length,
+        putBack: putBack.size,
+        putBackRefused: game.stale.filter(({ body }) =>
+          putBack.has(body.scoringMutation?.id)
+        ).length,
+        ordinary,
+        putBackWaits,
+        guests,
+        locked,
+        rebuilt: game.taken.filter(({ stored }) =>
+          game.rebuilt.has(String(stored.scoringMutation?.id))
+        ).length,
+        lineupWaits,
+        lineupsTold,
+        lineupsLost: lineupsLost.length
+      }
+    }
+
+    for (let seed = 1; seed <= 25; seed++)
+      it(`keeps every play the server took and answers for each steal once, in random game ${seed}`, async () => {
+        const { faults, steps } = await randomGame(seed)
+        expect(faults, steps.join(', ')).deep.equals([])
+      })
+
+    describe('where the game locks other rules', () => {
+      let rebuilt = 0
+      for (let seed = 11; seed <= 20; seed++)
+        it(`keeps and answers for the same, in random game ${seed}`, async () => {
+          const played = await randomGame(seed, true)
+          rebuilt += played.rebuilt
+          expect(played.faults, played.steps.join(', ')).deep.equals([])
+        })
+
+      it('made saves again in some of those games, which the server took', () => {
+        expect(rebuilt).greaterThan(0)
+      })
+    })
+
+    describe('with its saves made one again', () => {
+      const WORDS: Record<string, string[]> = { told: [STEAL], not: [] }
+      for (const why of ['refused for their rules', 'from an older build'])
+        for (const [what, saves, added, words, order] of [
+          [
+            'a steal and the pitch after it',
+            [[move(first, '2B')], [pitch('C')]],
+            [],
+            'told'
+          ],
+          [
+            'a pitch and the steal after it',
+            [[pitch('C')], [move(first, '2B')]],
+            [],
+            'told'
+          ],
+          [
+            'two steals',
+            [[move(first, '2B')], [move(first, '3B')]],
+            [move(first, '2B'), move(first, '3B')],
+            'not'
+          ],
+          [
+            'a steal and the batting order after it',
+            [[move(first, '2B')], [reorder]],
+            [move(first, '2B')],
+            'not',
+            reorder.order
+          ],
+          [
+            'a batting order and the pitch after it',
+            [[reorder], [pitch('C')]],
+            [],
+            'not',
+            reorder.order
+          ],
+          [
+            'a batting order, a steal and a pitch',
+            [[reorder], [move(first, '2B')], [pitch('C')]],
+            [],
+            'told',
+            reorder.order
+          ]
+        ] as Array<[string, Action[][], Action[], string, number[]?]>)
+          it(`answers for ${what}, ${why}, when another scorer’s pitch beats the save made of them`, async () => {
+            const game = await rivals([walk, close], {}, { rules: SOFTBALL })
+            game.online.value = false
+            for (const save of saves) await game.score(...save)
+            expect(game.p.rows()).has.length(saves.length)
+            if (why === 'from an older build')
+              game.p.sql('UPDATE outbox SET fold_version = 1')
+            else game.lock(SOFTBALL_LOCKED)
+            let beaten = false
+            game.posting.value = async () => {
+              if (beaten || game.p.rows().length > 1) return undefined
+              beaten = true
+              await game.rival(pitch('B'))
+              return undefined
+            }
+            await game.reconnect()
+            expect(beaten).equals(true)
+            expect(game.p.rows()).deep.equals([])
+            expect(game.told()).deep.equals(WORDS[words])
+            const held = await game.server()
+            expect(playsOf(held).slice(2)).deep.equals([pitch('B'), ...added])
+            expect(awayOrder(held)).deep.equals(
+              order ?? start.sides.away.battingOrder
+            )
+          })
+
+      it('tells of a steal put back before, with the pitch after it', async () => {
+        const game = await rivals([walk, close], {}, { rules: SOFTBALL })
+        game.online.value = false
+        await game.score(move(first, '2B'))
+        await game.rival(pitch('B'))
+        let posts = 0
+        game.posting.value = async () => {
+          if (++posts !== 2) return undefined
+          game.online.value = false
+          return 'offline'
+        }
+        await game.reconnect()
+        expect(await game.a.reload()).equals(true)
+        await game.score(pitch('C'))
+        expect(game.p.rows()).has.length(2)
+        game.lock(SOFTBALL_LOCKED)
+        let beaten = false
+        game.posting.value = async () => {
+          if (beaten || game.p.rows().length > 1) return undefined
+          beaten = true
+          await game.rival(pitch('F'))
+          return undefined
+        }
+        game.p.clock.now += 10 * 60_000
+        await game.reconnect()
+        expect(beaten).equals(true)
+        expect(game.p.rows()).deep.equals([])
+        expect(game.told()).deep.equals([STEAL])
+        expect(playsOf(await game.server()).slice(2)).deep.equals([
+          pitch('B'),
+          pitch('F')
+        ])
+      })
+
+      it('holds the save made of a steal and a pitch whose lineups then moved, as any scoring', async () => {
+        const game = await rivals([walk, close], {}, { rules: SOFTBALL })
+        game.online.value = false
+        await game.score(move(first, '2B'), pitch('C'))
+        game.lock(SOFTBALL_LOCKED)
+        let moved = false
+        game.posting.value = async () => {
+          if (moved || game.p.rows().length > 1) return undefined
+          moved = true
+          await game.rival({
+            type: 'lineup',
+            kind: 'battingOrder',
+            side: 'home',
+            order: swapped(start.sides.home.battingOrder)
+          })
+          return undefined
+        }
+        await game.reconnect()
+        expect(moved).equals(true)
+        expect(game.p.rows().map(row => [row.state, row.message])).deep.equals([
+          ['parked', STALE_LINEUPS]
+        ])
+        expect(game.told()).deep.equals([])
+        expect(playsOf(await game.device()).slice(2)).deep.equals([
+          move(first, '2B'),
+          pitch('C')
+        ])
+      })
+
+      it('says nothing of a steal the save made of them recorded', async () => {
+        const game = await rivals([walk, close], {}, { rules: SOFTBALL })
+        game.online.value = false
+        await game.score(pitch('B'))
+        // Scored before the phone knew the game's rules; the rest since.
+        game.p.sql(`UPDATE outbox SET body = json_remove(body, '$.rules')`)
+        await game.score(pitch('B'), move(first, '2B'))
+        await game.reconnect()
+        expect(game.p.rows()).deep.equals([])
+        expect(playsOf(await game.server()).slice(2)).deep.equals([
+          pitch('B'),
+          pitch('B'),
+          move(first, '2B')
+        ])
+        expect(game.told()).deep.equals([])
+      })
+
+      /** A pitch queued by an older build that landed, its answer lost. */
+      const landedUnheard = async (): Promise<
+        Awaited<ReturnType<typeof rivals>>
+      > => {
+        const game = await rivals([walk, close], {}, { rules: SOFTBALL })
+        game.online.value = false
+        await game.score(pitch('C'))
+        game.posting.value = () => {
+          game.online.value = false
+          game.lose.value = 1
+          return undefined
+        }
+        await game.reconnect()
+        game.online.value = false
+        expect(playsOf(await game.server()).slice(2)).deep.equals([pitch('C')])
+        game.p.sql('UPDATE outbox SET fold_version = 1')
+        await game.score(move(first, '2B'))
+        expect(game.p.rows()).has.length(2)
+        game.p.clock.now += 10 * 60_000
+        return game
+      }
+
+      for (const nth of [1, 2])
+        it(`answers for a steal after a pitch that had landed unheard, another scorer’s pitch ahead of save ${nth}`, async () => {
+          const game = await landedUnheard()
+          let posts = 0
+          game.posting.value = async () => {
+            if (++posts === nth) await game.rival(pitch('B'))
+            return undefined
+          }
+          await game.reconnect()
+          expect(game.p.rows()).deep.equals([])
+          expect(playsOf(await game.server()).slice(2)).deep.equals(
+            nth === 1
+              ? [pitch('C'), pitch('B')]
+              : [pitch('C'), move(first, '2B'), pitch('B')]
+          )
+          expect(game.told()).deep.equals(nth === 1 ? [STEAL] : [])
+        })
+
+      it('holds a lineup change made again once the game was reset', async () => {
+        const game = await rivals([], {}, { rules: SOFTBALL })
+        game.online.value = false
+        await game.score(reorder)
+        game.p.sql(`UPDATE outbox SET body = json_remove(body, '$.rules')`)
+        await game.rival(pitch('B'))
+        // Twice, which leaves the sides as they were.
+        game.reset()
+        game.reset()
+        const { lineupsDigest } = game.taken.at(-1)!.stored
+        await game.reconnect()
+        expect(game.p.rows().map(row => row.state)).deep.equals(['parked'])
+        expect((await game.browser.load('g1')).lineupsDigest).equals(
+          lineupsDigest
+        )
+      })
+
+      for (const [what, actions, words] of [
+        ['a steal', [move(first, '2B')], [STEAL]],
+        ['a batting order', [reorder], []],
+        ['a batting order and a steal', [reorder, move(first, '2B')], [STEAL]]
+      ] as Array<[string, Action[], string[]]>)
+        for (const ruled of [true, false])
+          it(`answers for ${what} that lost, saved with ${ruled ? 'the game’s' : 'no'} rules, ahead of a pitch scored on the winner`, async () => {
+            const game = await rivals([walk, close], {}, { rules: SOFTBALL })
+            game.online.value = false
+            for (const action of actions) game.a.apply(action)
+            await game.a.flush()
+            if (!ruled)
+              game.p.sql(
+                `UPDATE outbox SET body = json_remove(body, '$.rules')`
+              )
+            await game.rival(pitch('B'))
+            // A screen opened on the winner's game, its saves queued.
+            game.online.value = true
+            const screen = await game.device({
+              load: game.browser.load,
+              save: async (id, change) =>
+                await game.p.client.saveGameEvents(id, change)
+            })
+            game.online.value = false
+            expect(screen.apply(pitch('F')).problems).deep.equals([])
+            await screen.flush()
+            expect(game.p.rows()).has.length(2)
+            await game.reconnect()
+            expect(game.p.rows()).deep.equals([])
+            expect(playsOf(await game.server()).slice(2)).deep.equals([
+              pitch('B'),
+              pitch('F')
+            ])
+            // The screen it did not show on saves its own lineups after it.
+            expect(
+              game.taken.some(({ stored }) =>
+                JSON.stringify(stored).includes(JSON.stringify(reorder.order))
+              )
+            ).equals(actions.includes(reorder))
+            expect(game.told()).deep.equals(words)
+          })
+
+      for (const ruled of [true, false])
+        it(`tells of a steal the newest screen lacks, made again under the game’s rules, saved with ${ruled ? 'those' : 'the old'}`, async () => {
+          const game = await rivals([walk, close], {}, { rules: SOFTBALL })
+          await game.rival(pitch('B'))
+          // Two screens opened on that, the later with the other's pitch too.
+          const open = async (): Promise<ScoringSession> =>
+            await game.device({
+              load: game.browser.load,
+              save: async (id, change) =>
+                await game.p.client.saveGameEvents(id, change)
+            })
+          const [earlier, later] = [await open(), await open()]
+          const time = '2026-09-25T12:30:00.000Z'
+          game.online.value = false
+          expect(earlier.apply(pitch('F'), { time }).problems).deep.equals([])
+          await earlier.flush()
+          await game.score(move(first, '2B'))
+          if (ruled)
+            game.p.sql(
+              `UPDATE outbox SET body = json_set(body, '$.rules', json('${JSON.stringify(SOFTBALL_LOCKED)}')) WHERE seq = (SELECT max(seq) FROM outbox)`
+            )
+          expect(later.apply(pitch('F'), { time }).problems).deep.equals([])
+          expect(later.apply(pitch('C')).problems).deep.equals([])
+          await later.flush()
+          expect(game.p.rows()).has.length(3)
+          game.lock(SOFTBALL_LOCKED)
+          await game.reconnect()
+          expect(game.p.rows()).deep.equals([])
+          expect(playsOf(await game.server()).slice(2)).deep.equals([
+            pitch('B'),
+            pitch('F'),
+            pitch('C')
+          ])
+          expect(game.told()).deep.equals([STEAL])
+        })
+
+      it('keeps the rules it was made under in its record', async () => {
+        const game = await rivals([walk, close], {}, { rules: SOFTBALL })
+        game.lock(SOFTBALL_LOCKED)
+        await game.p.client.game('g1')
+        game.online.value = false
+        await game.score(move(first, '2B'))
+        game.p.sql(`UPDATE outbox SET body = json_remove(body, '$.rules')`)
+        game.posting.value = () => 'offline'
+        await game.reconnect()
+        const [row] = game.p.rows()
+        const { context } = JSON.parse(String(row.lineup_recovery))
+        expect(context.rules).deep.equals(SOFTBALL_LOCKED)
+        expect(JSON.parse(String(row.body)).rules).deep.equals(SOFTBALL_LOCKED)
+      })
+
+      for (const fits of [true, false])
+        it(`${fits ? 'records' : 'tells of'} a steal the app’s own rebuild made again, beaten since`, async () => {
+          const game = await rivals(
+            [walk, close],
+            {},
+            {
+              rules: SOFTBALL,
+              setup: startingSetup(
+                gameFixture,
+                scoringRoster(1),
+                scoringRoster(10)
+              ),
+              ownRebuild: true
+            }
+          )
+          game.online.value = false
+          await game.score(move(first, '2B'))
+          await game.score(reorder)
+          game.lock(SOFTBALL_LOCKED)
+          const won = fits ? pitch('B') : move(first, '2B', 'Other')
+          let beaten = false
+          game.posting.value = async () => {
+            if (beaten || game.p.rows().length > 1) return undefined
+            beaten = true
+            await game.rival(won)
+            return undefined
+          }
+          await game.reconnect()
+          expect(beaten).equals(true)
+          expect(game.rebuilt.size).greaterThan(0)
+          expect(game.p.rows()).deep.equals([])
+          const held = await game.server()
+          expect(awayOrder(held)).deep.equals(reorder.order)
+          expect(playsOf(held).slice(2)).deep.equals([
+            won,
+            ...(fits ? [move(first, '2B')] : [])
+          ])
+          expect(game.told()).deep.equals(fits ? [] : [STEAL])
+        })
+
+      it('joins only the saves ahead of a queued swap', async () => {
+        const game = await rivals([walk, close], {}, { rules: SOFTBALL })
+        game.online.value = false
+        await game.score(move(first, '2B'), pitch('C'))
+        await game.p.client.queueSwap('g1', 'reset')
+        game.lock(SOFTBALL_LOCKED)
+        let beaten = false
+        game.posting.value = async () => {
+          if (beaten || game.p.rows().length > 2) return undefined
+          beaten = true
+          await game.rival(pitch('B'))
+          return undefined
+        }
+        await game.reconnect()
+        expect(beaten).equals(true)
+        expect(game.told()).deep.equals([STEAL])
+      })
+    })
+
+    it('tells of a steal the game’s own rules have no runner for', async () => {
+      // Three balls walk a batter who starts with one, and no other.
+      const game = await rivals([walk, close], {}, { rules: SOFTBALL })
+      game.online.value = false
+      const balls = [pitch('B'), pitch('B'), pitch('B'), close]
+      for (const action of [reorder, ...balls, move(first, '3B')])
+        expect(game.a.apply(action).problems, action.type).deep.equals([])
+      await game.a.flush()
+      game.lock(softballGame({ homeRunLimit: 1, startCount: '0-0' }))
+      await game.rival(pitch('C'))
+      await game.reconnect()
+      expect(game.p.rows()).deep.equals([])
+      // Played on the winner the plays are others, so neither goes back.
+      expect(game.told()).deep.equals([
+        'The play moved on, so the steal and the lineup change were not recorded.'
+      ])
+      expect(awayOrder(await game.server())).deep.equals(
+        start.sides.away.battingOrder
+      )
+    })
+
+    for (const unread of [false, true])
+      it(`tells of the steal alone when the winner, played under rules of its own, holds the lineup change${unread ? ' and cannot be read' : ''}`, async () => {
+        const game = await rivals([walk, close], {}, { rules: SOFTBALL })
+        game.lock(softballGame({ homeRunLimit: 1, startCount: '0-0' }))
+        await game.p.client.game('g1')
+        game.online.value = false
+        // The server's answer to this one, which loses, is the winner.
+        if (unread) await game.score(pitch('C'))
+        game.a.apply(reorder)
+        game.a.apply(move(first, '2B'))
+        await game.a.flush()
+        // Under the phone's rules the third ball walks him, and a fourth is
+        // refused.
+        const ball = pitch('B')
+        await game.rival(ball, ball, ball, ball, close)
+        // The scorer's own change, saved again from another screen.
+        game.online.value = true
+        const other = await game.device(game.browser)
+        const { actions, times } = JSON.parse(
+          String(game.p.rows().at(-1)!.log)
+        ) as SessionLog
+        const time =
+          times[actions.findIndex(each => samePlayAction(each, reorder))]!
+        expect(other.apply(reorder, { time }).problems).deep.equals([])
+        await other.flush()
+        game.online.value = false
+        if (unread)
+          game.reading.value = path =>
+            path === '/games/g1'
+              ? refusal(403, 'forbidden', 'Not your game')
+              : undefined
+        await game.reconnect()
+        expect(game.p.rows()).deep.equals([])
+        expect(game.told()).deep.equals([STEAL])
+      })
+
+    for (const [outs, fits] of [
+      [0, true],
+      [1, false]
+    ] as Array<[number, boolean]>)
+      it(`${fits ? 'records' : 'tells of'} a steal after an empty spot’s out that ${fits ? 'leaves' : 'ends'} the half inning`, async () => {
+        const order = [...start.sides.away.battingOrder]
+        const setup = copyState(start)
+        // The runner leads off: the spot due after the next batters is empty.
+        order[2 + outs] = EMPTY_SPOT
+        setup.sides.away.battingOrder = order
+        const out = [pitch('C'), pitch('C'), close]
+        const game = await rivals(
+          [walk, close, ...(outs === 1 ? out : [])],
+          {},
+          { rules: SOFTBALL, setup }
+        )
+        game.online.value = false
+        await game.score(move(first, '2B'))
+        await game.rival(...out)
+        await game.reconnect()
+        expect(game.p.rows()).deep.equals([])
+        expect(game.told()).deep.equals(fits ? [] : [STEAL])
+        const held = await game.server()
+        expect(
+          held.state.liveData.plays.allPlays.filter(
+            each => each.result.eventType === 'ts_automatic_out'
+          )
+        ).has.length(1)
+        expect(baseIds(held.state)).deep.equals([
+          null,
+          fits ? first : null,
+          null
+        ])
+        expect(held.state.liveData.linescore.isTopInning).equals(fits)
+      })
+
+    it('keeps the lineup change of a later save whose own steal was answered for (U12)', async () => {
+      const game = await rivals([plunk, close, plunk, close])
+      game.online.value = false
+      await game.score(move(first, '3B'))
+      game.a.apply(move(second, '2B'))
+      game.a.apply(reorder)
+      await game.a.flush()
+      expect(game.p.rows()).has.length(2)
+      await game.rival(pitch('B'))
+      await game.reconnect()
+      const held = await game.server()
+      expect(playsOf(held).slice(4)).deep.equals([
+        pitch('B'),
+        move(first, '3B'),
+        move(second, '2B')
+      ])
+      expect(awayOrder(held)).deep.equals(reorder.order)
+      expect(game.told()).deep.equals([])
+    })
+
+    it('records a steal queued behind an automatic close that lost first (U12)', async () => {
+      const game = await rivals([plunk])
+      game.online.value = false
+      await game.score(close, move(first, '2B'))
+      expect(game.p.rows()).has.length(2)
+      await game.rival(pitch('B'))
+      expect((await game.reconnect()).reads).equals(1)
+      expect(playsOf(await game.server())).deep.equals([
+        plunk,
+        pitch('B'),
+        move(first, '2B')
+      ])
+      expect(game.told()).deep.equals([])
+    })
+
+    it('says nothing of a close that lost with no steal behind it (U12)', async () => {
+      const game = await rivals([plunk])
+      game.online.value = false
+      await game.score(close)
+      await game.rival(pitch('B'))
+      expect((await game.reconnect()).reads).equals(0)
+      expect(game.told()).deep.equals([])
+      expect(game.p.rows()).deep.equals([])
+    })
+
+    it('says nothing of a pitch, a steal and its Undo (U12)', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(pitch('C'), move(first, '2B'))
+      expect(game.a.undo().problems).deep.equals([])
+      await game.a.flush()
+      expect(game.p.rows()).has.length(3)
+      await game.rival(pitch('B'))
+      expect((await game.reconnect()).reads).equals(0)
+      expect(playsOf(await game.server()).slice(2)).deep.equals([pitch('B')])
+      expect(game.p.rows()).deep.equals([])
+      expect(game.told()).deep.equals([])
+    })
+
+    it('tells of a move for another reason in its own words, reading nothing (U12)', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(move(first, '2B', 'Defensive Indifference'))
+      await game.rival(pitch('B'))
+      expect((await game.reconnect()).reads).equals(0)
+      expect(playsOf(await game.server()).slice(2)).deep.equals([pitch('B')])
+      expect(game.told()).deep.equals([MOVE])
+    })
+
+    it('stops after four rebuilds, each beaten by another play, and tells (U12)', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(move(first, '2B'))
+      game.posting.value = async () => {
+        await game.rival(pitch('F'))
+        return undefined
+      }
+      const { posts, reads } = await game.reconnect()
+      expect(posts).has.length(5)
+      expect(reads).equals(4)
+      expect(new Set(posts.map(post => post.key))).has.property('size', 5)
+      expect(
+        playsOf(await game.server()).filter(
+          action => action.type === 'runnerMovement'
+        )
+      ).deep.equals([])
+      expect(game.told()).deep.equals([STEAL])
+      expect(game.p.rows()).deep.equals([])
+    })
+
+    for (const change of ['clear', 'swap', 'refusal'] as const)
+      it(`tells when a ${change} lands before the server’s game is read (U12)`, async () => {
+        const game = await rivals()
+        game.online.value = false
+        await game.score(move(first, '2B'))
+        await game.rival(pitch('B'))
+        game.reading.value = path => {
+          if (change === 'refusal' && path === '/games/g1')
+            return refusal(403, 'forbidden', 'Not your game')
+          if (change === 'swap' && path === '/games/g1')
+            return {
+              body: {
+                ...gameFixture,
+                homeTeamId: gameFixture.awayTeamId,
+                awayTeamId: gameFixture.homeTeamId,
+                generation: 1,
+                fenceDistanceFt: 400
+              }
+            }
+          if (change === 'clear' && path === '/games/g1/events')
+            return {
+              body: {
+                plays: [],
+                currentPlay: null,
+                playsDigest: 'plays-cleared',
+                lineupsDigest: 'D0',
+                generation: 2,
+                scoringMutation: null
+              }
+            }
+          return undefined
+        }
+        const { posts } = await game.reconnect()
+        expect(posts).has.length(1)
+        expect(game.told()).deep.equals([STEAL])
+        expect(game.p.rows()).deep.equals([])
+      })
+
+    const stolen = move(first, '2B')
+    const LINEUP = 'The play moved on, so the lineup change was not recorded.'
+    const BOTH =
+      'The play moved on, so the steal and the lineup change were not recorded.'
+    for (const [read, path, answer] of [
+      ['refused', '/games/g1/events', refusal(404, 'notFound', 'Not found')],
+      ['one it cannot read', '/games/g1/events', { body: { plays: 'x' } }],
+      ['without the game', '/games/g1', { body: null }]
+    ] as Array<[string, string, Answer]>)
+      for (const [what, saves, words] of [
+        ['a steal', [[stolen]], STEAL],
+        [
+          'a steal and a batting order',
+          [[reorder, stolen], [pitch('C')]],
+          BOTH
+        ],
+        [
+          'a pitch and a batting order',
+          [[reorder, pitch('C')], [pitch('C')]],
+          LINEUP
+        ]
+      ] as Array<[string, Action[][], string]>)
+        it(`tells of ${what} and sends what is queued behind when the server’s game stays ${read} (U12)`, async () => {
+          const game = await rivals()
+          game.online.value = false
+          for (const save of saves) {
+            for (const action of save)
+              expect(game.a.apply(action).problems).deep.equals([])
+            await game.a.flush()
+          }
+          expect(game.p.rows()).has.length(saves.length)
+          await game.rival(pitch('B'))
+          game.reading.value = asked => (asked === path ? answer : undefined)
+          for (let pass = 0; pass < 4; pass++) {
+            await game.reconnect()
+            game.p.clock.now += 10 * 60_000
+          }
+          expect(game.p.rows()).deep.equals([])
+          expect(game.told()).deep.equals([words])
+          // The next play goes on the game that won.
+          game.reading.value = undefined
+          expect(await game.a.reload()).equals(true)
+          await game.score(pitch('F'))
+          await game.reconnect()
+          const held = await game.server()
+          expect(playsOf(held).slice(2)).deep.equals([pitch('B'), pitch('F')])
+          expect(awayOrder(held)).deep.equals(start.sides.away.battingOrder)
+        })
+
+    const homeOrder: Action = {
+      type: 'lineup',
+      kind: 'battingOrder',
+      side: 'home',
+      order: swapped(start.sides.home.battingOrder)
+    }
+    type Rivals = Awaited<ReturnType<typeof rivals>>
+    /** One save of A's for each list, made with no signal. */
+    const saveOffline = async (
+      game: Rivals,
+      saves: Action[][]
+    ): Promise<void> => {
+      game.online.value = false
+      for (const save of saves) {
+        for (const action of save)
+          expect(game.a.apply(action).problems, action.type).deep.equals([])
+        await game.a.flush()
+      }
+    }
+    const tryAgain = async (game: Rivals, times = 4): Promise<void> => {
+      for (let pass = 0; pass < times; pass++) {
+        game.p.clock.now += 10 * 60_000
+        await game.reconnect()
+      }
+    }
+    const homeOrderOf = (session: ScoringSession): number[] =>
+      setupOf(session.state).sides.home.battingOrder
+
+    for (const [what, save] of [
+      ['a steal', [stolen]],
+      ['a steal and a batting order', [reorder, stolen]]
+    ] as Array<[string, Action[]]>) {
+      const order =
+        save.length > 1 ? reorder.order : start.sides.away.battingOrder
+
+      for (const dropped of [true, false])
+        it(`puts ${what} back again when a lineup change ${dropped ? 'follows the signal lost as it is sent' : 'lands between the read and the send'}, and then the next pitch`, async () => {
+          const game = await rivals()
+          await saveOffline(game, [save])
+          await game.rival(pitch('B'))
+          let posts = 0
+          game.posting.value = async () => {
+            if (++posts !== 2) return undefined
+            if (!dropped) {
+              await game.rival(homeOrder)
+              return undefined
+            }
+            game.online.value = false
+            return 'offline'
+          }
+          await game.reconnect()
+          if (dropped) await game.rival(homeOrder)
+          await tryAgain(game)
+          expect(await game.a.reload()).equals(true)
+          await game.score(pitch('F'))
+          await tryAgain(game, 1)
+          expect(game.p.rows().map(row => row.message)).deep.equals([])
+          expect(game.told()).deep.equals([])
+          const held = await game.server()
+          expect(playsOf(held).slice(2)).deep.equals([
+            pitch('B'),
+            stolen,
+            pitch('F')
+          ])
+          expect(awayOrder(held)).deep.equals(order)
+          expect(homeOrderOf(held)).deep.equals(homeOrder.order)
+        })
+
+      for (const reads of [false, true])
+        it(`records ${what} with a pitch queued behind, scored on ${reads ? 'the game it was put back on' : 'the game it was first made on'}`, async () => {
+          const game = await rivals()
+          await saveOffline(game, [save])
+          await game.rival(pitch('B'))
+          let posts = 0
+          game.posting.value = async () => {
+            if (++posts !== 2) return undefined
+            game.online.value = false
+            return 'offline'
+          }
+          await game.reconnect()
+          if (reads) expect(await game.a.reload()).equals(true)
+          await game.score(pitch('C'))
+          await game.rival(homeOrder)
+          await tryAgain(game)
+          const held = await game.server()
+          expect(playsOf(held).slice(2)).deep.equals([pitch('B'), stolen])
+          expect(awayOrder(held)).deep.equals(order)
+          expect(homeOrderOf(held)).deep.equals(homeOrder.order)
+          expect(game.told()).deep.equals([])
+          // The pitch made on the old lineups waits for the scorer, as any
+          // save of scoring does; one B's pitch beat is gone, as ever.
+          expect(
+            game.p.rows().map(row => [row.state, row.message])
+          ).deep.equals(reads ? [['parked', STALE_LINEUPS]] : [])
+        })
+
+      for (const next of ['pitch', 'batting order'])
+        it(`holds ${what} whose lineups move at every send, and the next ${next} behind it, until the scorer tries again`, async () => {
+          const game = await rivals()
+          await saveOffline(game, [save])
+          await game.rival(pitch('B'))
+          let posts = 0
+          const moving = async (): Promise<undefined> => {
+            if (++posts > 1)
+              await game.rival({
+                ...homeOrder,
+                order:
+                  posts % 2 === 0
+                    ? homeOrder.order
+                    : start.sides.home.battingOrder
+              })
+          }
+          game.posting.value = moving
+          const { reads } = await game.reconnect()
+          // The first lost; each of the four after was refused, and sent again
+          // with its history.
+          expect(posts).equals(9)
+          // One for each time it was put back.
+          expect(reads).equals(4)
+          game.posting.value = undefined
+          const held = game.p.rows().map(row => [row.state, row.message])
+          expect(held).deep.equals([['parked', STALE_LINEUPS]])
+          expect(game.told()).deep.equals([])
+          await game.a.reload()
+          const late = [...awayOrder(game.a)]
+          ;[late[6], late[7]] = [late[7], late[6]]
+          const scores = next === 'pitch'
+          await game.score(scores ? pitch('F') : { ...reorder, order: late })
+          await tryAgain(game, 1)
+          expect(game.p.rows()).has.length(2)
+          expect(playsOf(game.a).slice(2)).deep.equals([
+            pitch('B'),
+            stolen,
+            ...(scores ? [pitch('F')] : [])
+          ])
+          expect(playsOf(await game.server()).slice(2)).deep.equals([
+            pitch('B')
+          ])
+
+          // Tried again while they still move, it is held again.
+          posts = 1
+          game.posting.value = moving
+          await game.p.client.retryGame('g1')
+          await tryAgain(game)
+          // Sent as it was refused, then each of the four put back, each refused
+          // and sent again with its history. A steal alone goes with the pitch
+          // behind it first.
+          expect(posts).equals(scores && save.length === 1 ? 13 : 11)
+          expect(game.p.rows()).has.length(2)
+          expect(game.p.rows()[0]).deep.include({
+            state: 'parked',
+            message: STALE_LINEUPS
+          })
+          expect(playsOf(await game.server()).slice(2)).deep.equals([
+            pitch('B')
+          ])
+
+          // And once they have stopped, it is recorded, and the queue goes on:
+          // a pitch made on the old lineups waits, as any does.
+          game.posting.value = undefined
+          await game.p.client.retryGame('g1')
+          await tryAgain(game)
+          expect(
+            game.p.rows().map(row => [row.state, row.message])
+          ).deep.equals(scores ? [['parked', STALE_LINEUPS]] : [])
+          expect(game.told()).deep.equals([])
+          const server = await game.server()
+          expect(playsOf(server).slice(2)).deep.equals([pitch('B'), stolen])
+          expect(awayOrder(server)).deep.equals(scores ? order : late)
+        })
+
+      for (const fits of [true, false])
+        it(`${fits ? 'records' : 'answers for'} ${what} put back and refused over lineups, another scorer’s ${fits ? 'pitch' : 'move of the runner'} in before the game is read`, async () => {
+          const game = await rivals()
+          await saveOffline(game, [save])
+          await game.rival(pitch('B'))
+          const theirs = fits ? pitch('C') : move(first, '2B', 'Other')
+          let posts = 0
+          let reads = 0
+          game.posting.value = async () => {
+            if (++posts === 2) await game.rival(homeOrder)
+            return undefined
+          }
+          game.reading.value = async path => {
+            if (posts > 1 && path === '/games/g1/events' && ++reads === 1)
+              await game.rival(theirs)
+            return undefined
+          }
+          await tryAgain(game)
+          expect(reads).greaterThan(0)
+          expect(game.p.rows()).deep.equals([])
+          expect(game.told()).deep.equals(fits ? [] : [STEAL])
+          const held = await game.server()
+          expect(playsOf(held).slice(2)).deep.equals([
+            pitch('B'),
+            theirs,
+            ...(fits ? [stolen] : [])
+          ])
+          expect(awayOrder(held)).deep.equals(order)
+        })
+
+      it(`holds ${what} put back once a lineup change takes the runner off`, async () => {
+        const game = await rivals()
+        await saveOffline(game, [save])
+        await game.rival(pitch('B'))
+        const setup = copyState(start)
+        setup.players[9001] = { ...setup.players[first], id: 9001 }
+        setup.sides.away.players.push(9001)
+        setup.tagOrder.push(9001)
+        let posts = 0
+        game.posting.value = async () => {
+          if (++posts === 2)
+            await game.rival(
+              {
+                type: 'lineup',
+                kind: 'roster',
+                setup,
+                confirmed: ['away', 'home']
+              },
+              {
+                type: 'lineup',
+                kind: 'pinchRunner',
+                side: 'away',
+                player: 9001,
+                base: '1B'
+              }
+            )
+          return undefined
+        }
+        await game.reconnect()
+        await tryAgain(game)
+        expect(game.p.rows().map(row => [row.state, row.message])).deep.equals([
+          ['parked', STALE_LINEUPS]
+        ])
+        expect(game.told()).deep.equals([])
+        expect(playsOf(await game.server()).slice(2)).deep.equals([pitch('B')])
+      })
+
+      for (const [why, path, answer] of [
+        ['is refused', '/games/g1/events', refusal(404, 'notFound', 'None')],
+        ['is not to be read', '/games/g1/events', { body: { plays: 'x' } }]
+      ] as Array<[string, string, Answer]>)
+        it(`holds ${what} put back, its lineups moved, when the game then ${why}`, async () => {
+          const game = await rivals()
+          await saveOffline(game, [save])
+          await game.rival(pitch('B'))
+          let posts = 0
+          game.posting.value = async () => {
+            if (++posts !== 2) return undefined
+            await game.rival(homeOrder)
+            game.reading.value = asked => (asked === path ? answer : undefined)
+            return undefined
+          }
+          await game.reconnect()
+          expect(
+            game.p.rows().map(row => [row.state, row.message])
+          ).deep.equals([['parked', STALE_LINEUPS]])
+          expect(game.told()).deep.equals([])
+        })
+    }
+
+    describe('with a steal put back, then taken back, before the lineups move', () => {
+      const lead = move(first, '3B')
+      const behind = move(second, '2B')
+      /**
+       * A's `save`, put back on B's pitch, loses the signal as it is sent. A
+       * takes `undone` actions back and scores `after`, on the game put back;
+       * then B changes a lineup, and the signal is back.
+       */
+      const takenBack = async (
+        save: Action[],
+        undone: number,
+        after: Action[] = []
+      ): Promise<Rivals> => {
+        const game = await rivals([plunk, close, plunk, close])
+        await saveOffline(game, [save])
+        await game.rival(pitch('B'))
+        let posts = 0
+        game.posting.value = async () => {
+          if (++posts !== 2) return undefined
+          game.online.value = false
+          return 'offline'
+        }
+        await game.reconnect()
+        expect(posts).equals(2)
+        expect(await game.a.reload()).equals(true)
+        for (let left = undone; left > 0; left--) {
+          expect(game.a.undo().problems).deep.equals([])
+          await game.a.flush()
+        }
+        await game.score(...after)
+        await game.rival(homeOrder)
+        await tryAgain(game)
+        return game
+      }
+      const orders = (session: ScoringSession): Action[] =>
+        session.actions.filter(
+          action => action.type === 'lineup' && action.kind === 'battingOrder'
+        )
+      /** Every play the server ever held after the four it began with. */
+      const everHeld = (game: Rivals): string[] => [
+        ...new Set(
+          game.taken.flatMap(({ stored }) =>
+            [...stored.plays, stored.currentPlay]
+              .flatMap(
+                play =>
+                  (play as { teamStation?: { actions?: Action[] } } | null)
+                    ?.teamStation?.actions ?? []
+              )
+              .flatMap(action =>
+                action.type === 'runnerMovement'
+                  ? [`${action.runner} ${action.to}`]
+                  : []
+              )
+          )
+        )
+      ]
+
+      for (const [what, save, undone, left, order] of [
+        ['the batting order of a steal', [reorder, lead], 1, [lead], false]
+      ] as Array<[string, Action[], number, Action[], boolean]>)
+        it(`does not record ${what} taken back, and holds nothing`, async () => {
+          const game = await takenBack(save, undone)
+          expect(game.p.rows()).deep.equals([])
+          expect(game.told()).deep.equals([])
+          const held = await game.server()
+          expect(playsOf(held).slice(4)).deep.equals([pitch('B'), ...left])
+          expect(everHeld(game)).deep.equals(
+            left.length > 0 ? [`${first} 3B`] : []
+          )
+          expect(orders(held)).deep.equals([
+            ...(order ? [reorder] : []),
+            homeOrder
+          ])
+          expect(await game.a.reload()).equals(true)
+          expect(playsOf(game.a)).deep.equals(playsOf(held))
+          await game.score(pitch('F'))
+          await tryAgain(game, 1)
+          expect(playsOf(await game.server()).slice(4)).deep.equals([
+            pitch('B'),
+            ...left,
+            pitch('F')
+          ])
+        })
+
+      it('records a steal the screen shows again, its Undo made on the game first saved', async () => {
+        const game = await rivals()
+        await saveOffline(game, [[stolen]])
+        await game.rival(pitch('B'))
+        let posts = 0
+        game.posting.value = async () => {
+          if (++posts !== 2) return undefined
+          game.online.value = false
+          return 'offline'
+        }
+        await game.reconnect()
+        // The phone has the steal on B's pitch: the Undo loses to that.
+        expect(game.a.undo().problems).deep.equals([])
+        await game.a.flush()
+        expect(playsOf(game.a).slice(2)).deep.equals([pitch('B'), stolen])
+        await game.rival(homeOrder)
+        await tryAgain(game)
+        expect(game.p.rows()).deep.equals([])
+        expect(playsOf(await game.server()).slice(2)).deep.equals([
+          pitch('B'),
+          stolen
+        ])
+      })
+
+      for (const [what, save, left] of [
+        ['a steal', [lead], []],
+        ['one of two steals', [lead, behind], [lead]]
+      ] as Array<[string, Action[], Action[]]>)
+        it(`keeps a pitch scored once ${what} was taken back for the scorer, and sends no steal`, async () => {
+          const game = await takenBack(save, 1, [pitch('C')])
+          const rows = game.p.rows()
+          expect(rows.map(row => [row.state, row.message])).deep.equals([
+            ['parked', STALE_LINEUPS],
+            ['parked', null],
+            ['parked', null]
+          ])
+          expect(everHeld(game)).deep.equals([])
+          expect(game.told()).deep.equals([])
+          expect(playsOf(game.a).slice(4)).deep.equals([
+            pitch('B'),
+            ...left,
+            pitch('C')
+          ])
+        })
+
+      type Why = 'moved' | 'runnerOff' | 'unread' | 'movesOn' | 'forbidden'
+      /** What A did, by what it was and when, so that none is counted twice. */
+      const keysOf = (
+        actions: readonly Action[],
+        times: readonly unknown[]
+      ): string[] =>
+        actions.map((action, index) => {
+          const { type, kind, call, runner, to } = action as unknown as Record<
+            string,
+            unknown
+          >
+          return [type, kind, call, runner, to, times[index]].join(' ')
+        })
+      /** The actions in the bodies of the saves still queued. */
+      const queuedKeys = (game: Rivals): Set<string> => {
+        const found = new Set<string>()
+        const look = (value: unknown): void => {
+          if (value == null || typeof value !== 'object') return
+          const { actions, actionTimes } = value as Record<string, unknown>
+          if (Array.isArray(actions) && Array.isArray(actionTimes))
+            for (const key of keysOf(actions as Action[], actionTimes))
+              found.add(key)
+          else for (const inner of Object.values(value)) look(inner)
+        }
+        for (const { body } of game.p.rows()) look(JSON.parse(String(body)))
+        return found
+      }
+      const newRunner = (setup: GameSetup): Action => {
+        const next = { ...copyState(setup) }
+        next.players[9001] = { ...next.players[first], id: 9001 }
+        next.sides.away.players.push(9001)
+        next.tagOrder.push(9001)
+        return {
+          type: 'lineup',
+          kind: 'roster',
+          setup: next,
+          confirmed: ['away', 'home']
+        }
+      }
+      const pinchRunner = (base: '2B' | '3B'): Action => ({
+        type: 'lineup',
+        kind: 'pinchRunner',
+        side: 'away',
+        player: 9001,
+        base
+      })
+      const reader = async (game: Rivals): Promise<string[]> => {
+        const { actions, actionStamps } = await game.device()
+        return keysOf(actions, actionStamps)
+      }
+
+      /**
+       * A's `save` is put back on B's pitch and the signal drops as it is sent.
+       * A then takes `undone` actions back and makes `after`, a save for each,
+       * before the lineups move. `why` is what the server then does.
+       */
+      const play = async (
+        options: {
+          before?: Action[]
+          save: Action[]
+          undone?: number
+          after?: Action[]
+          why: Why
+        },
+        reloads: boolean,
+        drops: boolean
+      ): Promise<{ game: Rivals; made: string[] }> => {
+        const { before, save, undone = 0, after = [], why } = options
+        const game = await rivals(before ?? [plunk, close, plunk, close])
+        const { a } = game
+        const made: string[] = []
+        const last = (): string => keysOf(a.actions, a.actionStamps).at(-1)!
+        const act = async (action: Action): Promise<void> => {
+          expect(a.apply(action).problems, action.type).deep.equals([])
+          made.push(last())
+        }
+        game.online.value = false
+        for (const action of save) await act(action)
+        await a.flush()
+        await game.rival(pitch('B'))
+        let posts = 0
+        game.posting.value = async () => {
+          if (++posts !== 2) return undefined
+          game.online.value = false
+          return 'offline'
+        }
+        await game.reconnect()
+        expect(posts).equals(2)
+        expect(await a.reload()).equals(true)
+        for (let left = undone; left > 0; left--) {
+          expect(a.undo().problems).deep.equals([])
+          made.pop()
+          await a.flush()
+        }
+        for (const action of after) {
+          await act(
+            action.type === 'lineup' && action.kind === 'roster'
+              ? newRunner(setupOf(a.state))
+              : action
+          )
+          await a.flush()
+        }
+        await game.rival(
+          ...(why === 'runnerOff'
+            ? [newRunner(start), pinchRunner('2B')]
+            : [homeOrder])
+        )
+        // While A's screen reads, which is answered: the queue is refused.
+        let reading = false
+        let refusals = why === 'unread' ? 1 : 0
+        game.reading.value = path =>
+          path === '/games/g1/events' && !reading && refusals-- > 0
+            ? refusal(404, 'notFound', 'Not found')
+            : undefined
+        const scoreOn = async (): Promise<void> => {
+          if (reloads) await a.reload()
+          await act(pitch('F'))
+          await a.flush()
+        }
+        let dropped = false
+        let read = !reloads
+        let met = false
+        let orders = 0
+        game.posting.value = async () => {
+          const record = String(game.p.rows()[0]?.lineup_recovery)
+          if (drops && !dropped) {
+            dropped = true
+            game.online.value = false
+            return 'offline'
+          }
+          if (!read) {
+            read = true
+            reading = true
+            await a.reload()
+            reading = false
+          }
+          if (!record.includes('"attempts":1') && !met) {
+            met = true
+            await scoreOn()
+          }
+          if (!record.includes('"lostAs"')) return undefined
+          if (why === 'forbidden') return refusal(403, 'forbidden', 'No')
+          if (why === 'movesOn')
+            await game.rival({
+              ...homeOrder,
+              order:
+                ++orders % 2 === 0
+                  ? homeOrder.order
+                  : start.sides.home.battingOrder
+            })
+          return undefined
+        }
+        await tryAgain(game)
+        if (!met) {
+          met = true
+          await scoreOn()
+          await tryAgain(game)
+        }
+        game.posting.value = undefined
+        return { game, made }
+      }
+      /** Every one of A's actions is on the phone once, its plays in order, and on the server or in a queued save. */
+      const nothingLost = async (
+        game: Rivals,
+        made: string[]
+      ): Promise<void> => {
+        const isLineup = (key: string): boolean => key.startsWith('lineup')
+        const shown = await reader(game)
+        expect(
+          shown.filter(key => made.includes(key) && !isLineup(key))
+        ).deep.equals(made.filter(key => !isLineup(key)))
+        for (const key of made.filter(isLineup))
+          expect(shown.filter(each => each === key)).deep.equals([key])
+        const server = await game.server()
+        const stored = new Set(keysOf(server.actions, server.actionStamps))
+        const queued = queuedKeys(game)
+        expect(
+          made.filter(key => !stored.has(key) && !queued.has(key))
+        ).deep.equals([])
+      }
+      const stealsOf = (session: ScoringSession): Action[] =>
+        playsOf(session).filter(action => action.type === 'runnerMovement')
+      const strikeout = [pitch('C'), pitch('C'), pitch('C'), close, pitch('B')]
+      const bench = newRunner(start)
+      const why = {
+        runnerOff: 'another scorer took the runner off',
+        unread: 'the game cannot be read',
+        movesOn: 'the lineups move at every send',
+        forbidden: 'the server refuses it for good'
+      }
+
+      for (const reloads of [false, true])
+        for (const drops of [false, true]) {
+          const where = `, A ${reloads ? 'reading the phone’s copy' : 'on the open screen'}${drops ? ', the signal dropping again' : ''}`
+
+          for (const [what, save, after, before] of [
+            ['nothing', [lead], []],
+            ['a pitch', [lead], [pitch('C')]],
+            ['a steal', [lead], [behind]],
+            ['a batting order', [lead], [reorder]],
+            ['an at-bat closed', [lead], strikeout],
+            [
+              'a pinch runner who steals',
+              [stolen],
+              [bench, pinchRunner('2B'), move(9001, '3B')],
+              [plunk, close]
+            ]
+          ] as Array<[string, Action[], Action[], Action[]?]>)
+            it(`records a steal put back with ${what} queued on it, once the lineups moved${where}`, async () => {
+              const { game, made } = await play(
+                { save, after, before, why: 'moved' },
+                reloads,
+                drops
+              )
+              await nothingLost(game, made)
+              expect(game.told()).deep.equals([])
+              const steal = save.at(-1)!
+              expect(stealsOf(await game.server())).deep.equals([steal])
+              // What waits is scoring made on old lineups, as on any game.
+              const [head] = game.p.rows()
+              if (after.some(action => action.type !== 'lineup'))
+                expect(head).deep.include({
+                  state: 'parked',
+                  message: STALE_LINEUPS
+                })
+              expect(String(head?.lineup_recovery)).not.includes('lostAs')
+            })
+
+          for (const [what, save, undone, after] of [
+            ['taken back', [lead], 1, []],
+            ['one of two taken back', [lead, behind], 1, []],
+            ['and its batting order taken back', [reorder, lead], 2, []],
+            ['taken back and made again', [lead], 1, [lead]],
+            ['the second of two made again', [lead, behind], 1, [behind]],
+            ['taken back, a pitch scored', [lead], 1, [pitch('C')]],
+            ['taken back, an at-bat closed', [lead], 1, strikeout]
+          ] as Array<[string, Action[], number, Action[]]>)
+            it(`holds a steal put back, ${what}, for the scorer once the lineups moved${where}`, async () => {
+              const { game, made } = await play(
+                { save, undone, after, why: 'moved' },
+                reloads,
+                drops
+              )
+              await nothingLost(game, made)
+              expect(game.told()).deep.equals([])
+              expect(stealsOf(await game.server())).deep.equals([])
+              expect(everHeld(game)).deep.equals([])
+              const [head] = game.p.rows()
+              expect(head).deep.include({
+                state: 'parked',
+                message: STALE_LINEUPS
+              })
+              expect(String(head.lineup_recovery)).includes('"lostAs"')
+            })
+
+          for (const end of [
+            'runnerOff',
+            'unread',
+            'movesOn',
+            'forbidden'
+          ] as const) {
+            for (const [what, after] of [
+              ['nothing', []],
+              // A whole roster of B's takes the place of an older order.
+              ...(end === 'runnerOff' ? [] : [['a batting order', [reorder]]]),
+              ['a pitch', [pitch('C')]],
+              ['a steal', [behind]],
+              ['an at-bat closed', strikeout]
+            ] as Array<[string, Action[]]>)
+              it(`holds a steal put back with ${what} queued on it, when ${why[end]}${where}`, async () => {
+                const { game, made } = await play(
+                  { save: [lead], after, why: end },
+                  reloads,
+                  drops
+                )
+                await nothingLost(game, made)
+                expect(game.told()).deep.equals([])
+                expect(stealsOf(await game.server())).deep.equals([])
+                const [head] = game.p.rows()
+                expect(head).deep.include(
+                  end === 'forbidden'
+                    ? { state: 'dead', message: 'No' }
+                    : { state: 'parked', message: STALE_LINEUPS }
+                )
+              })
+          }
+        }
+
+      for (const again of [false, true])
+        it(`holds a steal put back and ${again ? 'made again' : 'taken back'} ahead of a player added on the phone`, async () => {
+          const game = await rivals([plunk, close, plunk, close])
+          await saveOffline(game, [[lead]])
+          await game.rival(pitch('B'))
+          let posts = 0
+          game.posting.value = async () => {
+            if (++posts !== 2) return undefined
+            game.online.value = false
+            return 'offline'
+          }
+          await game.reconnect()
+          expect(await game.a.reload()).equals(true)
+          expect(game.a.undo().problems).deep.equals([])
+          if (again) await game.a.flush()
+          const { gumboId } = await game.p.client.createGuestPlayer(
+            'g1',
+            'away',
+            newPlayer('Mookie'),
+            'away',
+            { background: true }
+          )
+          const setup = copyState(setupOf(game.a.state))
+          setup.players[gumboId!] = { ...setup.players[first], id: gumboId! }
+          setup.sides.away.players.push(gumboId!)
+          setup.tagOrder.push(gumboId!)
+          await game.score({
+            type: 'lineup',
+            kind: 'roster',
+            setup,
+            confirmed: ['away', 'home']
+          })
+          if (again) await game.score(lead)
+          const { length } = game.p.rows()
+          await game.rival(homeOrder)
+          const added: string[] = []
+          game.posting.value = ({ path }) => {
+            if (path !== '/games/g1/guest-players') return undefined
+            added.push(path)
+            return { status: 201, body: serverEntry(555, 'Mookie') }
+          }
+          await tryAgain(game)
+          expect(added).deep.equals([])
+          expect(game.told()).deep.equals([])
+          expect(stealsOf(await game.server())).deep.equals([])
+          const rows = game.p.rows()
+          expect(rows).has.length(length)
+          expect(rows[0]).deep.include({
+            state: 'parked',
+            message: STALE_LINEUPS
+          })
+          expect(stealsOf(game.a)).deep.equals(again ? [lead] : [])
+        })
+
+      for (const putBack of [true, false])
+        for (const way of ['tries again', 'discards'])
+          it(`leaves ${putBack ? 'a steal put back and taken back, a pitch behind it,' : 'a pitch made on old lineups'} as the scorer answers, who ${way}`, async () => {
+            const game = putBack
+              ? await takenBack([lead], 1, [pitch('C')])
+              : await rivals([plunk, close, plunk, close])
+            if (!putBack) {
+              await saveOffline(game, [[pitch('C')]])
+              await game.rival(homeOrder)
+              await tryAgain(game)
+            }
+            const held = (): unknown[] =>
+              game.p
+                .rows()
+                .map(({ state, message, body }) => [state, message, body])
+            const before = held()
+            expect(before).has.length(putBack ? 3 : 1)
+            const plays = playsOf(game.a)
+            const beside = putBack ? [pitch('B')] : []
+            if (way === 'tries again') {
+              await game.p.client.retryGame('g1')
+              await tryAgain(game)
+              expect(held()).deep.equals(before)
+              expect(playsOf(await game.device())).deep.equals(plays)
+            } else {
+              expect(await game.p.client.discardGame('g1')).equals(true)
+              expect(game.p.rows()).deep.equals([])
+              expect(await game.a.reload()).equals(true)
+              expect(playsOf(game.a).slice(4)).deep.equals(beside)
+              await game.score(pitch('F'))
+              await tryAgain(game, 1)
+              expect(game.p.rows()).deep.equals([])
+              beside.push(pitch('F'))
+            }
+            expect(playsOf(await game.server()).slice(4)).deep.equals(beside)
+            expect(game.told()).deep.equals([])
+          })
+
+      for (const [what, actions] of [
+        ['a pitch', [pitch('C')]],
+        ['a steal', [behind]],
+        ['a batting order', [reorder]],
+        ['a steal and a batting order', [behind, reorder]]
+      ] as Array<[string, Action[]]>)
+        for (const beats of [false, true])
+          it(`keeps ${what} made on the open screen just after a steal put back went no more${beats ? ', another scorer’s pitch in' : ''}`, async () => {
+            const game = await rivals([plunk, close, plunk, close])
+            await saveOffline(game, [[lead]])
+            const last = (): string =>
+              keysOf(game.a.actions, game.a.actionStamps).at(-1)!
+            const made = [last()]
+            await game.rival(pitch('B'))
+            let posts = 0
+            game.posting.value = async () => {
+              if (++posts !== 2) return undefined
+              game.online.value = false
+              return 'offline'
+            }
+            await game.reconnect()
+            expect(await game.a.reload()).equals(true)
+            await game.rival(homeOrder)
+            let refusals = 1
+            game.reading.value = path =>
+              path === '/games/g1/events' && refusals-- > 0
+                ? refusal(404, 'notFound', 'Not found')
+                : undefined
+            await tryAgain(game)
+            expect(refusals).lessThan(1)
+            if (beats) await game.rival(pitch('F'))
+            game.online.value = false
+            for (const action of actions) {
+              expect(game.a.apply(action).problems).deep.equals([])
+              made.push(last())
+              await game.a.flush()
+            }
+            await tryAgain(game)
+            await nothingLost(game, made)
+            expect(game.told()).deep.equals([])
+            expect(game.p.rows()).has.length(1 + actions.length)
+            expect(game.p.rows()[0]).deep.include({
+              state: 'parked',
+              message: STALE_LINEUPS
+            })
+          })
+
+      for (const putBack of [true, false])
+        it(`shows the server’s game to a screen that scores on ${putBack ? 'a steal put back' : 'a pitch'} just discarded`, async () => {
+          const game = await rivals([plunk, close, plunk, close])
+          await saveOffline(game, [[putBack ? lead : pitch('C')]])
+          const theirs = putBack ? [pitch('B')] : []
+          if (putBack) {
+            await game.rival(pitch('B'))
+            let posts = 0
+            game.posting.value = async () => {
+              if (++posts !== 2) return undefined
+              game.online.value = false
+              return 'offline'
+            }
+            await game.reconnect()
+            expect(await game.a.reload()).equals(true)
+          }
+          await game.rival(homeOrder)
+          let refusals = putBack ? 1 : 0
+          game.reading.value = path =>
+            path === '/games/g1/events' && refusals-- > 0
+              ? refusal(404, 'notFound', 'Not found')
+              : undefined
+          await tryAgain(game)
+          expect(game.p.rows()[0].state).equals('parked')
+          expect(await game.p.client.discardGame('g1')).equals(true)
+          // Before it reads the game again: the pitch goes with what it was on.
+          expect(game.a.apply(pitch('F')).problems).deep.equals([])
+          await game.a.flush()
+          await tryAgain(game)
+          expect(game.p.rows()).deep.equals([])
+          expect(playsOf(game.a).slice(4)).deep.equals(theirs)
+          expect(playsOf(await game.server()).slice(4)).deep.equals(theirs)
+          await game.score(pitch('F'))
+          await tryAgain(game, 1)
+          expect(playsOf(await game.server()).slice(4)).deep.equals([
+            ...theirs,
+            pitch('F')
+          ])
+        })
+
+      for (const why of ['cannot be read', 'moves at every send'])
+        it(`keeps a pitch scored on a steal put back when the game ${why}`, async () => {
+          const game = await rivals()
+          await saveOffline(game, [[stolen]])
+          await game.rival(pitch('B'))
+          let posts = 0
+          game.posting.value = async () => {
+            if (++posts === 2) {
+              game.online.value = false
+              return 'offline'
+            }
+            if (posts > 2 && why === 'moves at every send')
+              await game.rival({
+                ...homeOrder,
+                order:
+                  posts % 2 === 0
+                    ? homeOrder.order
+                    : start.sides.home.battingOrder
+              })
+            return undefined
+          }
+          await game.reconnect()
+          expect(await game.a.reload()).equals(true)
+          await game.score(pitch('C'))
+          await game.rival(homeOrder)
+          // Refused once: a game refused for good is not the scorer's any more.
+          let refusals = why === 'cannot be read' ? 1 : 0
+          game.reading.value = path =>
+            path === '/games/g1/events' && refusals-- > 0
+              ? refusal(404, 'notFound', 'Not found')
+              : undefined
+          await tryAgain(game)
+          expect(
+            game.p.rows().map(row => [row.state, row.message])
+          ).deep.equals([
+            ['parked', STALE_LINEUPS],
+            ['parked', null]
+          ])
+          expect(game.told()).deep.equals([])
+          expect(playsOf(game.a).slice(2)).deep.equals([
+            pitch('B'),
+            stolen,
+            pitch('C')
+          ])
+        })
+    })
+
+    for (const read of [true, false])
+      it(`${read ? 'records' : 'tells of'} the lineup change of a later save once the steals before it, put back, are beaten again${read ? '' : ' and the game is refused'}`, async () => {
+        const game = await rivals([plunk, close, plunk, close])
+        await saveOffline(game, [
+          [reorder, move(first, '3B')],
+          [homeOrder, move(second, '2B')]
+        ])
+        const theirs: Action = {
+          ...reorder,
+          order: [...start.sides.away.battingOrder].reverse()
+        }
+        await game.rival(pitch('B'))
+        await game.rival(theirs)
+        let posts = 0
+        game.posting.value = async ({ body }) => {
+          if ((body as SaveChange).scoringMutation == null || ++posts !== 2)
+            return undefined
+          await game.rival(read ? move(first, '3B', 'Other') : pitch('F'))
+          if (!read)
+            game.reading.value = path =>
+              path === '/games/g1/events'
+                ? refusal(404, 'notFound', 'Not found')
+                : undefined
+          return undefined
+        }
+        await game.reconnect()
+        await tryAgain(game)
+        expect(posts).least(2)
+        expect(game.p.rows()).deep.equals([])
+        const held = await game.server()
+        expect(awayOrder(held)).deep.equals(theirs.order)
+        expect(homeOrderOf(held)).deep.equals(
+          read ? homeOrder.order : start.sides.home.battingOrder
+        )
+        expect(game.told()).deep.equals(read ? [STEAL] : [STEAL, LINEUP])
+      })
+
+    it('records the lineup change of a save made on steals put back, once another play beats them', async () => {
+      const game = await rivals([plunk, close, plunk, close])
+      await saveOffline(game, [[reorder, move(first, '3B')]])
+      await game.rival(pitch('B'))
+      // B's later order takes the place of the one saved with the steal.
+      const theirs: Action = {
+        ...reorder,
+        order: [...start.sides.away.battingOrder].reverse()
+      }
+      await game.rival(theirs)
+      let posts = 0
+      game.posting.value = async () => {
+        if (++posts !== 2) return undefined
+        game.online.value = false
+        return 'offline'
+      }
+      await game.reconnect()
+      expect(posts).equals(2)
+      expect(await game.a.reload()).equals(true)
+      await saveOffline(game, [[homeOrder, pitch('C')]])
+      await game.rival(move(first, '3B', 'Other'))
+      await tryAgain(game)
+      expect(game.p.rows()).deep.equals([])
+      const held = await game.server()
+      expect(awayOrder(held)).deep.equals(theirs.order)
+      expect(homeOrderOf(held)).deep.equals(homeOrder.order)
+      expect(game.told()).deep.equals([STEAL])
+    })
+
+    for (const [what, ...then] of [
+      ['alone'],
+      ['with a pitch', pitch('C')]
+    ] as Array<[string, ...Action[]]>)
+      it(`records a batting order taken back and made again ${what}, though another scorer’s pitch beat it`, async () => {
+        const game = await rivals()
+        await game.score(reorder)
+        game.online.value = false
+        expect(game.a.undo().problems).deep.equals([])
+        await saveOffline(game, [[reorder, ...then]])
+        await game.rival(pitch('B'))
+        await tryAgain(game)
+        expect(game.p.rows()).deep.equals([])
+        expect(game.told()).deep.equals([])
+        const held = await game.server()
+        expect(playsOf(held).slice(2)).deep.equals([pitch('B')])
+        expect(awayOrder(held)).deep.equals(reorder.order)
+        expect(
+          held.actions.filter(
+            action => action.type === 'lineup' && action.kind === 'battingOrder'
+          )
+        ).deep.equals([reorder])
+      })
+
+    it('holds a steal put back on a game then made final', async () => {
+      const game = await rivals()
+      await saveOffline(game, [[stolen]])
+      await game.rival(pitch('B'))
+      let posts = 0
+      game.posting.value = () =>
+        ++posts > 1 ? refusal(409, 'conflict', 'This game is final') : undefined
+      await game.reconnect()
+      expect(game.p.rows().map(row => [row.state, row.message])).deep.equals([
+        ['dead', 'This game is final']
+      ])
+      expect(game.told()).deep.equals([])
+    })
+
+    it('tells once of a steal this build cannot play back', async () => {
+      const game = await rivals()
+      await saveOffline(game, [[reorder, stolen]])
+      game.p.sql(
+        `UPDATE outbox SET lineup_recovery = replace(lineup_recovery, '"baseline":{"plays":[', '"baseline":{"plays":[7,')`
+      )
+      await game.rival(pitch('B'))
+      await tryAgain(game)
+      expect(game.p.rows()).deep.equals([])
+      expect(game.told()).deep.equals([BOTH])
+    })
+
+    it('leaves a beaten steal to its own person when the session ends as the game is read', async () => {
+      const game = await rivals()
+      await saveOffline(game, [[stolen]])
+      await game.rival(pitch('B'))
+      game.reading.value = () => {
+        game.reading.value = undefined
+        game.p.client.openFor('usr_2')
+        return undefined
+      }
+      await game.reconnect()
+      expect(game.told()).deep.equals([])
+      game.p.client.openFor('usr_1')
+      await game.p.client.outboxSummary()
+      expect(game.p.rows()).has.length(1)
+    })
+
+    for (const [what, saves, refused, words, plays, order] of [
+      ['a steal', [[stolen]], false, [], [stolen], false],
+      ['a steal', [[stolen]], true, [STEAL], [], false],
+      [
+        'a steal and a batting order',
+        [[reorder, stolen]],
+        false,
+        [],
+        [stolen],
+        true
+      ],
+      [
+        'a steal and a batting order',
+        [[reorder, stolen]],
+        true,
+        [BOTH],
+        [],
+        false
+      ],
+      [
+        'a pitch and a batting order',
+        [[reorder, pitch('C')]],
+        false,
+        [],
+        [],
+        true
+      ],
+      [
+        'a pitch and a batting order',
+        [[reorder, pitch('C')]],
+        true,
+        [LINEUP],
+        [],
+        false
+      ],
+      ['a batting order', [[reorder]], false, [], [], true]
+    ] as Array<[string, Action[][], boolean, string[], Action[], boolean]>)
+      it(`answers the same for ${what}${refused ? ', the game refused,' : ''} whichever write of the phone’s fails once`, async function () {
+        this.timeout(60_000)
+        let fails = 0
+        for (let nth = 1; ; nth++) {
+          const game = await rivals()
+          await saveOffline(game, saves)
+          await game.rival(pitch('B'))
+          if (refused)
+            game.reading.value = path =>
+              path === '/games/g1/events'
+                ? refusal(404, 'notFound', 'Not found')
+                : undefined
+          const fault = game.failWrite(nth)
+          await game.reconnect()
+          await tryAgain(game)
+          const held = await game.server()
+          const at = `write ${nth}`
+          expect(game.p.rows(), at).deep.equals([])
+          expect(game.told(), at).deep.equals(words)
+          expect(playsOf(held).slice(2), at).deep.equals([pitch('B'), ...plays])
+          expect(awayOrder(held), at).deep.equals(
+            order ? reorder.order : start.sides.away.battingOrder
+          )
+          if (!fault.done) break
+          fails++
+        }
+        // Each transaction of the send and its recovery wrote something.
+        expect(fails).greaterThan(3)
+      })
+
+    describe('with the server’s game refused for good', () => {
+      /** A saves `saves` offline, then takes `undone` actions back in one more. */
+      const refusedWith = async (
+        saves: Action[][],
+        undone = 0
+      ): Promise<Array<string | undefined>> => {
+        const game = await rivals()
+        await saveOffline(game, saves)
+        for (let left = undone; left > 0; left--)
+          expect(game.a.undo().problems).deep.equals([])
+        await game.a.flush()
+        await game.rival(pitch('B'))
+        game.reading.value = path =>
+          path === '/games/g1/events'
+            ? refusal(404, 'notFound', 'Not found')
+            : undefined
+        await game.reconnect()
+        await tryAgain(game)
+        expect(game.p.rows()).deep.equals([])
+        return game.told()
+      }
+
+      it('says nothing of a steal and a batting order both taken back', async () => {
+        expect(await refusedWith([[reorder, stolen]], 2)).deep.equals([])
+      })
+
+      it('says nothing of a batting order taken back with the pitch after it', async () => {
+        expect(await refusedWith([[reorder, pitch('C')]], 2)).deep.equals([])
+      })
+
+      it('tells once of two lineup changes', async () => {
+        const saves = [
+          [reorder, pitch('C')],
+          [homeOrder, pitch('F')]
+        ]
+        expect(await refusedWith(saves)).deep.equals([LINEUP])
+      })
+
+      it('tells once of two lineup changes, one taken back', async () => {
+        const saves = [
+          [reorder, pitch('C')],
+          [homeOrder, pitch('F')]
+        ]
+        expect(await refusedWith(saves, 2)).deep.equals([LINEUP])
+      })
+
+      for (const recorded of [false, true])
+        it(`says nothing of a batting order a screen saved again on the game that won${recorded ? ', once the server has it' : ''}`, async () => {
+          const game = await rivals()
+          await game.rival(pitch('B'))
+          // The phone has the winner's game, which the screen took no notice of.
+          await game.p.client.gameEvents('g1')
+          await saveOffline(game, [[reorder, pitch('C')]])
+          const refuse = (path: string): Answer | undefined =>
+            path === '/games/g1/events'
+              ? refusal(404, 'notFound', 'Not found')
+              : undefined
+          let posts = 0
+          game.posting.value = async ({ body }) => {
+            if (++posts === 1) {
+              // The screen takes the winner's game as its save is on its way.
+              if (recorded)
+                expect(game.a.apply(stolen).problems).deep.equals([])
+              await game.a.reload()
+              await game.a.flush()
+              if (!recorded) game.reading.value = refuse
+            } else if (
+              recorded &&
+              game.reading.value == null &&
+              (body as SaveChange).scoringMutation != null
+            ) {
+              // Its save loses too, after the first one's order is recorded.
+              expect(awayOrder(await game.server())).deep.equals(reorder.order)
+              await game.rival(pitch('F'))
+              game.reading.value = refuse
+            }
+            return undefined
+          }
+          await game.reconnect()
+          await tryAgain(game)
+          expect(game.reading.value).equals(refuse)
+          game.reading.value = undefined
+          expect(game.p.rows()).deep.equals([])
+          expect(game.told()).deep.equals(recorded ? [STEAL] : [])
+          const held = await game.server()
+          expect(awayOrder(held)).deep.equals(reorder.order)
+          expect(playsOf(held).slice(2)).deep.equals([
+            pitch('B'),
+            ...(recorded ? [pitch('F')] : [])
+          ])
+        })
+
+      it('tells of a steal saved with the second lineup change too', async () => {
+        const saves = [
+          [reorder, pitch('C')],
+          [homeOrder, stolen]
+        ]
+        expect(await refusedWith(saves)).deep.equals([LINEUP, STEAL])
+      })
+    })
+
+    it('keeps a beaten steal for the update when the server’s game needs a newer build (U12)', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(stolen)
+      await game.rival(pitch('B'))
+      game.reading.value = () =>
+        refusal(503, 'unavailable', 'Update TeamStation', {
+          reason: 'updateRequired'
+        })
+      await game.reconnect()
+      expect(game.p.rows().map(row => row.state)).deep.equals(['pending'])
+      expect(game.told()).deep.equals([])
+    })
+
+    for (const [what, before, ...saves] of [
+      ['a steal', [plunk, close], stolen],
+      [
+        'two steals',
+        [plunk, close, plunk, close],
+        move(first, '3B'),
+        move(second, '2B')
+      ],
+      ['a steal and a batting order', [plunk, close], stolen, reorder]
+    ] as Array<[string, Action[], ...Action[]]>)
+      it(`plays ${what} sent again after the pitches it follows, though beaten twice and its answer lost (U12)`, async () => {
+        const game = await rivals(before)
+        game.online.value = false
+        await game.score(...saves)
+        const picked = game.a.actionStamps.slice(-saves.length)
+        await game.rival(pitch('B'), pitch('C'))
+        let posts = 0
+        game.posting.value = async () => {
+          posts++
+          if (posts === 2) await game.rival(pitch('F'))
+          if (posts === 3) game.lose.value = 1
+          return undefined
+        }
+        await game.reconnect()
+        // Recorded with no answer, and played on before it is asked again.
+        await game.rival(pitch('F'))
+        game.p.clock.now += 2 * BACKOFF_MS.at(-1)!
+        await game.reconnect()
+        expect(game.p.rows()).deep.equals([])
+        expect(game.told()).deep.equals([])
+        const held = await game.server()
+        const made = saves.filter(action => action !== reorder)
+        expect(playsOf(held).slice(before.length)).deep.equals([
+          pitch('B'),
+          pitch('C'),
+          pitch('F'),
+          ...made,
+          pitch('F')
+        ])
+        for (const [index, action] of saves.entries()) {
+          const at = held.actions.findLastIndex(
+            each => JSON.stringify(each) === JSON.stringify(action)
+          )
+          expect(held.actionStamps[at]).equals(picked[index])
+        }
+        const { stored, sides } = game.taken.at(-1)!
+        const times = playTimes(stored, sides)
+        expect(times).has.length(held.actions.length)
+        expect(times).deep.equals([...times].sort())
+      })
+
+    it('sends the steal again once a read the network dropped can be made (U12)', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(move(first, '2B'))
+      await game.rival(pitch('B'))
+      game.reading.value = () => refusal(503, 'unavailable', 'Back soon')
+      await game.reconnect()
+      expect(game.p.rows()).has.length(1)
+      expect(game.told()).deep.equals([])
+      game.reading.value = undefined
+      game.p.clock.now += 2 * BACKOFF_MS.at(-1)!
+      await game.reconnect()
+      expect(playsOf(await game.server()).slice(2)).deep.equals([
+        pitch('B'),
+        move(first, '2B')
+      ])
+      expect(game.told()).deep.equals([])
+    })
+
+    it('holds a steal refused for a cleared game as before, with nothing more told (U12)', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(move(first, '2B'))
+      game.posting.value = () =>
+        refusal(409, 'conflict', 'The game was cleared', {
+          stale: true,
+          generation: 2
+        })
+      const { reads } = await game.reconnect()
+      expect(reads).equals(0)
+      expect(game.p.rows().map(row => row.state)).deep.equals(['parked'])
+      expect(game.told()).deep.equals([])
+    })
+
+    const busy: Action[] = [
+      pitch('B'),
+      move(first, '2B'),
+      pitch('F'),
+      move(first, '3B'),
+      pitch('F')
+    ]
+
+    it('sends pitches with steals between them as one save (U14)', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(...busy)
+      const { posts } = await game.reconnect()
+      expect(posts).has.length(1)
+      expect(playsOf(await game.server()).slice(2)).deep.equals(busy)
+      expect(game.told()).deep.equals([])
+    })
+
+    it('tells once, reading nothing, of that queue behind another scorer’s pitch (U14)', async () => {
+      const game = await rivals()
+      game.online.value = false
+      await game.score(...busy)
+      await game.rival(pitch('C'))
+      const { posts, reads } = await game.reconnect()
+      // All together, then each alone, as with no steal among them.
+      expect(posts).has.length(1 + busy.length)
+      expect(reads).equals(0)
+      expect(playsOf(await game.server()).slice(2)).deep.equals([pitch('C')])
+      expect(game.told()).deep.equals([STEAL])
+      expect(game.p.rows()).deep.equals([])
     })
   })
 })

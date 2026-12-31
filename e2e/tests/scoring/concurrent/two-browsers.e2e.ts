@@ -7,6 +7,12 @@ import { conflictingPitches } from '../../../../src/test/concurrentScoring/confl
 import { fourInnings } from '../../../../src/test/concurrentScoring/game'
 import { pendingStretch } from '../../../../src/test/concurrentScoring/pending'
 import { staleTail } from '../../../../src/test/concurrentScoring/staleTail'
+import {
+  stealOfflineJoins,
+  stealOfflineLate,
+  stealRecorded,
+  stealTold
+} from '../../../../src/test/concurrentScoring/steal'
 import { remoteUpdates } from '../../../../src/test/concurrentScoring/updates'
 import { frameJson } from '../../../core/networkLog'
 import {
@@ -196,6 +202,19 @@ export default defineHarness({
     }),
     'pending-stretch': journey('pending-stretch', async rig => {
       await pendingStretch(rig)
+    }),
+    // A steal another scorer's play beats to the server.
+    'steal-recorded': journey('steal-recorded', async rig => {
+      await stealRecorded(rig)
+    }),
+    'steal-told': journey('steal-told', async rig => {
+      await stealTold(rig)
+    }),
+    'steal-offline-joins': journey('steal-offline-joins', async rig => {
+      await stealOfflineJoins(rig)
+    }),
+    'steal-offline-late': journey('steal-offline-late', async rig => {
+      await stealOfflineLate(rig)
     }),
     // Each of the four orders: who scored first, whose save landed first.
     'conflicts-older-a-first-a': journey(

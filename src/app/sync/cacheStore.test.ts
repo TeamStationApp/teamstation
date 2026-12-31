@@ -516,6 +516,37 @@ describe('the phone document cache', function () {
     left.db.close()
   })
 
+  it('remembers the pending document a screen was last given, until it is given the server’s', async function () {
+    const store = await openCacheStore(
+      nodeSqliteExecutor(join(dir, 'shown.sqlite'))
+    )
+    const doc = { body: '[1]', revision: '0', serverDigest: null }
+    const shown = async (): Promise<string | undefined> =>
+      await store.atomically(async tx => tx.shown('events.g1'))
+    const write = async (body: string, pending: boolean): Promise<void> => {
+      await store.atomically(async tx => {
+        await tx.write('events.g1', { ...doc, body, pending })
+        // The queue's own reads give no screen anything.
+        await tx.read('events.g1')
+      })
+    }
+    await store.store('events.g1', doc)
+    await store.read('events.g1')
+    expect(await shown()).equals(undefined)
+    await write('[2]', true)
+    expect(await shown()).equals(undefined)
+    await store.read('events.g1')
+    await write('[3]', true)
+    expect(await shown()).equals('[2]')
+    // A server answer the pending document stands over gives that document.
+    await store.store('events.g1', doc)
+    expect(await shown()).equals('[3]')
+    await write('[4]', false)
+    await store.read('events.g1')
+    expect(await shown()).equals(undefined)
+    await store.close()
+  })
+
   it('runs one transaction at a time, and goes on after one that failed', async function () {
     const executor = nodeSqliteExecutor(join(dir, 'serial.sqlite'))
     const store = await openCacheStore(executor)

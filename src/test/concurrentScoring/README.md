@@ -75,6 +75,13 @@ records a called strike, then releases it: B's post is
 superseded and rebased. B's panel must show only A's strike, named; A's panel
 must show only what B then scores, credited to B.
 
+`steal-recorded`, `steal-told`, `steal-offline-joins` and `steal-offline-late`
+(two-browsers) pick a steal on scorer A that scorer B's play beats to the
+server, with A connected or off the network. After B's ball the steal is
+recorded once, on both screens. Once B has moved that runner, or the half
+inning is over, it is not recorded and A's bar says so: nothing else moves, the
+runner slides to where B has him, and the words go after eight seconds.
+
 The server words nothing. With every write of a game's plays it keeps
 `games.scoring_authorship`: the user whose accepted request added each stored
 action (nobody for a write no scorer made), and the latest 100 removals of

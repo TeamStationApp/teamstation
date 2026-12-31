@@ -29,6 +29,8 @@ import { SCORING_FEATURE_HEADER } from '../../common/scoring/teamRecord'
 import { userIdOfGumbo } from '../../common/userId'
 import { startingContext } from '../../server/routes/lineups'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import { mintUserId } from '../../test/historicalUserIds'
+import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { addGame, addScorableTeams } from '../../test/scoreboardKit'
 import { listenScreenScopes } from '../../test/screenScopeNotices'
@@ -85,6 +87,8 @@ interface Transport {
   /** Nothing leaves the phone after this many more POSTs. */
   holdAfterPosts?: number
   dropRecoveryRead?: 'waiting' | 'armed'
+  /** Runs as each POST leaves the phone, before the server has it. */
+  posting?: () => Promise<void>
 }
 
 function phoneOn(
@@ -107,6 +111,7 @@ function phoneOn(
       transport.dropRecoveryRead = undefined
       throw new TypeError('Connection lost while reading canonical scoring.')
     }
+    if (init.method === 'POST') await transport.posting?.()
     const response = await fetch(url, init)
     if (
       transport.dropRecoveryRead === 'waiting' &&
@@ -2048,6 +2053,338 @@ describe('the outbox against the server', function () {
       expect(restarted.transport.posts[0].key?.startsWith('m-')).equals(true)
       await restarted.client.sessionRefused()
     })
+
+  describe('a steal picked with no connection while another scorer goes on', () => {
+    const told = 'The play moved on, so the steal was not recorded.'
+
+    /**
+     * A runner on first between pitches. A picks his steal with no
+     * connection and does `then`; B records what `theirs` answers. A comes
+     * back, with the app restarted first when `restart`. With `instead`, A
+     * first saves a whole roster, a bench player on it, and scores those
+     * actions in the steal's place. B makes the changes `meanwhile` answers
+     * as what the queue rebuilt is on its way, and A does `taken` just before.
+     * `waiting` is how many saves are then left waiting for A, none if absent.
+     */
+    async function joining(options: {
+      theirs: (runner: number) => ScoringAction[]
+      meanwhile?: (peer: ScoringSession) => ScoringAction[]
+      taken?: (ours: ScoringSession) => Promise<void>
+      waiting?: number
+      then?: (ours: ScoringSession) => Promise<void>
+      restart?: boolean
+      instead?: (runner: number, bench: number) => ScoringAction[]
+    }): Promise<{
+      /** The actions both clients read in the server's game, past the first two. */
+      actions: ScoringAction[]
+      steal: ScoringAction
+      notices: Array<string | undefined>
+      /** A's screen, open all along. */
+      ours: ScoringSession
+      /** A's phone. */
+      phone: CachingClient
+      gameId: string
+      close: () => Promise<void>
+    }> {
+      const context = await addScorableTeams(f.h.db, {
+        home: 'Owls',
+        away: 'Gulls'
+      })
+      const gameId = await addGame(f.h.db, {
+        homeTeamId: context.teams.home.id,
+        awayTeamId: context.teams.away.id,
+        startAt: new Date()
+      })
+      await f.h.db
+        .updateTable('games')
+        .set({ fence_distance_ft: 400 })
+        .where('id', '=', gameId)
+        .execute()
+      const ownDir = mkdtempSync(join(dir, 'steal-a-'))
+      let a = phoneOn(f, ownDir)
+      const b = phoneOn(f, mkdtempSync(join(dir, 'steal-b-')))
+      let at = Date.now() - 60000
+      const open = async (client: CachingClient): Promise<ScoringSession> =>
+        await ScoringSession.open(
+          {
+            load: async id => await client.gameEvents(id),
+            save: async (id, change) => await client.saveGameEvents(id, change)
+          },
+          gameId,
+          {
+            gamePk: gameId,
+            ...context,
+            fenceDistanceFt: 400,
+            rules: BASEBALL_GAME_RULES
+          },
+          {
+            now: () => new Date((at += 100)),
+            setTimer: () => null,
+            clearTimer: () => undefined
+          }
+        )
+      const score = async (
+        session: ScoringSession,
+        ...actions: ScoringAction[]
+      ): Promise<void> => {
+        for (const action of actions) {
+          expect(session.apply(action).problems).deep.equals([])
+          await session.flush()
+        }
+      }
+      const peer = await open(b.client)
+      await score(
+        peer,
+        { type: 'result', eventType: 'hit_by_pitch' },
+        { type: 'gameFlow', kind: 'closePlay' }
+      )
+      const runner = peer.state.liveData.linescore.offense.first!.id
+      await a.client.game(gameId)
+      await a.client.gameLineups(gameId)
+      const ours = await open(a.client)
+      const steal: ScoringAction = {
+        type: 'runnerMovement',
+        runner,
+        to: '2B',
+        reason: 'Steal'
+      }
+      let scored: ScoringAction[] = [steal]
+      if (options.instead != null) {
+        const made = mintUserId(() => false)
+        const now = new Date()
+        await insertFixtureUsers(f.h.db, {
+          id: userIdOfGumbo(made.userId),
+          legacyId: made.legacyId,
+          display_name: 'Ozzie Albies',
+          created_at: now,
+          updated_at: now
+        })
+        const setup = setupOf(ours.state)
+        setup.players[made.userId] = {
+          ...setup.players[runner],
+          id: made.userId
+        }
+        setup.sides.away.players.push(made.userId)
+        setup.tagOrder.push(made.userId)
+        await score(ours, {
+          type: 'lineup',
+          kind: 'roster',
+          setup,
+          confirmed: ['away', 'home']
+        })
+        await a.client.drainOutbox()
+        expect((await a.client.outboxSummary()).count).equals(0)
+        scored = options.instead(runner, made.userId)
+      }
+      a.transport.held = true
+      await score(ours, ...scored)
+      await options.then?.(ours)
+      expect((await a.client.outboxSummary()).count).greaterThan(0)
+      await score(peer, ...options.theirs(runner))
+      if (options.restart === true) {
+        await a.client.sessionRefused()
+        a = phoneOn(f, ownDir)
+      }
+      const notices: Array<string | undefined> = []
+      a.client.subscribeOutboxNotices(notice => {
+        if (notice.reconcileScoring !== true) notices.push(notice.message)
+      })
+      a.transport.held = false
+      const { meanwhile } = options
+      let posts = 0
+      if (meanwhile != null)
+        a.transport.posting = async () => {
+          if (++posts !== 2) return
+          await options.taken?.(ours)
+          await score(peer, ...meanwhile(peer))
+        }
+      a.client.wakeOutbox(true)
+      await a.client.drainOutbox()
+      expect((await a.client.outboxSummary()).count).equals(
+        options.waiting ?? 0
+      )
+      // The case's saves and answers, for its proving artifact.
+      if (process.env.TS_TEST_REQUEST_LOG === '1')
+        for (const post of a.transport.posts)
+          process.stdout.write(
+            `POST ${post.path} idempotency-key=${post.key} -> ${post.status}${post.body.superseded === true ? ' superseded' : ''}\n`
+          )
+      const read = async (client: CachingClient): Promise<ScoringAction[]> => [
+        ...(await open(client)).actions
+      ]
+      const theirs = await read(b.client)
+      if (options.waiting == null)
+        expect(await read(a.client)).deep.equals(theirs)
+      return {
+        actions: theirs.slice(2),
+        steal,
+        notices,
+        ours,
+        phone: a.client,
+        gameId,
+        close: async () => {
+          await a.client.sessionRefused()
+          await b.client.sessionRefused()
+        }
+      }
+    }
+
+    const ball: ScoringAction = { type: 'pitch', call: 'B' }
+
+    for (const restart of [false, true])
+      it(`is recorded after their pitch, once (${restart ? 'I2, restarted' : 'I1'})`, async () => {
+        const joined = await joining({ theirs: () => [ball], restart })
+        expect(joined.actions).deep.equals([ball, joined.steal])
+        expect(joined.notices).deep.equals([])
+        await joined.close()
+      })
+
+    it('is recorded with the batting order they change as it goes back (I7)', async () => {
+      let order: number[] = []
+      const joined = await joining({
+        theirs: () => [ball],
+        meanwhile: peer => {
+          order = [...setupOf(peer.state).sides.home.battingOrder]
+          ;[order[4], order[5]] = [order[5], order[4]]
+          return [{ type: 'lineup', kind: 'battingOrder', side: 'home', order }]
+        }
+      })
+      expect(
+        joined.actions.filter(action => action.type !== 'lineup')
+      ).deep.equals([ball, joined.steal])
+      expect(
+        joined.actions.filter(
+          action => action.type === 'lineup' && action.kind === 'battingOrder'
+        )
+      ).deep.equals([
+        { type: 'lineup', kind: 'battingOrder', side: 'home', order }
+      ])
+      expect(joined.notices).deep.equals([])
+      await joined.close()
+    })
+
+    for (const again of [false, true])
+      it(`waits for its scorer, taken back${again ? ' and made again' : ''} as it goes back and they change a batting order (I8)`, async () => {
+        const joined = await joining({
+          theirs: () => [ball],
+          waiting: again ? 3 : 2,
+          taken: async ours => {
+            expect(await ours.reload()).equals(true)
+            const steal = ours.actions.at(-1)!
+            expect(ours.undo().problems).deep.equals([])
+            await ours.flush()
+            if (!again) return
+            expect(ours.apply(steal).problems).deep.equals([])
+            await ours.flush()
+          },
+          meanwhile: peer => {
+            const order = [...setupOf(peer.state).sides.home.battingOrder]
+            ;[order[4], order[5]] = [order[5], order[4]]
+            return [
+              { type: 'lineup', kind: 'battingOrder', side: 'home', order }
+            ]
+          }
+        })
+        const plays = (actions: readonly ScoringAction[]): ScoringAction[] =>
+          actions.filter(action => action.type !== 'lineup')
+        expect(plays(joined.actions)).deep.equals([ball])
+        expect(joined.notices).deep.equals([])
+        const { phone, gameId, ours } = joined
+        const { games } = await phone.outboxSummary()
+        expect(games[gameId].state).equals('parked')
+        // The screen, left open, shows what waits, and after a discard the
+        // server's game, on which it scores on.
+        expect(plays(ours.actions.slice(2))).deep.equals(
+          again ? [ball, joined.steal] : [ball]
+        )
+        await phone.discardGame(gameId)
+        expect((await phone.outboxSummary()).count).equals(0)
+        expect(await ours.reload()).equals(true)
+        expect(ours.apply(ball).problems).deep.equals([])
+        await ours.flush()
+        expect(ours.pending).equals(0)
+        expect(plays(ours.actions.slice(2))).deep.equals([ball, ball])
+        await joined.close()
+      })
+
+    it('is told, and not recorded, once they have moved the runner (I3)', async () => {
+      const theirs = (runner: number): ScoringAction[] => [
+        ball,
+        { type: 'runnerMovement', runner, to: '2B', reason: 'Other' },
+        ball
+      ]
+      const joined = await joining({ theirs })
+      expect(joined.actions).has.length(3)
+      expect(joined.actions).not.deep.includes(joined.steal)
+      expect(joined.notices).deep.equals([told])
+      await joined.close()
+    })
+
+    it('is there once on the screen left open while the queue sent it (I4)', async () => {
+      const joined = await joining({ theirs: () => [ball] })
+      expect(await joined.ours.reload()).equals(true)
+      expect(joined.ours.actions.slice(2)).deep.equals([ball, joined.steal])
+      expect(joined.ours.takeMoveNotice()).equals(undefined)
+      await joined.close()
+    })
+
+    it('leaves nothing, and says nothing, once taken back with Undo (I5)', async () => {
+      const joined = await joining({
+        theirs: () => [ball],
+        then: async ours => {
+          expect(ours.undo().problems).deep.equals([])
+          await ours.flush()
+        }
+      })
+      expect(joined.actions).deep.equals([ball])
+      expect(joined.notices).deep.equals([])
+      await joined.close()
+    })
+
+    for (const kind of ['pinchRunner', 'substitute'] as const)
+      for (const lost of [false, true])
+        it(`puts a ${kind} back alone, ${lost ? 'and not the pitch before it' : 'with no play of A’s'}, past a roster saved between the plays (I6)`, async () => {
+          let change: ScoringAction | undefined
+          let player = 0
+          const joined = await joining({
+            theirs: () => [ball],
+            instead: (runner, bench) => {
+              player = bench
+              change =
+                kind === 'pinchRunner'
+                  ? {
+                      type: 'lineup',
+                      kind,
+                      side: 'away',
+                      player: bench,
+                      base: '1B'
+                    }
+                  : {
+                      type: 'lineup',
+                      kind,
+                      side: 'away',
+                      player: bench,
+                      replaces: runner
+                    }
+              return lost ? [{ type: 'pitch', call: 'C' }, change] : [change]
+            }
+          })
+          expect(
+            joined.actions.filter(action => action.type !== 'lineup')
+          ).deep.equals([ball])
+          expect(
+            joined.actions.filter(
+              action => action.type === 'lineup' && action.kind === kind
+            )
+          ).deep.equals([change])
+          expect(await joined.ours.reload()).equals(true)
+          expect(setupOf(joined.ours.state).sides.away.battingOrder).includes(
+            player
+          )
+          expect(joined.notices).deep.equals([])
+          await joined.close()
+        })
+  })
 
   it('sends four queued saves as one write, leaving the game as four saves one at a time do', async () => {
     const context = await addScorableTeams(f.h.db, {
