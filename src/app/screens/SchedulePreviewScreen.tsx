@@ -949,7 +949,9 @@ export function SchedulePreviewScreen({
       const next = await scheduleBuild.run({
         mode: 'partial',
         fromPreviewId: preview.id,
-        option
+        option,
+        // This app can place them; the preview says whether any are.
+        practices: true
       })
       if (next != null) onOpenPreview(next.id)
     }).catch(() => undefined)
