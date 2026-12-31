@@ -683,6 +683,21 @@ describe('a publish on a key that already holds a recording', function () {
     await until(() => spawned().length === 1)
   })
 
+  it('hears nothing of a writer that goes after its key was forgotten', async function () {
+    live()
+    const made = session('camera')
+    publishArrivedForTest(made)
+    show(made, 12)
+    showSound(made)
+    await writerStarted()
+    const writer = writerForTest(KEY)!
+    anew()
+    events = []
+    await until(() => writer.exitCode != null || writer.signalCode != null)
+    await sleep(100)
+    expect(events).deep.equals([])
+  })
+
   describe('a refused publish never looks published', function () {
     const onTheAir = (): LiveEvent[] =>
       events.filter(
