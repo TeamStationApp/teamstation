@@ -27,6 +27,7 @@ import { LivePill } from '../components/LivePill'
 import { lstrings } from '../locales/strings'
 import { GameScreen } from '../screens/GameScreen'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { WEB_CONTROLS_FADE } from './multiCam/barParts'
 import { NativeVideoHandle } from './nativeVideoHandle'
 import { PlayerSurface } from './PlayerSurface'
 import { boardPlaceSpace, logoRect, reelRect } from './sponsors/overlayRects'
@@ -261,6 +262,11 @@ describe('the board over the single player (C2)', function () {
       '[data-testid="gameVideoScrubLine"]'
     )!
     expect(line.style.opacity).equals('0')
+    // Called up, the two fade in as one.
+    for (const one of [icon.parentElement!, line])
+      expect(getComputedStyle(one).transitionDuration).equals(
+        WEB_CONTROLS_FADE.transitionDuration
+      )
   })
 
   it('draws no board, and asks for none, while the grid has the screen', async function () {
