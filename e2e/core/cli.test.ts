@@ -797,6 +797,16 @@ describe('the declared scenario needs on the real tree', function () {
         }
       ).scenarioNeeds
     ).deep.equals({ system: ['appearance'], capsule: ['appearance'] })
+    expect(
+      (
+        needsOf('scoring/walk-up/dj-game') as {
+          scenarioNeeds: Record<string, string[]>
+        }
+      ).scenarioNeeds
+    ).deep.equals({
+      'apple-music-walkthrough': ['apple-music'],
+      'first-visit-walkthrough': ['apple-music']
+    })
   })
 })
 
