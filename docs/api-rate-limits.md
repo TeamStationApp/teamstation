@@ -6,13 +6,13 @@ The proposed defaults give an account 600 requests per minute across its session
 
 Each cell gives **sustained requests per minute / immediate burst after idle**. Capacity refills continuously. For example, an idle account can make eight expensive calls immediately and earns another every three seconds. Changing paths, resource IDs, credentials belonging to the same account, or API workers does not replenish the shared allowance.
 
-| Traffic | Per signed-in account | Per IP, signed-in traffic | Per IP, guest traffic |
-| --- | ---: | ---: | ---: |
-| All API arrivals, before credential lookup | — | 6,000 / 1,500 across **all** arrivals | Shares that same 6,000 / 1,500 |
-| All admitted operations, including costlier tiers | 600 / 180 | Covered by the arrival ceiling | 240 / 100 |
-| Aggregate operations | 150 / 48 | 1,500 / 360 | 150 / 32 |
-| Expensive operations | 20 / 8 | 240 / 64 | 6 / 4 |
-| Games submitted to the batch scheduling endpoint, **rows** per minute / burst | 60 / 200 | 300 / 400 | Sign-in required |
+| Traffic                                                                       | Per signed-in account |             Per IP, signed-in traffic |          Per IP, guest traffic |
+| ----------------------------------------------------------------------------- | --------------------: | ------------------------------------: | -----------------------------: |
+| All API arrivals, before credential lookup                                    |                     — | 6,000 / 1,500 across **all** arrivals | Shares that same 6,000 / 1,500 |
+| All admitted operations, including costlier tiers                             |             600 / 180 |        Covered by the arrival ceiling |                      240 / 100 |
+| Aggregate operations                                                          |              150 / 48 |                           1,500 / 360 |                       150 / 32 |
+| Expensive operations                                                          |                20 / 8 |                              240 / 64 |                          6 / 4 |
+| Games submitted to the batch scheduling endpoint, **rows** per minute / burst |              60 / 200 |                             300 / 400 |               Sign-in required |
 
 An aggregate or expensive operation consumes both its general allowance and its specific tier. Each tier is shared among all operations assigned to it. A denied tier check leaves the caller's other operation budgets available. The earlier IP arrival is still counted. A batch of up to 200 games also consumes one unit per submitted row before the schedule handler begins. A full import can start from idle, and the next full import from that account earns its rows back in 200 seconds.
 
@@ -20,21 +20,21 @@ An aggregate or expensive operation consumes both its general allowance and its 
 
 The table counts statements observed at the PostgreSQL client during real HTTP requests to the app's route handlers at revision `c82ea44c2`, including credential resolution. The probes used the repository's group fixture and counted calls to the PostgreSQL driver between sending each request and consuming its response. The isolated fixture had two newly created leagues, affiliated and standalone groups, and 32 games, ten final and 22 scheduled. The signed-in reader managed a team and league and had no site-administrator privilege. Read probes ran three times sequentially. Rows in a range show the first and subsequent requests. The roster probe used the route without the shared roster cache, representing a cold read. The fixture contained no production records.
 
-| Operation | Caller | SQL statements per request |
-| --- | --- | ---: |
-| Clock | Guest / signed in | 0 / 2 |
-| Health | Guest | 2 first, then 1 |
-| Public team discovery / team detail | Guest | 17 / 24 |
-| Public team's paged games / game detail | Guest | 5 / 9 |
-| Current session / account roles | Signed in | 6 / 10 |
-| Home / my groups / notification summary | Signed in | 33 / 36 / 23 |
-| Offline-scoring manifest | Signed in | 6 |
-| Paged events / team's paged games | Signed in | 21 / 20 |
-| Roster / team statistics / division standings | Signed in | 38 / 14 / 21 |
-| Game detail / box score | Signed in | 39 / 21 |
-| GraphQL team with nested games | Signed in | 96–99 across the two fixture configurations |
-| Successfully create 1 / 10 / 50 / 200 games | Signed in | **65 / 524 / 2,564 / 10,214** |
-| Submit 1 / 10 / 50 / 200 games with every row refused | Signed in | **78 / 654 / 3,214 / 12,814** |
+| Operation                                             | Caller            |                  SQL statements per request |
+| ----------------------------------------------------- | ----------------- | ------------------------------------------: |
+| Clock                                                 | Guest / signed in |                                       0 / 2 |
+| Health                                                | Guest             |                             2 first, then 1 |
+| Public team discovery / team detail                   | Guest             |                                     17 / 24 |
+| Public team's paged games / game detail               | Guest             |                                       5 / 9 |
+| Current session / account roles                       | Signed in         |                                      6 / 10 |
+| Home / my groups / notification summary               | Signed in         |                                33 / 36 / 23 |
+| Offline-scoring manifest                              | Signed in         |                                           6 |
+| Paged events / team's paged games                     | Signed in         |                                     21 / 20 |
+| Roster / team statistics / division standings         | Signed in         |                                38 / 14 / 21 |
+| Game detail / box score                               | Signed in         |                                     39 / 21 |
+| GraphQL team with nested games                        | Signed in         | 96–99 across the two fixture configurations |
+| Successfully create 1 / 10 / 50 / 200 games           | Signed in         |               **65 / 524 / 2,564 / 10,214** |
+| Submit 1 / 10 / 50 / 200 games with every row refused | Signed in         |               **78 / 654 / 3,214 / 12,814** |
 
 The 200-game figures come from the follow-up baseline run at `04758cfd3`. The GraphQL read and each batch size ran once per fixture configuration. With the teams enrolled in the division and the requisite permissions, every submitted game was created. In the other configuration, each row reported an error. Both returned HTTP 200. The row budget therefore counts submissions before checking the individual games. Database row counts, query plans, execution time, object storage and model usage can change cost even when statement counts stay constant. Division statistics aggregate many rows, a player's highlights can scan 500 plays, an umpire schedule computes the filtered schedule before pagination, and GraphQL can issue multiple REST reads. The umpire probe received a permission refusal, so its classification comes from the handler. Schedule preparation and publication, account removal, large media finalization and Tess generation are also classified from code. No paid generation was invoked.
 
@@ -90,22 +90,22 @@ A development fixture replayed 17 native viewers sharing one address. Each viewe
 
 The five concurrent launch requests, three cached game packages and two queued edits completed in every mode. The client verified both stored plays after reconnect. The three modes executed the same number of SQL statements. P95 is the slowest sample in the four-request reconnect phase and the five-request launch phase.
 
-| Journey | HTTP requests | Total SQL | HTTP p95 ms, off / observe / enforce | Enforce pool wait p95 ms |
-| --- | ---: | ---: | ---: | ---: |
-| Launch | 5 | 111 | 417 / 224 / 310 | 236.9 |
-| Load three packages | 23 | 977 | 953 / 767 / 780 | 24.9 |
-| Replay and verify two edits | 4 | 256 | 271 / 324 / 204 | 2.1 |
+| Journey                     | HTTP requests | Total SQL | HTTP p95 ms, off / observe / enforce | Enforce pool wait p95 ms |
+| --------------------------- | ------------: | --------: | -----------------------------------: | -----------------------: |
+| Launch                      |             5 |       111 |                      417 / 224 / 310 |                    236.9 |
+| Load three packages         |            23 |       977 |                      953 / 767 / 780 |                     24.9 |
+| Replay and verify two edits |             4 |       256 |                      271 / 324 / 204 |                      2.1 |
 
 ### Scheduling
 
 Each batch used a fresh account on the same address. In mixed batches, alternating rows named a missing opponent. Invalid rows reached business validation and spent the same row units as successful rows.
 
-| Rows | Created / row errors | SQL | Enforce HTTP ms | Cumulative query ms | Cumulative pool wait ms |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 1 / 0 | 64 | 274 | 137 | 3.5 |
-| 10 | 5 / 5 | 388 | 648 | 455 | 3.3 |
-| 50 | 25 / 25 | 1,586 | 7,463 | 6,969 | 14.9 |
-| 200 | 100 / 100 | 6,311 | 5,529 | 4,616 | 23.2 |
+| Rows | Created / row errors |   SQL | Enforce HTTP ms | Cumulative query ms | Cumulative pool wait ms |
+| ---: | -------------------: | ----: | --------------: | ------------------: | ----------------------: |
+|    1 |                1 / 0 |    64 |             274 |                 137 |                     3.5 |
+|   10 |                5 / 5 |   388 |             648 |                 455 |                     3.3 |
+|   50 |              25 / 25 | 1,586 |           7,463 |               6,969 |                    14.9 |
+|  200 |            100 / 100 | 6,311 |           5,529 |               4,616 |                    23.2 |
 
 A repeat of the 200-row batch returned HTTP 429 after two credential statements. The response gave 195 seconds in both retry fields. After waiting, the client received HTTP 200 with 100 unchanged games and 100 row errors. That retry used 4,511 statements. In observe, the immediate retry ran the same 4,511 statements and recorded one predicted refusal. In off, it completed without metering.
 
@@ -121,350 +121,351 @@ All thresholds remain provisional. The rollout owner reviews observation data be
 
 The following table groups the published API contract by path and method. A cell lists the tier for each method. HTTP HEAD inherits GET. WebSocket upgrades use the handshake rule above. Resource parameters in braces represent every ID. All methods share their caller's general allowance. An API key spends its owner's allowance at the same tiers, on a league's player registrations, relationship requests and people's accounts too.
 
-| Path | Ordinary | Aggregate | Expensive |
-| --- | --- | --- | --- |
-| `/admin/analytics/query` | — | — | POST |
-| `/admin/chat/reports` | GET | — | — |
-| `/admin/chat/reports/{reportId}/resolve` | PUT | — | — |
-| `/admin/test-error` | POST | — | — |
-| `/analytics/events` | POST | — | — |
-| `/auth/email-code` | POST | — | — |
-| `/auth/email-code/verify` | POST | — | — |
-| `/auth/link/verify` | POST | — | — |
-| `/auth/logout` | POST | — | — |
-| `/auth/me` | GET | — | — |
-| `/auth/password` | POST | — | — |
-| `/auth/password/parameters` | POST | — | — |
-| `/auth/request/claim` | POST | — | — |
-| `/auth/tv/approve` | POST | — | — |
-| `/auth/tv/claim` | POST | — | — |
-| `/auth/tv/inspect` | POST | — | — |
-| `/auth/tv/start` | POST | — | — |
-| `/chat/attachments` | POST | — | — |
-| `/chat/attachments/{attachmentId}` | GET | — | — |
-| `/chat/attachments/{attachmentId}/complete` | POST | — | — |
-| `/chat/attachments/{attachmentId}/parts/{index}` | PUT | — | — |
-| `/chat/blocks` | GET | — | — |
-| `/chat/blocks/{userId}` | PUT, DELETE | — | — |
-| `/chat/conversations` | — | GET | — |
-| `/chat/conversations/{conversationId}/epochs` | GET, POST | — | — |
-| `/chat/conversations/{conversationId}/log` | GET | — | — |
-| `/chat/conversations/{conversationId}/members` | GET | — | — |
-| `/chat/conversations/{conversationId}/messages` | GET, POST | — | — |
-| `/chat/conversations/{conversationId}/pins` | GET | — | — |
-| `/chat/conversations/{conversationId}/pins/{messageId}` | PUT, DELETE | — | — |
-| `/chat/conversations/{conversationId}/preferences` | PATCH | — | — |
-| `/chat/conversations/{conversationId}/read` | PUT | — | — |
-| `/chat/conversations/{conversationId}/reads` | GET | — | — |
-| `/chat/devices` | GET, POST | — | — |
-| `/chat/devices/{deviceId}` | DELETE | — | — |
-| `/chat/devices/{deviceId}/resume` | POST | — | — |
-| `/chat/devices/{deviceId}/resume-challenge` | POST | — | — |
-| `/chat/dm-candidates` | — | GET | — |
-| `/chat/dm-proxies` | — | GET | — |
-| `/chat/dm-reach` | — | GET | — |
-| `/chat/dms` | POST | — | — |
-| `/chat/dms/{conversationId}/members` | POST | — | — |
-| `/chat/dms/{conversationId}/members/me` | DELETE | — | — |
-| `/chat/grants` | GET, POST | — | — |
-| `/chat/identities/{identityId}` | GET | — | — |
-| `/chat/identity` | PUT | — | — |
-| `/chat/identity/reset` | POST | — | — |
-| `/chat/included-adults` | — | GET | — |
-| `/chat/links` | GET, POST | — | — |
-| `/chat/links/{linkId}` | GET | — | — |
-| `/chat/links/{linkId}/approve` | POST | — | — |
-| `/chat/links/{linkId}/decline` | POST | — | — |
-| `/chat/me/keys` | GET | — | — |
-| `/chat/puk` | POST | — | — |
-| `/chat/reports` | POST | — | — |
-| `/chat/users/{userId}/keys` | GET | — | — |
-| `/device-event-control/key` | GET | — | — |
-| `/director/events/{gameId}/claim` | POST | — | — |
-| `/director/events/{gameId}/stream` | GET | — | — |
-| `/director/uploads` | POST | — | — |
-| `/director/uploads/{uploadId}` | GET, DELETE | — | — |
-| `/director/uploads/{uploadId}/finish` | — | — | POST |
-| `/director/uploads/{uploadId}/parts/{index}` | PUT | — | — |
-| `/events` | — | GET, POST | — |
-| `/events/{id}/info` | — | GET, PUT | — |
-| `/events/{id}/location` | GET | — | — |
-| `/events/{id}/rsvps/{userId}` | PUT | — | — |
-| `/game-requests` | — | GET, POST | — |
-| `/game-requests/{id}/accept` | — | POST | — |
-| `/game-requests/{id}/decline` | — | POST | — |
-| `/game-requests/{id}/resend` | — | POST | — |
-| `/game-requests/{id}/schedule-entry` | — | DELETE | — |
-| `/game-requests/{id}/withdraw` | — | POST | — |
-| `/games/{gameId}` | — | GET | — |
-| `/games/{gameId}/box-score` | — | GET | — |
-| `/games/{gameId}/dj` | GET | — | — |
-| `/games/{gameId}/division` | GET, PUT | — | — |
-| `/games/{gameId}/events` | — | GET, POST, PATCH | — |
-| `/games/{gameId}/field` | PUT | — | — |
-| `/games/{gameId}/forfeit` | GET, POST, DELETE | — | — |
-| `/games/{gameId}/guest-players` | POST | — | — |
-| `/games/{gameId}/guest-players/{userId}` | PUT | — | — |
-| `/games/{gameId}/guests/external` | POST | — | — |
-| `/games/{gameId}/halves` | — | GET | — |
-| `/games/{gameId}/line-score` | — | GET | — |
-| `/games/{gameId}/lineups` | — | GET, POST | — |
-| `/games/{gameId}/live-streams` | GET, POST | — | — |
-| `/games/{gameId}/live-streams/{streamId}` | PATCH, DELETE | — | — |
-| `/games/{gameId}/live-streams/{streamId}/discard` | POST | — | — |
-| `/games/{gameId}/live-streams/{streamId}/end` | POST | — | — |
-| `/games/{gameId}/live-streams/{streamId}/reveal` | POST | — | — |
-| `/games/{gameId}/live-streams/{streamId}/revoke` | POST | — | — |
-| `/games/{gameId}/live-streams/{streamId}/rotate` | POST | — | — |
-| `/games/{gameId}/narrations/{stepKey}` | — | GET | — |
-| `/games/{gameId}/plans` | — | GET | — |
-| `/games/{gameId}/plans/{teamId}` | — | PUT | — |
-| `/games/{gameId}/plans/{teamId}/innings/{inning}` | — | GET | — |
-| `/games/{gameId}/recap` | — | GET | — |
-| `/games/{gameId}/rules` | GET | — | — |
-| `/games/{gameId}/rules/choices` | PUT | — | — |
-| `/games/{gameId}/scheduling` | GET | — | — |
-| `/games/{gameId}/scoreboard-overlay` | GET | — | — |
-| `/games/{gameId}/scoreboard-timeline` | — | GET | — |
-| `/games/{gameId}/sponsors` | GET | — | — |
-| `/games/{gameId}/stream-access` | GET | — | — |
-| `/games/{gameId}/swap-sides` | POST | — | — |
-| `/games/{gameId}/tags/{targetId}` | PUT, DELETE | — | — |
-| `/games/{gameId}/umpire-notes/{typeId}` | PUT | — | — |
-| `/games/{gameId}/umpire-slots` | POST, DELETE | — | — |
-| `/games/{gameId}/unroster` | PUT | — | — |
-| `/games/{gameId}/withdrawals` | POST | — | — |
-| `/graphql` | — | — | POST |
-| `/groups/{kind}/{id}` | — | PUT | — |
-| `/health` | GET | — | — |
-| `/invites` | GET, POST | — | — |
-| `/invites/{id}` | DELETE | — | — |
-| `/join/{code}` | GET | — | — |
-| `/join/{code}/email-code` | POST | — | — |
-| `/join/{code}/redeem` | POST | — | — |
-| `/leagues` | — | GET, POST | — |
-| `/leagues/{id}` | — | GET | — |
-| `/leagues/{id}/people` | — | GET | — |
-| `/leagues/{id}/people/{userId}` | — | GET | — |
-| `/leagues/{leagueId}/assessments` | GET, POST | — | — |
-| `/leagues/{leagueId}/assessments/{assessmentId}` | GET, PATCH | — | — |
-| `/leagues/{leagueId}/assessments/{assessmentId}/assessors/{userId}` | PUT, DELETE | — | — |
-| `/leagues/{leagueId}/assessments/{assessmentId}/enrollment/commit` | POST | — | — |
-| `/leagues/{leagueId}/assessments/{assessmentId}/enrollment/preview` | POST | — | — |
-| `/leagues/{leagueId}/assessments/{assessmentId}/entries/{playerId}/{ratingId}` | PUT | — | — |
-| `/leagues/{leagueId}/assessments/{assessmentId}/inclusions/{playerId}/{assessorId}` | PUT | — | — |
-| `/leagues/{leagueId}/assessments/{assessmentId}/numbering` | POST | — | — |
-| `/leagues/{leagueId}/assessments/{assessmentId}/people` | GET | — | — |
-| `/leagues/{leagueId}/assessments/{assessmentId}/players/{userId}` | PUT, DELETE | — | — |
-| `/leagues/{leagueId}/assessments/{assessmentId}/results` | GET | — | — |
-| `/leagues/{leagueId}/assessments/{assessmentId}/rubric` | PUT | — | — |
-| `/leagues/{leagueId}/assessments/{assessmentId}/season-players` | POST | — | — |
-| `/leagues/{leagueId}/drafts` | GET, POST | — | — |
-| `/leagues/{leagueId}/drafts/{draftId}` | GET, PATCH | — | — |
-| `/leagues/{leagueId}/drafts/{draftId}/announcements/preview` | POST | — | — |
-| `/leagues/{leagueId}/drafts/{draftId}/announcements/send` | POST | — | — |
-| `/leagues/{leagueId}/drafts/{draftId}/choices` | GET | — | — |
-| `/leagues/{leagueId}/drafts/{draftId}/divisions` | GET | — | — |
-| `/leagues/{leagueId}/drafts/{draftId}/import-preview` | POST | — | — |
-| `/leagues/{leagueId}/drafts/{draftId}/picks` | POST | — | — |
-| `/leagues/{leagueId}/drafts/{draftId}/publication/commit` | POST | — | — |
-| `/leagues/{leagueId}/drafts/{draftId}/publication/preview` | POST | — | — |
-| `/leagues/{leagueId}/drafts/{draftId}/state` | POST | — | — |
-| `/leagues/{leagueId}/fields/{fieldId}/league-hours` | GET, PUT, POST | — | — |
-| `/leagues/{leagueId}/player-registrations/{userId}` | GET, PUT | — | — |
-| `/leagues/{leagueId}/games-to-reschedule` | — | GET | — |
-| `/leagues/{leagueId}/me/umpire-availability` | GET, PUT | — | — |
-| `/leagues/{leagueId}/schedule-clearings` | — | — | POST |
-| `/leagues/{leagueId}/schedule-previews` | — | — | POST |
-| `/leagues/{leagueId}/schedule-previews/latest` | — | — | GET |
-| `/leagues/{leagueId}/practice-previews/preparations` | — | — | POST |
-| `/leagues/{leagueId}/schedule-previews/preparations` | — | — | POST |
-| `/leagues/{leagueId}/schedule-sends` | — | — | POST |
-| `/leagues/{leagueId}/schedule-setup` | — | GET, PUT | — |
-| `/leagues/{leagueId}/venues/{venueId}/use` | PUT | — | — |
-| `/leagues/{leagueId}/places/{placeId}/use` | PUT | — | — |
-| `/leagues/{leagueId}/sponsors` | GET | — | — |
-| `/leagues/{leagueId}/sponsors/logos` | POST | — | — |
-| `/leagues/{leagueId}/sponsors/media` | — | — | POST |
-| `/leagues/{leagueId}/sponsors/reels` | POST | — | — |
-| `/leagues/{leagueId}/sponsors/rows` | POST | — | — |
-| `/leagues/{leagueId}/sponsors/sample` | GET | — | — |
-| `/leagues/{leagueId}/umpire-candidates` | — | GET | — |
-| `/leagues/{leagueId}/umpire-leaderboard` | — | GET | — |
-| `/leagues/{leagueId}/umpire-levels` | GET, POST | — | — |
-| `/leagues/{leagueId}/umpire-levels/{levelId}` | DELETE | — | — |
-| `/leagues/{leagueId}/umpire-note-types` | GET, POST | — | — |
-| `/leagues/{leagueId}/umpire-note-types/{typeId}` | DELETE | — | — |
-| `/leagues/{leagueId}/umpire-notifications` | GET, PUT | — | — |
-| `/leagues/{leagueId}/umpire-requirements` | GET | — | PUT |
-| `/leagues/{leagueId}/umpire-schedule` | — | GET | — |
-| `/leagues/{leagueId}/umpire-division-priority` | — | — | PUT |
-| `/leagues/{leagueId}/umpire-settings` | GET | — | PUT |
-| `/leagues/{leagueId}/umpire-types` | GET, POST | — | — |
-| `/leagues/{leagueId}/umpire-types/{typeId}` | DELETE | — | — |
-| `/leagues/{leagueId}/umpires` | — | GET | POST, PUT |
-| `/leagues/{leagueId}/umpires/{userId}` | — | DELETE | — |
-| `/leagues/{leagueId}/umpires/{userId}/certifications` | — | PUT | — |
-| `/leagues/{leagueId}/umpires/{userId}/commitments` | — | GET | — |
-| `/live` | — | GET | — |
-| `/location-suggestions` | — | POST | — |
-| `/locations` | — | GET | — |
-| `/locations/{id}` | GET | — | — |
-| `/manage/league/{leagueId}/safesport` | — | PUT | — |
-| `/manage/{scopeType}/{scopeId}` | — | GET | — |
-| `/manage/{scopeType}/{scopeId}/field` | — | PUT | — |
-| `/manage/{scopeType}/{scopeId}/people` | — | POST | — |
-| `/manage/{scopeType}/{scopeId}/people/{userId}` | — | DELETE | — |
-| `/manage/{scopeType}/{scopeId}/people/{userId}/role` | — | PUT | — |
-| `/manage/{scopeType}/{scopeId}/people/{userId}/roles` | — | PUT | — |
-| `/manage/{scopeType}/{scopeId}/people/{userId}/roles/{role}` | — | PUT, DELETE | — |
-| `/me/account` | GET | — | DELETE |
-| `/me/account/age` | GET, PUT | — | — |
-| `/me/account/catalog-picture` | PUT | — | — |
-| `/me/account/emails/confirm` | POST | — | — |
-| `/me/account/emails/primary` | PUT | — | — |
-| `/me/account/emails/request` | POST | — | — |
-| `/me/account/name` | PUT | — | — |
-| `/me/account/password` | PUT | — | — |
-| `/me/account/password/reset` | POST | — | — |
-| `/me/account/photo` | PUT, DELETE | — | — |
-| `/me/affiliations` | — | GET | — |
-| `/me/api-keys` | GET, POST | — | — |
-| `/me/api-keys/{id}` | DELETE | — | — |
-| `/me/builds` | GET | — | — |
-| `/me/follows` | GET | — | — |
-| `/me/follows/{kind}/{id}` | PUT, DELETE | — | — |
-| `/me/groups` | — | GET | — |
-| `/me/groups/{kind}/{id}` | DELETE | — | — |
-| `/me/groups/{kind}/{id}/roles/{role}` | DELETE | — | — |
-| `/me/home` | — | GET | — |
-| `/me/merges` | — | — | POST |
-| `/me/merges/codes` | POST | — | — |
-| `/me/notifications` | — | GET | — |
-| `/me/notifications/summary` | — | GET | — |
-| `/me/notifications/{id}` | GET | — | — |
-| `/me/notifications/{id}/dismissed` | PUT | — | — |
-| `/me/notifications/{id}/viewed` | PUT | — | — |
-| `/me/offline-scoring` | — | GET | — |
-| `/me/onboarding` | GET | — | — |
-| `/me/onboarding/name` | PUT | — | — |
-| `/me/onboarding/photo` | PUT | — | — |
-| `/me/push-registrations` | POST | — | — |
-| `/me/push-registrations/{id}` | PATCH, DELETE | — | — |
-| `/me/roles` | — | GET | — |
-| `/me/team-follows` | GET | — | — |
-| `/me/tess` | GET | — | — |
-| `/me/tess/attachments` | POST | — | — |
-| `/me/tess/changes/confirm` | — | — | POST |
-| `/me/tess/changes/{changeId}/confirm` | — | — | POST |
-| `/me/tess/chat-asks/{askId}/answer` | POST | — | — |
-| `/me/tess/messages` | — | — | POST |
-| `/me/tess/stop` | POST | — | — |
-| `/me/tess/usage` | GET | — | — |
-| `/member-merges` | — | — | POST |
-| `/me/umpire-leagues` | GET | — | — |
-| `/node/ios-app-banner` | GET | — | — |
-| `/node/jev-key` | PUT, DELETE | — | — |
-| `/node/logins` | GET | — | — |
-| `/node/mail` | GET, PUT | — | — |
-| `/node/model-settings` | GET, PUT | — | — |
-| `/node/ownership-preflight` | GET | — | POST |
-| `/node/sessions` | GET | — | — |
-| `/node/settings` | GET, PUT | — | — |
-| `/node/sponsor-sample` | — | — | PUT |
-| `/oauth/approvals/{handle}` | GET, POST | — | — |
-| `/parent-links` | — | PUT | — |
-| `/parent-previews` | — | POST | — |
-| `/people/{userId}/age` | PUT | — | — |
-| `/pictures` | GET | — | — |
-| `/players/{userId}` | — | GET | — |
-| `/players/{userId}/highlights` | — | — | GET |
-| `/players/{userId}/name` | GET | — | — |
-| `/players/{userId}/plays` | — | GET | — |
-| `/players/{userId}/settings` | PUT | — | — |
-| `/players/{userId}/stats` | — | GET | — |
-| `/push/web-key` | GET | — | — |
-| `/relationship-requests` | — | POST | — |
-| `/relationship-requests/{id}/accept` | — | POST | — |
-| `/relationship-requests/{id}/decline` | — | POST | — |
-| `/relationship-requests/{id}/resend` | — | POST | — |
-| `/relationship-requests/{id}/withdraw` | — | POST | — |
-| `/practice-previews/{id}` | — | — | GET, DELETE |
-| `/practice-previews/{id}/preparation` | — | — | DELETE |
-| `/practice-previews/{id}/publications` | — | — | POST |
-| `/practice-previews/{id}/result` | — | — | PUT |
-| `/schedule-previews/{previewId}` | — | — | GET, PUT |
-| `/schedule-previews/{previewId}/preparation` | — | — | DELETE |
-| `/schedule-previews/{previewId}/publications` | — | — | POST |
-| `/schedule-previews/{previewId}/result` | — | — | PUT |
-| `/scoreboard/{gameId}` | GET | — | — |
-| `/scoreboard/{gameId}/dashboard` | GET | — | — |
-| `/scoreboard/{gameId}/publish` | — | GET | — |
-| `/scoreboard/{gameId}/socket` | — | GET | — |
-| `/search` | — | GET | — |
-| `/seasons` | — | GET, POST | — |
-| `/seasons/{seasonId}` | — | GET, PUT, DELETE | — |
-| `/seasons/{seasonId}/copy-divisions` | — | — | POST |
-| `/seasons/{seasonId}/division-order` | — | — | PUT |
-| `/seasons/{seasonId}/players` | — | GET, POST, PATCH | — |
-| `/seasons/{seasonId}/players/{userId}` | — | DELETE | — |
-| `/divisions` | — | GET, POST | — |
-| `/divisions/{id}` | — | GET | — |
-| `/divisions/{id}/people` | — | GET | — |
-| `/divisions/{id}/people/{userId}` | — | GET | — |
-| `/divisions/{divisionId}/games` | — | GET | — |
-| `/divisions/{divisionId}/memberships/{teamId}` | PUT, DELETE | — | — |
-| `/divisions/{divisionId}/practice-settings` | GET, PUT | — | — |
-| `/divisions/{divisionId}/schedule-settings` | GET, PUT | — | — |
-| `/divisions/{divisionId}/standings` | — | GET | — |
-| `/divisions/{divisionId}/stats` | — | GET | — |
-| `/divisions/{divisionId}/teams` | — | GET | — |
-| `/sponsor-rows` | GET | — | — |
-| `/sponsors/logos/{logoId}` | PATCH | — | — |
-| `/sponsors/logos/{logoId}/deactivate` | POST | — | — |
-| `/sponsors/reels/{reelId}` | PATCH | — | — |
-| `/sponsors/reels/{reelId}/deactivate` | POST | — | — |
-| `/sponsors/rows/{rowId}` | PATCH, DELETE | — | — |
-| `/tags` | GET | — | — |
-| `/teams` | — | GET, POST | — |
-| `/teams/search` | — | GET | — |
-| `/teams/{id}` | — | GET | — |
-| `/teams/{id}/people/{userId}` | — | GET | — |
-| `/teams/{teamId}/adults` | POST | — | — |
-| `/teams/{teamId}/default-lineup` | — | GET | — |
-| `/teams/{teamId}/follow` | PUT, DELETE | — | — |
-| `/teams/{teamId}/games` | — | GET | POST |
-| `/teams/{teamId}/logo` | PUT | — | — |
-| `/teams/{teamId}/players` | POST | — | — |
-| `/teams/{teamId}/players/{userId}/avatar` | PUT | — | — |
-| `/teams/{teamId}/players/{userId}/guardians` | GET, POST | — | — |
-| `/teams/{teamId}/players/{userId}/guardians/{guardianId}` | DELETE | — | — |
-| `/teams/{teamId}/players/{userId}/settings` | PUT | — | — |
-| `/teams/{teamId}/players/{userId}/walk-up-song` | PUT, DELETE | — | — |
-| `/teams/{teamId}/roster` | — | GET | — |
-| `/teams/{teamId}/roster-players` | — | POST | — |
-| `/teams/{teamId}/rules` | GET | — | — |
-| `/teams/{teamId}/schedule` | — | GET | — |
-| `/teams/{teamId}/staff` | GET | — | — |
-| `/teams/{teamId}/stats` | — | GET | — |
-| `/time` | GET | — | — |
-| `/users` | — | GET | — |
-| `/users/{userId}/account` | GET | — | — |
-| `/users/{userId}/account/catalog-picture` | PUT | — | — |
-| `/users/{userId}/account/name` | PUT | — | — |
-| `/users/{userId}/account/photo` | PUT, DELETE | — | — |
-| `/users/{userId}/administration` | GET, PATCH | — | — |
-| `/venues` | — | GET, POST | — |
-| `/venues/{venueId}` | GET, PUT | — | — |
-| `/venues/{venueId}/claims` | POST | — | — |
-| `/venues/{venueId}/claims/{claimId}` | DELETE | — | — |
-| `/venues/{venueId}/claims/{claimId}/decisions` | POST | — | — |
-| `/venues/{venueId}/fields` | POST | — | — |
-| `/venues/{venueId}/fields/{fieldId}` | PUT, DELETE | — | — |
-| `/venues/{venueId}/fields/{fieldId}/league-times` | GET | — | — |
-| `/videos/{videoId}` | — | — | DELETE |
-| `/videos/{videoId}/download` | GET | — | — |
-| `/videos/{videoId}/highlights` | — | GET | — |
-| `/videos/{videoId}/wall-timeline` | GET | — | — |
+| Path                                                                                | Ordinary          | Aggregate        | Expensive   |
+| ----------------------------------------------------------------------------------- | ----------------- | ---------------- | ----------- |
+| `/admin/analytics/query`                                                            | —                 | —                | POST        |
+| `/admin/chat/reports`                                                               | GET               | —                | —           |
+| `/admin/chat/reports/{reportId}/resolve`                                            | PUT               | —                | —           |
+| `/admin/test-error`                                                                 | POST              | —                | —           |
+| `/analytics/events`                                                                 | POST              | —                | —           |
+| `/auth/email-code`                                                                  | POST              | —                | —           |
+| `/auth/email-code/verify`                                                           | POST              | —                | —           |
+| `/auth/link/verify`                                                                 | POST              | —                | —           |
+| `/auth/logout`                                                                      | POST              | —                | —           |
+| `/auth/me`                                                                          | GET               | —                | —           |
+| `/auth/password`                                                                    | POST              | —                | —           |
+| `/auth/password/parameters`                                                         | POST              | —                | —           |
+| `/auth/request/claim`                                                               | POST              | —                | —           |
+| `/auth/tv/approve`                                                                  | POST              | —                | —           |
+| `/auth/tv/claim`                                                                    | POST              | —                | —           |
+| `/auth/tv/inspect`                                                                  | POST              | —                | —           |
+| `/auth/tv/start`                                                                    | POST              | —                | —           |
+| `/chat/attachments`                                                                 | POST              | —                | —           |
+| `/chat/attachments/{attachmentId}`                                                  | GET               | —                | —           |
+| `/chat/attachments/{attachmentId}/complete`                                         | POST              | —                | —           |
+| `/chat/attachments/{attachmentId}/parts/{index}`                                    | PUT               | —                | —           |
+| `/chat/blocks`                                                                      | GET               | —                | —           |
+| `/chat/blocks/{userId}`                                                             | PUT, DELETE       | —                | —           |
+| `/chat/conversations`                                                               | —                 | GET              | —           |
+| `/chat/conversations/{conversationId}/epochs`                                       | GET, POST         | —                | —           |
+| `/chat/conversations/{conversationId}/log`                                          | GET               | —                | —           |
+| `/chat/conversations/{conversationId}/members`                                      | GET               | —                | —           |
+| `/chat/conversations/{conversationId}/messages`                                     | GET, POST         | —                | —           |
+| `/chat/conversations/{conversationId}/pins`                                         | GET               | —                | —           |
+| `/chat/conversations/{conversationId}/pins/{messageId}`                             | PUT, DELETE       | —                | —           |
+| `/chat/conversations/{conversationId}/preferences`                                  | PATCH             | —                | —           |
+| `/chat/conversations/{conversationId}/read`                                         | PUT               | —                | —           |
+| `/chat/conversations/{conversationId}/reads`                                        | GET               | —                | —           |
+| `/chat/devices`                                                                     | GET, POST         | —                | —           |
+| `/chat/devices/{deviceId}`                                                          | DELETE            | —                | —           |
+| `/chat/devices/{deviceId}/resume`                                                   | POST              | —                | —           |
+| `/chat/devices/{deviceId}/resume-challenge`                                         | POST              | —                | —           |
+| `/chat/dm-candidates`                                                               | —                 | GET              | —           |
+| `/chat/dm-proxies`                                                                  | —                 | GET              | —           |
+| `/chat/dm-reach`                                                                    | —                 | GET              | —           |
+| `/chat/dms`                                                                         | POST              | —                | —           |
+| `/chat/dms/{conversationId}/members`                                                | POST              | —                | —           |
+| `/chat/dms/{conversationId}/members/me`                                             | DELETE            | —                | —           |
+| `/chat/grants`                                                                      | GET, POST         | —                | —           |
+| `/chat/identities/{identityId}`                                                     | GET               | —                | —           |
+| `/chat/identity`                                                                    | PUT               | —                | —           |
+| `/chat/identity/reset`                                                              | POST              | —                | —           |
+| `/chat/included-adults`                                                             | —                 | GET              | —           |
+| `/chat/links`                                                                       | GET, POST         | —                | —           |
+| `/chat/links/{linkId}`                                                              | GET               | —                | —           |
+| `/chat/links/{linkId}/approve`                                                      | POST              | —                | —           |
+| `/chat/links/{linkId}/decline`                                                      | POST              | —                | —           |
+| `/chat/me/keys`                                                                     | GET               | —                | —           |
+| `/chat/puk`                                                                         | POST              | —                | —           |
+| `/chat/reports`                                                                     | POST              | —                | —           |
+| `/chat/users/{userId}/keys`                                                         | GET               | —                | —           |
+| `/device-event-control/key`                                                         | GET               | —                | —           |
+| `/director/events/{gameId}/claim`                                                   | POST              | —                | —           |
+| `/director/events/{gameId}/stream`                                                  | GET               | —                | —           |
+| `/director/uploads`                                                                 | POST              | —                | —           |
+| `/director/uploads/{uploadId}`                                                      | GET, DELETE       | —                | —           |
+| `/director/uploads/{uploadId}/finish`                                               | —                 | —                | POST        |
+| `/director/uploads/{uploadId}/parts/{index}`                                        | PUT               | —                | —           |
+| `/events`                                                                           | —                 | GET, POST        | —           |
+| `/events/{id}/info`                                                                 | —                 | GET, PUT         | —           |
+| `/events/{id}/location`                                                             | GET               | —                | —           |
+| `/events/{id}/rsvps/{userId}`                                                       | PUT               | —                | —           |
+| `/game-requests`                                                                    | —                 | GET, POST        | —           |
+| `/game-requests/{id}/accept`                                                        | —                 | POST             | —           |
+| `/game-requests/{id}/decline`                                                       | —                 | POST             | —           |
+| `/game-requests/{id}/resend`                                                        | —                 | POST             | —           |
+| `/game-requests/{id}/schedule-entry`                                                | —                 | DELETE           | —           |
+| `/game-requests/{id}/withdraw`                                                      | —                 | POST             | —           |
+| `/games/{gameId}`                                                                   | —                 | GET              | —           |
+| `/games/{gameId}/box-score`                                                         | —                 | GET              | —           |
+| `/games/{gameId}/dj`                                                                | GET               | —                | —           |
+| `/games/{gameId}/division`                                                          | GET, PUT          | —                | —           |
+| `/games/{gameId}/events`                                                            | —                 | GET, POST, PATCH | —           |
+| `/games/{gameId}/field`                                                             | PUT               | —                | —           |
+| `/games/{gameId}/forfeit`                                                           | GET, POST, DELETE | —                | —           |
+| `/games/{gameId}/guest-players`                                                     | POST              | —                | —           |
+| `/games/{gameId}/guest-players/{userId}`                                            | PUT               | —                | —           |
+| `/games/{gameId}/guests/external`                                                   | POST              | —                | —           |
+| `/games/{gameId}/halves`                                                            | —                 | GET              | —           |
+| `/games/{gameId}/line-score`                                                        | —                 | GET              | —           |
+| `/games/{gameId}/lineups`                                                           | —                 | GET, POST        | —           |
+| `/games/{gameId}/live-streams`                                                      | GET, POST         | —                | —           |
+| `/games/{gameId}/live-streams/{streamId}`                                           | PATCH, DELETE     | —                | —           |
+| `/games/{gameId}/live-streams/{streamId}/discard`                                   | POST              | —                | —           |
+| `/games/{gameId}/live-streams/{streamId}/end`                                       | POST              | —                | —           |
+| `/games/{gameId}/live-streams/{streamId}/reveal`                                    | POST              | —                | —           |
+| `/games/{gameId}/live-streams/{streamId}/revoke`                                    | POST              | —                | —           |
+| `/games/{gameId}/live-streams/{streamId}/rotate`                                    | POST              | —                | —           |
+| `/games/{gameId}/narrations/{stepKey}`                                              | —                 | GET              | —           |
+| `/games/{gameId}/plans`                                                             | —                 | GET              | —           |
+| `/games/{gameId}/plans/{teamId}`                                                    | —                 | PUT              | —           |
+| `/games/{gameId}/plans/{teamId}/innings/{inning}`                                   | —                 | GET              | —           |
+| `/games/{gameId}/reopen`                                                            | POST              | —                | —           |
+| `/games/{gameId}/recap`                                                             | —                 | GET              | —           |
+| `/games/{gameId}/rules`                                                             | GET               | —                | —           |
+| `/games/{gameId}/rules/choices`                                                     | PUT               | —                | —           |
+| `/games/{gameId}/scheduling`                                                        | GET               | —                | —           |
+| `/games/{gameId}/scoreboard-overlay`                                                | GET               | —                | —           |
+| `/games/{gameId}/scoreboard-timeline`                                               | —                 | GET              | —           |
+| `/games/{gameId}/sponsors`                                                          | GET               | —                | —           |
+| `/games/{gameId}/stream-access`                                                     | GET               | —                | —           |
+| `/games/{gameId}/swap-sides`                                                        | POST              | —                | —           |
+| `/games/{gameId}/tags/{targetId}`                                                   | PUT, DELETE       | —                | —           |
+| `/games/{gameId}/umpire-notes/{typeId}`                                             | PUT               | —                | —           |
+| `/games/{gameId}/umpire-slots`                                                      | POST, DELETE      | —                | —           |
+| `/games/{gameId}/unroster`                                                          | PUT               | —                | —           |
+| `/games/{gameId}/withdrawals`                                                       | POST              | —                | —           |
+| `/graphql`                                                                          | —                 | —                | POST        |
+| `/groups/{kind}/{id}`                                                               | —                 | PUT              | —           |
+| `/health`                                                                           | GET               | —                | —           |
+| `/invites`                                                                          | GET, POST         | —                | —           |
+| `/invites/{id}`                                                                     | DELETE            | —                | —           |
+| `/join/{code}`                                                                      | GET               | —                | —           |
+| `/join/{code}/email-code`                                                           | POST              | —                | —           |
+| `/join/{code}/redeem`                                                               | POST              | —                | —           |
+| `/leagues`                                                                          | —                 | GET, POST        | —           |
+| `/leagues/{id}`                                                                     | —                 | GET              | —           |
+| `/leagues/{id}/people`                                                              | —                 | GET              | —           |
+| `/leagues/{id}/people/{userId}`                                                     | —                 | GET              | —           |
+| `/leagues/{leagueId}/assessments`                                                   | GET, POST         | —                | —           |
+| `/leagues/{leagueId}/assessments/{assessmentId}`                                    | GET, PATCH        | —                | —           |
+| `/leagues/{leagueId}/assessments/{assessmentId}/assessors/{userId}`                 | PUT, DELETE       | —                | —           |
+| `/leagues/{leagueId}/assessments/{assessmentId}/enrollment/commit`                  | POST              | —                | —           |
+| `/leagues/{leagueId}/assessments/{assessmentId}/enrollment/preview`                 | POST              | —                | —           |
+| `/leagues/{leagueId}/assessments/{assessmentId}/entries/{playerId}/{ratingId}`      | PUT               | —                | —           |
+| `/leagues/{leagueId}/assessments/{assessmentId}/inclusions/{playerId}/{assessorId}` | PUT               | —                | —           |
+| `/leagues/{leagueId}/assessments/{assessmentId}/numbering`                          | POST              | —                | —           |
+| `/leagues/{leagueId}/assessments/{assessmentId}/people`                             | GET               | —                | —           |
+| `/leagues/{leagueId}/assessments/{assessmentId}/players/{userId}`                   | PUT, DELETE       | —                | —           |
+| `/leagues/{leagueId}/assessments/{assessmentId}/results`                            | GET               | —                | —           |
+| `/leagues/{leagueId}/assessments/{assessmentId}/rubric`                             | PUT               | —                | —           |
+| `/leagues/{leagueId}/assessments/{assessmentId}/season-players`                     | POST              | —                | —           |
+| `/leagues/{leagueId}/drafts`                                                        | GET, POST         | —                | —           |
+| `/leagues/{leagueId}/drafts/{draftId}`                                              | GET, PATCH        | —                | —           |
+| `/leagues/{leagueId}/drafts/{draftId}/announcements/preview`                        | POST              | —                | —           |
+| `/leagues/{leagueId}/drafts/{draftId}/announcements/send`                           | POST              | —                | —           |
+| `/leagues/{leagueId}/drafts/{draftId}/choices`                                      | GET               | —                | —           |
+| `/leagues/{leagueId}/drafts/{draftId}/divisions`                                    | GET               | —                | —           |
+| `/leagues/{leagueId}/drafts/{draftId}/import-preview`                               | POST              | —                | —           |
+| `/leagues/{leagueId}/drafts/{draftId}/picks`                                        | POST              | —                | —           |
+| `/leagues/{leagueId}/drafts/{draftId}/publication/commit`                           | POST              | —                | —           |
+| `/leagues/{leagueId}/drafts/{draftId}/publication/preview`                          | POST              | —                | —           |
+| `/leagues/{leagueId}/drafts/{draftId}/state`                                        | POST              | —                | —           |
+| `/leagues/{leagueId}/fields/{fieldId}/league-hours`                                 | GET, PUT, POST    | —                | —           |
+| `/leagues/{leagueId}/player-registrations/{userId}`                                 | GET, PUT          | —                | —           |
+| `/leagues/{leagueId}/games-to-reschedule`                                           | —                 | GET              | —           |
+| `/leagues/{leagueId}/me/umpire-availability`                                        | GET, PUT          | —                | —           |
+| `/leagues/{leagueId}/schedule-clearings`                                            | —                 | —                | POST        |
+| `/leagues/{leagueId}/schedule-previews`                                             | —                 | —                | POST        |
+| `/leagues/{leagueId}/schedule-previews/latest`                                      | —                 | —                | GET         |
+| `/leagues/{leagueId}/practice-previews/preparations`                                | —                 | —                | POST        |
+| `/leagues/{leagueId}/schedule-previews/preparations`                                | —                 | —                | POST        |
+| `/leagues/{leagueId}/schedule-sends`                                                | —                 | —                | POST        |
+| `/leagues/{leagueId}/schedule-setup`                                                | —                 | GET, PUT         | —           |
+| `/leagues/{leagueId}/venues/{venueId}/use`                                          | PUT               | —                | —           |
+| `/leagues/{leagueId}/places/{placeId}/use`                                          | PUT               | —                | —           |
+| `/leagues/{leagueId}/sponsors`                                                      | GET               | —                | —           |
+| `/leagues/{leagueId}/sponsors/logos`                                                | POST              | —                | —           |
+| `/leagues/{leagueId}/sponsors/media`                                                | —                 | —                | POST        |
+| `/leagues/{leagueId}/sponsors/reels`                                                | POST              | —                | —           |
+| `/leagues/{leagueId}/sponsors/rows`                                                 | POST              | —                | —           |
+| `/leagues/{leagueId}/sponsors/sample`                                               | GET               | —                | —           |
+| `/leagues/{leagueId}/umpire-candidates`                                             | —                 | GET              | —           |
+| `/leagues/{leagueId}/umpire-leaderboard`                                            | —                 | GET              | —           |
+| `/leagues/{leagueId}/umpire-levels`                                                 | GET, POST         | —                | —           |
+| `/leagues/{leagueId}/umpire-levels/{levelId}`                                       | DELETE            | —                | —           |
+| `/leagues/{leagueId}/umpire-note-types`                                             | GET, POST         | —                | —           |
+| `/leagues/{leagueId}/umpire-note-types/{typeId}`                                    | DELETE            | —                | —           |
+| `/leagues/{leagueId}/umpire-notifications`                                          | GET, PUT          | —                | —           |
+| `/leagues/{leagueId}/umpire-requirements`                                           | GET               | —                | PUT         |
+| `/leagues/{leagueId}/umpire-schedule`                                               | —                 | GET              | —           |
+| `/leagues/{leagueId}/umpire-division-priority`                                      | —                 | —                | PUT         |
+| `/leagues/{leagueId}/umpire-settings`                                               | GET               | —                | PUT         |
+| `/leagues/{leagueId}/umpire-types`                                                  | GET, POST         | —                | —           |
+| `/leagues/{leagueId}/umpire-types/{typeId}`                                         | DELETE            | —                | —           |
+| `/leagues/{leagueId}/umpires`                                                       | —                 | GET              | POST, PUT   |
+| `/leagues/{leagueId}/umpires/{userId}`                                              | —                 | DELETE           | —           |
+| `/leagues/{leagueId}/umpires/{userId}/certifications`                               | —                 | PUT              | —           |
+| `/leagues/{leagueId}/umpires/{userId}/commitments`                                  | —                 | GET              | —           |
+| `/live`                                                                             | —                 | GET              | —           |
+| `/location-suggestions`                                                             | —                 | POST             | —           |
+| `/locations`                                                                        | —                 | GET              | —           |
+| `/locations/{id}`                                                                   | GET               | —                | —           |
+| `/manage/league/{leagueId}/safesport`                                               | —                 | PUT              | —           |
+| `/manage/{scopeType}/{scopeId}`                                                     | —                 | GET              | —           |
+| `/manage/{scopeType}/{scopeId}/field`                                               | —                 | PUT              | —           |
+| `/manage/{scopeType}/{scopeId}/people`                                              | —                 | POST             | —           |
+| `/manage/{scopeType}/{scopeId}/people/{userId}`                                     | —                 | DELETE           | —           |
+| `/manage/{scopeType}/{scopeId}/people/{userId}/role`                                | —                 | PUT              | —           |
+| `/manage/{scopeType}/{scopeId}/people/{userId}/roles`                               | —                 | PUT              | —           |
+| `/manage/{scopeType}/{scopeId}/people/{userId}/roles/{role}`                        | —                 | PUT, DELETE      | —           |
+| `/me/account`                                                                       | GET               | —                | DELETE      |
+| `/me/account/age`                                                                   | GET, PUT          | —                | —           |
+| `/me/account/catalog-picture`                                                       | PUT               | —                | —           |
+| `/me/account/emails/confirm`                                                        | POST              | —                | —           |
+| `/me/account/emails/primary`                                                        | PUT               | —                | —           |
+| `/me/account/emails/request`                                                        | POST              | —                | —           |
+| `/me/account/name`                                                                  | PUT               | —                | —           |
+| `/me/account/password`                                                              | PUT               | —                | —           |
+| `/me/account/password/reset`                                                        | POST              | —                | —           |
+| `/me/account/photo`                                                                 | PUT, DELETE       | —                | —           |
+| `/me/affiliations`                                                                  | —                 | GET              | —           |
+| `/me/api-keys`                                                                      | GET, POST         | —                | —           |
+| `/me/api-keys/{id}`                                                                 | DELETE            | —                | —           |
+| `/me/builds`                                                                        | GET               | —                | —           |
+| `/me/follows`                                                                       | GET               | —                | —           |
+| `/me/follows/{kind}/{id}`                                                           | PUT, DELETE       | —                | —           |
+| `/me/groups`                                                                        | —                 | GET              | —           |
+| `/me/groups/{kind}/{id}`                                                            | DELETE            | —                | —           |
+| `/me/groups/{kind}/{id}/roles/{role}`                                               | DELETE            | —                | —           |
+| `/me/home`                                                                          | —                 | GET              | —           |
+| `/me/merges`                                                                        | —                 | —                | POST        |
+| `/me/merges/codes`                                                                  | POST              | —                | —           |
+| `/me/notifications`                                                                 | —                 | GET              | —           |
+| `/me/notifications/summary`                                                         | —                 | GET              | —           |
+| `/me/notifications/{id}`                                                            | GET               | —                | —           |
+| `/me/notifications/{id}/dismissed`                                                  | PUT               | —                | —           |
+| `/me/notifications/{id}/viewed`                                                     | PUT               | —                | —           |
+| `/me/offline-scoring`                                                               | —                 | GET              | —           |
+| `/me/onboarding`                                                                    | GET               | —                | —           |
+| `/me/onboarding/name`                                                               | PUT               | —                | —           |
+| `/me/onboarding/photo`                                                              | PUT               | —                | —           |
+| `/me/push-registrations`                                                            | POST              | —                | —           |
+| `/me/push-registrations/{id}`                                                       | PATCH, DELETE     | —                | —           |
+| `/me/roles`                                                                         | —                 | GET              | —           |
+| `/me/team-follows`                                                                  | GET               | —                | —           |
+| `/me/tess`                                                                          | GET               | —                | —           |
+| `/me/tess/attachments`                                                              | POST              | —                | —           |
+| `/me/tess/changes/confirm`                                                          | —                 | —                | POST        |
+| `/me/tess/changes/{changeId}/confirm`                                               | —                 | —                | POST        |
+| `/me/tess/chat-asks/{askId}/answer`                                                 | POST              | —                | —           |
+| `/me/tess/messages`                                                                 | —                 | —                | POST        |
+| `/me/tess/stop`                                                                     | POST              | —                | —           |
+| `/me/tess/usage`                                                                    | GET               | —                | —           |
+| `/member-merges`                                                                    | —                 | —                | POST        |
+| `/me/umpire-leagues`                                                                | GET               | —                | —           |
+| `/node/ios-app-banner`                                                              | GET               | —                | —           |
+| `/node/jev-key`                                                                     | PUT, DELETE       | —                | —           |
+| `/node/logins`                                                                      | GET               | —                | —           |
+| `/node/mail`                                                                        | GET, PUT          | —                | —           |
+| `/node/model-settings`                                                              | GET, PUT          | —                | —           |
+| `/node/ownership-preflight`                                                         | GET               | —                | POST        |
+| `/node/sessions`                                                                    | GET               | —                | —           |
+| `/node/settings`                                                                    | GET, PUT          | —                | —           |
+| `/node/sponsor-sample`                                                              | —                 | —                | PUT         |
+| `/oauth/approvals/{handle}`                                                         | GET, POST         | —                | —           |
+| `/parent-links`                                                                     | —                 | PUT              | —           |
+| `/parent-previews`                                                                  | —                 | POST             | —           |
+| `/people/{userId}/age`                                                              | PUT               | —                | —           |
+| `/pictures`                                                                         | GET               | —                | —           |
+| `/players/{userId}`                                                                 | —                 | GET              | —           |
+| `/players/{userId}/highlights`                                                      | —                 | —                | GET         |
+| `/players/{userId}/name`                                                            | GET               | —                | —           |
+| `/players/{userId}/plays`                                                           | —                 | GET              | —           |
+| `/players/{userId}/settings`                                                        | PUT               | —                | —           |
+| `/players/{userId}/stats`                                                           | —                 | GET              | —           |
+| `/push/web-key`                                                                     | GET               | —                | —           |
+| `/relationship-requests`                                                            | —                 | POST             | —           |
+| `/relationship-requests/{id}/accept`                                                | —                 | POST             | —           |
+| `/relationship-requests/{id}/decline`                                               | —                 | POST             | —           |
+| `/relationship-requests/{id}/resend`                                                | —                 | POST             | —           |
+| `/relationship-requests/{id}/withdraw`                                              | —                 | POST             | —           |
+| `/practice-previews/{id}`                                                           | —                 | —                | GET, DELETE |
+| `/practice-previews/{id}/preparation`                                               | —                 | —                | DELETE      |
+| `/practice-previews/{id}/publications`                                              | —                 | —                | POST        |
+| `/practice-previews/{id}/result`                                                    | —                 | —                | PUT         |
+| `/schedule-previews/{previewId}`                                                    | —                 | —                | GET, PUT    |
+| `/schedule-previews/{previewId}/preparation`                                        | —                 | —                | DELETE      |
+| `/schedule-previews/{previewId}/publications`                                       | —                 | —                | POST        |
+| `/schedule-previews/{previewId}/result`                                             | —                 | —                | PUT         |
+| `/scoreboard/{gameId}`                                                              | GET               | —                | —           |
+| `/scoreboard/{gameId}/dashboard`                                                    | GET               | —                | —           |
+| `/scoreboard/{gameId}/publish`                                                      | —                 | GET              | —           |
+| `/scoreboard/{gameId}/socket`                                                       | —                 | GET              | —           |
+| `/search`                                                                           | —                 | GET              | —           |
+| `/seasons`                                                                          | —                 | GET, POST        | —           |
+| `/seasons/{seasonId}`                                                               | —                 | GET, PUT, DELETE | —           |
+| `/seasons/{seasonId}/copy-divisions`                                                | —                 | —                | POST        |
+| `/seasons/{seasonId}/division-order`                                                | —                 | —                | PUT         |
+| `/seasons/{seasonId}/players`                                                       | —                 | GET, POST, PATCH | —           |
+| `/seasons/{seasonId}/players/{userId}`                                              | —                 | DELETE           | —           |
+| `/divisions`                                                                        | —                 | GET, POST        | —           |
+| `/divisions/{id}`                                                                   | —                 | GET              | —           |
+| `/divisions/{id}/people`                                                            | —                 | GET              | —           |
+| `/divisions/{id}/people/{userId}`                                                   | —                 | GET              | —           |
+| `/divisions/{divisionId}/games`                                                     | —                 | GET              | —           |
+| `/divisions/{divisionId}/memberships/{teamId}`                                      | PUT, DELETE       | —                | —           |
+| `/divisions/{divisionId}/practice-settings`                                         | GET, PUT          | —                | —           |
+| `/divisions/{divisionId}/schedule-settings`                                         | GET, PUT          | —                | —           |
+| `/divisions/{divisionId}/standings`                                                 | —                 | GET              | —           |
+| `/divisions/{divisionId}/stats`                                                     | —                 | GET              | —           |
+| `/divisions/{divisionId}/teams`                                                     | —                 | GET              | —           |
+| `/sponsor-rows`                                                                     | GET               | —                | —           |
+| `/sponsors/logos/{logoId}`                                                          | PATCH             | —                | —           |
+| `/sponsors/logos/{logoId}/deactivate`                                               | POST              | —                | —           |
+| `/sponsors/reels/{reelId}`                                                          | PATCH             | —                | —           |
+| `/sponsors/reels/{reelId}/deactivate`                                               | POST              | —                | —           |
+| `/sponsors/rows/{rowId}`                                                            | PATCH, DELETE     | —                | —           |
+| `/tags`                                                                             | GET               | —                | —           |
+| `/teams`                                                                            | —                 | GET, POST        | —           |
+| `/teams/search`                                                                     | —                 | GET              | —           |
+| `/teams/{id}`                                                                       | —                 | GET              | —           |
+| `/teams/{id}/people/{userId}`                                                       | —                 | GET              | —           |
+| `/teams/{teamId}/adults`                                                            | POST              | —                | —           |
+| `/teams/{teamId}/default-lineup`                                                    | —                 | GET              | —           |
+| `/teams/{teamId}/follow`                                                            | PUT, DELETE       | —                | —           |
+| `/teams/{teamId}/games`                                                             | —                 | GET              | POST        |
+| `/teams/{teamId}/logo`                                                              | PUT               | —                | —           |
+| `/teams/{teamId}/players`                                                           | POST              | —                | —           |
+| `/teams/{teamId}/players/{userId}/avatar`                                           | PUT               | —                | —           |
+| `/teams/{teamId}/players/{userId}/guardians`                                        | GET, POST         | —                | —           |
+| `/teams/{teamId}/players/{userId}/guardians/{guardianId}`                           | DELETE            | —                | —           |
+| `/teams/{teamId}/players/{userId}/settings`                                         | PUT               | —                | —           |
+| `/teams/{teamId}/players/{userId}/walk-up-song`                                     | PUT, DELETE       | —                | —           |
+| `/teams/{teamId}/roster`                                                            | —                 | GET              | —           |
+| `/teams/{teamId}/roster-players`                                                    | —                 | POST             | —           |
+| `/teams/{teamId}/rules`                                                             | GET               | —                | —           |
+| `/teams/{teamId}/schedule`                                                          | —                 | GET              | —           |
+| `/teams/{teamId}/staff`                                                             | GET               | —                | —           |
+| `/teams/{teamId}/stats`                                                             | —                 | GET              | —           |
+| `/time`                                                                             | GET               | —                | —           |
+| `/users`                                                                            | —                 | GET              | —           |
+| `/users/{userId}/account`                                                           | GET               | —                | —           |
+| `/users/{userId}/account/catalog-picture`                                           | PUT               | —                | —           |
+| `/users/{userId}/account/name`                                                      | PUT               | —                | —           |
+| `/users/{userId}/account/photo`                                                     | PUT, DELETE       | —                | —           |
+| `/users/{userId}/administration`                                                    | GET, PATCH        | —                | —           |
+| `/venues`                                                                           | —                 | GET, POST        | —           |
+| `/venues/{venueId}`                                                                 | GET, PUT          | —                | —           |
+| `/venues/{venueId}/claims`                                                          | POST              | —                | —           |
+| `/venues/{venueId}/claims/{claimId}`                                                | DELETE            | —                | —           |
+| `/venues/{venueId}/claims/{claimId}/decisions`                                      | POST              | —                | —           |
+| `/venues/{venueId}/fields`                                                          | POST              | —                | —           |
+| `/venues/{venueId}/fields/{fieldId}`                                                | PUT, DELETE       | —                | —           |
+| `/venues/{venueId}/fields/{fieldId}/league-times`                                   | GET               | —                | —           |
+| `/videos/{videoId}`                                                                 | —                 | —                | DELETE      |
+| `/videos/{videoId}/download`                                                        | GET               | —                | —           |
+| `/videos/{videoId}/highlights`                                                      | —                 | GET              | —           |
+| `/videos/{videoId}/wall-timeline`                                                   | GET               | —                | —           |
 
-The published document contains 420 method/path operations on 343 paths. The messaging reach and proxy reads resolve affiliations and share the aggregate tier. Saving umpire division priority can process 500 divisions and rebuild the requirements response, so it uses the expensive tier. Copying a season's divisions makes a division and its schedule settings for each division it copies, and sorting a season's divisions rewrites the same league division order, so both use the expensive tier too. The two raw sponsor uploads, a league's sponsor media and the node's sample video of up to 120 MB, store and probe their files, so they use the expensive tier too. The node's sample video upload also has a per-account limiter of its own in its route: 20 uploads in 15 minutes for each server process, which counts on its own, past which it answers 429 `rateLimited` before the body is read. An allowed upload carries no rate headers. These classifications come from the handlers. The source scan also found ordinary GETs for player names, playback, stills and HLS files, and an aggregate GET for the API document itself. OAuth interaction and provider requests use the ordinary budget in addition to their dedicated limits. The scoreboard dashboard supports both an ordinary HTTP read and an aggregate WebSocket upgrade.
+The published document contains 421 method/path operations on 344 paths. The messaging reach and proxy reads resolve affiliations and share the aggregate tier. Saving umpire division priority can process 500 divisions and rebuild the requirements response, so it uses the expensive tier. Copying a season's divisions makes a division and its schedule settings for each division it copies, and sorting a season's divisions rewrites the same league division order, so both use the expensive tier too. The two raw sponsor uploads, a league's sponsor media and the node's sample video of up to 120 MB, store and probe their files, so they use the expensive tier too. The node's sample video upload also has a per-account limiter of its own in its route: 20 uploads in 15 minutes for each server process, which counts on its own, past which it answers 429 `rateLimited` before the body is read. An allowed upload carries no rate headers. These classifications come from the handlers. The source scan also found ordinary GETs for player names, playback, stills and HLS files, and an aggregate GET for the API document itself. OAuth interaction and provider requests use the ordinary budget in addition to their dedicated limits. The scoreboard dashboard supports both an ordinary HTTP read and an aggregate WebSocket upgrade.

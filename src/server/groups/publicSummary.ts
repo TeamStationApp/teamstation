@@ -38,7 +38,7 @@ import { eventWindow, type ParsedEventList } from '../events/eventListQuery'
 import { groupLevels } from '../gameRules/chain'
 import { gameIsLive } from '../games/gameLive'
 import { officialResultOf, officialScoreSql } from '../games/officialResult'
-import { hasScoringEventsSql } from '../games/scoringActivity'
+import { showsScoringSql } from '../games/scoringActivity'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
 import { inSchedule, listCounts } from '../routes/divisions'
@@ -289,7 +289,7 @@ export async function publicGames(
     // A final game's official scores are its scores here.
     .select(officialScoreSql('home').as('home_score'))
     .select(officialScoreSql('away').as('away_score'))
-    .select(hasScoringEventsSql.as('hasScoringEvents'))
+    .select(showsScoringSql.as('hasScoringEvents'))
     // Games the Auto-Scheduler took away leave the schedules.
     .where(visibleScheduleGame())
   if (ref.kind === 'team')
