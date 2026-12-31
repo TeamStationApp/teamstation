@@ -888,13 +888,16 @@ function gestures(touch: boolean) {
     // upright, the hold's point is the top-left square (the sound's), and a
     // press there while the controls are hidden only shows them. So on the
     // touch run a first tap on that point brings them back, and the hold
-    // starts inside their 2 s. Sideways (the mouse run) the point is the
-    // −10 s square, which works hidden, so it needs no tap.
+    // starts inside their 2 s. The crawl showed them too, and they hide at
+    // about this moment: the tap waits until they have, so that the hold has
+    // the whole 2 s. Sideways (the mouse run) the point is the −10 s square,
+    // which works hidden, so it needs no tap.
     const rects = (await gridState(page)).tiles
     const [first, second] = rects
     const close = `[aria-label="${lstrings.angles_close}"][tabindex="0"]`
     const controlsUp = `document.querySelector(${scriptLiteral(close)}) != null`
-    if (touch && !((await page.evaluate(controlsUp)) as boolean)) {
+    if (touch) {
+      await page.waitForFunction(`!(${controlsUp})`, { timeout: 5000 })
       await tapIn(web, first, 0.15, 0.4)
       await page.waitForFunction(controlsUp, { timeout: 5000 })
     }
