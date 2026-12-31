@@ -8,6 +8,7 @@ import { floatingNavBottom } from './navClearance'
 import { NAV_BOTTOM_GAP, NAV_NATIVE_HEIGHT_ABOVE_INSET } from './navGeometry'
 import { NAV_TABS, type NavTabId, navTabId } from './tabBarModel'
 import TSTabBar from './TSTabBarNativeComponent'
+import { useMotionPreference } from './useMotionPreference'
 
 const symbols: Record<NavTabId, readonly [string, string]> = {
   home: ['house', 'house.fill'],
@@ -21,6 +22,7 @@ export function SystemTabBar(
   props: AppNavProps & { reduced?: boolean; compact?: boolean }
 ): React.ReactElement {
   const theme = useTheme()
+  const reducesMotion = useMotionPreference(true)
   const { bottom } = useInsets()
   // The banner stops at the safe area. UIKit's floating material normally
   // extends below that edge, so lift that part clear when the banner appears.
@@ -68,6 +70,7 @@ export function SystemTabBar(
         badgeColor={theme.liveColor}
         dark={theme.isDark}
         compact={props.compact ?? false}
+        reducesMotion={reducesMotion}
         onSelectTab={({ nativeEvent: { id } }) => {
           const tab = NAV_TABS.find(tab => tab.id === id)
           if (tab != null) props.onSelect(tab.id)
