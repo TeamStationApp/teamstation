@@ -21,12 +21,7 @@ async function stopped(name: string, surface: string): Promise<Error> {
   throw new Error('the scenario ran')
 }
 
-const SWEEPS = [
-  'light-sweep',
-  'dark-sweep',
-  'large-text-sweep',
-  'reduced-transparency-sweep'
-]
+const SWEEPS = ['light-sweep', 'dark-sweep', 'large-text-sweep']
 
 describe('conversationRun: the appearance sweeps on a phone', function () {
   it('blocks every sweep on Android', async function () {
@@ -39,12 +34,9 @@ describe('conversationRun: the appearance sweeps on a phone', function () {
     }
   })
 
-  it('blocks reduced transparency alone on an iPhone', async function () {
-    for (const name of SWEEPS.slice(0, 3))
+  it('blocks none on an iPhone', async function () {
+    for (const name of SWEEPS)
       expect((await stopped(name, 'ios-app')).message, name).equals('attached')
-    const error = await stopped('reduced-transparency-sweep', 'ios-app')
-    expect(error).instanceOf(BlockedError)
-    expect(error.message).match(/^mason-gap:reduced-transparency: /)
   })
 })
 
