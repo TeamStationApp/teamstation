@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   Platform,
   Pressable,
@@ -7,11 +7,15 @@ import {
   type ViewProps,
   type ViewStyle
 } from 'react-native'
-import Reanimated from 'react-native-reanimated'
+import Reanimated, { useAnimatedStyle } from 'react-native-reanimated'
 
 import { ButtonIcon } from '../../components/ButtonIcon'
 import type { IconName } from '../../components/Icon'
-import { useEasedOpacity } from '../../components/presenceMotion'
+import {
+  FADE_OUT_MS,
+  useEasedOpacity,
+  useEasedValue
+} from '../../components/presenceMotion'
 import { lstrings } from '../../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../../theme/ThemeContext'
 import { type PlacedIcon, placeIcons } from '../pressGrid'
@@ -80,10 +84,12 @@ export interface MultiCamBarProps {
   visible: boolean
 }
 
+const WEB_CONTROLS_MS = 250
+
 /** How the controls come and go in a browser: the page's own transition. */
 export const WEB_CONTROLS_FADE = {
   transitionProperty: 'opacity',
-  transitionDuration: '250ms',
+  transitionDuration: `${WEB_CONTROLS_MS}ms`,
   transitionTimingFunction: 'ease'
 } as const
 
@@ -111,6 +117,56 @@ function EasedControls(
   const { shown, style, ...rest } = props
   const fade = useEasedOpacity(shown ? 1 : 0)
   return <Reanimated.View {...rest} style={[style, fade]} />
+}
+
+/**
+ * What stands `left` pixels left of its own place, beside a control, and
+ * slides there and back with the controls' own timing.
+ */
+export function ControlsSlide(
+  props: ViewProps & { left: number }
+): React.ReactElement {
+  const { left, style, ...rest } = props
+  if (Platform.OS !== 'web') return <EasedSlide {...props} />
+  const css: ViewStyle & Record<string, unknown> = {
+    ...WEB_CONTROLS_FADE,
+    transitionProperty: 'transform',
+    transform: [{ translateX: -left }]
+  }
+  return <View {...rest} style={[style, css]} />
+}
+
+function EasedSlide(props: ViewProps & { left: number }): React.ReactElement {
+  const { left, style, ...rest } = props
+  const eased = useEasedValue(left)
+  const slide = useAnimatedStyle(() => ({
+    transform: [{ translateX: -eased.value }]
+  }))
+  return <Reanimated.View {...rest} style={[style, slide]} />
+}
+
+/**
+ * True while a part of the controls is on the screen: from the moment it is
+ * `shown` until it has faded out, and two frames more, since a fade starts a
+ * frame or so after it is asked for.
+ */
+export function useControlsDrawn(shown: boolean): boolean {
+  const [drawn, setDrawn] = useState(shown)
+  useEffect(() => {
+    if (shown) {
+      setDrawn(true)
+      return
+    }
+    if (!drawn) return
+    const fadeMs = Platform.OS === 'web' ? WEB_CONTROLS_MS : FADE_OUT_MS
+    const gone = setTimeout(() => {
+      setDrawn(false)
+    }, fadeMs + 34)
+    return () => {
+      clearTimeout(gone)
+    }
+  }, [shown, drawn])
+  return shown || drawn
 }
 
 /** Where `ms` falls in the take, from 0 to 1. */

@@ -646,12 +646,8 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       {/* Top right, stepped left of the full-screen icon while it shows. */}
       <SlowMoBadge
         rate={slow}
-        right={
-          theme.rem(theme.spaceSmRem) +
-          (shownRef.current && onOpen != null
-            ? iconSize + theme.rem(theme.spaceXsRem)
-            : 0)
-        }
+        clearance={iconSize + theme.rem(theme.spaceXsRem)}
+        buttonShown={playable && shown && onOpen != null}
       />
       {onOpen != null ? (
         // The top-right square is its own button, so the way into full
