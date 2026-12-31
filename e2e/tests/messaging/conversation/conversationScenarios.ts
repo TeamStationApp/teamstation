@@ -5654,15 +5654,16 @@ export class Scenarios {
         [b.x, b.y, b.width, b.height].every(Number.isFinite) &&
         b.width > 0 &&
         b.height > 0
-      const visible = (b: Box | undefined): b is Box =>
+      const visible = (b: Box | undefined, minimumY = 0): b is Box =>
         finite(b) &&
         b.x >= 0 &&
-        b.y >= 0 &&
+        b.y >= minimumY &&
         b.x + b.width <= width &&
         b.y + b.height <= height
       const headers = nodes.filter(
         n =>
-          visible(n.bounds) &&
+          // The desktop header centers its 48px Back button on a 47px row.
+          visible(n.bounds, ui.native ? 0 : -0.5) &&
           n.bounds.y + n.bounds.height <= height / 3 &&
           (n.text === 'Back' || n.text?.startsWith('Account, ') === true)
       )
