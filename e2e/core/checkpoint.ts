@@ -14,6 +14,7 @@ import { HarnessError } from './result'
 import type { HandedSettings } from './settings'
 import type { Surface } from './spec'
 import {
+  androidStatusBarBox,
   compareGoldenInDir,
   type GoldenOptions,
   iosStatusBarBox,
@@ -289,17 +290,25 @@ export class Checkpoints {
     const comparesGolden =
       spec.compare === 'golden' || (spec.compare == null && spec.golden != null)
     if (comparesGolden) {
-      const statusBar =
+      const exclude = [
         spec.golden?.excludeIosStatusBar === true
           ? iosStatusBarBox(target.deviceClass, outcome.frame)
-          : undefined
+          : undefined,
+        spec.golden?.excludeAndroidStatusBar === true
+          ? androidStatusBarBox(
+              target.deviceClass,
+              await target.device.hierarchy()
+            )
+          : undefined,
+        ...(spec.golden?.exclude ?? [])
+      ].filter(box => box != null)
       record.visual = await compareGoldenInDir({
         device: target.device,
         runDir: env.runDir,
         key: goldenKey(env.scenarioId, id, env.surface, target.deviceClass),
         golden: goldenOn(env.surface, spec.golden ?? {}),
         goldensDir: goldensDirOf(env),
-        ...(statusBar == null ? {} : { exclude: [statusBar] }),
+        ...(exclude.length === 0 ? {} : { exclude }),
         ...(typeof target.device.evalBrowserScript === 'function'
           ? {
               drawn: async (css: string) =>
