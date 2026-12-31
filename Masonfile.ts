@@ -682,6 +682,15 @@ export function setup(m: Setup): void {
   })
   // Request-only: the end-to-end runner asks for it when a scenario needs
   // the fixture app (button-icons-fixture-ios, -android).
+  m.workflow('native-coverage', { triggers: [{ request: true }] }, w => {
+    w.stage('tvos', {
+      on: [{ type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] }],
+      tools: { node: '24', xcode: '27.3', cocoapods: '1.16.2' },
+      timeout: '2h',
+      cache: [{ key: 'npm', paths: ['~/.npm'] }],
+      run: coverTv
+    })
+  })
   m.workflow('icon-fixture', { triggers: [{ request: true }] }, w => {
     iconFixtureStages(w)
   })
@@ -1236,6 +1245,19 @@ export async function buildTv(ctx: Stage): Promise<void> {
   await ctx.artifacts.save('tvos-ipa', archived.ipa)
   await ctx.artifacts.save('tvos-dsym', archived.dsyms)
   await ctx.publish({ app: TV_APP, platform: 'tvos', path: archived.ipa })
+}
+
+export async function coverTv(ctx: Stage): Promise<void> {
+  await install(ctx)
+  await install(ctx, 'appletv')
+  await ctx.sh('pod install', { cwd: 'appletv/ios' })
+  await ctx.sh('bash scripts/native-coverage-tvos.sh', {
+    env: { TS_COVERAGE_BASE: '3c295f99f1d0d69c5412dcbed1e25f714f61fe03' }
+  })
+  await ctx.artifacts.save(
+    'tv-native-changed-lines',
+    'appletv/coverage/native-changed-lines.json'
+  )
 }
 
 export async function buildIos(ctx: Stage): Promise<void> {
