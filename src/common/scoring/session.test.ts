@@ -5188,6 +5188,35 @@ describe('a scoring session handing its saves to a store that keeps them', funct
     expect(session.state.liveData.linescore.balls).equals(0)
   })
 
+  it('names the last scored change it shows: its own until the server answers it, none of one undone before it was saved, and the server’s after', async function () {
+    const { session, store } = await open(new HandingStore())
+    const held = store as HandingStore
+    const before = session.observedScoringMutation
+    expect(session.shownScoringMutation).deep.equals(before)
+    session.apply(ball)
+    const own = session.shownScoringMutation
+    expect(own).not.equals(undefined)
+    expect(own).not.deep.equals(before)
+    await session.handedOff()
+    expect(held.held[0].change.scoringMutation).deep.include({
+      at: own!.at,
+      id: own!.id,
+      revision: own!.revision
+    })
+    // Out, and not answered: still its own.
+    expect(session.observedScoringMutation).deep.equals(before)
+    expect(session.shownScoringMutation).deep.equals(own)
+    held.held[0].answer()
+    await session.flush()
+    const saved = session.shownScoringMutation
+    // A pitch undone at once leaves nothing to save.
+    session.apply(strike)
+    expect(session.shownScoringMutation).not.deep.equals(saved)
+    session.undo()
+    expect(session.shownScoringMutation).deep.equals(saved)
+    session.close()
+  })
+
   it('lets a save it holds go when changes are made behind it, so they are handed off at once too', async function () {
     const { session, store } = await open(new HandingStore())
     const held = store as HandingStore
