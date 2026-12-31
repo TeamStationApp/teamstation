@@ -6,6 +6,7 @@
 - changed: Test infrastructure: the phone-width and touch tests of a chat, its pins, its message actions and its reactions run on the shared Mason browsers, reading the page, its pictures and its requests through Mason's own steps
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped
 - changed: Test infrastructure: the web tests of chat's age question and of two accounts keeping their chat device in one browser run on shared browsers
+- changed: Test infrastructure: the desktop-width tests of a chat, its list, its pins, its message actions and its devices run on the shared Mason browsers
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
 - changed: Add People eases what changes as you use it: the accounts found, those chosen, the messages, the roles Admin turns on and the buttons under them
