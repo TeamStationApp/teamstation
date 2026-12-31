@@ -41,10 +41,16 @@ export interface PageRequest {
   path: string
 }
 
+/** Where the page's own requests are read from, for `snapshot` `media`: the browser's network log. */
+export interface PageRequests {
+  /** The log's position now. */
+  mark: () => Promise<number>
+  /** The page's requests from a position on (0 is the log's start), in order. It throws when the log let some of them go. */
+  since: (mark: number) => Promise<PageRequest[]>
+}
+
 export interface FixtureProxy {
   answer: (action: FixtureProxyAction, detail?: Json) => Promise<Json>
-  /** Keeps one of the page's own requests for `snapshot` `media`. */
-  pageRequest: (request: PageRequest) => void
 }
 
 /** A detail field as a query value: ids and event numbers; absent when empty. */
@@ -65,37 +71,35 @@ function recordingQuery(filter: Record<string, string | undefined>): string {
 
 /**
  * `viewerId` is the surface viewer's user id: the person of any action whose
- * body names none. `now` is the harness clock the page requests and the
- * handed-out `lastEvent`s are stamped with.
+ * body names none. `page` answers the page's own requests; a phone has none.
  *
  * Each `lastEvent` the adapter answers is its own cursor, one higher at every
- * answer, standing for the recording's last event and the harness moment of
- * that answer. The recording's number alone cannot be one: it does not move
+ * answer, standing for the recording's last event and the page log's position
+ * at that answer. The recording's number alone cannot be one: it does not move
  * while nothing is recorded, so two answers minutes apart would share it, and
  * a media snapshot after the later one would count the page requests made
  * since the earlier one. `afterEvent` 0 is the recording's start.
  */
 export function fixtureProxy(
   control: Pick<StackControl, 'call'>,
-  now: () => number,
-  viewerId: string
+  viewerId: string,
+  page?: PageRequests
 ): FixtureProxy {
-  const page: Array<PageRequest & { at: number }> = []
   // The rules this fixture installed and has not deleted: `clear-fault`
   // deletes only these, never another caller's (a chat fault relay's gates).
   const installed = new Set<string>()
   // Cursor n is `cursors[n - 1]`: the recording's last event when it was
-  // handed out, and that moment on the harness clock.
-  const cursors: Array<{ event: number; at: number }> = []
-  const handOut = (event: number): number => {
-    cursors.push({ event, at: now() })
+  // handed out, and the page log's position then.
+  const cursors: Array<{ event: number; mark: number }> = []
+  const handOut = async (event: number): Promise<number> => {
+    cursors.push({ event, mark: (await page?.mark()) ?? 0 })
     return cursors.length
   }
   const cursor = (
     afterEvent: unknown
-  ): { event: number; at: number; handedOut: boolean } => {
+  ): { event: number; mark: number; handedOut: boolean } => {
     const n = Number(afterEvent ?? 0)
-    if (n === 0) return { event: 0, at: -Infinity, handedOut: false }
+    if (n === 0) return { event: 0, mark: 0, handedOut: false }
     const found = Number.isInteger(n) && n > 0 ? cursors[n - 1] : undefined
     if (found == null)
       throw new Error(
@@ -193,8 +197,8 @@ export function fixtureProxy(
     }
     return {
       events: answered.events,
-      lastEvent: handOut(answered.lastEvent),
-      since: after.at
+      lastEvent: await handOut(answered.lastEvent),
+      since: after.mark
     }
   }
 
@@ -205,18 +209,16 @@ export function fixtureProxy(
       person: text(detail.viewerId) ?? viewerId,
       type: 'media-request'
     })
-    const since = recorded.since
+    const requests = (await page?.since(recorded.since)) ?? []
     return {
       ok: true,
       events: [
         ...recorded.events,
-        ...page
-          .filter(request => request.at >= since)
-          .map(request => ({
-            type: 'media-request',
-            source: 'page',
-            ...request
-          }))
+        ...requests.map(request => ({
+          type: 'media-request',
+          source: 'page',
+          ...request
+        }))
       ],
       lastEvent: recorded.lastEvent
     }
@@ -262,9 +264,6 @@ export function fixtureProxy(
         default:
           throw new Error(`the fixture proxy has no action ${String(action)}`)
       }
-    },
-    pageRequest: request => {
-      page.push({ method: request.method, path: request.path, at: now() })
     }
   }
 }
