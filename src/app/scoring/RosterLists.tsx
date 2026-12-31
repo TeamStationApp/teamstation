@@ -4,7 +4,7 @@ import { Pressable, Text, type TextStyle, View } from 'react-native'
 import type { GameState } from '../../common/scoring/state'
 import { FadeLayers, Fades } from '../components/FadeLayers'
 import { Reveal, useLeaving } from '../components/Reveal'
-import { CrossFade } from '../components/Swapped'
+import { Swapped } from '../components/Swapped'
 import { useTheme } from '../theme/ThemeContext'
 import { BatIcon } from './BatIcon'
 import { CardGrid, useSameIds } from './CardGrid'
@@ -17,6 +17,7 @@ import { RosterDrag, RosterGrip, RosterScrollArea } from './RosterDrag'
 import { RosterDragGroup, RosterGoingContext } from './RosterDragContext'
 import { ROSTER_CARD_GAP, ROSTER_COLUMN_GAP } from './rosterLayout'
 import { RosterName } from './RosterName'
+import { rosterNameWords } from './rosterNameLines'
 import { byJersey } from './rosterOrder'
 import { RosterRemoveButton } from './RosterRemoveButton'
 import { scoringPlayerCardStyle } from './ScoringPlayerCard'
@@ -129,7 +130,8 @@ export function RosterLists({
   roomToCome,
   atOnce,
   moves,
-  onHelp
+  onHelp,
+  onBusyChange
 }: {
   /** The Defense tab, rather than the Lineup tab. */
   defense: boolean
@@ -147,6 +149,8 @@ export function RosterLists({
   atOnce: boolean
   moves: RosterMoves
   onHelp: () => void
+  /** `RosterDragGroup`'s own: a card is held, or let go. */
+  onBusyChange?: (busy: boolean) => void
 }): React.ReactElement {
   const theme = useTheme()
   // The area's height as it last changed what the list is given: it eases
@@ -217,12 +221,19 @@ export function RosterLists({
     >
       <View style={scoringPlayerCardStyle(theme)}>
         <RosterGrip label={`Drag ${names[id].fullName}`} color={text.color} />
-        <RosterName player={names[id]} style={text} />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Swapped
+            swapKey={rosterNameWords(names[id])}
+            style={{ flexDirection: 'row' }}
+          >
+            <RosterName player={names[id]} style={text} />
+          </Swapped>
+        </View>
       </View>
     </RosterDrag>
   )
   return (
-    <RosterDragGroup>
+    <RosterDragGroup onBusyChange={onBusyChange}>
       <View
         ref={area}
         testID="Roster lists"
@@ -440,9 +451,10 @@ function BattingOrder({
                       color={text.color}
                     />
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      {/* A place in the order gives way to the next. */}
-                      <CrossFade
-                        swapKey={String(index)}
+                      {/* A place in the order gives way to the next, and so
+                          does a jersey or a name corrected. */}
+                      <Swapped
+                        swapKey={rosterNameWords(names[id], `${index + 1}.`)}
                         style={{ flexDirection: 'row' }}
                       >
                         <RosterName
@@ -450,7 +462,7 @@ function BattingOrder({
                           prefix={`${index + 1}.`}
                           style={text}
                         />
-                      </CrossFade>
+                      </Swapped>
                     </View>
                     <FadeLayers
                       layerKey={trailing}

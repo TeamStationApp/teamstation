@@ -1,10 +1,10 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useState } from 'react'
 import { type LayoutChangeEvent, Platform, Text, View } from 'react-native'
 
 import { mountAssessment } from '../../test/assessmentUiHarness'
-import { slideEasing } from './RosterDrag'
+import { RosterDrag, slideEasing } from './RosterDrag'
 import {
   RosterDragGroup,
   type RosterPageScroll,
@@ -409,6 +409,118 @@ describe('a drag list without a page', function () {
       timers.setInterval = set
       timers.clearInterval = clear
     }
+  })
+})
+
+describe('a drag group that tells of a held card', function () {
+  let engine: RosterGesture | undefined
+  function Rows({ rows }: { rows: number[] }): React.ReactElement {
+    engine = useRosterGesture()
+    return (
+      <>
+        {rows.map(id => (
+          <RosterDrag
+            key={id}
+            playerId={id}
+            label={`Reorder ${id}`}
+            onReorder={() => undefined}
+          >
+            <Text>{id}</Text>
+          </RosterDrag>
+        ))}
+      </>
+    )
+  }
+  let show: (rows: number[]) => void = () => undefined
+  function Group({
+    onBusyChange
+  }: {
+    onBusyChange?: (busy: boolean) => void
+  }): React.ReactElement {
+    const [rows, setRows] = useState([1, 2])
+    show = setRows
+    return (
+      // A new function at every draw: the last one is told.
+      <RosterDragGroup
+        onBusyChange={
+          onBusyChange == null
+            ? undefined
+            : busy => {
+                onBusyChange(busy)
+              }
+        }
+      >
+        <Rows rows={rows} />
+      </RosterDragGroup>
+    )
+  }
+  const press = async (key: string): Promise<void> => {
+    await act(async () => {
+      document
+        .querySelector('[aria-label="Reorder 1"]')!
+        .dispatchEvent(
+          new window.KeyboardEvent('keydown', { key, bubbles: true })
+        )
+    })
+  }
+  const drag = async (): Promise<void> => {
+    await act(async () => {
+      engine!.begin(1, 'Card', { x: 30, y: 70 })
+    })
+  }
+
+  it('tells of a drag, a keyboard grab, a drop, a cancel, and a row or a group gone with it', async function () {
+    const told: boolean[] = []
+    /** What has been told since the last look. */
+    const heard = (): boolean[] => told.splice(0)
+    close = await mountAssessment(
+      <Group onBusyChange={busy => told.push(busy)} />
+    )
+    expect(heard()).deep.equals([])
+    await drag()
+    expect(heard()).deep.equals([true])
+    await act(async () => {
+      await engine!.release({ x: 30, y: 70 })
+    })
+    expect(heard()).deep.equals([false])
+    await drag()
+    await act(async () => {
+      engine!.cancel()
+    })
+    expect(heard()).deep.equals([true, false])
+    await press('Enter')
+    expect(heard()).deep.equals([true])
+    await press('ArrowDown')
+    expect(heard()).deep.equals([])
+    await press('Enter')
+    expect(heard()).deep.equals([false])
+    await press('Enter')
+    await press('Escape')
+    expect(heard()).deep.equals([true, false])
+    // The grabbed row goes.
+    await press('Enter')
+    await act(async () => {
+      show([2])
+    })
+    expect(heard()).deep.equals([true, false])
+    // The whole list goes, with a card in the air.
+    await drag()
+    await close()
+    close = undefined
+    expect(heard()).deep.equals([true, false])
+  })
+
+  it('works the same with nobody to tell', async function () {
+    close = await mountAssessment(<Group />)
+    await drag()
+    expect(engine!.busy).equals(true)
+    await act(async () => {
+      engine!.cancel()
+    })
+    await press('Enter')
+    expect(engine!.busy).equals(true)
+    await press('Escape')
+    expect(engine!.busy).equals(false)
   })
 })
 

@@ -46,3 +46,12 @@ export function rosterNameLines(
     .join(' ')
   return { first, last }
 }
+
+/** What a card's name says, whichever way it is split into lines. */
+export function rosterNameWords(
+  player: RosterNamePlayer,
+  prefix?: string
+): string {
+  const { first, last } = rosterNameLines(player, prefix)
+  return last === '' ? first : `${first} ${last}`
+}
