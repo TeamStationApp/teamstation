@@ -10,6 +10,7 @@ import {
   Platform,
   ScrollView,
   type StyleProp,
+  useWindowDimensions,
   View,
   type ViewStyle
 } from 'react-native'
@@ -233,48 +234,72 @@ function ScalingPickerDialog(props: DrawnDialogProps): React.ReactElement {
       leaving={!visible}
       onRequestClose={onClose}
     >
-      <Animated.View style={[styles.scrim, dimmed]} />
-      <KeyboardAvoidingView
-        style={styles.clearBackdrop}
-        behavior={avoidingBehavior()}
-      >
-        {drawn && (
-          <Animated.View
-            ref={body}
-            accessibilityViewIsModal={!covered}
-            aria-hidden={covered}
-            accessibilityElementsHidden={covered}
-            importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
-            entering={motion.zoomIn}
-            exiting={motion.zoomOut}
-            style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }]}
-          >
-            {scrollable ? (
-              <ScrollView
-                ref={scrollRef}
-                style={styles.scroll}
-                keyboardShouldPersistTaps="handled"
-              >
-                {children}
-              </ScrollView>
-            ) : (
-              children
-            )}
-          </Animated.View>
+      <WindowFrame>
+        <Animated.View style={[styles.scrim, dimmed]} />
+        <KeyboardAvoidingView
+          style={styles.clearBackdrop}
+          behavior={avoidingBehavior()}
+        >
+          {drawn && (
+            <Animated.View
+              ref={body}
+              accessibilityViewIsModal={!covered}
+              aria-hidden={covered}
+              accessibilityElementsHidden={covered}
+              importantForAccessibility={
+                covered ? 'no-hide-descendants' : 'auto'
+              }
+              entering={motion.zoomIn}
+              exiting={motion.zoomOut}
+              style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }]}
+            >
+              {scrollable ? (
+                <ScrollView
+                  ref={scrollRef}
+                  style={styles.scroll}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {children}
+                </ScrollView>
+              ) : (
+                children
+              )}
+            </Animated.View>
+          )}
+        </KeyboardAvoidingView>
+        {coverDrawn && (
+          <View style={styles.cover}>
+            <RisingSheet
+              up={covered}
+              style={styles.coverPage}
+              accessibilityViewIsModal
+            >
+              {lastCover}
+            </RisingSheet>
+          </View>
         )}
-      </KeyboardAvoidingView>
-      {coverDrawn && (
-        <View style={styles.cover}>
-          <RisingSheet
-            up={covered}
-            style={styles.coverPage}
-            accessibilityViewIsModal
-          >
-            {lastCover}
-          </RisingSheet>
-        </View>
-      )}
+      </WindowFrame>
     </Modal>
+  )
+}
+
+/**
+ * On iOS, what fills a modal, at the window's own size from its first frame.
+ * React Native lays a modal out first for the way the phone is held, and for
+ * the window only once it is on show: on a phone held sideways whose screen
+ * stays upright, as an iPhone's does here, a dialog that is drawn from its
+ * first frame would flash in the corner of a screen turned on its side.
+ */
+function WindowFrame({
+  children
+}: {
+  children: React.ReactNode
+}): React.ReactElement {
+  const { width, height } = useWindowDimensions()
+  return Platform.OS === 'ios' ? (
+    <View style={{ width, height }}>{children}</View>
+  ) : (
+    <>{children}</>
   )
 }
 
