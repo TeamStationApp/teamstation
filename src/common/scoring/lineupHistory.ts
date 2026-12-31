@@ -1,5 +1,6 @@
 import {
   asArray,
+  asBoolean,
   asEither,
   asNull,
   asNumber,
@@ -18,7 +19,7 @@ import {
 import { asGumboId } from '../userId'
 import type { ScoringAction } from './actions'
 import { recordOf, replayPlays, storedRecordOf } from './gumbo'
-import { addPlayer, begun } from './lineup'
+import { addPlayer, begun, newSetup } from './lineup'
 import {
   copyState,
   type GamePlayer,
@@ -86,6 +87,13 @@ export interface SideLineups {
    * waiting to bat); null for a game without TeamStation's record.
    */
   current: Lineup | null
+  /**
+   * True when the record opened with this side in a lineup of its own, as its
+   * team's default gives it, and a save has changed it since. Absent
+   * otherwise, so also for a side in roster order because its saver could not
+   * see the default, and from an older server.
+   */
+  arranged?: boolean
 }
 
 export interface StoredLineupGame {
@@ -211,7 +219,8 @@ const asLineupChange: Cleaner<LineupChange> = asObject({
 export const asSideLineups: Cleaner<SideLineups> = asObject({
   start: asEither(asNull, asLineup),
   changes: asArray(asLineupChange),
-  current: asEither(asNull, asLineup)
+  current: asEither(asNull, asLineup),
+  arranged: asOptional(asBoolean)
 })
 
 /**
@@ -348,6 +357,42 @@ function lineupFromSetup(setup: GameSetup, side: Side): Lineup {
     },
     side,
     setup.players
+  )
+}
+
+/**
+ * The roster order of one side of `setup`: its players but the game-only
+ * ones, as a save leaves a team whose default lineup its saver may not read.
+ */
+export function rosterOrderOf(
+  teams: Record<Side, GameTeam>,
+  setup: Pick<GameSetup, 'players' | 'sides'>,
+  side: Side
+): Lineup {
+  const roster = setup.sides[side].players
+    .map(id => setup.players[id])
+    .filter(player => !player.local)
+    .map(player => ({
+      gumboId: player.id,
+      shortName: player.fullName,
+      jersey: player.jersey,
+      positions: player.positions
+    }))
+  const made = newSetup(teams, { away: [], home: [], [side]: roster })
+  return lineupFromSetup(made, side)
+}
+
+/** Whether `current` is a save's doing, as `SideLineups.arranged` says. */
+function arrangedSince(
+  opening: GameSetup,
+  teams: Record<Side, GameTeam>,
+  side: Side,
+  current: Lineup
+): boolean {
+  const opened = lineupFromSetup(opening, side)
+  return (
+    !sameArrangement(opened, current) &&
+    !sameArrangement(opened, rosterOrderOf(teams, opening, side))
   )
 }
 
@@ -676,7 +721,9 @@ export function readLineups(
     sides: sidesOf(
       changesOf(played, context, players),
       side => (began == null ? null : lineupOf(began, side, players)),
-      side => lineupOf(now, side, players)
+      side => lineupOf(now, side, players),
+      (side, current) =>
+        arrangedSince(firstRecord.setupBefore, context.teams, side, current)
     ),
     bench: benchOf(state),
     courtesy: courtesyOf(played, players),
@@ -720,13 +767,18 @@ function dueOf(state: GameState, stored: StoredLineupGame): DueBatter | null {
 function sidesOf(
   changes: LineupChange[],
   start: ((side: Side) => Lineup | null) | null,
-  current: ((side: Side) => Lineup) | null
+  current: ((side: Side) => Lineup) | null,
+  arranged: (side: Side, current: Lineup) => boolean = () => false
 ): Record<Side, SideLineups> {
-  const side = (which: Side): SideLineups => ({
-    start: start?.(which) ?? null,
-    changes: changes.filter(change => change.side === which),
-    current: current?.(which) ?? null
-  })
+  const side = (which: Side): SideLineups => {
+    const now = current?.(which) ?? null
+    return {
+      start: start?.(which) ?? null,
+      changes: changes.filter(change => change.side === which),
+      current: now,
+      ...(now != null && arranged(which, now) ? { arranged: true } : {})
+    }
+  }
   return { away: side('away'), home: side('home') }
 }
 

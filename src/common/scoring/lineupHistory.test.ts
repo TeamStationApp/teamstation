@@ -9,6 +9,7 @@ import { recordOf } from './gumbo'
 import { addPlayer, freshGame, newSetup } from './lineup'
 import {
   asLineup,
+  asSideLineups,
   confirmedSides,
   type Lineup,
   type LineupChange,
@@ -530,6 +531,89 @@ describe('lineup history (U9)', function () {
       ).batters
     ).deep.equals([{ gumboId: null, name: '', jersey: '' }])
     expect(lineupsOf).a('function')
+  })
+})
+
+describe('a side a save arranged', function () {
+  const rosters = { away: roster(101, 9), home: roster(201, 9) }
+  const inOrder = (): GameSetup => newSetup(TEAMS, rosters)
+  /** The visitors in the order of a default that is not their roster's. */
+  const byDefault = (): GameSetup => {
+    const made = inOrder()
+    made.sides.away.battingOrder.reverse()
+    return made
+  }
+  const moved = (made: GameSetup, side: 'away' | 'home'): GameSetup => {
+    const order = made.sides[side].battingOrder
+    made.sides[side].battingOrder = [order[1], order[0], ...order.slice(2)]
+    return made
+  }
+  /** Each side's `arranged`, once a game opened on `opening` saves `saved`. */
+  const arranged = async (
+    opening: GameSetup,
+    saved: GameSetup,
+    more: ScoringAction[] = []
+  ): Promise<Array<boolean | undefined>> => {
+    const kept = store()
+    const session = await ScoringSession.open(kept, 'g1', {
+      ...context,
+      setup: opening
+    })
+    const roster: ScoringAction = {
+      type: 'lineup',
+      kind: 'roster',
+      setup: saved,
+      confirmed: ['away', 'home']
+    }
+    for (const action of [roster, ...more])
+      expect(session.apply(action).problems).deep.equals([])
+    await session.flush()
+    const { sides } = readLineups(kept.game, { gamePk: 'g1', teams: TEAMS })
+    return [sides.away, sides.home].map(
+      side => asSideLineups(JSON.parse(JSON.stringify(side))).arranged
+    )
+  }
+
+  it('tells a roster order its saver chose from one he was shown', async function () {
+    // Shown the default, he puts the visitors in roster order.
+    const chosen = await arranged(byDefault(), inOrder())
+    expect(chosen).deep.equals([true, undefined])
+    // Not shown it, he leaves them so, and changes the hosts alone.
+    const left = await arranged(inOrder(), moved(inOrder(), 'home'))
+    expect(left).deep.equals([undefined, undefined])
+  })
+
+  it('says so of any other order, and still once the game has begun', async function () {
+    const saved = moved(byDefault(), 'away')
+    const said = await arranged(byDefault(), saved, [ball])
+    expect(said).deep.equals([true, undefined])
+  })
+
+  it('says nothing of a default the save left as it was', async function () {
+    const said = await arranged(byDefault(), moved(byDefault(), 'home'))
+    expect(said).deep.equals([undefined, undefined])
+  })
+
+  it('counts a game-only player out of the roster order', async function () {
+    const withGuest = (made: GameSetup): GameSetup => {
+      addPlayer(
+        {
+          gameData: { teams: TEAMS, players: made.players },
+          liveData: { boxscore: { teams: made.sides } },
+          meta: { tagOrder: made.tagOrder }
+        },
+        'away',
+        901,
+        'Guest',
+        '90'
+      )
+      return made
+    }
+    const changed = withGuest(moved(inOrder(), 'away'))
+    const left = await arranged(withGuest(inOrder()), changed)
+    expect(left).deep.equals([undefined, undefined])
+    const chosen = await arranged(withGuest(byDefault()), withGuest(inOrder()))
+    expect(chosen).deep.equals([true, undefined])
   })
 })
 
