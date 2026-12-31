@@ -698,13 +698,6 @@ export function setup(m: Setup): void {
       timeout: '30m',
       run: buildAddon
     })
-        await ctx.sh('shasum -a 256 src/common/chatCrypto/node/chat_crypto.node')
-        await ctx.artifacts.save(
-          'chat-crypto-node',
-          'src/common/chatCrypto/node/chat_crypto.node'
-        )
-      }
-    })
   })
   m.workflow('icon-fixture', { triggers: [{ request: true }] }, w => {
     iconFixtureStages(w)
