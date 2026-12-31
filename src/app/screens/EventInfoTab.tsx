@@ -21,6 +21,7 @@ import {
 } from '../components'
 import { EventMap } from '../components/EventMap'
 import { RSVP_COLORS } from '../components/eventRsvpPosition'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { PlayerRsvpCounts } from '../components/PlayerRsvpCounts'
 import { SegmentedPill } from '../components/SegmentedPill'
 import { useNoticedRead } from '../hooks/useNoticedRead'
@@ -252,8 +253,14 @@ export function EventInfoTab({
       }
     )
   }
+  // An answer that comes late fades in over the spinner it was waited for by.
+  const drawn = (
+    id: string,
+    section: React.ReactElement
+  ): React.ReactElement => <InPlaceFade id={id}>{section}</InPlaceFade>
   if (info == null)
-    return (
+    return drawn(
+      error === '' ? 'loading' : 'failed',
       <View style={styles.section}>
         {error === '' ? (
           <ActivityIndicator accessibilityLabel="Loading event information" />
@@ -276,7 +283,8 @@ export function EventInfoTab({
   const teams = (info.attendanceTeams ?? []).filter(
     team => team.isParticipant === true
   )
-  return (
+  return drawn(
+    'info',
     <View style={styles.section} testID="event-info">
       {replying && event != null && (
         <EventRsvpModal
