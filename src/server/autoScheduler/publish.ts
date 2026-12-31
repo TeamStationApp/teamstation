@@ -335,7 +335,8 @@ export async function resolveListed(
  * separate send to team staff. Both kinds are published or neither. A preview
  * already published answers with what it published. `options` choose how the
  * games are proposed (`ProposeOptions`), never what is proposed, and say
- * whether the app shows practices: one that does not may not publish them.
+ * whether the app shows practices: one that does not may not publish or
+ * replace them.
  */
 export async function publishPreview(
   db: Db,
@@ -352,7 +353,9 @@ export async function publishPreview(
     await lockKeys(trx, [`schedule-preview:${previewId}`])
     const row = await previewFor(trx, actor, previewId, { forUpdate: true })
     const snap = snapshotOf(row)
-    const withPractices = buildsPractices(snap)
+    // One that only takes old practices off says so too.
+    const withPractices =
+      buildsPractices(snap) || (snap.replacePracticeIds?.length ?? 0) > 0
     if (withPractices) requireScheduleSendSupport(supportsPractices)
     const leagueIds = runLeagueIds(snap, row.league_id)
     const practicesIn = (of: PreviewRow, index: number): PlannedPractice[] =>
