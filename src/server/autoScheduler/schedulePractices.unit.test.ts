@@ -11,6 +11,7 @@ import {
   input as engineInput
 } from '../../common/autoScheduler/fixtures.test'
 import type { PlannedGame } from '../../common/autoScheduler/types'
+import * as plannedPractices from '../../common/practiceScheduler/planned'
 import type { PlannedPractice } from '../../common/practiceScheduler/types'
 import type { PracticeSettings } from '../../common/practiceSettings'
 import type {
@@ -35,6 +36,7 @@ import * as calendars from './practiceInput'
 import type { LeaguePractices } from './practiceView'
 import {
   completePreview,
+  editPreview,
   preparePreview,
   previewFor,
   previewView
@@ -441,7 +443,7 @@ describe('preparing practices with a schedule', () => {
     mock.method(calendars, 'schedulerPractices', async () => ['tev_new'])
     mock.method(calendars, 'practiceInputs', async () => [league(), east()])
     const read = mock.method(snapshots, 'snapshot', async () => snapshotOf())
-    await prepare(
+    const { prepared } = await prepare(
       { mode: 'partial', fromPreviewId: 'spv_old', option: 0, practices: true },
       {
         id: 'spv_old',
@@ -450,9 +452,22 @@ describe('preparing practices with a schedule', () => {
         mode: 'full',
         input: snapshotOf({ existing: 'replace' }),
         options: [option()],
-        edits: { option: 0, rejectedGameKeys: [], addedGames: [] }
+        edits: {
+          option: 0,
+          rejectedGameKeys: [],
+          addedGames: [],
+          displacedPracticeKeys: ['device owls 02']
+        },
+        practices: {
+          options: [{ practices: [practice('hawks'), practice('owls', '02')] }]
+        }
       }
     )
+    // It keeps the option's practices but those a game took the place of.
+    expect(prepared.keep).deep.equals({
+      games: [],
+      practices: [practice('hawks')]
+    })
     expect(kindsRead.mock.callCount()).equals(0)
     const { kinds: followed, replacePracticeIds } = read.mock.calls[0]
       .arguments[1] as unknown as {
@@ -903,6 +918,97 @@ describe('taking a device’s practices with its games', () => {
   })
 })
 
+describe('editing a schedule with practices', () => {
+  beforeEach(() => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+  })
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  const many = Array.from({ length: 600 }, (_, index) => ({
+    ...practice('owls', '05'),
+    key: `owls ${index}`
+  }))
+  const row = (
+    practices: PlannedPractice[],
+    addedGames: PlannedGame[] = []
+  ): Record<string, unknown> => ({
+    id: 'spv_one',
+    league_id: 'lea_west',
+    created_by: actor.userId,
+    created_at: clock.now(),
+    mode: 'full',
+    input: snapshotOf(),
+    options: [option(game('04', 17))],
+    blocking: null,
+    edits: { option: 0, rejectedGameKeys: [], addedGames },
+    status: 'open',
+    published_option: null,
+    published_at: null,
+    result_hash: null,
+    practices: {
+      practiceFields: league().fields,
+      joinedTeams: [],
+      sharedCoaches: [],
+      options: [
+        { practices, shortfalls: [], joinedTeamIds: {}, bookedOver: {} }
+      ]
+    }
+  })
+  const reject = async (
+    stored: Record<string, unknown>,
+    ...rejectedGameKeys: string[]
+  ): Promise<{
+    view: Awaited<ReturnType<typeof editPreview>>
+    seen: string[]
+  }> => {
+    const store = storage(stored)
+    let view: Awaited<ReturnType<typeof editPreview>> | undefined
+    await withQueryReplies(store.replies, async db => {
+      view = await editPreview(
+        db,
+        actor,
+        'spv_one',
+        { option: 0, rejectedGameKeys, addedGames: [] },
+        clock
+      )
+    })
+    return { view: view!, seen: store.seen }
+  }
+  const over = { ...game('01', 16), key: 'added:one' }
+
+  it('checks practices only for an added game, afresh with each edit', async () => {
+    const checked = mock.method(plannedPractices, 'displacedBy')
+    const placed = [practice('hawks'), practice('owls', '02')]
+    const none = await reject(row(placed), 'game 04')
+    expect(none.view.edits).not.have.property('displacedPracticeKeys')
+    expect(checked.mock.callCount()).equals(0)
+
+    const one = row(placed, [over])
+    const { view } = await reject(one, 'game 04')
+    expect(view.edits.displacedPracticeKeys).deep.equals(['device hawks 01'])
+    expect(checked.mock.callCount()).equals(1)
+    expect((await reject(one, over.key)).view.edits).not.have.property(
+      'displacedPracticeKeys'
+    )
+  })
+
+  it('asks and answers as much whatever practices there are, and never reads their input', async () => {
+    const few = await reject(row([practice('owls', '05')], [over]))
+    const lots = await reject(row(many, [over]))
+    expect(lots.seen).deep.equals(few.seen)
+    expect(lots.seen.some(sql => sql.includes('practice_input'))).equals(false)
+    expect(lots.view).deep.equals(few.view)
+    for (const key of [
+      'practices',
+      'shortfalls',
+      'joinedTeamIds',
+      'bookedOver'
+    ])
+      expect(lots.view.options[0]).not.have.property(key)
+  })
+})
+
 describe('publishing practices with a schedule', () => {
   beforeEach(() => {
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
@@ -944,7 +1050,7 @@ describe('publishing practices with a schedule', () => {
     removed_practices: null,
     result_hash: null,
     practices: {
-      fields: [],
+      practiceFields: [],
       joinedTeams: [],
       sharedCoaches: [],
       options: [

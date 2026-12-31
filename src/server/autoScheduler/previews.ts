@@ -32,6 +32,7 @@ import { makeId } from '../../common/ids'
 import type { PracticeResult } from '../../common/practicePreviews'
 import { practiceConflictSteps } from '../../common/practiceScheduler/buildPractices'
 import {
+  displacedBy,
   type Planned,
   withPlannedSteps
 } from '../../common/practiceScheduler/planned'
@@ -42,6 +43,7 @@ import type {
 import {
   type AddedGame,
   editedGames,
+  editedPractices,
   type LatestPreview,
   type PreparedPreview,
   type PreviewEdits,
@@ -85,7 +87,11 @@ import {
   type StoredPractices,
   storedPractices
 } from './practiceView'
-import { proposePlanned, requireScheduleSendSupport } from './propose'
+import {
+  proposePlanned,
+  requireRunInputSupport,
+  requireScheduleSendSupport
+} from './propose'
 import {
   gamesToReschedule,
   publishedStates,
@@ -755,6 +761,8 @@ export async function preparePreview(
     let existing = request.existing
     let teamIds = request.teamIds ?? null
     let keep: PlannedGame[] | undefined
+    /** The practices the device keeps where they still fit. */
+    let keepPractices: PlannedPractice[] | undefined
     let required: NonNullable<EngineInput['required']> | undefined
     let crossings: Snapshot['crossings']
     let avoid: EngineBooking[] = []
@@ -770,6 +778,9 @@ export async function preparePreview(
       if (option == null)
         throw badRequest('Choose one of the preview’s options')
       const earlierSnap = snapshotOf(earlier)
+      // An app that places no practices would lose the ones it has.
+      if (buildsPractices(earlierSnap))
+        requireRunInputSupport(request.practices === true)
       // It places its games again in the run it was built for.
       run = earlierSnap.run
       if (request.run != null)
@@ -777,7 +788,7 @@ export async function preparePreview(
       existing = earlierSnap.existing
       teamIds = earlierSnap.teamIds
       // It makes what its preview was built with, whatever has been set since.
-      if (earlierSnap.practices === true)
+      if (earlierSnap.practices === true && request.practices === true)
         kinds = new Map(
           earlierSnap.divisions.map(division => [
             division.id,
@@ -791,6 +802,12 @@ export async function preparePreview(
           ])
         )
       const edits = editsOf(earlier)
+      if (kinds != null)
+        keepPractices = editedPractices(
+          practicesOf(earlier)?.options[request.option ?? 0] ?? {},
+          edits,
+          request.option ?? 0
+        )
       const edited = editedGames(option, edits, request.option ?? 0)
       // A game on a field its division no longer selects can't be kept where
       // it is, or publishing would refuse it; it is placed again with the
@@ -979,9 +996,9 @@ export async function preparePreview(
       kinds == null
         ? undefined
         : await preparePractices(trx, actor, leagueId, snap, clock)
-    return { snap, keep, earlier, practices }
+    return { snap, keep, keepPractices, earlier, practices }
   })
-  const { snap, keep, earlier, practices } = plan
+  const { snap, keep, keepPractices, earlier, practices } = plan
   await requireFits(snap)
   // A build whose device never sent its result expires after a day (and
   // completing one is refused then); its row and snapshot are swept here,
@@ -1041,7 +1058,10 @@ export async function preparePreview(
       name: practices.names.get(id) ?? 'League',
       input: practiceDeviceInput(input, limitMs, tokens)
     })),
-    practiceLimitMs: limitMs
+    practiceLimitMs: limitMs,
+    ...(keepPractices != null && {
+      keep: { games: keep ?? [], practices: keepPractices }
+    })
   }
 }
 
@@ -1544,12 +1564,39 @@ export async function currentHoldings(
   return { headCoaches, holdings, role }
 }
 
+/** The keys of the practices that these games take the place of. */
+function displacedKeys(
+  games: readonly PlannedGame[],
+  practices: readonly PlannedPractice[],
+  snap: Snapshot,
+  { practiceFields = [], sharedCoaches = [] }: StoredPractices
+): string[] {
+  const context = {
+    buffers: heldBy(snap).buffers,
+    fieldZones: Object.fromEntries(
+      practiceFields.map(({ id, timezone }) => [id, timezone])
+    ),
+    sharedCoaches
+  }
+  return [
+    ...new Set(
+      games.flatMap(game =>
+        displacedBy(game, practices, context).map(
+          ({ practice }) => practice.key
+        )
+      )
+    )
+  ]
+}
+
 /**
  * Edits one option of a preview. On an open preview the rejected games are
  * left out of it and the added games, each checked against the hard rules,
- * join it; the edits apply when it is published or recalculated. On a
+ * join it, each taking the place of the option's practices it meets; the
+ * edits apply when it is published or recalculated. On a
  * published preview both act at once: rejected games come off the
- * schedules, and added games are proposed the way publishing proposes.
+ * schedules, and added games are proposed the way publishing proposes. The
+ * answer leaves out every option's practices, which an edit never changes.
  */
 export async function editPreview(
   db: Db,
@@ -1595,13 +1642,10 @@ export async function editPreview(
       const live =
         body.addedGames.length === 0
           ? undefined
-          : await currentHoldings(
-              trx,
-              row.league_id,
-              snap,
-              clock,
-              snap.replaceGameIds
-            )
+          : await currentHoldings(trx, row.league_id, snap, clock, [
+              ...snap.replaceGameIds,
+              ...(snap.replacePracticeIds ?? [])
+            ])
       for (const game of body.addedGames) {
         const next = planned(snap, game, `added:${makeId('game')}`)
         const optionHoldings = kept().map(holdingOf)
@@ -1655,6 +1699,17 @@ export async function editPreview(
         )
         added = [...added, next]
       }
+      // The option's own games fit its practices since the upload.
+      const stored = practicesOf(row)
+      const displaced =
+        added.length === 0 || stored == null
+          ? []
+          : displacedKeys(
+              added,
+              stored.options[body.option]?.practices ?? [],
+              snap,
+              stored
+            )
       await trx
         .updateTable('schedule_previews')
         .set({
@@ -1663,7 +1718,8 @@ export async function editPreview(
             rejectedGameKeys: [...rejected].filter(key =>
               option.games.some(game => game.key === key)
             ),
-            addedGames: added
+            addedGames: added,
+            ...(displaced.length > 0 && { displacedPracticeKeys: displaced })
           })
         })
         .where('id', '=', row.id)
@@ -1729,6 +1785,6 @@ export async function editPreview(
       .select(PREVIEW_COLUMNS)
       .where('id', '=', row.id)
       .executeTakeFirstOrThrow()
-    return await previewView(trx, updated, clock)
+    return await previewView(trx, updated, clock, { practices: false })
   })
 }
