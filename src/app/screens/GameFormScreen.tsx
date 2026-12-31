@@ -10,8 +10,10 @@ import {
 
 import type { GameDivision, TeamStationClient } from '../../common/api'
 import type { EventType } from '../../common/eventInfo'
+import type { ReopenOffer } from '../../common/gameApprovals'
 import type { PublicGroup } from '../../common/publicGroups'
 import {
+  playsLostText,
   resetWarning,
   SWAP_SCORED_ELSEWHERE
 } from '../../common/scoring/playsLost'
@@ -23,10 +25,14 @@ import { EventScheduleFields } from '../components/EventScheduleFields'
 import { EventTypeRow } from '../components/EventTypeRow'
 import { EventVenueFields } from '../components/EventVenueFields'
 import { useBackOverride } from '../components/headerSlot'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { ListRow } from '../components/ListRow'
 import { RadioMark } from '../components/RadioMark'
+import { Reveal } from '../components/Reveal'
+import { OpenedInView, useOpensInView } from '../components/useOpensInView'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
+import { lstrings, sprintf } from '../locales/strings'
 import { offlineCreateFailure } from '../sync/useOffline'
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -78,6 +84,12 @@ function draftFields(value: GameDraft, loaded: LoadedGame): string | undefined {
  */
 const COUNTS_SHARED_NAME = 16
 
+/** The gap between the form's parts, which what comes and goes brings along. */
+const FORM_GAP_REM = 1.25
+
+/** The confirmation that reopens the game; a team's id is its withdrawal's. */
+const REOPEN = 'reopen'
+
 const retryKey = (): string =>
   `game-${Date.now()}-${Math.random().toString(36).slice(2)}`
 
@@ -85,6 +97,35 @@ const titles: Record<EventType, string> = {
   game: 'Create Game',
   practice: 'Create Practice',
   other: 'Create Event'
+}
+
+/** What somebody who cannot schedule the game is told of what they can do. */
+function limitedHint(
+  { game }: LoadedGame,
+  swaps: boolean,
+  reopens: boolean
+): string {
+  if (reopens)
+    return swaps ? lstrings.game_reopen_swap_hint : lstrings.game_reopen_hint
+  if (swaps) return "As this game's scorekeeper you can swap home and away."
+  return game.status === 'cancelled'
+    ? 'This canceled game cannot be changed. Create a new game.'
+    : 'You need administrator access to change this game.'
+}
+
+/** What a reopen asks to have confirmed: all that it takes away. */
+function reopenQuestion(offer: ReopenOffer): string {
+  return [
+    lstrings.game_reopen_question,
+    ...(offer.effect === 'undo' ? [] : [lstrings.game_reopen_totals]),
+    ...(offer.effect === 'deletePlays'
+      ? [
+          offer.atBats > 0
+            ? sprintf(lstrings.game_reopen_deletes, playsLostText(offer))
+            : lstrings.game_reopen_deletes_all
+        ]
+      : [])
+  ].join(' ')
 }
 
 /**
@@ -96,12 +137,15 @@ export function GameFormScreen({
   client,
   mode,
   onSaved,
+  onReopened,
   onEventCreated,
   onCancel
 }: {
   client: TeamStationClient
   mode: GameFormMode
   onSaved: (result: GameSettingsResult) => void
+  /** The finished game is under way again. */
+  onReopened?: (gameId: string) => void
   onEventCreated?: (id: string) => void
   onCancel: () => void
 }): React.ReactElement {
@@ -144,7 +188,10 @@ export function GameFormScreen({
   >('loading')
   const [keepersAsked, setKeepersAsked] = useState(0)
   const [dismissedRange, setDismissedRange] = useState('')
+  /** The one confirmation open: `REOPEN`, or the team it withdraws. */
   const [confirmation, setConfirmation] = useState<string>()
+  /** What a reopen sent again, from the same confirmation, is known by. */
+  const reopenKey = useRef('')
   /** The draft as it loaded: a Save that only swaps its sides is a swap. */
   const loadedDraft = useRef<GameDraft | undefined>(undefined)
   /** `loadedDraft`'s game as Save would send it, built once per load. */
@@ -555,8 +602,10 @@ export function GameFormScreen({
   const withdraw = useCallback(async (): Promise<void> => {
     if (confirmation == null || gameId == null || sending.current) return
     sending.current = true
+    // The card stays open, and what it was last refused for stays with it
+    // until this is answered: taken away first, it would close and open again
+    // around a second refusal, the page sliding with it.
     setBusy(true)
-    setError('')
     try {
       await client.withdrawFromGame(gameId, confirmation)
       if (mounted.current) onSaved({ id: gameId, status: 'withdrawn', gameId })
@@ -572,6 +621,37 @@ export function GameFormScreen({
     }
   }, [client, gameId, confirmation, onSaved])
 
+  const reopen = async (): Promise<void> => {
+    if (gameId == null || sending.current) return
+    if (loaded?.reopen == null || loaded.plays == null) return
+    sending.current = true
+    // As in `withdraw`: a refusal stays until this is answered.
+    setBusy(true)
+    try {
+      await client.reopenGame(
+        gameId,
+        {
+          effect: loaded.reopen.effect,
+          playsDigest: loaded.plays.playsDigest,
+          generation: loaded.plays.generation
+        },
+        reopenKey.current
+      )
+      if (mounted.current) onReopened?.(gameId)
+    } catch (caught) {
+      if (mounted.current)
+        setError(
+          offlineCreateFailure(client, caught) ??
+            (caught instanceof Error
+              ? caught.message
+              : lstrings.game_reopen_failed)
+        )
+    } finally {
+      sending.current = false
+      if (mounted.current) setBusy(false)
+    }
+  }
+
   const eventMode = eventType !== 'game'
   const title = creating ? titles[eventType] : 'Game Settings'
   const handoff = useTitleHandoff(title)
@@ -581,6 +661,7 @@ export function GameFormScreen({
   useBackOverride(movePrompt != null, () => {
     if (movePrompt != null && !sending.current) keepDivision(movePrompt.notice)
   })
+  const page = useOpensInView()
   const heading = (
     <View ref={handoff.ref} collapsable={false}>
       <Text style={styles.title} accessibilityRole="header">
@@ -590,7 +671,12 @@ export function GameFormScreen({
   )
   if (loading || draft == null)
     return (
-      <Screen onScroll={handoff.handleScroll}>
+      // The form's own scroller, drawn first with this in it.
+      <Screen
+        onScroll={handoff.handleScroll}
+        scrollRef={page.scroll}
+        onScrollBeginDrag={page.handleScrollBeginDrag}
+      >
         <View style={styles.page}>
           {heading}
           {loading ? (
@@ -618,9 +704,12 @@ export function GameFormScreen({
   // A saved swap waits for its answer: only the prompt's buttons act.
   const prompting = movePrompt != null
   const inert = busy || !permitted || prompting
-  // A scorekeeper who schedules neither team: the swap and Save only.
+  // A scorekeeper who schedules neither team: of the draft, the swap only.
   const swapOnly =
     loaded != null && !loaded.canPropose && loaded.canSwap === true
+  // Offered to whoever may score the finished game, with the plays it confirms.
+  const reopening = loaded?.plays == null ? undefined : loaded.reopen
+  const withdrawable = loaded?.canPropose === true ? loaded.withdrawTeamIds : []
   // A game scored outside TeamStation keeps its sides.
   const scoredElsewhere = loaded?.plays?.swap === 'scoredElsewhere'
   const swapInert =
@@ -723,6 +812,42 @@ export function GameFormScreen({
       />
     )
   }
+  /** One of the form's confirmations, which grows in as another gives way. */
+  const confirmationCard = (
+    name: string,
+    card: {
+      question: string
+      confirm: string
+      keep: string
+      onConfirm: () => Promise<void>
+    }
+  ): React.ReactElement => (
+    <Reveal
+      key={name}
+      shown={confirmation === name}
+      gapBefore={theme.rem(FORM_GAP_REM)}
+    >
+      <Card ref={page.view(name)} style={styles.card}>
+        <Text style={styles.hint}>{card.question}</Text>
+        <Button
+          label={card.confirm}
+          busy={busy}
+          disabled={prompting}
+          onPress={() => {
+            card.onConfirm().catch(() => undefined)
+          }}
+        />
+        <Button
+          label={card.keep}
+          kind="secondary"
+          disabled={busy}
+          onPress={() => {
+            setConfirmation(undefined)
+          }}
+        />
+      </Card>
+    </Reveal>
+  )
   // The chosen registry field, named with its venue, and its size.
   const fieldPlace =
     draft.field == null
@@ -737,7 +862,11 @@ export function GameFormScreen({
       ? undefined
       : fieldSizeLabel(draft.field.size as FieldSize)
   return (
-    <Screen onScroll={handoff.handleScroll}>
+    <Screen
+      onScroll={handoff.handleScroll}
+      scrollRef={page.scroll}
+      onScrollBeginDrag={page.handleScrollBeginDrag}
+    >
       <View style={styles.page}>
         {heading}
         {creating && sourceKind === 'team' && (
@@ -1043,11 +1172,7 @@ export function GameFormScreen({
             )}
             {loaded != null && !loaded.canPropose && (
               <Text style={styles.hint}>
-                {swapOnly
-                  ? "As this game's scorekeeper you can swap home and away."
-                  : loaded.game.status === 'cancelled'
-                    ? 'This canceled game cannot be changed. Create a new game.'
-                    : 'You need administrator access to change this game.'}
+                {limitedHint(loaded, swapOnly, reopening != null)}
               </Text>
             )}
             {resetShown && loaded?.plays != null && draft.home != null && (
@@ -1065,11 +1190,15 @@ export function GameFormScreen({
                 {creating ? ' this game.' : ' changes.'}
               </Text>
             )}
-            {error !== '' && (
-              <>
-                <Text accessibilityRole="alert" style={styles.error}>
-                  {error}
-                </Text>
+            <Reveal shown={error !== ''} gapBefore={theme.rem(FORM_GAP_REM)}>
+              <View ref={page.failure} collapsable={false} style={styles.page}>
+                <Reveal resizes>
+                  <InPlaceFade id={error}>
+                    <Text accessibilityRole="alert" style={styles.error}>
+                      {error}
+                    </Text>
+                  </InPlaceFade>
+                </Reveal>
                 {!creating && (
                   <Button
                     label="Reload game settings"
@@ -1080,8 +1209,8 @@ export function GameFormScreen({
                     }}
                   />
                 )}
-              </>
-            )}
+              </View>
+            </Reveal>
             {creating && sourceKind === 'team' && (
               <Text style={styles.note}>{TEAM_GAME_NOTE}</Text>
             )}
@@ -1143,43 +1272,52 @@ export function GameFormScreen({
                 else onCancel()
               }}
             />
-            {loaded?.canPropose === true &&
-              loaded.withdrawTeamIds.map(id => (
-                <Button
-                  key={id}
-                  label={`Withdraw ${originalNames[id] ?? 'team'}`}
-                  kind="text"
-                  small
-                  textColor={theme.dangerColor}
-                  disabled={busy || prompting}
-                  onPress={() => {
-                    setConfirmation(id)
-                  }}
-                />
-              ))}
-            {confirmation != null && (
-              <Card style={styles.card}>
-                <Text style={styles.hint}>
-                  Withdraw {originalNames[confirmation] ?? 'this team'}? The
-                  game stays on the schedule as canceled due to withdrawal.
-                </Text>
-                <Button
-                  label="Confirm withdrawal"
-                  busy={busy}
-                  onPress={() => {
-                    withdraw().catch(() => undefined)
-                  }}
-                />
-                <Button
-                  label="Keep game"
-                  kind="secondary"
-                  disabled={busy}
-                  onPress={() => {
-                    setConfirmation(undefined)
-                  }}
-                />
-              </Card>
+            {reopening != null && (
+              <Button
+                label={lstrings.game_reopen}
+                kind="text"
+                small
+                textColor={theme.dangerColor}
+                disabled={busy || prompting}
+                onPress={() => {
+                  if (confirmation === REOPEN) return
+                  reopenKey.current = retryKey()
+                  setConfirmation(REOPEN)
+                }}
+              />
             )}
+            {withdrawable.map(id => (
+              <Button
+                key={id}
+                label={`Withdraw ${originalNames[id] ?? 'team'}`}
+                kind="text"
+                small
+                textColor={theme.dangerColor}
+                disabled={busy || prompting}
+                onPress={() => {
+                  setConfirmation(id)
+                }}
+              />
+            ))}
+            {reopening != null &&
+              confirmationCard(REOPEN, {
+                question: reopenQuestion(reopening),
+                confirm: lstrings.game_reopen_confirm,
+                keep: lstrings.game_reopen_keep,
+                onConfirm: reopen
+              })}
+            {withdrawable.map(id =>
+              confirmationCard(id, {
+                question: sprintf(
+                  lstrings.game_withdraw_question,
+                  originalNames[id] ?? 'this team'
+                ),
+                confirm: lstrings.game_withdraw_confirm,
+                keep: lstrings.game_withdraw_keep,
+                onConfirm: withdraw
+              })
+            )}
+            <OpenedInView page={page} open={confirmation} failure={error} />
           </>
         )}
       </View>
@@ -1233,7 +1371,7 @@ export function GameFormScreen({
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  page: { gap: theme.rem(1.25) },
+  page: { gap: theme.rem(FORM_GAP_REM) },
   title: {
     fontSize: theme.rem(1.5),
     color: theme.primaryTextColor,
