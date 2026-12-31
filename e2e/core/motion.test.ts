@@ -1269,14 +1269,14 @@ describe('drawnFrames', () => {
  */
 function samplerDom(body: string): {
   window: JSDOM['window']
-  frames: Array<() => void>
+  frames: Array<(at?: number) => void>
   install: () => Sampler
 } {
   const dom = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, {
     runScripts: 'outside-only'
   })
   const { window } = dom
-  const frames: Array<() => void> = []
+  const frames: Array<(at?: number) => void> = []
   Object.assign(window, {
     requestAnimationFrame: (cb: () => void) => frames.push(cb),
     getComputedStyle: (el: HTMLElement) => {
@@ -1345,7 +1345,8 @@ function depthOf(el: Element): number {
  * sampler's probes are.
  */
 function resizingDom(body: string): ReturnType<typeof samplerDom> & {
-  draw: (frames?: number) => void
+  /** Draws frames, each given `at` as its time. */
+  draw: (frames?: number, at?: number) => void
   /** The elements observed now, by every observer not disconnected. */
   observed: () => Element[]
 } {
@@ -1375,8 +1376,8 @@ function resizingDom(body: string): ReturnType<typeof samplerDom> & {
     }
   }
   Object.assign(window, { ResizeObserver: Observer })
-  const drawOne = (): void => {
-    for (const run of frames.splice(0)) run()
+  const drawOne = (at?: number): void => {
+    for (const run of frames.splice(0)) run(at)
     for (let above = -1; ;) {
       const pass = observers.flatMap(({ tell, told }) => {
         const resized = [...told.keys()].filter(
@@ -1394,8 +1395,8 @@ function resizingDom(body: string): ReturnType<typeof samplerDom> & {
   }
   return {
     ...dom,
-    draw: (n = 1) => {
-      for (let i = 0; i < n; i++) drawOne()
+    draw: (n = 1, at) => {
+      for (let i = 0; i < n; i++) drawOne(at)
     },
     observed: () => observers.flatMap(({ told }) => [...told.keys()])
   }
@@ -1862,6 +1863,36 @@ describe('SAMPLER', () => {
       }
       const { frames } = motion.stop()
       expect(frames.slice(-4, -1).map(({ t }) => t)).to.deep.equal(times)
+    })
+
+    it('times a frame by the time the browser gives it, however late its callback runs', () => {
+      const { window, install, draw } = resizingDom(
+        '<span data-rect="10,100,100,20">Saved</span>'
+      )
+      let now = 1000
+      Object.defineProperty(window.performance, 'now', { value: () => now })
+      const motion = install()
+      draw(1, now)
+      now = 1010
+      motion.reset()
+      const times: number[] = []
+      // The first frame was given its time before the reset was made; the
+      // third's other callbacks held this one up; the last is given a time
+      // still to come.
+      for (const [at, late] of [
+        [1008, 4],
+        [1024, 1],
+        [1041, 23],
+        [1074, 2],
+        [1200, -110]
+      ]) {
+        now = at + late
+        times.push(Math.min(now, Math.max(1010, at)))
+        draw(1, at)
+      }
+      const { frames } = motion.stop()
+      expect(times).to.deep.equal([1010, 1024, 1041, 1074, 1090])
+      expect(frames.slice(1, -1).map(({ t }) => t)).to.deep.equal(times)
     })
 
     it('flags a place put right a frame late', () => {

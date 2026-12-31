@@ -78,6 +78,7 @@
 - fixed: Tests: the tests of a table's text that changes run on a clock that moves only from one timer or frame to the next, so a stall on a busy test machine no longer has the text part of the way there at the first look
 - fixed: Tests: the check of how screens move reads what each frame drew, so it no longer reports a place nobody saw
 - fixed: Tests: the check of how screens move no longer takes a text that stays for one that vanished, when the same words stand elsewhere on the page
+- fixed: Tests: the check of how screens move times each frame as the browser does, so a page held up for a moment no longer makes a fade look too fast
 - fixed: Undoing a draft pick no longer pushes the pick history down before it moves up: the pick's row and the player's row in the pool now start gently and move together
 - fixed: Making a draft pick no longer pushes the pick history down past its place and back: the player's row leaves the pool as the pick's row opens, and the last player in the pool fades out instead of vanishing
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear

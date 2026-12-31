@@ -612,7 +612,7 @@ export const SAMPLER = `(() => {
   }
   const observer = new MutationObserver(forget)
   observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-testid', 'aria-label', 'role'] })
-  // at: when the frame's callbacks ran; without it, now.
+  // at: the frame's own time; without it, now.
   const sample = at => {
     forget(observer.takeRecords())
     const began = performance.now()
@@ -751,7 +751,9 @@ export const SAMPLER = `(() => {
     fresh = false
     const now = performance.now()
     if (moved) lastChange = now
-    const frame = { t: at === undefined ? now : at, cost: Math.round(now - began) }
+    // Never before the frame ahead of it: a reset is timed by when it was made.
+    const last = frames.length ? frames[frames.length - 1].t : 0
+    const frame = { t: Math.max(last, at === undefined ? now : at), cost: Math.round(now - began) }
     if (Object.keys(changed).length) frame.boxes = changed
     if (gone.length) frame.gone = gone
     if (Object.keys(drawn).length) frame.drawn = drawn
@@ -770,8 +772,11 @@ export const SAMPLER = `(() => {
   // would let the browser tell, in this frame, a resize it would have left for
   // the next, and hide the jump drawn between. They are outside the body,
   // which the reading walks. Without ResizeObserver the callback itself reads.
-  // Either way a frame's time is its callback's, the clock animations go by:
-  // timed after a long layout, a fade would seem to run faster than it does.
+  // Either way a frame's time is the one the browser gives its callbacks, the
+  // clock animations go by. Timed by when this callback ran, a frame whose
+  // other callbacks held it up would be told late and the next one, drawn on
+  // time, too soon after it; timed after a long layout, the same: a fade would
+  // seem to run faster than it does.
   const probe = document.createElement('i')
   probe.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:0;visibility:hidden;pointer-events:none'
   const under = (from, levels) => {
@@ -784,9 +789,10 @@ export const SAMPLER = `(() => {
   let wide = 1, called = 0
   const later = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (running) sample(called) }) : undefined
   const resizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { deep.style.width = wide + 'px' }) : undefined
-  const loop = () => {
+  const loop = at => {
     if (!running) return
-    called = performance.now()
+    const now = performance.now()
+    called = at === undefined ? now : Math.min(at, now)
     if (resizes) { wide = 3 - wide; near.style.width = wide + 'px' } else sample(called)
     requestAnimationFrame(loop)
   }
