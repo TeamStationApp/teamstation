@@ -621,6 +621,14 @@ async function slowShown(web: PlayerWeb): Promise<boolean> {
   )) as boolean
 }
 
+/** Waits for the slow-motion badge to go: it fades out. */
+async function slowGone(web: PlayerWeb): Promise<void> {
+  await web.page.waitForFunction(
+    `!document.body.innerText.includes(${scriptLiteral(lstrings.player_slow_mo)})`,
+    { timeout: 5000 }
+  )
+}
+
 /** Every tile's time and play state once none is seeking or holding. */
 async function settle(web: PlayerWeb): Promise<TileTime[]> {
   const { page } = web
@@ -770,9 +778,8 @@ function gestures(touch: boolean) {
     await pause(600)
     const crawling = await slowShown(web)
     await holding
-    await pause(200)
     expect(crawling, `${what}: slow motion shows`).equals(true)
-    expect(await slowShown(web), `${what}: and goes`).equals(false)
+    await slowGone(web)
 
     // Held still on a tile's left, it is picked up; dropped on the other,
     // the two swap. The press squares are a 4×4 grid over the whole block:
@@ -854,7 +861,7 @@ async function rightHeld(ctx: HarnessContext): Promise<void> {
     2
   )
   expect(held[0].t, 'Right held goes back nothing').at.least(tapped[0].t - 0.5)
-  expect(await slowShown(web), 'and slow motion goes').equals(false)
+  await slowGone(web)
   await shot(web, 'web-right-held-after.png')
 }
 
