@@ -13,6 +13,26 @@ export interface RunRole {
    * alone when left out.
    */
   users?: ReadonlyMap<string, readonly string[]>
+  /**
+   * The run's leagues, in a build with practices of several: a booking of any
+   * of them holds its field, whichever of them use it.
+   */
+  run?: ReadonlySet<string>
+}
+
+/**
+ * The leagues whose own bookings hold a run's fields hard: all of them, in a
+ * run of several asked for with practices, whether or not a division has any
+ * (`Snapshot.practices`). The build, its edits and its publication all read it
+ * here.
+ */
+export function runHolds(
+  leagueIds: readonly string[],
+  withPractices: boolean
+): Pick<RunRole, 'run'> {
+  return withPractices && leagueIds.length > 1
+    ? { run: new Set(leagueIds) }
+    : {}
 }
 
 const HOLDS = ['none', 'soft', 'hard'] as const
@@ -23,10 +43,11 @@ const HOLDS = ['none', 'soft', 'hard'] as const
  * the field, since the engine reads one hold for them all.
  */
 export function runHold(
-  { leagueId, owners, users }: RunRole,
+  { leagueId, owners, users, run }: RunRole,
   fieldId: string,
   other: string | null | undefined
 ): (typeof HOLDS)[number] {
+  if (other != null && run?.has(other) === true) return 'hard'
   const holds = (users?.get(fieldId) ?? [leagueId]).map(league =>
     HOLDS.indexOf(bookingHold(owners.get(fieldId) ?? [], league, other))
   )

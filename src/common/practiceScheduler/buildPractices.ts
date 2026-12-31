@@ -510,6 +510,7 @@ type BuildSteps<T> = Generator<
 /**
  * Builds the practices a week at a time: the calendars stay here, and each
  * week's slots go to the solver, whose answer comes back into the step after.
+ * A run given no time (`solverLeftMs`) asks for none, as after a stop.
  */
 export function* buildPracticeSteps(
   input: PracticeInput
@@ -535,7 +536,7 @@ export function* buildPracticeSteps(
     if (last?.[0].weekOf === week.weekOf) last.push(week)
     else groups.push([week])
   }
-  let stopped = false
+  let stopped = input.solverLeftMs === 0
   for (const [index, group] of groups.entries()) {
     const demands = demandsOf(group, preferences)
     if (stopped) {
@@ -782,9 +783,10 @@ export async function answerPracticeLimit(
 /**
  * Runs a build on this device: its own steps in short turns, so the page or
  * the phone stays free, and each week through `solve`. The weeks share one
- * time limit. At it the build asks: continue gives the week in progress a new
- * limit from where it stopped, use keeps what it has and solves no later week,
- * and cancel, as the session's abort, is the `canceled` failure.
+ * time limit, or what earlier runs left of it (`solverLeftMs`). At it the
+ * build asks: continue gives the week in progress a new limit from where it
+ * stopped, use keeps what it has and solves no later week, and cancel, as the
+ * session's abort, is the `canceled` failure.
  *
  * A stage of a week stopped at its limit starts its search over from the best
  * it found, so one that needs longer than the limit on this device would stop
@@ -804,7 +806,7 @@ export async function runPracticeBuild(
     now = () => performance.now()
   } = session
   const limitMs = input.solverLimitMs ?? DEFAULT_LIMIT_MS
-  let left = limitMs
+  let left = input.solverLeftMs ?? limitMs
   let solvedMs = 0
   const checkAbort = (): void => {
     if (signal?.aborted === true) throw canceled()
@@ -882,6 +884,17 @@ export function practiceConflicts(
   input: PracticeInput,
   practices: PlannedPractice[]
 ): string[] {
+  return finishSteps(practiceConflictSteps(input, practices))
+}
+
+/**
+ * `practiceConflicts` in steps, so a server answers others between them
+ * (`runCooperatively`) while it checks months of practices.
+ */
+export function* practiceConflictSteps(
+  input: PracticeInput,
+  practices: readonly PlannedPractice[]
+): Generator<void, string[]> {
   for (const division of input.divisions)
     checkPracticeHorizon(division.settings.blocks)
   if (practices.length === 0) return []
@@ -889,7 +902,8 @@ export function practiceConflicts(
     input.divisions.map(division => [division.id, division.timezone])
   )
   const submitted = new Map<string, SubmittedPracticeDates>()
-  for (const practice of practices) {
+  for (const [index, practice] of practices.entries()) {
+    if (index % 128 === 0) yield
     const zone = zones.get(practice.divisionId)
     const start = Date.parse(practice.startAt)
     if (zone == null || !Number.isFinite(start)) continue
@@ -912,20 +926,22 @@ export function practiceConflicts(
     starts.add(start)
   }
   const calendar = new PracticeCalendar(input)
-  finishSteps(calendar.load())
+  yield* calendar.load()
   const placements = new Map<string, { week: PracticeWeek; slot: Slot }>()
-  for (const week of finishSteps(
-    practiceWeekSteps(input, calendar.fields, submitted)
-  ))
+  const weeks = yield* practiceWeekSteps(input, calendar.fields, submitted)
+  for (const week of weeks) {
+    yield
     for (const slot of week.slots)
       placements.set(
         JSON.stringify([week.division.id, slot.fieldId, slot.start]),
         { week, slot }
       )
+  }
   const counts = new Map<string, number>()
   const keys = new Set<string>()
   const stale: string[] = []
-  for (const practice of practices) {
+  for (const [index, practice] of practices.entries()) {
+    if (index % 128 === 0) yield
     const choice = placements.get(
       JSON.stringify([
         practice.divisionId,

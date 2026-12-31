@@ -160,6 +160,21 @@ describe('published and hand-made events hold team and field time', () => {
       }
     )
   })
+  it('passes over the practices it is told to leave out, in every hold', async () => {
+    await withQueryReplies([['from "team_events"', rows]], async db => {
+      const holds = await teamEventHolds(db, {
+        teamIds: ['local', 'outside'],
+        fieldIds: ['field'],
+        leaveOut: ['practice', 'visitor']
+      })
+      expect(holds.fieldHolds).deep.equals([])
+      expect(holds.teamHolds.map(hold => hold.key)).deep.equals([
+        'meeting',
+        'coach'
+      ])
+      expect(holds.practiceDays.map(day => day.teamId)).deep.equals(['outside'])
+    })
+  })
   it('skips an empty query, supports a single team or field without a cutoff, and ignores cancelled events in SQL', async () => {
     await withQueryReplies([], async db => {
       expect(await teamEventHolds(db, {})).deep.equals({
