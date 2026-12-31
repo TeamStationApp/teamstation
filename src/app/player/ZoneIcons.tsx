@@ -4,6 +4,7 @@ import { View } from 'react-native'
 import { ButtonIcon } from '../components/ButtonIcon'
 import type { IconName } from '../components/Icon'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { ControlsFade } from './multiCam/barParts'
 import type { GridZone, PlacedIcon } from './pressGrid'
 
 /**
@@ -13,6 +14,8 @@ import type { GridZone, PlacedIcon } from './pressGrid'
  * top-right corner where it is given one. The two corner icons sit over the
  * board, and the rest clear of it and its box score. The full-screen
  * player's corner is its ✕, which it draws itself.
+ *
+ * They fade in and out with the rest of the controls (`ControlsFade`).
  *
  * Icons only: they take no touch. A press on one while they show runs it,
  * and a press anywhere else is its square's (`zoneAt`), in the press layer
@@ -46,9 +49,10 @@ export function ZoneIcons(props: {
               ? (corner ?? null)
               : null
   return (
-    <View
+    <ControlsFade
+      shown={visible}
       pointerEvents="none"
-      style={[styles.layer, { opacity: visible ? 1 : 0 }]}
+      style={styles.layer}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
@@ -82,7 +86,7 @@ export function ZoneIcons(props: {
           </View>
         )
       })}
-    </View>
+    </ControlsFade>
   )
 }
 
