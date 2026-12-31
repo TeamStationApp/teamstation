@@ -636,7 +636,8 @@ export async function snapshot(
           field.id,
           [...usersOf.get(field.id)!].map(league => leagueIds[league])
         ])
-      )
+      ),
+      ...(request.kinds != null && { run: new Set(leagueIds) })
     })
   }
   const divisionIds = divisions.map(division => division.id)
@@ -645,17 +646,27 @@ export async function snapshot(
     divisions.flatMap(division => division.teams.map(team => team.id))
   )
   const ownTeams = await leagueTeamIds(db, leagueIds)
-  const games = await runGames(db, divisionIds)
+  // A build with practices replaces the games of every division of the run,
+  // of one now set up for practices alone too, and counts only the others'.
+  const replacesIn = new Set(
+    request.kinds == null ? divisionIds : every.map(division => division.id)
+  )
+  const everyGame = await runGames(db, [...replacesIn])
+  const games = everyGame.filter(
+    game =>
+      inRun.has(game.division_id ?? '') ||
+      inRun.has(game.cross_division_id ?? '')
+  )
   const listed = new Set(request.teamIds ?? [])
   const replaceGameIds =
     request.existing === 'replace'
-      ? games
+      ? everyGame
           .filter(
             game =>
               upcoming(game, now) &&
               (game.cross_division_id == null ||
-                (inRun.has(game.division_id ?? '') &&
-                  inRun.has(game.cross_division_id))) &&
+                (replacesIn.has(game.division_id ?? '') &&
+                  replacesIn.has(game.cross_division_id))) &&
               ownTeams.has(game.home_team_id) &&
               ownTeams.has(game.away_team_id) &&
               (request.teamIds == null ||

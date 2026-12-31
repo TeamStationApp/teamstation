@@ -886,17 +886,14 @@ export async function preparePreview(
       id => kinds?.get(id)?.playsGames !== false
     )
     const now = clock.now()
-    // The practices the build may replace, of the divisions it makes any for.
+    // The practices the build may replace, of every division of the run, also
+    // of one it makes none for.
     const practicesAhead =
       kinds == null || existing === 'workAround'
         ? []
-        : await schedulerPractices(
-            trx,
-            [...kinds].flatMap(([id, kind]) => (kind.practices ? [id] : [])),
-            now
-          )
+        : await schedulerPractices(trx, [...kinds.keys()], now)
     if (existing == null) {
-      const ahead = (await runGames(trx, playingIds)).filter(game =>
+      const ahead = (await runGames(trx, divisionIds)).filter(game =>
         upcoming(game, now)
       )
       if (ahead.length > 0 || practicesAhead.length > 0)
@@ -1500,7 +1497,8 @@ export async function currentHoldings(
     leagueId,
     owners: await refreshPlacementFields(db, leagueIds, snap, clock),
     ...(leagueIds.length > 1 && {
-      users: new Map([...users].map(([fieldId, ids]) => [fieldId, [...ids]]))
+      users: new Map([...users].map(([fieldId, ids]) => [fieldId, [...ids]])),
+      ...(buildsPractices(snap) && { run: new Set(leagueIds) })
     })
   }
   snap.engine.bookings = [
