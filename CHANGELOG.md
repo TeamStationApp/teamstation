@@ -49,6 +49,7 @@
 - fixed: Tests: the tests that swapping sides, leaving and tagging never wait for the server while scoring count only what the app waits for, instead of failing on a busy test machine
 - fixed: Tests: the test of a live video published while it streams sends a clip made beforehand, and the live origin's tests wait for the recorder to finish, instead of failing on a busy test machine
 - fixed: Tests: the roster editor's test bundles build in batches that read the app once, instead of once a bundle, so the check of those bundles no longer runs out of time
+- fixed: In a browser that cannot keep a copy of what it reads, a game opened for scoring before its rosters arrive fills in its lineups once they do, instead of staying without a pitcher
 - changed: In a chat, what comes and goes around the composer eases instead of snapping: attached files, the reply and edit line, the link preview and its picture, Send, the emoji picker, the attachment menu, who is typing, and the notice that takes the composer's place in a closed or read-only chat; with Reduce Motion on it fades in place
 - changed: A chat's pinned messages band, Go to latest, its mention badge and strips, and the notice over the messages ease in and out. A pinned band that comes no longer moves the messages being read, and a message it covers eases clear of it
 - changed: The pinned messages list, the block and report confirmation, and the Drop to attach overlay ease in and out, and Account's Blocked people eases between its states and slides away when closed
