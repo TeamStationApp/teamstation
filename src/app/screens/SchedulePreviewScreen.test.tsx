@@ -241,6 +241,13 @@ function fakeClient(
 } {
   let current = first instanceof Error ? previewOf() : first
   let reads = 0
+  /** As a write answers: without the options' practices, which the page has. */
+  const answered = (): SchedulePreview => ({
+    ...current,
+    options: current.options.map(
+      ({ practices, shortfalls, joinedTeamIds, bookedOver, ...rest }) => rest
+    )
+  })
   const record = {
     edits: [] as Array<{
       option: number
@@ -279,7 +286,7 @@ function fakeClient(
             rejected.has(item.gameKey) ? { ...item, state: 'rejected' } : item
           )
         }
-        return current
+        return answered()
       }
       current = {
         ...current,
@@ -305,7 +312,7 @@ function fakeClient(
             })
         }
       }
-      return current
+      return answered()
     },
     buildSchedulePreview: async (
       _leagueId: string,
@@ -328,7 +335,12 @@ function fakeClient(
           { gameKey: 'g2', gameId: null, state: 'awaiting' }
         ]
       }
-      return { preview: current, scheduled: 1, awaiting: 1, removed: 2 }
+      return {
+        preview: answered(),
+        scheduled: 1,
+        awaiting: 1,
+        removed: 2
+      }
     }
   } as unknown as TeamStationClient
   return record

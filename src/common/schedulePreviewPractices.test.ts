@@ -13,7 +13,9 @@ import {
   asPublication,
   asSchedulePreview,
   editedPractices,
-  playingGroups
+  playingGroups,
+  type SchedulePreview,
+  withPracticesOf
 } from './schedulePreviews'
 
 const practice = (key: string): PlannedPractice => ({
@@ -196,6 +198,41 @@ describe('an option’s practices after its edits', () => {
       editedPractices({ practices, practicesFailed: true }, { option: 0 }, 0)
     ).deep.equals([])
     expect(editedPractices({}, { option: 0 }, 0)).deep.equals([])
+  })
+})
+
+describe('the answer to an edit or a publication', () => {
+  const held = {
+    ...games,
+    practices: [practice('one')],
+    shortfalls: [shortfall],
+    joinedTeamIds: { one: ['tem_owls'] },
+    bookedOver: { one: { league: 'Eastside', kind: 'game' as const } }
+  }
+  const previewOf = (
+    options: SchedulePreview['options'],
+    id = 'spv_one'
+  ): SchedulePreview => ({ ...asSchedulePreview({ ...plain, id }), options })
+  const before = previewOf([held, { ...games, practices: [], shortfalls: [] }])
+
+  it('takes each option’s practices from the preview it changed', () => {
+    const answer = previewOf([{ ...games, reasons: ['Later'] }, games])
+    expect(withPracticesOf(answer, before).options).deep.equals([
+      { ...held, reasons: ['Later'] },
+      before.options[1]
+    ])
+  })
+  it('keeps practices it has, and an option whose practices failed', () => {
+    const own = { ...games, practices: [practice('two')], shortfalls: [] }
+    const failed = { ...games, practicesFailed: true as const }
+    const answer = previewOf([own, failed])
+    expect(withPracticesOf(answer, before)).deep.equals(answer)
+  })
+  it('stays as answered for games alone, or from another preview', () => {
+    const answer = previewOf([games, games, games])
+    expect(withPracticesOf(answer, previewOf([games]))).deep.equals(answer)
+    expect(withPracticesOf(answer, undefined)).equals(answer)
+    expect(withPracticesOf(answer, previewOf([held], 'spv_two'))).equals(answer)
   })
 })
 

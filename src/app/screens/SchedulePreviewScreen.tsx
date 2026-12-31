@@ -44,7 +44,8 @@ import {
   editedPractices,
   type Publication,
   type PublishedState,
-  type SchedulePreview
+  type SchedulePreview,
+  withPracticesOf
 } from '../../common/schedulePreviews'
 import { timeRange } from '../../common/timeRange'
 import {
@@ -882,6 +883,10 @@ export function SchedulePreviewScreen({
   const styles = getStyles(theme)
   const warning = warningCardStyles(theme)
   const [preview, setPreview] = useState<SchedulePreview>()
+  // An edit's answer, or a publication's, has no practices: the page's stay.
+  const takeAnswer = (answer: SchedulePreview): void => {
+    setPreview(before => withPracticesOf(answer, before))
+  }
   const [error, setError] = useState('')
   // What publishing did, in place of the options that go with it, and what to
   // do next.
@@ -1274,7 +1279,7 @@ export function SchedulePreviewScreen({
         })
         if (published) markChanged()
         if (!current()) return
-        setPreview(next)
+        takeAnswer(next)
         setError('')
         onNotice(
           published
@@ -1700,7 +1705,7 @@ export function SchedulePreviewScreen({
                                         option
                                       )
                                     markChanged()
-                                    setPreview(result.preview)
+                                    takeAnswer(result.preview)
                                     setNotice(publishedLine(result))
                                   })
                                     .catch(() => undefined)
@@ -1747,7 +1752,7 @@ export function SchedulePreviewScreen({
                 addedGames: [game]
               })
               if (published) markChanged()
-              setPreview(next)
+              takeAnswer(next)
               adding.handleClose()
               if (published) {
                 onNotice('Game added and proposed.')
