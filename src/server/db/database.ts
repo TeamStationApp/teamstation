@@ -1218,6 +1218,8 @@ export interface TeamEventsTable {
   field_id: Generated<string | null>
   division_id: Generated<string | null>
   practice_preview_id: Generated<string | null>
+  /** The schedule preview it was published with, beside its games. */
+  schedule_preview_id: Generated<string | null>
   notes: Generated<string | null>
   arrival_time_delta: Generated<number | null>
   event_type: Generated<'practice' | 'other'>
@@ -1416,6 +1418,15 @@ export interface SchedulePreviewsTable {
   published_at: Timestamp | null
   /** How many upcoming games its publication replaced. */
   removed_games: number | null
+  /**
+   * What its practices were built from, one `PracticeSnapshot` a league; null
+   * for a build of games alone. Read by the upload of its result alone.
+   */
+  practice_input: ColumnType<unknown, string | null | undefined, string | null>
+  /** Each option's practices, as `practiceView.ts` stores them. */
+  practices: ColumnType<unknown, string | null | undefined, string | null>
+  /** How many published practices its publication replaced. */
+  removed_practices: Generated<number | null>
   /** The completed device result's hash, so a retry of it is recognized. */
   result_hash: string | null
   /**

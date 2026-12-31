@@ -48,6 +48,8 @@ export interface RuleContext {
    */
   leagueId?: string
   owners?: ReadonlyMap<string, readonly string[]>
+  /** The leagues whose holdings always hold their field, as `RunRole` has them. */
+  runLeagues?: ReadonlySet<string>
   fields: Map<
     string,
     {
@@ -367,6 +369,7 @@ export function ruleProblem(
     if (
       other.fieldId === game.fieldId &&
       (inRun(other) ||
+        context.runLeagues?.has(other.leagueId ?? '') === true ||
         bookingHold(
           context.owners?.get(game.fieldId) ?? [],
           division?.leagueId ?? context.leagueId,
