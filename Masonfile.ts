@@ -152,6 +152,26 @@ export const HOLD_INPUT_STRIP_PARAM = {
  * instrumented hold build.
  */
 export const HOLD_VARIANT = 'holdInputStrip'
+/**
+ * Which link host a phone build claims: `develop` (the standing develop
+ * server's, as before) or `seat`, the development seat's own host, so a seat
+ * running a branch serves the well-known files the build verifies against.
+ * `seat` takes a numbered seat (1–8), never a stack at a host name.
+ *
+ * The build works only with a seat whose server registers the seat's own
+ * origin as one of its apps (`appLinks.apps`). Any other seat's host serves no
+ * link files, and its server refuses the build's sign-in codes.
+ *
+ * Such a build cannot scan a TV's sign-in QR code from its own seat: every
+ * develop server issues the code on `https://develop.teamstation.app`
+ * (`defaultTvAppOrigin`), and the scanner takes only the build's own app
+ * origin. Typing the TV's eight letters works.
+ */
+export const LINK_HOST_PARAM = {
+  type: 'string',
+  pattern: '^(develop|seat)$',
+  default: 'develop'
+} as const
 export const TV_APP = 'app.teamstation.tv'
 /**
  * The button-icon principal fixture app (`src/test/buttonIcons.native.tsx`),
@@ -192,6 +212,8 @@ export const FIELD_VERSION = '1.0'
 const DEVELOP_ORIGIN = 'https://develop.teamstation.app'
 /** The production server's origin, the one a master production build uses. */
 export const PRODUCTION_ORIGIN = 'https://app.teamstation.app'
+/** Production's public site, where its web sign-in is (`WEB_HOST`, src/common/primaryUrl.ts). */
+export const PRODUCTION_WEB_HOST = 'web.teamstation.app'
 /**
  * Where a non-production build reports its logs and crashes: the server it
  * talks to, which takes them in for its environment, never production's
@@ -511,10 +533,13 @@ export function setup(m: Setup): void {
       params: {
         seat: SEAT_PARAM,
         chatBench: CHAT_BENCH_PARAM,
-        holdInputStrip: HOLD_INPUT_STRIP_PARAM
+        holdInputStrip: HOLD_INPUT_STRIP_PARAM,
+        linkHost: LINK_HOST_PARAM
       }
     },
     w => {
+      // Fail an impossible request now, not after every phone stage's setup.
+      assertLinkHost(m.params)
       buildStages(w, app)
     }
   )
@@ -971,6 +996,47 @@ function serverEnvironment(
   }
 }
 
+/** Refuses `linkHost=seat` for any build but a numbered seat's (`LINK_HOST_PARAM`). */
+export function assertLinkHost(
+  params: Readonly<Record<string, unknown>> | undefined
+): void {
+  if (params?.linkHost !== 'seat') return
+  if (typeof params.seat !== 'string' || !/^[1-8]$/.test(params.seat)) {
+    throw new Error('linkHost seat needs a development seat, 1 to 8')
+  }
+}
+
+/**
+ * A phone build's environment: `seatEnvironment`, except that a seat build
+ * asked for `linkHost=seat` claims the seat's own host as its app origin, so
+ * its associated domains, Android App Links and asset statements name the seat.
+ */
+export function phoneLinkEnvironment(
+  ctx: Pick<Stage, 'run' | 'secret'>
+): Record<string, string> {
+  const environment = seatEnvironment(ctx)
+  if (ctx.run.params?.linkHost !== 'seat') return environment
+  assertLinkHost(ctx.run.params)
+  return {
+    ...environment,
+    TS_APP_ORIGIN: new URL(environment.TS_API_BASE_URL).origin
+  }
+}
+
+/**
+ * The host whose web sign-in a phone build shares saved passwords with. A
+ * browser saves a password for the host its page is on: the link host itself
+ * on develop and on a seat, but production's site has a host of its own.
+ */
+export function webCredentialsHost(
+  environment: Readonly<Record<string, string>>
+): string {
+  const origin = environment.TS_APP_ORIGIN
+  return origin === PRODUCTION_ORIGIN
+    ? PRODUCTION_WEB_HOST
+    : new URL(origin).host
+}
+
 /**
  * What the about screen shows. Mason checks the pinned commit out detached, so
  * reading the git branch names it "detached", and a missing build number is
@@ -1259,7 +1325,8 @@ export async function buildIos(ctx: Stage): Promise<void> {
     // output as a failed archive. Turning explicit modules off avoids it.
     xcargs: [
       'SWIFT_ENABLE_EXPLICIT_MODULES=NO',
-      `TS_APP_LINK_HOST=${new URL(seatEnvironment(ctx).TS_APP_ORIGIN).host}`,
+      `TS_APP_LINK_HOST=${new URL(phoneLinkEnvironment(ctx).TS_APP_ORIGIN).host}`,
+      `TS_WEB_CREDENTIALS_HOST=${webCredentialsHost(phoneLinkEnvironment(ctx))}`,
       'TS_APP_ENTITLEMENTS=TeamStation/TeamStation.entitlements',
       // An ad hoc or App Store build's tokens are production APNs's.
       'TS_APS_ENVIRONMENT=production',
@@ -1267,7 +1334,7 @@ export async function buildIos(ctx: Stage): Promise<void> {
     ],
     env: {
       ...rustEnvironment(),
-      ...seatEnvironment(ctx),
+      ...phoneLinkEnvironment(ctx),
       ...provenanceEnvironment(ctx, version, build)
     }
   })
@@ -1402,8 +1469,13 @@ export const RELEASE_SIGNING_SECRETS = [
   RELEASE_PASSWORD_SECRET
 ]
 const RELEASE_ALIAS = 'teamstation'
-// The start of the release certificate's SHA-256 fingerprint.
-const RELEASE_CERTIFICATE = 'b6107f04'
+/**
+ * The start of the release certificate's SHA-256 fingerprint. The app links
+ * data registers the whole fingerprint for each TeamStation phone app
+ * (e2e/runner/appLinks.json), or Android trusts neither its links nor its
+ * shared credentials.
+ */
+export const RELEASE_CERTIFICATE = 'b6107f04'
 
 const SIGNING_PRELUDE = [
   'fail() { echo "$1" >&2; exit 1; }',
@@ -1529,7 +1601,8 @@ export async function compileAndroid(ctx: Stage): Promise<void> {
   const crashDsn = crashDsnEnvironment(ctx, sentry)
   const gradleEnv = {
     ...rustEnv,
-    ...seatEnvironment(ctx),
+    ...phoneLinkEnvironment(ctx),
+    TS_WEB_CREDENTIALS_HOST: webCredentialsHost(phoneLinkEnvironment(ctx)),
     ...crashDsn,
     ...mapping.env,
     ...provenanceEnvironment(ctx, version, build),

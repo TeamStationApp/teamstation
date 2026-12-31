@@ -104,6 +104,15 @@ export default defineHarness({
         records.push(saved!.client.iterations)
       }
 
+      // After a save, the sticky Account header can cover the button where it
+      // stands, and a covered tap fails: it is brought to the middle.
+      const openChange = async (): Promise<void> => {
+        await m.evalBrowserScript({
+          script: `for (const node of document.querySelectorAll('[role="button"]')) if (node.textContent.trim() === 'Change password') { node.scrollIntoView({ block: 'center' }); break }`
+        })
+        await m.tapOn({ text: 'Change password' })
+      }
+
       await m.tapOn({ text: 'Set password' })
       await fill(m, 'New password', 'abc')
       await fill(m, 'Confirm new password', 'xyz')
@@ -117,7 +126,7 @@ export default defineHarness({
         readBack: record
       })
 
-      await m.tapOn({ text: 'Change password' })
+      await openChange()
       await fill(m, 'Current password', 'Example8')
       await fill(m, 'New password', 'abcdefghijklmnop')
       await fill(m, 'Confirm new password', 'abcdefghijklmnop')
@@ -135,12 +144,7 @@ export default defineHarness({
         readBack: record
       })
 
-      // After the save, the sticky Account header covers the button where it
-      // stands, and maestro-d fails a covered tap: it is brought to the middle.
-      await m.evalBrowserScript({
-        script: `for (const node of document.querySelectorAll('[role="button"]')) if (node.textContent.trim() === 'Change password') { node.scrollIntoView({ block: 'center' }); break }`
-      })
-      await m.tapOn({ text: 'Change password' })
+      await openChange()
       await m.tapOn({ text: 'Reset with an email code' })
       await m.assertVisible({ css: 'input[aria-label="Password reset code"]' })
       // The reset code, from the mail the stack really sent the account.

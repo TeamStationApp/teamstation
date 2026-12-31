@@ -20,6 +20,7 @@ import {
   appIdOf,
   applyDevelopIdentity,
   applyHoldInputStrip,
+  assertLinkHost,
   buildIconFixtureIos,
   buildIos,
   buildTv,
@@ -44,12 +45,16 @@ import {
   ICON_FIXTURE_ABI,
   ICON_FIXTURE_APP,
   ICON_FIXTURE_DIR,
+  LINK_HOST_PARAM,
   MAPS_KEY_CHECK,
+  phoneLinkEnvironment,
   PLAY_PUBLISHER_SECRET,
   PLAY_TRACK,
   playAccessToken,
   playAssertion,
+  PRODUCTION_WEB_HOST,
   provenanceEnvironment,
+  RELEASE_CERTIFICATE,
   RELEASE_KEYSTORE_SECRET,
   RELEASE_PASSWORD_SECRET,
   releaseIos,
@@ -72,8 +77,10 @@ import {
   signIconFixtureAndroid,
   SIMULATOR_VARIANT,
   STABLE_APP,
-  TV_APP
+  TV_APP,
+  webCredentialsHost
 } from '../../Masonfile'
+import { WEB_HOST } from '../../src/common/primaryUrl'
 import { app, fixtureSettings, testRoot } from './config.test'
 import { masonDeploy } from './mason'
 import { buildEnvironment } from './prepare'
@@ -529,7 +536,8 @@ describe('TeamStation pipeline Masonfile', () => {
       params: {
         seat: SEAT_PARAM,
         chatBench: CHAT_BENCH_PARAM,
-        holdInputStrip: HOLD_INPUT_STRIP_PARAM
+        holdInputStrip: HOLD_INPUT_STRIP_PARAM,
+        linkHost: LINK_HOST_PARAM
       }
     })
     assert.deepEqual(CHAT_BENCH_PARAM, {
@@ -542,6 +550,12 @@ describe('TeamStation pipeline Masonfile', () => {
       type: 'boolean',
       default: false
     })
+    assert.deepEqual(workflows.tvos?.options.params, { seat: SEAT_PARAM })
+    const linkHost = new RegExp(LINK_HOST_PARAM.pattern)
+    for (const value of ['develop', 'seat']) assert.match(value, linkHost)
+    for (const value of ['production', '']) {
+      assert.doesNotMatch(value, linkHost)
+    }
     // A seat, production, or a host name: the master checks only the shape,
     // any valid DNS name of two or more lower-case labels. The build stages
     // then refuse a host outside seatHostAllowed.
@@ -786,6 +800,8 @@ describe('TeamStation pipeline Masonfile', () => {
     )
     assert.match(log, /xcargs:SWIFT_ENABLE_EXPLICIT_MODULES=NO/)
     assert.match(log, /TS_APP_LINK_HOST=app.teamstation.app/)
+    // Production's web sign-in is on the public site's own host.
+    assert.match(log, /TS_WEB_CREDENTIALS_HOST=web\.teamstation\.app/)
     assert.match(
       log,
       /TS_APP_ENTITLEMENTS=TeamStation\/TeamStation.entitlements/
@@ -1108,6 +1124,31 @@ describe('TeamStation pipeline Masonfile', () => {
       )
     } finally {
       rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('registers the release certificate for the stable and develop apps', () => {
+    const { apps } = JSON.parse(
+      readFileSync('e2e/runner/appLinks.json', 'utf8')
+    ) as {
+      apps: Array<{
+        id: string
+        android?: { sha256CertFingerprints: string[] }
+      }>
+    }
+    for (const id of ['app', 'develop']) {
+      const registered =
+        apps.find(entry => entry.id === id)?.android?.sha256CertFingerprints ??
+        []
+      assert.ok(
+        registered.some(fingerprint =>
+          fingerprint
+            .replace(/:/g, '')
+            .toLowerCase()
+            .startsWith(RELEASE_CERTIFICATE)
+        ),
+        `${id} registers no release certificate`
+      )
     }
   })
 
@@ -1589,6 +1630,130 @@ describe('TeamStation pipeline Masonfile', () => {
       for (const [app, scope] of scopes)
         if (app !== DEVELOP_APP) assert.equal(scope, undefined, app)
   })
+
+  it("points a seat's phone build at the seat's own link host only when asked", () => {
+    const runs = [
+      { branch: 'master', params: { seat: 'production' } },
+      { branch: 'paul/example', params: { seat: 'production' } },
+      { branch: 'paul/example', params: { seat: '3' } },
+      { branch: 'paul/example', params: { seat: 'e2e-03.teamstation.app' } }
+    ]
+    for (const run of runs) {
+      for (const linkHost of [undefined, 'develop']) {
+        const params =
+          linkHost == null ? run.params : { ...run.params, linkHost }
+        assert.deepEqual(
+          phoneLinkEnvironment({
+            run: { ...run, params },
+            secret: seatSecret()
+          }),
+          seatEnvironment({ run, secret: seatSecret() })
+        )
+      }
+    }
+    const seated = (seat: string): Record<string, string> =>
+      phoneLinkEnvironment({
+        run: { branch: 'paul/example', params: { seat, linkHost: 'seat' } },
+        secret: seatSecret()
+      })
+    const three = seatEnvironment({
+      run: { branch: 'paul/example', params: { seat: '3' } },
+      secret: seatSecret()
+    })
+    assert.deepEqual(seated('3'), {
+      ...three,
+      TS_APP_ORIGIN: 'https://develop3.teamstation.app'
+    })
+    assert.equal(seated('3').TS_API_BASE_URL, three.TS_API_BASE_URL)
+    assert.equal(seated('3').TS_SENTRY_DSN, three.TS_SENTRY_DSN)
+    // A stack at a host name registers no app origin of its own.
+    for (const seat of ['production', 'e2e-03.teamstation.app']) {
+      assert.throws(
+        () => seated(seat),
+        /linkHost seat needs a development seat, 1 to 8/
+      )
+    }
+    assert.throws(
+      () =>
+        phoneLinkEnvironment({
+          run: { branch: 'paul/example', params: { linkHost: 'seat' } },
+          secret: seatSecret()
+        }),
+      /linkHost seat needs a development seat/
+    )
+  })
+
+  it('shares saved passwords with the host each web sign-in is on', () => {
+    assert.equal(PRODUCTION_WEB_HOST, WEB_HOST)
+    const host = (
+      branch: string,
+      params: Readonly<Record<string, string>>
+    ): string =>
+      webCredentialsHost(
+        phoneLinkEnvironment({ run: { branch, params }, secret: seatSecret() })
+      )
+    assert.equal(host('master', { seat: 'production' }), 'web.teamstation.app')
+    assert.equal(
+      host('develop', { seat: 'production' }),
+      'develop.teamstation.app'
+    )
+    assert.equal(
+      host('paul/example', { seat: '3', linkHost: 'seat' }),
+      'develop3.teamstation.app'
+    )
+  })
+
+  it('refuses linkHost seat for production once, as the build workflow starts', () => {
+    const declared = (
+      params: Readonly<Record<string, string>> | undefined
+    ): string[] => {
+      const stages: string[] = []
+      setup({
+        branch: 'paul/example',
+        params,
+        apiVersion() {},
+        buildNumber() {},
+        parallel() {},
+        workflow(name, _options, declare) {
+          declare({
+            stage(stageName) {
+              stages.push(`${name}.${stageName}`)
+            },
+            parallel(group) {
+              stages.push(`${name}.${group}`)
+            }
+          })
+        }
+      })
+      return stages
+    }
+    for (const params of [
+      { seat: 'production', linkHost: 'seat' },
+      { linkHost: 'seat' },
+      { seat: 'e2e-03.teamstation.app', linkHost: 'seat' }
+    ]) {
+      assert.throws(
+        () => declared(params),
+        /linkHost seat needs a development seat/
+      )
+    }
+    for (const params of [
+      undefined,
+      { seat: 'production' },
+      { seat: 'production', linkHost: 'develop' },
+      { seat: '3', linkHost: 'seat' },
+      { seat: 'e2e-03.teamstation.app', linkHost: 'develop' }
+    ]) {
+      assert.ok(declared(params).includes('build.build'))
+    }
+    assert.doesNotThrow(() => {
+      assertLinkHost(undefined)
+    })
+    assert.throws(() => {
+      assertLinkHost({ seat: 'production', linkHost: 'seat' })
+    }, /linkHost seat needs a development seat/)
+  })
+
   it('publishes the develop app for the develop branch and for a seat', () => {
     assert.equal(appIdOf({ branch: 'master', seat: 'production' }), STABLE_APP)
     assert.equal(appIdOf(), STABLE_APP)

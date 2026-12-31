@@ -38,9 +38,11 @@ export function noMasonSecret(name: string): never {
  * the build's own config (`Masonfile.ts`): the https origin is the
  * `TS_APP_ORIGIN` its archive is built with (the iOS associated domain
  * `applinks:<host>` and the Android App Links host), which every develop
- * build shares whichever seat it talks to; the schemes are the stable
- * scheme, and for the develop app the test-control scheme
- * `applyDevelopIdentity` adds. Undefined for an app id no phone build has.
+ * build with the default `linkHost` shares whichever seat it talks to; the
+ * schemes are the stable scheme, and for the develop app the test-control
+ * scheme `applyDevelopIdentity` adds. Undefined for an app id no phone build
+ * has. A `linkHost=seat` build is not supported: it has the develop app's id
+ * but claims its seat's host, so the origin given here opens in the browser.
  */
 export function appLinksOf(appId: string): AppLinks | undefined {
   const build = BUILDS.find(run => appIdOf(run) === appId)
