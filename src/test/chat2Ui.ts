@@ -47,6 +47,7 @@ import {
   redact,
   sourceBinding
 } from '../../e2e/fixtures/chat2Fixture'
+import { APP_BACK, withRestore } from '../../e2e/rigs/app/appearance'
 import {
   ANDROID_COMPOSER_PLACEHOLDER,
   type AndroidCaptureIme,
@@ -153,6 +154,21 @@ function observeMarkerColors(
   }
 }
 
+/** A phone's appearance or accessibility setting, in force until `restore`. */
+export interface NativeVariant {
+  /** What the phone had, and what it was set to. */
+  environment: Args
+  /** Whether setting it, and restoring it, left the conversation. */
+  leftApp: boolean
+  /** False when only Mason's own launches of the app carry the setting. */
+  relaunchKeepsSetting?: boolean
+  /** Puts the phone back, answering what it reads then. */
+  restore: () => Promise<Args>
+}
+
+/** The step a chat link leaves when it had to start the stopped app. */
+export const APP_STARTED_BY_LINK = 'App started by its unrouted link'
+
 export class Chat2UI {
   readonly native: boolean
   /** A per-run browser never touches the profiles kept for historical captures. */
@@ -193,6 +209,8 @@ export class Chat2UI {
   private webZoom?: CaptureViewport
   /** Whether a large-text variant set the emulated OS text scale. */
   private osTextScaled = false
+  /** Sets a phone's variant in place of a Settings recipe. */
+  nativeVariant?: (name: string) => Promise<NativeVariant>
   private reportsDir?: string
   private connectCleanup?: () => Promise<Daemon>
   private webClipboardKey?: string
@@ -2417,8 +2435,13 @@ export class Chat2UI {
       : await this.dom(
           'const n=document.querySelector(\'[data-testid="chat-composer"]\');return {font:n?parseFloat(getComputedStyle(n).fontSize):0,height:n?.getBoundingClientRect().height,scale:visualViewport?.scale??1,dpr:devicePixelRatio,viewportWidth:visualViewport?.width??innerWidth}'
         )
-    try {
-      if (this.native) {
+    let applied: NativeVariant | undefined
+    const work = async (): Promise<void> => {
+      if (this.native && this.nativeVariant != null) {
+        applied = await this.nativeVariant(name)
+        row.environment = applied.environment
+        if (applied.leftApp) await this.returnFromSettings()
+      } else if (this.native) {
         if (this.surface === 'android' && name === 'reduced-transparency') {
           assert(
             recipe?.applicability === 'not-applicable' &&
@@ -2620,14 +2643,25 @@ export class Chat2UI {
           'App has no public dark-theme selector; default ThemeProvider uses tsBallpark. OS-dark is applied and its actual light fallback is reviewed. Mounted tsDark component coverage is separate.'
         row.osPreferenceApplied = true
       }
+      const stepsBefore = this.steps.length
       await sweep()
+      // A start by link carries no launch arguments, so it drops the size.
+      if (applied?.relaunchKeepsSetting === false)
+        assert(
+          !this.steps
+            .slice(stepsBefore)
+            .some(step => step.name === APP_STARTED_BY_LINK),
+          'The app was started again by a link, without the variant'
+        )
       row.outcome = 'passed'
-    } finally {
-      if (this.native) {
+    }
+    const restore = async (): Promise<void> => {
+      if (applied != null) {
+        row.restored = await applied.restore()
+      } else if (this.native) {
         if (recipe?.applicability === 'applicable') {
           await this.settingsActions(recipe.restore)
           await this.settingsVerify(recipe.restoreVerify)
-          await this.returnFromSettings()
         }
       } else {
         if (browserZoomAttempted) {
@@ -2644,9 +2678,42 @@ export class Chat2UI {
         }
         this.webZoom = undefined
       }
-      row.restoredAt = new Date().toISOString()
-      this.steps.push({ ...row, variant: name, name: 'Accessibility variant' })
     }
+    const inSettings = (): boolean =>
+      applied?.leftApp ??
+      (this.native && recipe?.applicability === 'applicable')
+    const text = (error: unknown): string => redact(this.fixture, String(error))
+    await withRestore(
+      async () => {
+        await withRestore(
+          work,
+          async () => {
+            try {
+              await restore()
+            } catch (error) {
+              row.outcome = 'failed'
+              row.restoreError = text(error)
+              throw error
+            } finally {
+              row.restoredAt = new Date().toISOString()
+              this.steps.push({
+                ...row,
+                variant: name,
+                name: 'Accessibility variant'
+              })
+            }
+          },
+          {
+            failed: `the ${this.native ? 'phone' : 'page'} was not put back`,
+            text
+          }
+        )
+      },
+      async () => {
+        if (inSettings()) await this.returnFromSettings()
+      },
+      { ...APP_BACK, text }
+    )
   }
 
   async step(name: string, run: () => Promise<void>): Promise<void> {
@@ -2656,7 +2723,10 @@ export class Chat2UI {
       await run()
       row.outcome = 'passed'
     } catch (error) {
-      row.outcome = error instanceof Chat2Blocked ? 'blocked' : 'failed'
+      row.outcome =
+        error instanceof Chat2Blocked || error instanceof BlockedError
+          ? 'blocked'
+          : 'failed'
       row.error = redact(this.fixture, String(error))
       // Where it was raised: a bare assertion's message names no check.
       if (error instanceof Error && typeof error.stack === 'string')

@@ -8,10 +8,18 @@ import type {
 } from '../../../src/server/dev/fixtures/accounts'
 import { testPasswordKdf } from '../../../src/test/passwordFixtures'
 import { launchAppFresh } from '../../core/cloudPhone'
-import { masonCommand } from '../../core/masonGap'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import { clearSignInLimits, flatten, type Node } from '../coach/coachApp'
+import {
+  type AppearancePhone,
+  emulate,
+  noteReading,
+  putSchemeBack,
+  readScheme,
+  type Scheme,
+  withRestore
+} from './appearance'
 import { navTab, navTabId, navTabSelected } from './navTab'
 import { pointAtStack } from './pointAtStack'
 import { chatTabPixelCount } from './tabBarLogic'
@@ -205,42 +213,30 @@ export async function requireSystemTabBar(handset: Handset): Promise<void> {
 }
 
 /**
- * `setDarkMode` as Mason sends it, and its refusal on a physical iPhone: the
- * WDA driver answers a plain error with no UNSUPPORTED code.
- */
-const DARK_MODE = {
-  commands: ['setDarkMode'],
-  also: [/is not supported on a physical device with the wda driver/]
-}
-
-/**
- * Runs `run` with the system appearance switched through maestro-d, each
- * switch checked, and puts the device back in light appearance afterwards,
- * even if a screenshot assertion fails. A device whose driver cannot switch
- * the appearance (`setDarkMode` refused on a physical iPhone's WDA) is
- * Blocked on it.
+ * Runs `run` with the system appearance switched through Mason, each switch
+ * checked, then puts the phone back in the appearance it had, even if a
+ * screenshot assertion fails, and fails unless it reads so. A phone Mason
+ * cannot read or switch is Blocked.
  */
 export async function withIosAppearance(
-  handset: Handset,
-  run: (
-    setAppearance: (appearance: 'light' | 'dark') => Promise<void>
-  ) => Promise<void>
+  handset: AppearancePhone,
+  run: (setAppearance: (appearance: Scheme) => Promise<void>) => Promise<void>
 ): Promise<void> {
-  const set = async (appearance: 'light' | 'dark'): Promise<void> => {
-    await masonCommand('ios-dark-mode-device', DARK_MODE, () =>
-      handset.setDarkMode({ enabled: appearance === 'dark' })
-    )
-    if (appearance === 'dark') await handset.assertDarkMode()
-    else await handset.assertLightMode()
-  }
-  try {
-    await run(set)
-  } finally {
-    await masonCommand('ios-dark-mode-device', DARK_MODE, () =>
-      handset.setDarkMode({ enabled: false })
-    )
-    await handset.assertLightMode()
-  }
+  const before = await readScheme(handset)
+  noteReading('scheme', 'before', before)
+  await withRestore(
+    async () => {
+      await run(async appearance => {
+        await emulate(handset, { 'prefers-color-scheme': appearance })
+        const now = await readScheme(handset)
+        noteReading('scheme', 'set', now)
+        assert.equal(now, appearance, 'the phone took the appearance')
+      })
+    },
+    async () => {
+      await putSchemeBack(handset, before)
+    }
+  )
 }
 
 /** Measure the painted badge and background within Chat's accessible tab frame. */

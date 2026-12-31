@@ -1384,6 +1384,103 @@ function compareComposerRasters(
   return out
 }
 
+/**
+ * The glass at a conversation's edges: its header, its pinned message and the
+ * tab bar. The jump to latest and the history notice are glass over the
+ * messages, which are to be the same in both frames, so they are not in it.
+ */
+export function conversationGlass(
+  nodes: PublicNode[]
+): Array<NonNullable<PublicNode['bounds']>> {
+  return nodes.flatMap(node =>
+    node.bounds != null &&
+    (['app-header', 'chat-pinned-band'].includes(node.id ?? '') ||
+      node.type?.endsWith('TabBar') === true)
+      ? [node.bounds]
+      : []
+  )
+}
+
+/**
+ * How many pixel rows above its box an iPhone draws a glass's edge: its tab
+ * bar's shimmer reaches rows 2305 and 2306 of a box that starts at 2307.
+ */
+const GLASS_EDGE_ROWS = 2
+
+/**
+ * Whether two adjacent iPhone frames, with no field focused, show one still
+ * screen. The glass shimmers over still content, so inside it a pixel may
+ * move GLASS_SHIMMER_LEVELS. Everywhere else, and in all of the composer's
+ * band, the frames are the same: the last steps of a fade there are fainter
+ * than the shimmer. Notes what it found on `current`.
+ */
+export function iosUnfocusedPairStable(
+  previous: Json & { path: string },
+  current: Json & { path: string },
+  screen: {
+    glass: Array<NonNullable<PublicNode['bounds']>>
+    band: NonNullable<PublicNode['bounds']>
+    viewport: { width: number; height: number }
+  }
+): boolean {
+  let a: Raster
+  let b: Raster
+  try {
+    a = decodeRaster(readFileSync(previous.path))
+    b = decodeRaster(readFileSync(current.path))
+  } catch (error) {
+    // A frame that cannot be read is not settled yet: sampling goes on.
+    current.comparison = {
+      accepted: false,
+      error: error instanceof Error ? error.message : String(error)
+    }
+    return false
+  }
+  // Each axis by its own: an iPhone 15's frame is 1178 px wide for 393 points
+  // at 3x, and 2556 px high for 852.
+  const scaleX = a.width / screen.viewport.width
+  const scaleY = a.height / screen.viewport.height
+  const inside = (
+    box: NonNullable<PublicNode['bounds']>,
+    x: number,
+    y: number,
+    above = 0
+  ): boolean =>
+    x >= Math.floor(box.x * scaleX) &&
+    x < Math.ceil((box.x + box.width) * scaleX) &&
+    y >= Math.floor(box.y * scaleY) - above &&
+    y < Math.ceil((box.y + box.height) * scaleY)
+  let shimmer = 0
+  const refusal = (): string | undefined => {
+    if (a.width !== b.width || a.height !== b.height) return 'another size'
+    for (let at = 0; at < a.data.length; at += 4) {
+      const moved = Math.max(
+        Math.abs(a.data[at] - b.data[at]),
+        Math.abs(a.data[at + 1] - b.data[at + 1]),
+        Math.abs(a.data[at + 2] - b.data[at + 2])
+      )
+      const alpha = a.data[at + 3] !== b.data[at + 3]
+      if (moved === 0 && !alpha) continue
+      const x = (at / 4) % a.width
+      const y = Math.floor(at / 4 / a.width)
+      if (inside(screen.band, x, y)) return 'the composer changed'
+      if (!screen.glass.some(box => inside(box, x, y, GLASS_EDGE_ROWS)))
+        return 'a change outside the glass'
+      if (alpha || moved > GLASS_SHIMMER_LEVELS)
+        return 'more than a shimmer in the glass'
+      shimmer++
+    }
+  }
+  const refused = refusal()
+  current.comparison = {
+    accepted: refused == null,
+    reason: refused ?? 'glass shimmer only',
+    glassShimmerPixels: shimmer,
+    glassShimmerLevels: GLASS_SHIMMER_LEVELS
+  }
+  return refused == null
+}
+
 export async function observeComposerCaptureReady(
   ui: Chat2UI,
   expected: { focused?: boolean; reply?: boolean; sendVisible?: boolean } = {},
@@ -1404,7 +1501,7 @@ export async function observeComposerCaptureReady(
     outcome: 'failed',
     method:
       ui.surface === 'ios'
-        ? 'Two fresh positive iOS composer/Keyboard and control probes with matching geometry/public guards, each followed by an adjacent whole-frame comparison allowing only a blue caret-sized editable stripe; raw originals retained; no AX focus signal; actual image and text delivery review required'
+        ? 'Two fresh positive iOS composer/Keyboard and control probes with matching geometry/public guards, each followed by an adjacent whole-frame comparison allowing only a blue caret-sized editable stripe when focused, else only shimmer inside the glass; raw originals retained; no AX focus signal; actual image and text delivery review required'
         : ui.native
           ? 'Two fresh positive Android IME/focus/control and public overlay probes with matching geometry, each followed by an exact adjacent raw Maestro frame pair; original JPEG/PNG bytes retained; physical unmount is not inferred'
           : 'Atomic public DOM physical overlay absence, visibility, focus and geometry',
@@ -1682,7 +1779,10 @@ export async function observeComposerCaptureReady(
               ...raster
             }
             const at = Date.now()
-            const recorded: Json = { ...frame, at: new Date().toISOString() }
+            const recorded: Json & { path: string } = {
+              ...frame,
+              at: new Date().toISOString()
+            }
             frames.push(recorded)
             if (frames.length > 12) frames.splice(1, 1)
             sample.image = frame
@@ -1692,7 +1792,10 @@ export async function observeComposerCaptureReady(
                 previous.sha256 === frame.sha256 &&
                 frame.width === previous.width &&
                 frame.height === previous.height
-              if (!accepted && expected.focused === true && positive != null) {
+              if (
+                !accepted &&
+                (expected.focused !== true || positive != null)
+              ) {
                 if (viewport == null) {
                   const screen = await device.platformInfo({
                     signal: AbortSignal.timeout(remaining())
@@ -1702,13 +1805,20 @@ export async function observeComposerCaptureReady(
                     height: Number(screen.screenHeight)
                   }
                 }
-                recorded.comparison = compareIosComposerFrames({
-                  previous: previous.path,
-                  current: path,
-                  composer: geometry.composer,
-                  viewport
-                })
-                accepted = (recorded.comparison as Json).accepted === true
+                if (expected.focused === true) {
+                  recorded.comparison = compareIosComposerFrames({
+                    previous: previous.path,
+                    current: path,
+                    composer: geometry.composer,
+                    viewport
+                  })
+                  accepted = (recorded.comparison as Json).accepted === true
+                } else if (geometry.band != null)
+                  accepted = iosUnfocusedPairStable(previous, recorded, {
+                    glass: conversationGlass(nodes),
+                    band: geometry.band,
+                    viewport
+                  })
               }
               recorded.comparedWith = previous.path
               if (accepted) {

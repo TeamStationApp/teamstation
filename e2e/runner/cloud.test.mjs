@@ -228,6 +228,18 @@ describe("the spec's source", () => {
       'setPermissions'
     ])
     write(
+      'e2e/tests/a.e2e.ts',
+      "await m.setDeviceEmulation({ mediaFeatures: { 'prefers-color-scheme': 'dark' } })"
+    )
+    for (const platform of ['android', 'ios'])
+      assert.deepEqual(
+        scanSource(join(checkout, 'e2e/tests/a.e2e.ts'), {
+          checkout,
+          platform
+        }),
+        [{ step: 'dark mode', file: 'e2e/tests/a.e2e.ts' }]
+      )
+    write(
       'e2e/tests/d.e2e.ts',
       "await m.launchApp({ appId, permissions: { all: 'unset' } })\nawait m.clearState({ appId })\n"
     )

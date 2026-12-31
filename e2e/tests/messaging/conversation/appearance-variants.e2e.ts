@@ -51,9 +51,9 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
-  // Each sweep sets the phone's appearance or an accessibility setting (dark
-  // mode, text size, Reduce Transparency) through chat2Ui's variant:
-  // setDarkMode and the observed Settings recipes.
+  // Each sweep sets an iPhone's appearance or text size through Mason and
+  // puts it back; the appearance is read from the phone, the text size is
+  // Mason's answer (conversationAppearance.ts).
   scenarioNeeds: {
     'light-sweep': ['appearance'],
     'dark-sweep': ['appearance'],

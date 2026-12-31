@@ -240,11 +240,50 @@ const NO_AVATAR_PICTURES =
 const avatarPicturesRefused = (failure: string): string =>
   `needs people whose profile picture is stored on the stack’s Space, one with none and one whose picture is broken (the avatar probe), and the stack’s Space refused the world’s pictures: ${failure}`
 
-/** maestro-d sets no OS accessibility setting; the chat2 fixture carried each phone's observed Settings recipe. */
-const NO_SETTINGS_RECIPE = masonGap(
-  'appearance-recipes',
-  'needs the phone’s observed OS Settings recipes (set, verify and restore) for each appearance and accessibility variant, which no hub device describes'
-)
+/** Why a phone cannot run a sweep, or undefined when it can. */
+function sweepGap(name: string, surface: Chat2Surface): string | undefined {
+  if (surface === 'android')
+    return masonGap(
+      'appearance-recipes',
+      'no Android bench phone is marked for appearance changes, and none is set and read back yet'
+    )
+  if (surface === 'ios' && name === 'reduced-transparency-sweep')
+    return masonGap(
+      'reduced-transparency',
+      'Mason sets no Reduce Transparency on an iPhone (mason#149)'
+    )
+  return undefined
+}
+
+/**
+ * The checks of `name`'s method it does not run, each with why: a blocked
+ * one, every other one for an API check, and on a phone every other sweep,
+ * since each puts the phone back and is none's setup.
+ */
+export function skippedChecks(
+  name: string,
+  native: boolean
+): Map<string, string> {
+  const check = CHECKS[name]
+  const alone = native && check.method === 'variants'
+  return new Map(
+    Object.values(CHECKS)
+      .filter(
+        other =>
+          other.method === check.method &&
+          (other.blocked != null || check.apiOnly === true || alone) &&
+          other.check !== check.check
+      )
+      .map((other): [string, string] => [
+        other.check,
+        other.blocked != null
+          ? 'blocked check'
+          : alone
+            ? 'a sweep of its own'
+            : 'not setup for an API check'
+      ])
+  )
+}
 
 function chat2Surface(ctx: HarnessContext, layout: WebLayout): Chat2Surface {
   if (ctx.surface === 'ios-app') return 'ios'
@@ -264,8 +303,9 @@ export function checkScenario(
     if (check.blocked != null) throw new BlockedError(check.blocked)
     const surface = chat2Surface(ctx, layout)
     const native = surface === 'ios' || surface === 'android'
-    if (check.method === 'variants' && native)
-      throw new BlockedError(NO_SETTINGS_RECIPE)
+    const gap =
+      check.method === 'variants' ? sweepGap(name, surface) : undefined
+    if (gap != null) throw new BlockedError(gap)
     // I3 opens the chat crypto bench, which a web bundle holds only when
     // built with TS_CHAT_BENCH=1: the stack's own commit so built, and served.
     if (check.method === 'I3' && !native) {
@@ -305,21 +345,7 @@ export function checkScenario(
         scenarios.ownAccess = run.access
         scenarios.artifact = ctx.artifact
         if (check.check !== '') scenarios.stopAfter = check.check
-        scenarios.skipChecks = new Map(
-          Object.values(CHECKS)
-            .filter(
-              other =>
-                other.method === check.method &&
-                (other.blocked != null || check.apiOnly === true) &&
-                other.check !== check.check
-            )
-            .map((other): [string, string] => [
-              other.check,
-              other.blocked != null
-                ? 'blocked check'
-                : 'not setup for an API check'
-            ])
-        )
+        scenarios.skipChecks = skippedChecks(name, native)
         if (check.method === 'capture') await scenarios.capture()
         else if (check.method === 'variants') await scenarios.variants()
         else if (check.method === 'W1') await scenarios.W1()
@@ -335,7 +361,8 @@ export function checkScenario(
             'The scenario’s check must have run'
           )
       } catch (error) {
-        if (error instanceof Chat2Blocked) throw new BlockedError(error.message)
+        if (error instanceof Chat2Blocked)
+          throw new BlockedError(error.message, { cause: error })
         throw error
       }
     }, [

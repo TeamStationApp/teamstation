@@ -10,10 +10,8 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import type { GoldenOptions } from '../../../core/visual'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { stackControl, stackMedia } from '../../../rigs/media/stackSpace'
-import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   analyticsRowsWhen,
   readerToken
@@ -30,7 +28,6 @@ import {
   WEB_APP,
   WEB_VIDEO_EVENTS
 } from '../../../rigs/platform/analyticsRows'
-import { SEED_VARYING, seedGolden } from '../../../rigs/platform/seedMasks'
 import {
   type Bounds,
   holdMs,
@@ -111,7 +108,6 @@ async function gameWithVideo(ctx: HarnessContext): Promise<{
   videoId: string
   secondId: string
   token: string
-  nonce: string
 }> {
   const world = await ctx.fixture('observability-funnel')
   // The node administrator's query, checked before anything is watched.
@@ -128,28 +124,8 @@ async function gameWithVideo(ctx: HarnessContext): Promise<{
     gameId: world.ids.game,
     videoId,
     secondId: world.accounts.second.userId,
-    token,
-    nonce: world.nonce
+    token
   }
-}
-
-/** The paused viewer's golden: its seed-varying parts and its picture left out. */
-async function pausedGolden(
-  web: WebSession,
-  nonce: string
-): Promise<GoldenOptions> {
-  const seeded = await seedGolden(web.m, { nonce, ids: ['emblem'] }, web)
-  // The page holds more than one `<video>`, and a plain `video` mask covers
-  // only the first: every drawn one joins the seed mask instead.
-  await web.m.evalBrowserScript({
-    script: `{ const varying = ${scriptLiteral(SEED_VARYING)}
-    for (const video of document.querySelectorAll('video')) {
-      const box = video.getBoundingClientRect()
-      if (box.width > 0 && box.height > 0 && getComputedStyle(video).visibility === 'visible')
-        video.setAttribute(varying, '')
-    } }`
-  })
-  return seeded
 }
 
 /** The full-screen viewer's own address: the video, heard. */
@@ -357,7 +333,7 @@ function exactly(read: PlayerRead): PlayPoint {
 }
 
 async function onWeb(ctx: HarnessContext): Promise<void> {
-  const { gameId, videoId, secondId, token, nonce } = await gameWithVideo(ctx)
+  const { gameId, videoId, secondId, token } = await gameWithVideo(ctx)
   const since = new Date(Date.now() - 5000).toISOString()
   const web = await ctx.browser(DESKTOP, { h264: true })
   const { m } = web
@@ -408,7 +384,7 @@ async function onWeb(ctx: HarnessContext): Promise<void> {
       playhead: [stopped.state.t, stopped.state.t]
     }
   ])
-  // One state on every browser, however fast it answers: the controls hidden.
+  // The paused viewer is checked by its state, not a picture: it is all video.
   await controlsHidden(web)
   await ctx.checkpoint('paused-full-screen', {
     expect: [{ text: 'Close' }],
@@ -419,10 +395,7 @@ async function onWeb(ctx: HarnessContext): Promise<void> {
         Math.abs((now?.t ?? 0) - stopped.state.t),
         'paused video advanced'
       ).lessThan(0.5)
-    },
-    // The picture is a test pattern's moving frame; the world's names and
-    // emblems differ seed to seed.
-    golden: await pausedGolden(web, nonce)
+    }
   })
   const holdFor = holdMs([first], 2)
   await untilPlayer(

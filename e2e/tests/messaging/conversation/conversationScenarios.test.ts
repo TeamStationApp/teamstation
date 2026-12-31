@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -13,7 +13,10 @@ import {
   androidComposerPairStable,
   compareComposerFrames,
   compareIosComposerFrames,
+  conversationGlass,
   IOS_COMPOSER_CURSOR,
+  iosUnfocusedPairStable,
+  observeComposerCaptureReady,
   Scenarios
 } from './conversationScenarios'
 
@@ -186,6 +189,237 @@ describe("the composer's blinking cursor between two frames", function () {
         ...ios
       }).cursor
     ).equals('ios')
+  })
+})
+
+describe('an adjacent pair of iPhone frames with no field focused', function () {
+  // A 100 x 200 point screen at 3x, laid out as the conversation is.
+  const nodes = [
+    { id: 'app-header', bounds: { x: 0, y: 0, width: 100, height: 30 } },
+    { id: 'chat-pinned-band', bounds: { x: 4, y: 30, width: 92, height: 20 } },
+    { type: 'TabBar', bounds: { x: 0, y: 180, width: 100, height: 20 } },
+    { id: 'chat-composer', bounds: { x: 10, y: 152, width: 80, height: 16 } },
+    { id: 'app-header' }
+  ]
+  const screen = {
+    glass: conversationGlass(nodes),
+    band: { x: 4, y: 150, width: 92, height: 20 },
+    viewport: { width: 100, height: 200 }
+  }
+  /** What the pair says when a patch at a point `y` differs by `levels`. */
+  const changed = (
+    y: number,
+    levels: number,
+    on = screen
+  ): Record<string, unknown> => {
+    const level = 255 - levels
+    const current: Record<string, unknown> & { path: string } = {
+      path: frame(300, 600, {
+        x: 30,
+        y: y * 3,
+        columns: 60,
+        rows: 9,
+        rgb: [level, level, level]
+      })
+    }
+    const accepted = iosUnfocusedPairStable(
+      { path: frame(300, 600) },
+      current,
+      on
+    )
+    const comparison = current.comparison as Record<string, unknown>
+    expect(comparison.accepted).equals(accepted)
+    return comparison
+  }
+
+  it('is not settled by a change under the glass over the messages', function () {
+    const over = ['chat-jump-latest', 'chat-history-notice'].map(id => ({
+      id,
+      bounds: { x: 4, y: 120, width: 90, height: 16 }
+    }))
+    const glass = conversationGlass([...nodes, ...over])
+    expect(glass).deep.equals(screen.glass)
+    expect(changed(125, 1, { ...screen, glass }).reason).equals(
+      'a change outside the glass'
+    )
+  })
+
+  it('knows the glass by its header, pinned message and tab bar', function () {
+    expect(screen.glass).deep.equals([
+      nodes[0].bounds,
+      nodes[1].bounds,
+      nodes[2].bounds
+    ])
+  })
+
+  it('is settled when only the glass shimmers', function () {
+    for (const y of [10, 40, 190])
+      expect(changed(y, 16)).deep.equals({
+        accepted: true,
+        reason: 'glass shimmer only',
+        glassShimmerPixels: 540,
+        glassShimmerLevels: 16
+      })
+  })
+
+  it('is not settled when the glass changes by more than its shimmer', function () {
+    expect(changed(10, 17).reason).equals('more than a shimmer in the glass')
+  })
+
+  it("is not settled at the last, faintest step of the composer's fade", function () {
+    for (const levels of [1, 5, 16])
+      expect(changed(155, levels).reason).equals('the composer changed')
+    const covered = {
+      ...screen,
+      glass: [{ x: 0, y: 0, width: 100, height: 200 }]
+    }
+    expect(changed(155, 1, covered).reason).equals('the composer changed')
+  })
+
+  it('is not settled when the messages change at all', function () {
+    expect(changed(100, 1).reason).equals('a change outside the glass')
+  })
+
+  it('reads the glass from its drawn edge to its last row on a frame a pixel narrow', function () {
+    // As an iPhone 15's is: 1178 px wide for 393 points at 3x, not 1179.
+    const shimmer = (y: number): Record<string, unknown> => {
+      const current: Record<string, unknown> & { path: string } = {
+        path: frame(299, 600, {
+          x: 60,
+          y,
+          columns: 9,
+          rows: 1,
+          rgb: [250, 250, 250]
+        })
+      }
+      iosUnfocusedPairStable({ path: frame(299, 600) }, current, screen)
+      return current.comparison as Record<string, unknown>
+    }
+    // The tab bar's box is rows 540 to 599, the composer's band 450 to 509.
+    for (const row of [538, 539, 599])
+      expect(shimmer(row).accepted).equals(true)
+    expect(shimmer(537).reason).equals('a change outside the glass')
+    for (const row of [450, 509])
+      expect(shimmer(row).reason).equals('the composer changed')
+  })
+
+  it('is not settled by a frame that cannot be read, and says why', function () {
+    const path = join(directory, 'cut.png')
+    writeFileSync(path, readFileSync(frame(300, 600)).subarray(0, 60))
+    const current: Record<string, unknown> & { path: string } = { path }
+    expect(
+      iosUnfocusedPairStable({ path: frame(300, 600) }, current, screen)
+    ).equals(false)
+    expect(current.comparison).deep.include({ accepted: false })
+    expect(current.comparison).to.have.property('error').that.is.a('string')
+  })
+
+  it('is not settled between frames of two sizes', function () {
+    const current: Record<string, unknown> & { path: string } = {
+      path: frame(300, 599)
+    }
+    expect(
+      iosUnfocusedPairStable({ path: frame(300, 600) }, current, screen)
+    ).equals(false)
+    expect((current.comparison as { reason: string }).reason).equals(
+      'another size'
+    )
+  })
+})
+
+describe("the wait for an iPhone's unfocused composer to settle", function () {
+  this.timeout(20000)
+  const box = (
+    y: number,
+    height: number,
+    x = 0,
+    width = 100
+  ): { x: number; y: number; width: number; height: number } => ({
+    x,
+    y,
+    width,
+    height
+  })
+  const parts = [
+    { id: 'app-header', type: 'Other', bounds: box(0, 30) },
+    { type: 'TabBar', bounds: box(180, 20) },
+    { id: 'chat-composer-band', type: 'Other', bounds: box(150, 20, 4, 92) },
+    { id: 'chat-composer', type: 'TextView', bounds: box(152, 16, 24, 70) },
+    { text: 'Attach', type: 'Button', bounds: box(152, 16, 6, 16) }
+  ]
+
+  /** A phone on which each screenshot changes a patch at `y` by one level more or less. */
+  const phone = (y: number): { ui: Chat2UI; steps: any[] } => {
+    let shot = 0
+    const steps: any[] = []
+    const device = {
+      hierarchy: async () => ({ nodes: parts }),
+      platformInfo: async () => ({ screenWidth: 100, screenHeight: 200 }),
+      assertNotVisible: async () => {},
+      assertVisible: async (args: { id?: string; text?: string }) => {
+        const element = parts.find(part =>
+          args.id != null
+            ? part.id != null && new RegExp(args.id).test(part.id)
+            : part.text === args.text
+        )
+        return { element: { ...element, class: element?.type } }
+      },
+      screenshot: async () => {
+        const level = 250 - (++shot % 5)
+        return readFileSync(
+          frame(300, 600, {
+            x: 90,
+            y: y * 3,
+            columns: 60,
+            rows: 9,
+            rgb: [level, level, level]
+          })
+        )
+      }
+    }
+    const ui = {
+      device,
+      steps,
+      native: true,
+      physical: true,
+      surface: 'ios',
+      runDir: directory
+    } as unknown as Chat2UI
+    return { ui, steps }
+  }
+
+  it('ends while the glass shimmers over a still conversation', async function () {
+    const { ui, steps } = phone(10)
+    const ready = await observeComposerCaptureReady(
+      ui,
+      { sendVisible: false },
+      15000
+    )
+    expect(ready.composerCaptureReady).equals(true)
+    expect(steps[0].outcome).equals('passed')
+    expect(steps[0].samples).length(2)
+    for (const sample of steps[0].samples)
+      expect(sample.rawFrames[1].comparison.reason).equals('glass shimmer only')
+  })
+
+  it('goes on waiting while the composer fades by a level a frame', async function () {
+    const { ui, steps } = phone(155)
+    const error = await observeComposerCaptureReady(
+      ui,
+      { sendVisible: false },
+      3000
+    ).then(
+      () => undefined,
+      (thrown: unknown) => thrown as Error
+    )
+    expect(error?.message).equals(
+      'Timed out waiting for settled composer presentation'
+    )
+    expect(steps[0].outcome).equals('failed')
+    expect(steps[0].samples[0].rawPairStable).equals(false)
+    expect(steps[0].samples[0].rawFrames[1].comparison.reason).equals(
+      'the composer changed'
+    )
   })
 })
 
