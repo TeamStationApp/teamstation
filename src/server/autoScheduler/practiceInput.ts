@@ -1,4 +1,11 @@
-import { type Kysely, sql } from 'kysely'
+import {
+  type Expression,
+  type ExpressionBuilder,
+  type Kysely,
+  type Selectable,
+  sql,
+  type SqlBool
+} from 'kysely'
 
 import {
   effectiveRanks,
@@ -18,6 +25,7 @@ import { placeLabel } from '../../common/venues'
 import { wallInstant, wallMinutes } from '../../common/weeklyHours'
 import { roleScopes } from '../access'
 import type { Actor } from '../auth/sessions'
+import { anyOf } from '../db/anyOf'
 import type { Database } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { schedulesFor } from '../groups/rights'
@@ -75,20 +83,54 @@ export async function schedulerPractices(
   const rows = await db
     .selectFrom('team_events')
     .select('id')
-    .where('division_id', 'in', divisionIds)
-    .where('start_at', '>', now)
-    .where('event_type', '=', 'practice')
-    .where('status', '=', 'scheduled')
-    .where(eb =>
-      eb.or([
-        eb('practice_preview_id', 'is not', null),
-        eb('schedule_preview_id', 'is not', null)
-      ])
-    )
+    .where(replaceable(divisionIds, now))
     .orderBy('id')
     .execute()
   return rows.map(row => row.id)
 }
+
+/** A practice taken off the calendar, by what its going changes. */
+export type RemovedPractice = Pick<
+  Selectable<Database['team_events']>,
+  'id' | 'team_id' | 'division_id' | 'field_id'
+>
+
+/**
+ * Those of these practices that a build may still replace, held as they are
+ * until the write that takes them off. One that has started since the build,
+ * was canceled or left these divisions is not among them.
+ */
+export async function lockReplaceable(
+  db: Db,
+  divisionIds: readonly string[],
+  ids: readonly string[],
+  now: Date
+): Promise<RemovedPractice[]> {
+  if (divisionIds.length === 0 || ids.length === 0) return []
+  return await db
+    .selectFrom('team_events')
+    .select(['id', 'team_id', 'division_id', 'field_id'])
+    .where('id', '=', anyOf(ids))
+    .where(replaceable(divisionIds, now))
+    .orderBy('id')
+    .forNoKeyUpdate()
+    .execute()
+}
+
+/** Whether an event is a coming practice of these divisions a scheduler made. */
+const replaceable =
+  (divisionIds: readonly string[], now: Date) =>
+  (eb: ExpressionBuilder<Database, 'team_events'>): Expression<SqlBool> =>
+    eb.and([
+      eb('division_id', 'in', divisionIds),
+      eb('start_at', '>', now),
+      eb('event_type', '=', 'practice'),
+      eb('status', '=', 'scheduled'),
+      eb.or([
+        eb('practice_preview_id', 'is not', null),
+        eb('schedule_preview_id', 'is not', null)
+      ])
+    ])
 
 /** One league's divisions to place practices in. */
 export interface PracticeLeague {

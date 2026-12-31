@@ -1262,7 +1262,7 @@ describe('owners’ bookings first on their venue’s fields', () => {
             clock,
             ['owners'],
             'record',
-            'lea_own'
+            ['lea_own']
           )
         }
       )

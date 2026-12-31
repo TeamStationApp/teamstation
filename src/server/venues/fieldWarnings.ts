@@ -515,11 +515,11 @@ const SAME_WARNING: Partial<Record<FieldWarningKind, FieldWarningKind>> = {
  * changed the field or its games.
  *
  * `newWarnings` says who hears a new warning: everyone (`notify`); with
- * `record`, nobody about the games of `publishingLeagueId`, the league
- * publishing, while another league's game, which an owner's publication can
- * now land on, is told as `notify` tells it; and with `ignore`, a bulk
- * clearing, nobody, storing no new warning. A new warning that is an old one
- * under another kind (an overlap turning `bookedOver` or `conflict`, a game
+ * `record`, nobody about the games of `publishingLeagueIds`, the leagues
+ * publishing (null for games of no league), while another league's game,
+ * which an owner's publication can now land on, is told as `notify` tells it;
+ * and with `ignore`, a bulk clearing, nobody, storing no new warning. A new
+ * warning that is an old one under another kind (an overlap turning `bookedOver` or `conflict`, a game
  * outside times turning `outsideAvailability` or `outsideOwnerTimes`)
  * replaces it, told to nobody, in every mode, a `conflict` keeping the
  * order its `bookedOver` stored. A `bookedOver` an owner's game passes over
@@ -536,7 +536,7 @@ export async function refreshFieldWarnings(
   clock: Clock = realClock,
   gameIds: string[] = [],
   newWarnings: 'notify' | 'record' | 'ignore' = 'notify',
-  publishingLeagueId: string | null = null
+  publishingLeagueIds: ReadonlyArray<string | null> = [null]
 ): Promise<void> {
   const fields = [...new Set(fieldIds.filter((id): id is string => id != null))]
   if (fields.length === 0 && gameIds.length === 0) return
@@ -665,7 +665,7 @@ export async function refreshFieldWarnings(
       !rekind &&
       newWarnings !== 'ignore' &&
       (newWarnings === 'notify' ||
-        (leagues.get(game.id) ?? null) !== publishingLeagueId) &&
+        !publishingLeagueIds.includes(leagues.get(game.id) ?? null)) &&
       inserted.has(key(game.id, key(warning.kind, warning.otherRef)))
   )
   if (telling.length === 0) return
