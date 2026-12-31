@@ -18,6 +18,7 @@ import Animated from 'react-native-reanimated'
 import { AddPersonGlyph } from '../components/AddPersonGlyph'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { Reveal, useLeaving } from '../components/Reveal'
+import { CrossFade, Swapped } from '../components/Swapped'
 import { lstrings } from '../locales/strings'
 import { EasedMessage } from './EasedMessage'
 import { LineupQrGlyph } from './LineupQrGlyph'
@@ -27,7 +28,7 @@ import type { EditRosterRow, LineupQrOffer } from './scoringRosterEdit'
 import {
   editRosterLabel,
   JERSEY_BADGE_SIZE,
-  rosterHand
+  rosterDetails
 } from './scoringRosterEdit'
 import { ScoringButton, ScoringError } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
@@ -308,31 +309,40 @@ export function EditRosterList({
                   }}
                 >
                   <View testID={`Jersey badge ${row.key}`} style={badgeStyle}>
-                    <Text
-                      style={{
-                        ...text,
-                        fontSize: 21,
-                        color: badge.text,
-                        fontFamily: theme.semiBoldTextFont
-                      }}
-                    >
-                      {row.jersey === '' ? '—' : `#${row.jersey}`}
-                    </Text>
+                    {/* As wide as the badge, for the old number to leave
+                        from where it stood. */}
+                    <View style={{ alignSelf: 'stretch' }}>
+                      <CrossFade
+                        swapKey={row.jersey}
+                        style={{ alignItems: 'center' }}
+                      >
+                        <Text
+                          style={{
+                            ...text,
+                            fontSize: 21,
+                            color: badge.text,
+                            fontFamily: theme.semiBoldTextFont
+                          }}
+                        >
+                          {row.jersey === '' ? '—' : `#${row.jersey}`}
+                        </Text>
+                      </CrossFade>
+                    </View>
                   </View>
                   <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                    <Text style={title}>{row.name}</Text>
-                    <Text
-                      style={{
-                        ...text,
-                        color: theme.scoringSurface.secondaryText
-                      }}
-                    >
-                      {[
-                        `B:${rosterHand(row.bats)}`,
-                        `T:${rosterHand(row.throws)}`,
-                        ...row.positions
-                      ].join(' · ')}
-                    </Text>
+                    <Swapped swapKey={row.name}>
+                      <Text style={title}>{row.name}</Text>
+                    </Swapped>
+                    <Swapped swapKey={rosterDetails(row)}>
+                      <Text
+                        style={{
+                          ...text,
+                          color: theme.scoringSurface.secondaryText
+                        }}
+                      >
+                        {rosterDetails(row)}
+                      </Text>
+                    </Swapped>
                     {row.userId == null && (
                       <Text
                         style={{
