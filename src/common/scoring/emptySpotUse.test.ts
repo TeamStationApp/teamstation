@@ -20,6 +20,7 @@ const ORDER_READERS = [
   'src/app/scoring/RosterLists.tsx',
   'src/app/scoring/ScoringScreen.tsx',
   'src/app/scoring/currentSetup.ts',
+  'src/app/scoring/heardLineups.ts',
   'src/app/scoring/lineupQrExport.ts',
   'src/app/scoring/lineupQrImport.ts',
   'src/app/scoring/overrideModel.ts',

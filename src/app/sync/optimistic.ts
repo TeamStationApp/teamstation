@@ -89,11 +89,9 @@ export function appliedLineups(
         : {})
     }
   }
-  return {
-    ...lineups,
-    [side]: { ...objectOf(lineups[side]), current },
-    digest
-  }
+  // Only the server can say what the save leaves of the rest (`unshown`).
+  const { unshown: _unshown, ...rest } = objectOf(lineups[side])
+  return { ...lineups, [side]: { ...rest, current }, digest }
 }
 
 /** A play's place in the game. */

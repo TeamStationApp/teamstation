@@ -212,7 +212,13 @@ export interface GameChangeData {
    * answers: a screen tells its own save's echo from another device's
    * change by the digest.
    */
-  lineups: { home: TeamLineups; away: TeamLineups; digest: string }
+  lineups: {
+    home: TeamLineups
+    away: TeamLineups
+    digest: string
+    /** The game's play generation. An older server sends none. */
+    generation?: number
+  }
   /** One player's song on one team, or null once it is removed. */
   walkUpSong: { teamId: string; userId: string; song: WalkUpSong | null }
   /**
