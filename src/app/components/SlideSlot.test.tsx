@@ -121,6 +121,29 @@ describe('SlideSlot', function () {
     expect(outer().style.opacity).equals('1')
   })
 
+  it('says when it stands open, and not when it has closed', async function () {
+    await prefer(false)
+    let opened = 0
+    const onOpened = (): void => {
+      opened++
+    }
+    const told = (shown: boolean): React.ReactElement => (
+      <SlideSlot shown={shown} width={48} onOpened={onOpened}>
+        <Text>box</Text>
+      </SlideSlot>
+    )
+    await render(told(false))
+    await wait(250)
+    await render(told(true))
+    await wait(60)
+    expect(opened).equals(0)
+    await wait(300)
+    expect(opened).equals(1)
+    await render(told(false))
+    await wait(300)
+    expect(opened).equals(1)
+  })
+
   it('with no width is as wide as its child, then slides closed from the width given', async function () {
     await prefer(false)
     await render(

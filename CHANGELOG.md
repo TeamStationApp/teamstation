@@ -270,6 +270,7 @@
 - added: The Account password form shows the account email, so a password manager saves or updates the password for that account
 - added: The iOS and Android apps share saved passwords with the TeamStation website
 - added: The API can reopen a finished game for a scorekeeper of either team: a game scored in TeamStation goes back to where End Game left it, and any other keeps its score, its imported plays archived and deleted
+- changed: A finished game's hero shows only Replay: Score, Record, Coach and DJ go when the game ends and come back when it is reopened, and what a game's page and the home screen's game card show eases to the new status in place
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first
 - changed: A league's Teams tab lists the most recent teams first, by their newest division's start date, or the day a team was made when no division of it has dates; it shows five, and More adds ten at a time; a team's divisions read newest first, with their dates when two have the same name

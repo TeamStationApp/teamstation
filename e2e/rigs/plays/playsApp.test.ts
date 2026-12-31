@@ -34,7 +34,7 @@ function fakePage(at: (ms: number) => PagePosition): {
     }
   }
   return {
-    app: { web: { page } } as unknown as PlaysApp,
+    app: { web: { web: page } } as unknown as PlaysApp,
     clock: {
       now: () => ms,
       sleep: async wait => {
@@ -124,7 +124,7 @@ describe('pageAtRest', function () {
     const lost = new Error('the page is gone')
     const app = {
       web: {
-        page: {
+        web: {
           evaluate: async () => {
             throw lost
           }
@@ -149,7 +149,7 @@ describe('wheel', function () {
           }
         },
         web: {
-          page: {
+          web: {
             evaluate: async () => {
               did.push('read')
               return { ...AT }

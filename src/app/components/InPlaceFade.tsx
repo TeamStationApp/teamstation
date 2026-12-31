@@ -110,13 +110,15 @@ const FadingCopy = React.memo(function FadingCopy({
   leaving,
   anchor,
   fill,
-  onGone
+  onGone,
+  onStood
 }: {
   copy: Copy
   leaving: boolean
   anchor: Anchor
   fill: boolean
   onGone: (id: string) => void
+  onStood?: (id: string) => void
 }): React.ReactElement {
   const { id, enters } = copy
   // Until it first fades it has no style of Reanimated's, which would be
@@ -143,11 +145,13 @@ const FadingCopy = React.memo(function FadingCopy({
           reduceMotion: ReduceMotion.Never
         },
         finished => {
-          if (finished === true && leaving) scheduleOnRN(onGone, id)
+          if (finished !== true) return
+          if (leaving) scheduleOnRN(onGone, id)
+          else if (onStood != null) scheduleOnRN(onStood, id)
         }
       )
     )
-  }, [leaving, opacity, onGone, id])
+  }, [leaving, opacity, onGone, onStood, id])
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }))
   const outOfReach = useLeavingCopy(leaving)
   return (
@@ -191,16 +195,23 @@ const FadingCopy = React.memo(function FadingCopy({
  */
 export function InPlaceFade({
   id,
+  from,
   appear = false,
   anchor = 'stretch',
   hold = false,
   fill = false,
   glass = false,
   stays = false,
+  onStood,
   style,
   children
 }: {
   id: string
+  /**
+   * What stood in its place, drawn by something else until now: it fades out
+   * over the first copy, which fades in. Read as it is first drawn.
+   */
+  from?: { id: string; node: React.ReactNode }
   /** Fades in as it is first drawn too, rather than standing there at once. */
   appear?: boolean
   /**
@@ -233,6 +244,11 @@ export function InPlaceFade({
    * the box moves it in the same render. Not for one that `fill`s it.
    */
   stays?: boolean
+  /**
+   * Told, with its `id`, that a copy has faded in, which takes longer than any
+   * it took the place of needs to go. Give one that does not change.
+   */
+  onStood?: (id: string) => void
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
@@ -247,7 +263,11 @@ export function InPlaceFade({
     }
   }
   // The copy shown, then those leaving over it, the last to go first.
-  const [copies, setCopies] = useState<Copy[]>(() => [drawn(appear)])
+  const [copies, setCopies] = useState<Copy[]>(() =>
+    from == null
+      ? [drawn(appear)]
+      : [drawn(true), { ...from, enters: false, heldUntil: 0 }]
+  )
   const box = useRef<React.ComponentRef<typeof View>>(null)
   // Where the box stood before the swap this render draws.
   const stood = useRef<number | undefined>(undefined)
@@ -367,6 +387,7 @@ export function InPlaceFade({
             anchor={anchor}
             fill={fill}
             onGone={gone}
+            onStood={onStood}
           />
         </CopyNode.Provider>
       ))}

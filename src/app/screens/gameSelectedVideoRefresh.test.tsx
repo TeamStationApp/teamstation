@@ -180,8 +180,8 @@ describe('the video a game page is playing, as its list refreshes', function () 
     expect(livePill()).not.equals(null)
     await change()
     await until(() => readsAfter() >= 1)
-    await wait(100)
-    expect(livePill()).equals(null)
+    // It fades out where it stood, and is gone once it has.
+    await until(() => livePill() == null)
     // The same video, so it goes on playing rather than starting again.
     expect(playbackAsks()).equals(1)
     expect(document.querySelector('video')).not.equals(null)
