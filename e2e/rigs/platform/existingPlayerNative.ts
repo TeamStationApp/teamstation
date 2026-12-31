@@ -124,7 +124,7 @@ export async function tap(m: any, text: string): Promise<void> {
  * Taps a page's own section tab. A team's header has a pill that reads Team
  * as the tab does, and by its text alone the pill, listed first, is tapped.
  */
-async function tapSection(m: any, name: string): Promise<void> {
+export async function tapSection(m: any, name: string): Promise<void> {
   const tab = flat((await m.hierarchy()) as Node).find(
     node =>
       (node.id ?? '').endsWith('pill-slot') &&
