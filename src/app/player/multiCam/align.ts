@@ -523,20 +523,61 @@ export function holdExpired(heldForMs: number): boolean {
 }
 
 /**
- * The live cameras that are still sending, by each one's newest footage on
- * the wall; null for one that cannot say, which stays.
- *
- * One stopped falls behind the newest by a second every second, so one more
- * than `LIVE_DELAY_SEC` behind it has stopped: it has no picture even where
- * the newest camera's viewers watch, and a grid held to its last picture
- * could never be moved past it. One only a few segments slower is within it.
+ * How long a camera's newest footage stands still, while the newest camera's
+ * goes on by as much, before the camera has stopped: four segments.
  */
-export function stillSending(at: Array<number | null>): Array<number | null> {
-  const newest = at.reduce<number>(
-    (most, one) => Math.max(most, one ?? most),
-    Number.NEGATIVE_INFINITY
+export const STOPPED_MS = 16_000
+
+/** When a camera's newest footage was last seen to advance. */
+export interface FootageSeen {
+  /** That footage, on the wall. */
+  newestMs: number
+  /** The newest footage of any camera then. */
+  leadMs: number
+  /** When it was seen. */
+  atMs: number
+}
+
+/**
+ * What is kept of a camera's newest footage after another look: the look
+ * itself when the footage has advanced, or has gone back by more than a
+ * stopped camera's ever would (its place on the wall was worked out afresh).
+ */
+export function footageSeen(
+  before: FootageSeen | undefined,
+  look: FootageSeen
+): FootageSeen {
+  return before == null ||
+    look.newestMs > before.newestMs ||
+    before.newestMs - look.newestMs > STOPPED_MS
+    ? look
+    : before
+}
+
+/**
+ * Whether a live camera, though still listed live, has stopped sending: it is
+ * more than `LIVE_DELAY_SEC` behind the newest one, so it has no picture even
+ * where that one's viewers watch, and it has sent nothing new for
+ * `STOPPED_MS`. Only the first, and it is slow, on a weak uplink: moved past
+ * its footage, a viewer would never see it again, since it gains nothing on
+ * the game.
+ *
+ * It has sent nothing only while the newest camera has gone on: a viewer's
+ * own outage, or a pause that keeps a phone's players from reporting, stands
+ * them all still. One not looked at before is still sending: held back for
+ * the seconds it takes to see that it has stopped, a move can be made again,
+ * and a slow camera left behind would stay behind.
+ */
+export function hasStopped(
+  before: FootageSeen | undefined,
+  look: FootageSeen
+): boolean {
+  const seen = footageSeen(before, look)
+  return (
+    look.leadMs - look.newestMs > LIVE_DELAY_SEC * 1000 &&
+    look.atMs - seen.atMs >= STOPPED_MS &&
+    look.leadMs - seen.leadMs >= STOPPED_MS
   )
-  return at.filter(one => one == null || newest - one <= LIVE_DELAY_SEC * 1000)
 }
 
 /** How long a live grid waits for its slower tiles before opening without them. */

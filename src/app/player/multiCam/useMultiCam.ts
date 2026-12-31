@@ -51,7 +51,10 @@ import {
   endFor,
   everythingEnded,
   farSideOfHole,
+  type FootageSeen,
+  footageSeen,
   hasStalled,
+  hasStopped,
   holdExpired,
   HOLE_PROBES_SEC,
   HOLE_SEC,
@@ -72,7 +75,6 @@ import {
   type ParkReason,
   type Placeable,
   SEEKABLE_SLACK_SEC,
-  stillSending,
   WATCHDOG_MS,
   worthCorrecting
 } from './align'
@@ -806,6 +808,8 @@ export function useMultiCam(
    * passed it by more than speed closes (`joinBrings`).
    */
   const slowJoins = useRef(new Map<string, number>())
+  /** When each live camera's newest footage last advanced (`hasStopped`). */
+  const footage = useRef(new Map<string, FootageSeen>())
   /** When each tile the grid is waiting for was first seen short of enough. */
   const shortSince = useRef(new Map<string, number>())
   /**
@@ -1336,6 +1340,30 @@ export function useMultiCam(
     if (newest != null) return newest
     const end = seekableEndOf(element)
     return end == null ? null : wallAt(video, end)
+  }
+  /**
+   * The newest footage of each live angle the grid plays, as it is now; null
+   * where its player cannot say. Only angles with an address that are not
+   * left out: none still being asked for, which the opening waits for and a
+   * move need not.
+   */
+  const footageNow = (): Array<{ id: string; look: FootageSeen | null }> => {
+    const atMs = Date.now()
+    const newest = chosenRef.current
+      .filter(
+        video =>
+          video.status === 'live' &&
+          urls[video.id] != null &&
+          !leftOut.current.has(video.id)
+      )
+      .map(video => ({ id: video.id, newestMs: newestWallOf(video) }))
+    const leadMs = Math.max(
+      ...newest.flatMap(one => (one.newestMs == null ? [] : [one.newestMs]))
+    )
+    return newest.map(({ id, newestMs }) => ({
+      id,
+      look: newestMs == null ? null : { newestMs, leadMs, atMs }
+    }))
   }
   const heardRef = useRef(heardId)
   heardRef.current = heardId
@@ -1887,7 +1915,9 @@ export function useMultiCam(
           : null
         // Its last join started it this far behind, and its footage gives
         // the next no longer a lead: brought back by speed instead.
+        // One worth joining again is sent ahead by as long as that took.
         const tookSec = slowJoins.current.get(video.id)
+        const leadSec = Math.max(joinLead(video.id, element), tookSec ?? 0)
         const step =
           rule === 'join' &&
           target != null &&
@@ -1897,7 +1927,7 @@ export function useMultiCam(
             tookSec,
             leadSec: joinLeadSec({
               targetSec: target,
-              leadSec: Math.max(joinLead(video.id, element), tookSec),
+              leadSec,
               seekableEndSec:
                 element.seekableQuiet === true ? null : seekableEndOf(element)
             })
@@ -1921,7 +1951,7 @@ export function useMultiCam(
           joinAheadRef.current(
             video,
             element,
-            joinLead(video.id, element),
+            leadSec,
             landing ? LANDING_LATE_SEC : JOIN_LATE_SEC
           )
           continue
@@ -2205,6 +2235,9 @@ export function useMultiCam(
     (video: VideoSummary, instant: number, alone = true): boolean => {
       const element = elements.current.get(video.id)
       if (element == null || element.seeking === true) return false
+      // Not one still loading: the load says where it stands, and this
+      // place's one move would be spent before it.
+      if (element.readyState < HAVE_METADATA) return false
       // A phone's player says only that it is ready, never where: one left
       // behind by a seek to a moment its footage had not reached yet is
       // ready where it stood before, and is sent to the moment, once, when
@@ -2235,7 +2268,6 @@ export function useMultiCam(
         noteTile(element, 'seek:held')
         return true
       }
-      if (element.readyState < HAVE_METADATA) return false
       const target = secondsAt(video, instant)
       if (target == null || target < 0) return false
       const end = mediaLengthOf(element)
@@ -2532,6 +2564,14 @@ export function useMultiCam(
   // back in step, no readout.
   const watchdog = useRef(() => {})
   watchdog.current = () => {
+    // Kept for the angles on the grid; one taken off it is forgotten.
+    for (const id of [...footage.current.keys()]) {
+      if (!chosen.some(video => video.id === id)) footage.current.delete(id)
+    }
+    for (const { id, look } of footageNow()) {
+      if (look != null)
+        footage.current.set(id, footageSeen(footage.current.get(id), look))
+    }
     // Nothing is inferred while slow motion is stepping the clock itself.
     if (crawl.current != null) return
     const now = Date.now()
@@ -2952,20 +2992,20 @@ export function useMultiCam(
    * a take with nothing live, or none that can say yet.
    */
   const livePointMs = (): number | null => {
-    // Only angles with an address that are not left out: none still being
-    // asked for, which the opening waits for and a move need not. And none
-    // whose camera has stopped sending, though still listed live, wherever
-    // the viewer is (`stillSending`): it would hold every other angle back
-    // at its last picture.
-    const at = chosenRef.current
+    // None whose camera has stopped sending, though still listed live,
+    // wherever the viewer is (`hasStopped`): it would hold every other angle
+    // back at its last picture. Nor one the grid has already played past: it
+    // is parked there, and a move on loses nothing of it.
+    const here = gameNowRef.current('') ?? atWallRef.current
+    const at = footageNow()
       .filter(
-        video =>
-          video.status === 'live' &&
-          urls[video.id] != null &&
-          !leftOut.current.has(video.id)
+        ({ id, look }) =>
+          look == null ||
+          ((here == null || look.newestMs >= here) &&
+            !hasStopped(footage.current.get(id), look))
       )
-      .map(newestWallOf)
-    return liveOpeningMs(stillSending(at), Number.POSITIVE_INFINITY)
+      .map(({ look }) => look?.newestMs ?? null)
+    return liveOpeningMs(at, Number.POSITIVE_INFINITY)
   }
   const livePointRef = useRef(livePointMs)
   livePointRef.current = livePointMs

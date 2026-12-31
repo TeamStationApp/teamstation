@@ -10,7 +10,10 @@ import {
   endFor,
   everythingEnded,
   farSideOfHole,
+  type FootageSeen,
+  footageSeen,
   hasStalled,
+  hasStopped,
   holdExpired,
   isFinished,
   isOurSilence,
@@ -26,7 +29,7 @@ import {
   nudgeRate,
   type Placeable,
   SEEKABLE_SLACK_SEC,
-  stillSending,
+  STOPPED_MS,
   worthCorrecting
 } from './align'
 
@@ -475,22 +478,51 @@ describe('joining again a tile its last join started late', function () {
   })
 })
 
-describe('the live cameras still sending', function () {
-  it('leaves out one further behind the newest than live is', function () {
-    const limit = 500_000 - LIVE_DELAY_SEC * 1000
-    expect(stillSending([500_000, limit - 1])).deep.equals([500_000])
-    // One a few segments slower is still sending, up to that.
-    expect(stillSending([limit, 500_000, 480_000])).deep.equals([
-      limit,
-      500_000,
-      480_000
-    ])
+describe('a live camera that has stopped sending', function () {
+  const far = LIVE_DELAY_SEC * 1000 + 1
+  /** A look at a camera this far behind the newest one, at this moment. */
+  const look = (
+    atMs: number,
+    leadMs: number,
+    behindMs: number
+  ): FootageSeen => ({ atMs, leadMs, newestMs: leadMs - behindMs })
+  const first = look(0, 500_000, far)
+
+  it('is far behind the newest, and sent nothing while that one went on', function () {
+    const later = { ...look(STOPPED_MS, 500_000 + STOPPED_MS, 0) }
+    later.newestMs = first.newestMs
+    expect(hasStopped(first, later)).equals(true)
+    expect(hasStopped(first, { ...later, atMs: STOPPED_MS - 1 })).equals(false)
   })
 
-  it('keeps one that cannot say yet, and any that is alone', function () {
-    expect(stillSending([null, 500_000])).deep.equals([null, 500_000])
-    expect(stillSending([null])).deep.equals([null])
-    expect(stillSending([100_000])).deep.equals([100_000])
-    expect(stillSending([])).deep.equals([])
+  it('is not one that still sends, however far behind', function () {
+    let seen = footageSeen(undefined, first)
+    for (let step = 1; step <= 10; step++) {
+      const next = look(step * 4000, 500_000 + step * 4000, 3 * far)
+      expect(hasStopped(seen, next), `segment ${step}`).equals(false)
+      seen = footageSeen(seen, next)
+    }
+  })
+
+  it('is not one a few segments behind, nor one not looked at before', function () {
+    const near = look(0, 500_000, 20_000)
+    const later = { ...near, atMs: STOPPED_MS, leadMs: 500_000 + STOPPED_MS }
+    expect(hasStopped(near, later)).equals(false)
+    expect(hasStopped(undefined, look(0, 500_000, 10 * far))).equals(false)
+  })
+
+  it('is not one of several that all stand still, as in the viewer’s own outage', function () {
+    expect(hasStopped(first, { ...first, atMs: 10 * STOPPED_MS })).equals(false)
+    // Nor one looked at just as the newest leaps on.
+    expect(hasStopped(first, { ...first, atMs: 1000, leadMs: 900_000 })).equals(
+      false
+    )
+  })
+
+  it('is looked at afresh once its place on the wall is worked out again', function () {
+    const moved = look(1000, 500_000, far + STOPPED_MS + 1)
+    expect(footageSeen(first, moved)).equals(moved)
+    const wavered = look(1000, 500_000, far + 4000)
+    expect(footageSeen(first, wavered)).equals(first)
   })
 })
