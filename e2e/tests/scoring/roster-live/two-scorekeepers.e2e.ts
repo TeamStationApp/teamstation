@@ -784,7 +784,7 @@ async function judgedThenFilmed(
           /^Reorder /,
           '[dialog]',
           'scoringNotice',
-          /, edit sett/,
+          /, (no jersey number|jersey \S+), bats /,
           ...squares.flatMap(({ position, was, now }) => [
             position,
             `Defense ${position} card`,
