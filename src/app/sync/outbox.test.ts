@@ -6203,6 +6203,311 @@ describe('the phone outbox', function () {
       ])
     })
 
+    /**
+     * A phone with the Hawks at home to the Owls, before a server that holds
+     * or refuses the add of somebody who exists, and takes a game-only player
+     * only on the side that has the team named, as the real one does.
+     */
+    async function addNotTaken(add: 'held' | 'refused'): Promise<{
+      p: ReturnType<typeof phone>
+      server: { online: boolean; swapped: boolean; guestsLost: boolean }
+      /** Adds Mookie Betts to the Hawks and saves him in their lineup. */
+      addPlayer: () => Promise<number>
+      /** The signal is back: everything that can goes. */
+      drain: () => Promise<void>
+      /** What the server got of the game's writes. */
+      posts: () => Sent[]
+    }> {
+      const server = { online: false, swapped: false, guestsLost: false }
+      let generation = 0
+      let revision = 0
+      const teamAt = (at: 'home' | 'away'): string =>
+        (at === 'home') !== server.swapped ? 'home' : 'away'
+      const events = (): unknown => ({
+        ...(eventsDoc('g1', `D${revision}`) as object),
+        generation
+      })
+      const lineups = (): unknown => ({
+        away: side(teamAt('away')),
+        home: side(teamAt('home')),
+        digest: `D${revision}`
+      })
+      const taken: Sent[] = []
+      const p = phone(sent => {
+        if (sent.method === 'GET') {
+          const reads: Record<string, () => unknown> = {
+            '/games/g1': () => ({
+              ...gameDoc,
+              homeTeamId: teamAt('home'),
+              awayTeamId: teamAt('away'),
+              homeTeamName: server.swapped
+                ? gameFixture.awayTeamName
+                : gameFixture.homeTeamName,
+              awayTeamName: server.swapped
+                ? gameFixture.homeTeamName
+                : gameFixture.awayTeamName
+            }),
+            '/games/g1/events': events,
+            '/games/g1/lineups': lineups,
+            '/teams/home/roster': () => homeRoster
+          }
+          return sent.path in reads
+            ? { body: reads[sent.path]() }
+            : refusal(404, 'notFound', 'Not found')
+        }
+        if (!server.online) return 'offline'
+        const body = sent.body as Record<string, unknown>
+        if (sent.path === '/teams/home/roster-players')
+          return add === 'held'
+            ? { status: 202, body: { pending: { requestId: 'req_1' } } }
+            : refusal(409, 'conflict', 'He plays for the other team')
+        if (sent.path === '/games/g1/guest-players' && server.guestsLost)
+          return 'offline'
+        taken.push(sent)
+        if (sent.path === '/games/g1/guest-players')
+          // `guestGate`: the side holds the team the caller means.
+          return teamAt(body.side as 'home' | 'away') === body.teamId
+            ? { status: 201, body: serverEntry(556, 'Placeholder') }
+            : refusal(
+                409,
+                'conflict',
+                "This game's teams changed. Open it again."
+              )
+        revision++
+        if (sent.path === '/games/g1/swap-sides') {
+          if (body.homeTeamId !== teamAt('home'))
+            return refusal(
+              409,
+              'conflict',
+              "This game's teams changed. Open it again."
+            )
+          server.swapped = !server.swapped
+          const reset = 'generation' in body
+          if (reset) generation++
+          return {
+            body: {
+              homeTeamId: teamAt('home'),
+              awayTeamId: teamAt('away'),
+              generation,
+              reset: { atBats: reset ? 1 : 0, innings: reset ? 1 : 0 },
+              lineupsDigest: `D${revision}`
+            }
+          }
+        }
+        return {
+          body: sent.path === '/games/g1/lineups' ? lineups() : events()
+        }
+      })
+      await p.client.game('g1')
+      await p.client.gameEvents('g1')
+      await p.client.gameLineups('g1')
+      await p.client.roster('home')
+      return {
+        p,
+        server,
+        addPlayer: async () => {
+          const userId = userIdOfGumbo(777)
+          const answer = await p.client.addExistingRosterPlayer(
+            'home',
+            { userId, jersey: '12', positions: [] },
+            { background: true, deviceNames: { [userId]: 'Mookie B' } }
+          )
+          const localId = (answer as { entry: { gumboId: number } }).entry
+            .gumboId
+          await p.client.saveLineups('g1', lineupSave('D0', [localId]), {
+            background: true
+          })
+          return localId
+        },
+        drain: async () => {
+          await p.client.drainOutbox()
+          server.online = true
+          p.clock.now += 60_000
+          p.client.wakeOutbox(true)
+          for (let round = 0; round < 4; round++) await p.client.drainOutbox()
+        },
+        posts: () => taken.filter(call => call.path.startsWith('/games/g1/'))
+      }
+    }
+
+    for (const add of ['held', 'refused'] as const)
+      for (const [behind, swaps] of [
+        ['with no swap (control)', []],
+        ['with a swap before the first pitch behind it', ['swap']],
+        ['with a Reset and Swap behind it', ['reset']],
+        ['with two of them behind it', ['reset', 'reset']]
+      ] as const)
+        it(`makes the placeholder of an add the server ${add === 'held' ? 'holds' : 'refuses'} for its team’s side and name, and sends all behind it, ${behind}`, async function () {
+          const { p, addPlayer, drain, posts } = await addNotTaken(add)
+          const localId = await addPlayer()
+          if (swaps[0] !== 'swap')
+            await p.client.saveGameEvents('g1', {
+              plays: [play(1, localId)],
+              remove: []
+            })
+          for (const swap of swaps) {
+            await p.client.queueSwap('g1', swap)
+            await p.client.saveGameEvents('g1', {
+              plays: [play(1)],
+              remove: []
+            })
+          }
+          await drain()
+          const sent = posts()
+          const guests = sent.filter(call =>
+            call.path.endsWith('/guest-players')
+          )
+          expect(guests[0].body).deep.include({
+            side: 'home',
+            teamId: 'home',
+            firstName: 'HAWKS'
+          })
+          expect(
+            p.rows().map(row => [row.path, row.state, row.message])
+          ).deep.equals([])
+          expect((await p.client.outboxSummary()).games).deep.equals({})
+          expect(
+            sent.map(call => call.path.replace('/games/g1/', ''))
+          ).deep.equals([
+            'guest-players',
+            'lineups',
+            ...(swaps[0] === 'swap' ? [] : ['events']),
+            ...swaps.flatMap(() => ['swap-sides', 'events'])
+          ])
+        })
+
+    it('names the placeholder of a pool player for his own team, on his side, with a swap queued behind the add', async function () {
+      let online = false
+      const p = phone(sent => {
+        if (sent.method === 'GET') {
+          const reads: Record<string, unknown> = {
+            '/games/g1': gameDoc,
+            '/games/g1/events': eventsDoc('g1', 'D0'),
+            '/games/g1/lineups': lineupsDoc('D0'),
+            '/teams/home/roster': homeRoster
+          }
+          return sent.path in reads
+            ? { body: reads[sent.path] }
+            : refusal(404, 'notFound', 'Not found')
+        }
+        if (!online) return 'offline'
+        const body = sent.body as Record<string, unknown>
+        if (sent.path === '/games/g1/guest-players')
+          return body.userId == null
+            ? { status: 201, body: serverEntry(556, 'Placeholder') }
+            : { status: 202, body: { pending: { requestId: 'req_1' } } }
+        return 'offline'
+      })
+      await p.client.game('g1')
+      await p.client.gameEvents('g1')
+      await p.client.gameLineups('g1')
+      const userId = userIdOfGumbo(777)
+      const answer = await p.client.addExistingGuest(
+        'g1',
+        'home',
+        { userId, jersey: '12', positions: [] },
+        'home',
+        { background: true, deviceNames: { [userId]: 'Mookie B' } }
+      )
+      const localId = (answer as { entry: { gumboId: number } }).entry.gumboId
+      await p.client.saveLineups('g1', lineupSave('D0', [localId]), {
+        background: true
+      })
+      await p.client.queueSwap('g1', 'swap')
+      await p.client.drainOutbox()
+      online = true
+      p.clock.now += 60_000
+      p.client.wakeOutbox(true)
+      await p.client.drainOutbox()
+      const made = p
+        .posts()
+        .find(
+          call =>
+            call.path === '/games/g1/guest-players' &&
+            (call.body as { userId?: string }).userId == null
+        )
+      expect(made?.body).deep.include({
+        side: 'home',
+        teamId: 'home',
+        firstName: 'HAWKS'
+      })
+    })
+
+    it('makes each placeholder for the sides at its own add’s place, with a swap between two adds and one after them', async function () {
+      let online = false
+      const p = phone(sent => {
+        if (sent.method === 'GET') {
+          const reads: Record<string, unknown> = {
+            '/games/g1': gameDoc,
+            '/games/g1/events': eventsDoc('g1', 'D0'),
+            '/games/g1/lineups': lineupsDoc('D0')
+          }
+          return sent.path in reads
+            ? { body: reads[sent.path] }
+            : refusal(404, 'notFound', 'Not found')
+        }
+        if (!online) return 'offline'
+        const body = sent.body as Record<string, unknown>
+        if (sent.path === '/games/g1/guest-players')
+          return body.userId == null
+            ? { status: 201, body: serverEntry(556, 'Placeholder') }
+            : { status: 202, body: { pending: { requestId: 'req_1' } } }
+        if (sent.path === '/games/g1/swap-sides')
+          return {
+            body: {
+              homeTeamId: body.awayTeamId,
+              awayTeamId: body.homeTeamId,
+              generation: 0,
+              reset: { atBats: 0, innings: 0 },
+              lineupsDigest: 'D0'
+            }
+          }
+        return { body: lineupsDoc('D0') }
+      })
+      await p.client.game('g1')
+      await p.client.gameEvents('g1')
+      await p.client.gameLineups('g1')
+      /** Adds somebody to the Hawks (`home`) and saves them in its lineup. */
+      const add = async (
+        gumboId: number,
+        at: 'home' | 'away'
+      ): Promise<void> => {
+        const userId = userIdOfGumbo(gumboId)
+        const answer = await p.client.addExistingGuest(
+          'g1',
+          at,
+          { userId, jersey: null, positions: [] },
+          'home',
+          { background: true, deviceNames: { [userId]: 'Mookie B' } }
+        )
+        const localId = (answer as { entry: { gumboId: number } }).entry.gumboId
+        await p.client.saveLineups(
+          'g1',
+          { ...lineupSave('D0', [localId]), side: at },
+          { background: true }
+        )
+      }
+      await add(777, 'home')
+      await p.client.queueSwap('g1', 'swap')
+      await add(778, 'away')
+      await p.client.queueSwap('g1', 'swap')
+      await p.client.drainOutbox()
+      online = true
+      p.clock.now += 60_000
+      p.client.wakeOutbox(true)
+      for (let round = 0; round < 4; round++) await p.client.drainOutbox()
+      const made = p
+        .posts()
+        .filter(call => call.path === '/games/g1/guest-players')
+        .map(call => call.body as Record<string, unknown>)
+        .filter(body => body.userId == null)
+        .map(body => [body.side, body.teamId, body.firstName])
+      expect(made).deep.equals([
+        ['home', 'home', 'HAWKS'],
+        ['away', 'home', 'HAWKS']
+      ])
+    })
+
     it('tells each landing’s notices once its own transaction commits, whatever lands beside it', async function () {
       let releasePitch: (() => void) | undefined
       // The add's landing is held between its writes and its commit.

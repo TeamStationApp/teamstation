@@ -3675,7 +3675,8 @@ export class Outbox {
    * add waits on approval was to play, named as the roster editor names its
    * placeholders (the team's name cut short, then a letter), never as he
    * is: his create's place in the queue (`seq`), and a gumbo id of the
-   * phone's. None when the game is not on the phone.
+   * phone's. The side and the name are those of his team at that place, not
+   * after the swaps queued behind it. None when the game is not on the phone.
    */
   private async standIn(
     tx: CacheTransaction,
@@ -3697,16 +3698,19 @@ export class Outbox {
     if (held == null) return undefined
     const game = parsed(held.body)
     const teamId = call.teamId ?? body.teamId
+    const sides = sidesAt(await tx.outbox(), game, gameId, seq)
     const side =
       body.side === 'home' || body.side === 'away'
         ? body.side
-        : teamId === game.homeTeamId
+        : teamId === sides.homeTeamId
           ? 'home'
-          : teamId === game.awayTeamId
+          : teamId === sides.awayTeamId
             ? 'away'
             : undefined
     if (side == null) return undefined
-    const teamName = game[side === 'home' ? 'homeTeamName' : 'awayTeamName']
+    const playsFor = side === 'home' ? sides.homeTeamId : sides.awayTeamId
+    const teamName =
+      playsFor === game.homeTeamId ? game.homeTeamName : game.awayTeamName
     const prefix = placeholderTeamName(
       typeof teamName === 'string' ? teamName : ''
     )
@@ -5120,6 +5124,24 @@ function onTheWire(call: QueuedCall, body: unknown): unknown {
   if (call.kind !== 'swapSides') return body
   const { effect: _effect, prepared: _prepared, seen: _seen, ...rest } = body
   return rest
+}
+
+/**
+ * A game's teams by side at `seq` in its queue. The phone's copy (`game`) is
+ * written with every swap queued already; the first one after `seq` names
+ * the sides it was made from, which are the ones there.
+ */
+function sidesAt(
+  rows: OutboxRow[],
+  game: Json,
+  gameId: string,
+  seq: number
+): { homeTeamId: unknown; awayTeamId: unknown } {
+  const swap = rows.find(
+    row => row.gameId === gameId && row.seq > seq && SWAP_PATH.test(row.path)
+  )
+  const { homeTeamId, awayTeamId } = swap == null ? game : parsed(swap.body)
+  return { homeTeamId, awayTeamId }
 }
 
 /** What a queued swap confirmed: the sides alone, or a reset. */
