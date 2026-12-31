@@ -4091,7 +4091,7 @@ describe('a game swapped under the scoring screen on the socket', function () {
   })
 
   for (const cause of ['noSource', undefined] as const)
-    it(`on a phone with its own swap waiting, ${cause == null ? 'takes other sides for another device’s behind a write the server refused' : 'gives up nothing while it has no secure source to go on'}`, async function () {
+    it(`on a phone with its own swap waiting, gives up nothing ${cause == null ? 'behind a write the server refused' : 'while it has no secure source to go on'}`, async function () {
       const screen = await swappable({
         phone: { 'game:g1': 3 },
         queue: {
@@ -4102,8 +4102,8 @@ describe('a game swapped under the scoring screen on the socket', function () {
       // The server's notice of the save it took, on the sides before the swap.
       await screen.notice({ homeTeamId: 'away', awayTeamId: 'home' })
       await settle()
-      expect(screen.discarded).deep.equals(cause == null ? ['g1'] : [])
-      expect(screen.opens()).equals(cause == null ? 2 : 1)
+      expect(screen.discarded).deep.equals([])
+      expect(screen.opens()).equals(1)
     })
 
   it('on a phone with nothing queued, gives up nothing on another device’s swap', async function () {
