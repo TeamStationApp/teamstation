@@ -4,7 +4,6 @@ import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { waitForCss } from '../../../core/webReads'
 import { navTabCss } from '../../../rigs/app/navTab'
-import { verifyWebTransparency } from '../../../rigs/app/tabBarContrast'
 import { verifyWebTabLabels } from '../../../rigs/app/tabBarLayout'
 import {
   BACK,
@@ -29,8 +28,7 @@ import {
  * Back; a tab left deep is deep again on return. The capsule's five tabs
  * keep their labels and selected states, a drag across it lands on the tab
  * it ends on (or the one it started on, released outside), and a scroll
- * compacts it and an upward one restores it; its materials follow the
- * reduced-transparency preference. Changes nothing.
+ * compacts it and an upward one restores it. Changes nothing.
  */
 
 const LOG = 'navbar-pop.log'
@@ -300,7 +298,6 @@ export default defineHarness({
       const tour = await start(ctx)
       try {
         await verifyCapsule(tour)
-        await verifyWebTransparency(tour.session)
         note(
           ctx,
           LOG,

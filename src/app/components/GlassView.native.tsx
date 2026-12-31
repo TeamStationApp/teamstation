@@ -111,8 +111,9 @@ export function GlassView(props: GlassViewProps): React.ReactElement {
     )
   }
 
-  // Android, or a reader who has asked for less transparency. Both want the
-  // same thing — the filled surface `glassStyle` falls back to in a browser
+  // Android, or a reader who has asked for less transparency, whom the app
+  // does not follow today (`followsTransparency.ts`). Both want the same
+  // thing — the filled surface `glassStyle` falls back to in a browser
   // that cannot blur — and neither wants a colour crossing the bridge.
   if (NativeGlass == null || opaque) {
     // `opaque` is somebody asking for a filled surface, so it always gets
