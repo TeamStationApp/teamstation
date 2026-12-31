@@ -256,6 +256,8 @@ export interface ScoringScreenProps {
   gameId: string
   userId?: string | number
   onExit: () => void
+  /** Where the browser's Back leads: the game's scoring choices without it. */
+  returnTo?: Route
   source?: ScoringSource
   /**
    * The phone's music, for the batter's walk-up note. The web's has nothing
@@ -1321,6 +1323,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         source={source}
         onBaseProjection={props.onBaseProjection}
         onExit={props.onExit}
+        returnTo={props.returnTo}
         userId={String(props.userId ?? 'local-scorer')}
         rosters={
           returning || authorizationPending.current
@@ -1509,6 +1512,7 @@ function ScoringPanel(props: {
   persistent: boolean
   source: ScoringSource
   onExit: () => void
+  returnTo?: Route
   userId: string
   rosters: WalkUpRosters
   music: WalkUpMusic
@@ -2881,7 +2885,8 @@ function ScoringPanel(props: {
     leave,
     true,
     props.allowNavigation,
-    props.onNavigationApproved
+    props.onNavigationApproved,
+    props.returnTo
   )
   const { onBeforeLeave } = props
   useEffect(() => onBeforeLeave?.(leave), [onBeforeLeave, leave])
