@@ -1,13 +1,21 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { Text } from 'react-native'
 
-import { installFrameClock, runFrames } from '../../test/frameClock'
+import { propsOf } from '../../test/fiberProps'
+import { FRAME_MS, installFrameClock, runFrames } from '../../test/frameClock'
 import { mount, settle, unmount } from '../../test/gameFormDom'
 import { steadily } from '../../test/steadyClock'
 import { Button } from './Button'
 import { DangerText } from './DangerText'
-import { EasedHolds } from './EasedHolds'
+import {
+  AnimatedPressable,
+  EasedHolds,
+  HeldPressable,
+  HeldRow,
+  HeldTogether
+} from './EasedHolds'
 
 let hold: (held: boolean) => void = () => undefined
 let pressed: string[] = []
@@ -33,6 +41,39 @@ function Pair({ held = false }: { held?: boolean }): React.ReactElement {
         }}
       />
     </>
+  )
+}
+
+let add: () => void = () => undefined
+
+/** Five rows of four buttons held together, and one more row with each `add`. */
+function Many(): React.ReactElement {
+  const [held, setHeld] = React.useState(false)
+  const [count, setCount] = React.useState(5)
+  hold = setHeld
+  add = () => {
+    setCount(before => before + 1)
+  }
+  return (
+    <HeldTogether held={held} faint={0.4}>
+      {Array.from({ length: count }).map((_, row) => (
+        <HeldRow key={row}>
+          {[0, 1, 2, 3].map(place => (
+            <HeldPressable
+              key={place}
+              label={`Reject ${row * 4 + place}`}
+              pressedTo={0.6}
+              style={{ width: 44 }}
+              onPress={() => {
+                pressed.push(String(row * 4 + place))
+              }}
+            >
+              <Text>x</Text>
+            </HeldPressable>
+          ))}
+        </HeldRow>
+      ))}
+    </HeldTogether>
   )
 }
 
@@ -183,5 +224,154 @@ describe('buttons held by a write', () => {
       await unmount()
       clock.restore()
     }
+  })
+
+  it('ease together in HeldTogether by a style for each row, held at once, and a row that comes is as faint and writes to no other', async () => {
+    await mount(<Many />)
+    const styles = (): unknown[] =>
+      propsOf<{ style: unknown[] }>(AnimatedPressable).flatMap(({ style }) =>
+        style.filter(
+          each =>
+            typeof each === 'object' &&
+            each != null &&
+            'viewDescriptors' in each
+        )
+      )
+    const byRow = (count: number): void => {
+      const all = styles()
+      expect(all).length(count * 4)
+      expect(new Set(all).size).equals(count)
+      for (const [index, each] of all.entries())
+        expect(each).equals(all[index - (index % 4)])
+    }
+    /** How often Reanimated writes to the buttons there are as a row comes. */
+    const writesOfARow = async (): Promise<number> => {
+      let writes = 0
+      const drawn = buttons() as Array<HTMLElement & { previousStyle?: object }>
+      for (const button of drawn) {
+        let was = button.previousStyle
+        // It keeps what it wrote last there, each time it writes.
+        Object.defineProperty(button, 'previousStyle', {
+          configurable: true,
+          get: () => was,
+          set: (now: object) => {
+            was = now
+            writes++
+          }
+        })
+      }
+      await act(async () => {
+        add()
+      })
+      await settle(50)
+      for (const button of drawn) {
+        const was = button.previousStyle
+        Object.defineProperty(button, 'previousStyle', {
+          configurable: true,
+          writable: true,
+          value: was
+        })
+      }
+      return writes
+    }
+    expect(await writesOfARow()).equals(0)
+    byRow(6)
+    await clickAll()
+    expect(pressed).length(24)
+    const clock = installFrameClock(performance.now())
+    /** How faint they are in each frame of the next 320 ms. */
+    const frames = async (): Promise<number[][]> => {
+      const seen: number[][] = []
+      for (let frame = 0; frame < 20; frame++) {
+        await runFrames(clock, FRAME_MS)
+        seen.push(opacities())
+      }
+      return seen
+    }
+    const check = (seen: number[][], end: number): void => {
+      for (const [first, ...rest] of seen)
+        for (const each of rest) expect(each).equals(first)
+      expect(
+        seen.filter(([first]) => first > 0.41 && first < 0.99)
+      ).lengthOf.least(3)
+      expect(seen.at(-1)![0]).closeTo(end, 0.001)
+    }
+    try {
+      await setHeld(true)
+      expect(heldNow().every(held => held)).equals(true)
+      check(await frames(), 0.4)
+      await clickAll()
+      expect(pressed).length(24)
+      await act(async () => {
+        add()
+      })
+      expect(opacities()).length(28)
+      for (const each of opacities().slice(24)) expect(each).closeTo(0.4, 0.001)
+      await setHeld(false)
+      check(await frames(), 1)
+    } finally {
+      clock.restore()
+    }
+    byRow(7)
+  })
+
+  it('ease one of a HeldTogether as it is pressed, and no other, with no view coming, going or standing in it', async () => {
+    await mount(<Many />)
+    const [first] = buttons()
+    // What is drawn stands in the button itself, with no view between the two.
+    const inside = (): Element[] => [...first.querySelectorAll('*')]
+    const drawn = inside()
+    expect(drawn).length(1)
+    expect(drawn[0].textContent).equals('x')
+    const moved: MutationRecord[] = []
+    const watch = new window.MutationObserver(records => {
+      moved.push(...records)
+    })
+    watch.observe(document.body, { childList: true, subtree: true })
+    const clock = installFrameClock(performance.now())
+    const frames = async (): Promise<number[][]> => {
+      const seen: number[][] = []
+      for (let frame = 0; frame < 20; frame++) {
+        await runFrames(clock, FRAME_MS)
+        seen.push(opacities())
+      }
+      return seen
+    }
+    try {
+      for (const press of [1, 2]) {
+        for (const [type, end] of [
+          ['mousedown', 0.6],
+          ['mouseup', 1]
+        ] as const) {
+          await mouse(first, type)
+          const seen = await frames()
+          expect(
+            seen.filter(([each]) => each > 0.61 && each < 0.99),
+            `${type} ${press}`
+          ).lengthOf.least(3)
+          expect(seen.at(-1)![0], `${type} ${press}`).closeTo(end, 0.001)
+          for (const [, ...others] of seen)
+            expect(others.every(opacity => opacity === 1)).equals(true)
+        }
+      }
+      // One that has been pressed still goes faint and back with the rest.
+      for (const [held, end] of [
+        [true, 0.4],
+        [false, 1]
+      ] as const) {
+        await setHeld(held)
+        const seen = await frames()
+        for (const [each, ...others] of seen)
+          for (const other of others) expect(other).closeTo(each, 0.001)
+        expect(seen.at(-1)![0]).closeTo(end, 0.001)
+      }
+    } finally {
+      clock.restore()
+    }
+    moved.push(...watch.takeRecords())
+    watch.disconnect()
+    expect(moved).length(0)
+    expect(buttons()[0]).equals(first)
+    expect(inside()).deep.equals(drawn)
   })
 })

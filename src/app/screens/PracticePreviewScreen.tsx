@@ -18,14 +18,8 @@ import { Reveal } from '../components/Reveal'
 import { usePaneWidth } from '../components/useBreakpoint'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
+import { bookedOverWords, shortfallReason } from '../scheduling/practiceWords'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-
-const reasons = {
-  blackout: 'all dates blacked out',
-  teamBusy: 'team or head coach busy',
-  noFieldTime: 'no field time'
-}
-const STOPPED = 'stopped at the build’s time limit'
 
 /** A practice of the preview, with the names of the teams that share its slot. */
 type SharedPractice = PracticePreview['practices'][number] & {
@@ -73,7 +67,7 @@ function sharedNames(preview: PracticePreview): Map<string, string[]> {
 function bookedOverText(booking: PracticeBookedOver | undefined): string {
   return booking == null
     ? ''
-    : ` · Booked over ${booking.league}’s ${booking.kind}: no free time was left`
+    : ` · ${bookedOverWords(booking)}: no free time was left`
 }
 
 function practicesByWeek(
@@ -277,9 +271,7 @@ export function PracticePreviewScreen({
                                 : ' weekend') +
                               (line.wanted === 1 ? ' practice' : ' practices') +
                               ' (' +
-                              (line.timeLimit === true
-                                ? STOPPED
-                                : reasons[line.cause]) +
+                              shortfallReason(line) +
                               ')'
                             }
                             subtitleNumberOfLines={0}

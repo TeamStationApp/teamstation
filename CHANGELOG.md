@@ -555,6 +555,7 @@
 - fixed: A player, team or division card dragged and let go where it cannot land, or refused by a locked lineup, travels back to its place instead of vanishing from under the finger. Picked up again on the way it is held at once, and a card dropped on a valid place still lands at once
 - fixed: When a game opens with empty positions, the markers on the field stand in their places at once, instead of jumping there
 - fixed: Tests: the coverage check of the app's screens counts a line only when a test ran it, no longer every line of a file that was merely loaded
+- fixed: On an iPhone held sideways, a dialog no longer flashes in the corner of the screen for a moment before it opens in the middle
 
 ## 1.6.2 (2026-12-18)
 
