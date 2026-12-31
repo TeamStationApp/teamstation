@@ -4896,6 +4896,199 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     }
   })
 
+  /**
+   * From now on each place this tile is sent to takes its player this long
+   * to load, its `readyState` short and its seek under way until then, as a
+   * phone's. Every place it is sent to.
+   */
+  const seekTakes = (tile: FakeTile, ms: number): number[] => {
+    const sent: number[] = []
+    let at = tile.currentTime
+    let landing: ReturnType<typeof setTimeout> | undefined
+    Object.defineProperty(tile, 'currentTime', {
+      configurable: true,
+      get: () => at,
+      set: (to: number) => {
+        at = to
+        if (playing) return
+        sent.push(to)
+        tile.readyState = 2
+        tile.seeking = true
+        clearTimeout(landing)
+        landing = setTimeout(() => {
+          tile.readyState = 4
+          tile.seeking = false
+        }, ms)
+      }
+    })
+    return sent
+  }
+
+  it('times the landing from the open after a hold the seek’s own loading caused, on tiles short only after it (U21)', async function () {
+    this.timeout(20_000)
+    // Phone tiles: they say only that they are ready, and still say so as
+    // the seek is made.
+    const { mc, tiles } = await grid(four, {}, undefined, ['A', 'B', 'C', 'D'])
+    playOn(tiles)
+    await ticks(2)
+    await act(async () => {
+      mc().goTo(T0 + 400_000)
+    })
+    expect(tiles.A.paused, 'not held at the seek').equals(false)
+    for (const tile of Object.values(tiles)) tile.readyState = 2
+    await until(() => tiles.A.paused, 3000)
+    expect(tiles.A.paused, 'held once the grace is over').equals(true)
+    await ticks(LANDING_MS / 1000)
+    tiles.B.currentTime = 399.3
+    for (const tile of Object.values(tiles)) tile.readyState = 4
+    await until(() => !tiles.A.paused, 3000)
+    expect(tiles.A.paused).equals(false)
+    expect(tiles.B.paused, 'joined, not nudged').equals(true)
+    expect(tiles.B.currentTime).equals(400 + JOIN_LEAD_SEC)
+  })
+
+  it('opens with the steady rule after a phone tile that played since the seek runs dry (U21a)', async function () {
+    this.timeout(20_000)
+    const { mc, tiles } = await grid(four, {}, undefined, ['A', 'B', 'C', 'D'])
+    playOn(tiles)
+    await ticks(2)
+    await act(async () => {
+      mc().goTo(T0 + 400_000)
+    })
+    await ticks(LANDING_MS / 1000 + 1)
+    tiles.A.readyState = 2
+    await until(() => tiles.A.paused, 1500)
+    expect(tiles.A.paused).equals(true)
+    tiles.B.currentTime = tiles.A.currentTime - 0.7
+    tiles.A.readyState = 4
+    await until(() => !tiles.A.paused, 3000)
+    expect(tiles.A.paused).equals(false)
+    expect(tiles.B.paused, 'not joined').equals(false)
+    expect(tiles.B.playbackRate).closeTo(nudgeRate(0.7), 0.01)
+  })
+
+  /**
+   * Seeks these tiles past what they hold, and has every player land 4 s
+   * short of the moment, 400 s, before the grid opens.
+   */
+  const landShort = async (
+    mc: () => MultiCam,
+    tiles: Record<string, FakeTile>,
+    ready: string[]
+  ): Promise<void> => {
+    for (const tile of Object.values(tiles)) fill(tile, [0, 300])
+    await act(async () => {
+      mc().goTo(T0 + 400_000)
+    })
+    await ticks(3)
+    expect(tiles.A.paused).equals(true)
+    for (const id of ready) {
+      tiles[id].currentTime = 396
+      fill(tiles[id], [390, 600])
+    }
+  }
+
+  it('never joins a lone angle at the open, however far off it landed (U22)', async function () {
+    this.timeout(20_000)
+    const { mc, tiles } = await grid(
+      { videos: [video('A', 0)], order: ['A'] },
+      {},
+      full,
+      ['A']
+    )
+    playOn(tiles)
+    await landShort(mc, tiles, ['A'])
+    await until(() => !tiles.A.paused, 1500)
+    expect(tiles.A.paused).equals(false)
+    expect(tiles.A.currentTime).within(400, 400.1)
+    const held = tiles.A.pauses
+    await ticks(2)
+    expect(tiles.A.pauses, 'plays on').equals(held)
+    expect(mc().waiting).equals(false)
+  })
+
+  it('leaves the heard tile playing at the open when every tile landed 4 s off, and joins the others to it (U22a)', async function () {
+    this.timeout(20_000)
+    const { mc, tiles } = await grid(four, {}, full, ['A', 'B', 'C', 'D'])
+    playOn(tiles)
+    await landShort(mc, tiles, ['A', 'B', 'C', 'D'])
+    await until(() => !tiles.A.paused, 1500)
+    expect(tiles.A.paused, 'the heard tile plays').equals(false)
+    expect(tiles.A.currentTime).within(400, 400.1)
+    for (const id of ['B', 'C', 'D']) {
+      expect(tiles[id].paused, `${id} joins`).equals(true)
+      expect(tiles[id].currentTime).equals(400 + JOIN_LEAD_SEC)
+    }
+    const held = tiles.A.pauses
+    await ticks(2)
+    expect(tiles.A.pauses, 'never held again').equals(held)
+    for (const id of ['B', 'C', 'D']) {
+      expect(tiles[id].paused, `${id} started`).equals(false)
+      expect(tiles[id].currentTime).closeTo(tiles.A.currentTime, 0.1)
+    }
+  })
+
+  it('leaves one tile playing at the open when the heard one is left out and the rest landed 4 s off (U22b)', async function () {
+    this.timeout(30_000)
+    const { mc, tiles } = await grid(four, {}, full, ['A', 'B', 'C', 'D'])
+    playOn(tiles)
+    await landShort(mc, tiles, ['B', 'C', 'D'])
+    // A never fills, and the grid goes without it.
+    await until(() => !tiles.B.paused, LEAVE_OUT_MS + 2000)
+    expect(tiles.A.paused).equals(true)
+    expect(tiles.B.paused).equals(false)
+    expect(tiles.C.paused, 'C joins').equals(true)
+    expect(tiles.D.paused, 'D joins').equals(true)
+    const held = tiles.B.pauses
+    await ticks(2)
+    expect(tiles.B.pauses, 'plays on').equals(held)
+  })
+
+  /** B on Safari's own HLS, about to be joined ahead of what it holds. */
+  const safariJoin = async (
+    loadsInMs: number
+  ): Promise<{ tiles: Record<string, FakeTile>; held: number }> => {
+    const { mc, tiles } = await grid({}, {}, tiles => {
+      full(tiles)
+      tiles.B.src = 'https://media/B.m3u8'
+    })
+    playOn(tiles)
+    await act(async () => {
+      mc().goTo(T0 + 200_000)
+    })
+    seekTakes(tiles.B, loadsInMs)
+    playing = true
+    tiles.B.currentTime = tiles.A.currentTime - 60 - 0.7
+    playing = false
+    // Paused, it holds half a second past where it stood.
+    fill(tiles.B, [100, tiles.B.currentTime + 1.1])
+    // Before the join: a dry check can come right after it.
+    const held = tiles.A.pauses
+    await until(() => tiles.B.paused, 1500)
+    return { tiles, held }
+  }
+
+  it('does not stop the grid for the landing join of a tile Safari plays (U23)', async function () {
+    this.timeout(12_000)
+    const { tiles, held } = await safariJoin(700)
+    expect(tiles.B.paused, 'joined').equals(true)
+    await wait(700)
+    fill(tiles.B, [tiles.B.currentTime, tiles.B.currentTime + 0.5])
+    await until(() => !tiles.B.paused, 2000)
+    expect(tiles.B.paused, 'started on the game').equals(false)
+    expect(tiles.B.currentTime).closeTo(tiles.A.currentTime - 60, 0.1)
+    expect(tiles.A.pauses, 'A was never held').equals(held)
+  })
+
+  it('stops the grid for a tile Safari plays that has not loaded by the time its landing join is given up (U23a)', async function () {
+    this.timeout(12_000)
+    const { tiles, held } = await safariJoin(60_000)
+    await wait(SEEK_GRACE_MS - 200)
+    expect(tiles.A.pauses, 'not within the grace').equals(held)
+    await until(() => tiles.A.paused, (JOIN_LEAD_SEC + LANDING_LATE_SEC) * 1000)
+    expect(tiles.A.paused).equals(true)
+  })
+
   it('keeps a tile at the far side of a hole waiting there inside the window, and starts it where it stands (U17)', async function () {
     this.timeout(15_000)
     // B's camera was away for 8 s after its first 100 s.

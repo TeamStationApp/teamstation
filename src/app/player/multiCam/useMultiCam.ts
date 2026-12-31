@@ -771,13 +771,33 @@ export function useMultiCam(
    * seek caused. Null before any seek, so a cold open keeps the steady rule.
    */
   const landingFrom = useRef<number | null>(null)
-  /** Tiles joined since then: one landing join each, then the steady rule. */
-  const landedJoins = useRef(new Set<string>())
   /**
-   * The viewer's last seek left the grid held, so the gate's next open is
-   * that seek's landing. Only `goTo` sets it; a hold no seek caused does not.
+   * Tiles joined since then, and when: one landing join each, then the
+   * steady rule.
+   */
+  const landedJoins = useRef(new Map<string, number>())
+  /**
+   * The viewer's last seek left the grid held, at once or for a tile still
+   * loading for it (`unlanded`), so the gate's next open is that seek's
+   * landing. A hold no seek caused does not set it.
    */
   const seekHeld = useRef(false)
+  /**
+   * The tiles the viewer's last seek sent somewhere that have drawn nothing
+   * since. A phone's player still says it is ready as the seek is made, so
+   * the grid plays on and is held only once the seek's grace is over.
+   */
+  const unlanded = useRef(new Set<string>())
+  /** The hold about to be made for these tiles, if it is the last seek's. */
+  const noteSeekHold = (short: VideoSummary[]): void => {
+    if (short.some(video => unlanded.current.has(video.id)))
+      seekHeld.current = true
+  }
+  /**
+   * The tiles the grid's open keeps playing, for the others to join: the one
+   * it starts from, and one that runs already where that is still landing.
+   */
+  const carriers = useRef(new Set<string>())
   /** When each tile the grid is waiting for was first seen short of enough. */
   const shortSince = useRef(new Map<string, number>())
   /**
@@ -1686,6 +1706,7 @@ export function useMultiCam(
         })
         if (correction.kind === 'park') {
           farSent.current.delete(video.id)
+          unlanded.current.delete(video.id)
           // Parked, it plays again only from a join or a gate's start.
           refilling.current.delete(video.id)
           intents.current.set(video.id, false)
@@ -1812,10 +1833,16 @@ export function useMultiCam(
           run &&
           crawl.current == null &&
           target != null
+        // At the open the heard tile and the one the grid starts from are
+        // never joined: joined with the rest, a grid that landed far off had
+        // nothing playing for any of them to join.
         const sinceSeekMs =
           landingFrom.current == null ||
           (mode === 'open' &&
-            (sentAcross.current.has(video.id) || isLanding(element)))
+            (sentAcross.current.has(video.id) ||
+              isLanding(element) ||
+              video.id === heardRef.current ||
+              carriers.current.has(video.id)))
             ? null
             : Date.now() - landingFrom.current
         const step = steps
@@ -1841,7 +1868,7 @@ export function useMultiCam(
                 }
           )
           const landing = sinceSeekMs != null && sinceSeekMs < LANDING_MS
-          if (landing) landedJoins.current.add(video.id)
+          if (landing) landedJoins.current.set(video.id, Date.now())
           joinAheadRef.current(
             video,
             element,
@@ -1985,9 +2012,14 @@ export function useMultiCam(
    * says how much it holds, only for a seek already made: a join sets the time
    * ahead to where the game will reach it, and each join again pushes it
    * further, so a starved tile forgiven for a join would never be found dry,
-   * and never held or left out. A phone's says nothing of what it holds and
-   * buffers after every seek, a join's too: it keeps the grace for a join, as
-   * it always has.
+   * and never held or left out. Its one landing join after a viewer's seek
+   * is the exception, since there is only the one: it has a seek's grace from
+   * when it was sent, as the exact seek it stands in for has, and another
+   * from when the game reaches its place, until it is sent further ahead.
+   * Without it Safari's player, which loads little ahead of a paused video,
+   * stopped the grid for the join that lands it. A phone's says nothing of
+   * what it holds and buffers after every seek, a join's too: it keeps the
+   * grace for a join, as it always has.
    */
   const runningDry = useCallback(
     (video: VideoSummary, now: number, alone: boolean): boolean => {
@@ -2002,10 +2034,9 @@ export function useMultiCam(
       // tile keeps its grace, and a browser's its measure.
       const joiningAhead = seeked != null && seeked > now
       if (byWord) {
-        return (
-          (joiningAhead && buffer.aheadSec != null) ||
-          !isOurSilence(now, seeked)
-        )
+        if (joiningAhead && buffer.aheadSec != null)
+          return !isOurSilence(now, landedJoins.current.get(video.id))
+        return !isOurSilence(now, seeked)
       }
       return buffer.aheadSec != null || !isOurSilence(now, seeked)
     },
@@ -2258,6 +2289,7 @@ export function useMultiCam(
       for (const id of out) {
         leftOut.current.add(id)
         shortSince.current.delete(id)
+        unlanded.current.delete(id)
       }
       if (out.length > 0) showLeftOut()
       if (!waits.every(wait => wait.ready || out.includes(wait.id))) {
@@ -2331,6 +2363,13 @@ export function useMultiCam(
         landedJoins.current.clear()
         seekHeld.current = false
       }
+      const runs = [from, ...waited].find(video => {
+        const element = elements.current.get(video?.id ?? '')
+        return element != null && !isLanding(element)
+      })
+      carriers.current = new Set(
+        [from, runs].flatMap(video => (video == null ? [] : [video.id]))
+      )
       alignTo(startAt, undefined, undefined, 'open')
       sentAcross.current.clear()
       return true
@@ -2380,11 +2419,13 @@ export function useMultiCam(
         !isOurSilence(now, seekedAt.current.get(video.id))
       ) {
         drewAt.current.set(video.id, now)
+        unlanded.current.delete(video.id)
       }
     }
     const dry = list.filter(video => runningDry(video, now, list.length === 1))
     if (dry.length === 0) return
     markRefilling(dry, now)
+    noteSeekHold(dry)
     hold()
     setWaiting(anyPicture())
   }
@@ -2508,6 +2549,7 @@ export function useMultiCam(
       const ours = isOurSilence(now, seekedAt.current.get(video.id))
       if (progressed && lastDrawn != null && !ours && !tileElement.paused) {
         drewAt.current.set(video.id, now)
+        unlanded.current.delete(video.id)
       }
       const stalled =
         started &&
@@ -2724,6 +2766,7 @@ export function useMultiCam(
       )
       if (flowing.current && (waitingNow || dry.length > 0)) {
         markRefilling(dry, now)
+        noteSeekHold(dry.length > 0 ? dry : list)
         hold()
       }
       if (!flowing.current) {
@@ -2891,8 +2934,10 @@ export function useMultiCam(
       landingFrom.current = Date.now()
       landedJoins.current.clear()
       sentAcross.current.clear()
+      const sent = awaited(wallMs)
+      unlanded.current = new Set(sent.map(video => video.id))
       if (flowing.current) {
-        const held = awaited(wallMs).map(video =>
+        const held = sent.map(video =>
           bufferAt(video, elements.current.get(video.id), wallMs)
         )
         if (!canStart(held)) flowing.current = false
