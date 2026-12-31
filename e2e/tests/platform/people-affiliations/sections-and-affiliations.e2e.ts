@@ -11,6 +11,7 @@ import {
 } from '../../../core/spec'
 import { recordPage } from '../../../core/video'
 import { pickPhotoFile } from '../../../rigs/app-shell/creationSteps'
+import { overlayScrollbars } from '../../../rigs/motionSession'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { atRowTop, pillBesideCount } from '../../../rigs/platform/geometry'
 import {
@@ -72,6 +73,8 @@ import {
  * Staff, Add Spectator and Add Player actions, and the Affiliations section
  * of a person's account (`people-affiliations` world on the group tree).
  * Groups are named `<name> <nonce>`, so each scenario reads its own world.
+ * The People lists are pictured without a scrollbar (`overlayScrollbars`),
+ * which not every Mason browser draws.
  */
 
 const WORLD = 'people-affiliations'
@@ -321,31 +324,33 @@ export default defineHarness({
       // A league's People lists its Admins and Staff only: its spectators,
       // families and followers are its divisions' and teams'.
       await waitForText(web, 'STAFF')
-      await ctx.checkpoint('league-people', {
-        expect: [
-          { text: 'ADMINS' },
-          { text: 'STAFF' },
-          { text: 'SPECTATORS', absent: true },
-          { text: 'FAMILY MEMBERS', absent: true },
-          { text: 'FOLLOWERS', absent: true },
-          { text: 'PLAYERS', absent: true }
-        ],
-        readBack: async () => {
-          const text = await bodyText(web)
-          for (const section of [
-            'PLAYERS',
-            'SPECTATORS',
-            'FAMILY MEMBERS',
-            'FOLLOWERS'
-          ])
-            expect(text, section).not.includes(section)
-          expect(
-            await leafCount(web, 'Mookie Betts'),
-            'no row for Mookie'
-          ).equals(0)
-          expect(text).not.includes('Guardian of Mookie Betts')
-        },
-        golden: await worldGolden(web, world)
+      await overlayScrollbars(web, async () => {
+        await ctx.checkpoint('league-people', {
+          expect: [
+            { text: 'ADMINS' },
+            { text: 'STAFF' },
+            { text: 'SPECTATORS', absent: true },
+            { text: 'FAMILY MEMBERS', absent: true },
+            { text: 'FOLLOWERS', absent: true },
+            { text: 'PLAYERS', absent: true }
+          ],
+          readBack: async () => {
+            const text = await bodyText(web)
+            for (const section of [
+              'PLAYERS',
+              'SPECTATORS',
+              'FAMILY MEMBERS',
+              'FOLLOWERS'
+            ])
+              expect(text, section).not.includes(section)
+            expect(
+              await leafCount(web, 'Mookie Betts'),
+              'no row for Mookie'
+            ).equals(0)
+            expect(text).not.includes('Guardian of Mookie Betts')
+          },
+          golden: await worldGolden(web, world)
+        })
       })
     },
 
@@ -358,20 +363,22 @@ export default defineHarness({
         'ADMINS'
       )
       await waitForText(web, 'Tim Raines')
-      await ctx.checkpoint('division-people', {
-        expect: [{ text: 'Tim Raines' }, { text: 'PLAYERS', absent: true }],
-        readBack: async () => {
-          expect(await leafCount(web, 'Mookie Betts')).equals(0)
-          expect(
-            await hasLabel(web, `Add Staff to ${name('Demo Regular')}`)
-          ).equals(true)
-          // The league's administrator is one here too, and says so in a
-          // badge at the row's upper right.
-          const rows = await badgeRows(web, 'League admin')
-          expect(rows, 'rows with a League admin badge').not.deep.equals([])
-          for (const row of rows) expectBadgeBeside(row)
-        },
-        golden: await worldGolden(web, world)
+      await overlayScrollbars(web, async () => {
+        await ctx.checkpoint('division-people', {
+          expect: [{ text: 'Tim Raines' }, { text: 'PLAYERS', absent: true }],
+          readBack: async () => {
+            expect(await leafCount(web, 'Mookie Betts')).equals(0)
+            expect(
+              await hasLabel(web, `Add Staff to ${name('Demo Regular')}`)
+            ).equals(true)
+            // The league's administrator is one here too, and says so in a
+            // badge at the row's upper right.
+            const rows = await badgeRows(web, 'League admin')
+            expect(rows, 'rows with a League admin badge').not.deep.equals([])
+            for (const row of rows) expectBadgeBeside(row)
+          },
+          golden: await worldGolden(web, world)
+        })
       })
     },
 
@@ -892,30 +899,34 @@ export default defineHarness({
       const teamPeople = peoplePath('team', world.ids.teamA)
       const web = await signedInAt(ctx, 'leagueAdmin', teamPeople, 'PLAYERS')
       await scrollToLeaf(web, 'STAFF')
-      await ctx.checkpoint('team-people', {
-        expect: [{ text: 'PLAYERS' }, { text: 'STAFF' }],
-        readBack: async () => {
-          for (const add of ADDS) {
-            const label = `${add} to ${hawks}`
-            const boxes = await pillAndCount(web, label)
-            expect(boxes, `${label} and its count`).not.equals(null)
-            expect(pillBesideCount(boxes!.pill, boxes!.count, label)).equals(
-              undefined
-            )
-          }
-        },
-        golden: await worldGolden(web, world)
+      await overlayScrollbars(web, async () => {
+        await ctx.checkpoint('team-people', {
+          expect: [{ text: 'PLAYERS' }, { text: 'STAFF' }],
+          readBack: async () => {
+            for (const add of ADDS) {
+              const label = `${add} to ${hawks}`
+              const boxes = await pillAndCount(web, label)
+              expect(boxes, `${label} and its count`).not.equals(null)
+              expect(pillBesideCount(boxes!.pill, boxes!.count, label)).equals(
+                undefined
+              )
+            }
+          },
+          golden: await worldGolden(web, world)
+        })
       })
 
       // Add Player asks whether to add an existing player or create one.
       await tapNamed(web, `Add Player to ${hawks}`)
       await waitForText(web, 'Create new player')
-      await ctx.checkpoint('team-add-player-sheet', {
-        expect: [
-          { text: 'Add existing player' },
-          { text: 'Create new player' }
-        ],
-        golden: await worldGolden(web, world)
+      await overlayScrollbars(web, async () => {
+        await ctx.checkpoint('team-add-player-sheet', {
+          expect: [
+            { text: 'Add existing player' },
+            { text: 'Create new player' }
+          ],
+          golden: await worldGolden(web, world)
+        })
       })
       await tapNamed(web, 'Create new player')
       await waitForLocation(
