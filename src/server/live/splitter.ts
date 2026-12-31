@@ -4250,7 +4250,13 @@ export function writerForTest(key: string): ChildProcess | undefined {
 
 /** Test-only: forget everything, so one test cannot see another's streams. */
 export function resetForTest(): void {
-  for (const entry of entries.values()) releaseOutputs(entry, 'test reset')
+  for (const entry of entries.values()) {
+    releaseOutputs(entry, 'test reset')
+    // Its writers go later, and each reports as it does. A publish that was
+    // never accepted is one `report` says nothing of.
+    entry.ingress.publishing = true
+    entry.ingress.accepted = false
+  }
   entries.clear()
   if (pollTimer != null) {
     clearInterval(pollTimer)
