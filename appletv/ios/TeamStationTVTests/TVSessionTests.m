@@ -313,15 +313,14 @@ typedef void (^TVReject)(NSString *, NSString *, NSError *);
 @property(nonatomic, strong) UIColor *shade;
 @property(nonatomic) CGFloat tintOpacity;
 @property(nonatomic) BOOL highlighted;
-- (void)applyReducedTransparency:(BOOL)solid;
 - (void)updateAppearance;
 @end
 @interface TVBlurTests : XCTestCase @end
 @implementation TVBlurTests
-- (void)testTintBlurFocusAndAccessibleFallback {
+- (void)testTintBlurAndFocus {
   TVBlurView *view = [[TVBlurView alloc] initWithFrame:CGRectMake(0, 0, 460, 100)];
   view.shade = UIColor.whiteColor; view.tintOpacity = 0.8;
-  [view applyReducedTransparency:NO]; [view layoutSubviews];
+  [view layoutSubviews];
   XCTAssertNotNil(view.blur.effect);
   XCTAssertEqualWithAccuracy(CGColorGetAlpha(view.tint.backgroundColor.CGColor), 0.8, 0.001);
   XCTAssertTrue(CGRectEqualToRect(view.blur.frame, view.bounds));
@@ -331,19 +330,13 @@ typedef void (^TVReject)(NSString *, NSString *, NSError *);
   XCTAssertTrue(view.clipsToBounds); XCTAssertFalse(view.userInteractionEnabled);
   view.highlighted = YES;
   XCTAssertGreaterThan(CGColorGetAlpha(view.focusLight.backgroundColor.CGColor), 0);
-  [view applyReducedTransparency:YES];
-  XCTAssertNil(view.blur.effect); XCTAssertEqualObjects(view.tint.backgroundColor, UIColor.whiteColor);
   view.shade = [UIColor colorWithWhite:0.8 alpha:1];
-  [view applyReducedTransparency:NO];
   CGFloat white = 0, alpha = 0; [view.tint.backgroundColor getWhite:&white alpha:&alpha];
   XCTAssertEqualWithAccuracy(white, 0.8, 0.001); XCTAssertEqualWithAccuracy(alpha, 0.8, 0.001);
-  [view applyReducedTransparency:YES]; [view.tint.backgroundColor getWhite:&white alpha:&alpha];
-  XCTAssertLessThan(white, 0.4); XCTAssertEqual(alpha, 1);
   view.highlighted = NO;
   XCTAssertEqual(CGColorGetAlpha(view.focusLight.backgroundColor.CGColor), 0);
   view.tintOpacity = 2; XCTAssertEqual(view.tintOpacity, 1);
   view.tintOpacity = -1; XCTAssertEqual(view.tintOpacity, 0);
-  [[NSNotificationCenter defaultCenter] postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
 }
 @end
 @interface TVPosterView : UIImageView
@@ -411,6 +404,19 @@ typedef void (^TVReject)(NSString *, NSString *, NSError *);
 @property(nonatomic, copy) NSString *gradientDirection;
 @property(nonatomic) CGFloat maxOpacity;
 @end
+// Views that count how often something has them look at the settings again.
+@interface TVCountedBlurView : TVBlurView
+@property(nonatomic) NSInteger updates;
+@end
+@implementation TVCountedBlurView
+- (void)updateAppearance { self.updates++; [super updateAppearance]; }
+@end
+@interface TVCountedPosterView : TVPosterView
+@property(nonatomic) NSInteger updates;
+@end
+@implementation TVCountedPosterView
+- (void)updateMotion { self.updates++; [super updateMotion]; }
+@end
 @interface TVPresentationTests : XCTestCase @end
 @implementation TVPresentationTests
 - (unsigned char)alphaOfImage:(UIImage *)image x:(size_t)x y:(size_t)y {
@@ -421,6 +427,28 @@ typedef void (^TVReject)(NSString *, NSString *, NSError *);
   unsigned char alpha = ((unsigned char *)CGBitmapContextGetData(context))[(y*width+x)*4+3];
   CGContextRelease(context); CGColorSpaceRelease(space);
   return alpha;
+}
+- (void)testSettingChangesReachNoView {
+  TVCountedBlurView *blur = [[TVCountedBlurView alloc] initWithFrame:CGRectMake(0,0,460,100)];
+  TVCountedPosterView *poster = [[TVCountedPosterView alloc] initWithFrame:CGRectMake(0,0,160,90)];
+  blur.updates = 0; poster.updates = 0;
+  for (NSNotificationName name in @[UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityReduceMotionStatusDidChangeNotification])
+    [[NSNotificationCenter defaultCenter] postNotificationName:name object:nil];
+  XCTAssertEqual(blur.updates,0); XCTAssertEqual(poster.updates,0);
+}
+- (void)testViewsStartTranslucentAndMoveWithFocus {
+  TVBlurView *blur = [[TVBlurView alloc] initWithFrame:CGRectMake(0,0,460,100)];
+  XCTAssertNotNil(blur.blur.effect);
+  XCTAssertEqualWithAccuracy(CGColorGetAlpha(blur.tint.backgroundColor.CGColor),blur.tintOpacity,0.001);
+  TVPosterView *poster = [[TVPosterView alloc] initWithFrame:CGRectMake(0,0,160,90)];
+  XCTAssertTrue(poster.adjustsImageWhenAncestorFocused);
+  poster.previewFocused = YES;
+  XCTAssertEqualWithAccuracy(poster.previewSurface.transform.a,1.1,0.001);
+  XCTAssertEqual(poster.previewSurface.motionEffects.count,2);
+  XCTAssertEqual(poster.previewSheen.alpha,1);
+  TVSearchCell *cell = [[TVSearchCell alloc] initWithFrame:CGRectMake(0,0,560,182)];
+  [cell applyFocus:YES];
+  XCTAssertEqualWithAccuracy(cell.transform.a,1.035,0.001);
 }
 - (void)testPosterRoundsArtworkWithoutClippingNativeFocus {
   UIImage *source = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(60,120)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
@@ -438,7 +466,7 @@ typedef void (^TVReject)(NSString *, NSString *, NSError *);
   UIImage *cached = poster.image;
   [poster layoutSubviews]; [poster updateMotion]; poster.previewFocused = YES;
   XCTAssertEqual(poster.image,cached);
-  XCTAssertEqual(poster.adjustsImageWhenAncestorFocused,!UIAccessibilityIsReduceMotionEnabled());
+  XCTAssertTrue(poster.adjustsImageWhenAncestorFocused);
   XCTAssertTrue(poster.previewSurface.clipsToBounds);
   XCTAssertEqual(poster.previewSurface.layer.cornerRadius,12);
   poster.contentMode = UIViewContentModeScaleAspectFit;
@@ -523,11 +551,9 @@ typedef void (^TVReject)(NSString *, NSString *, NSError *);
   poster.previewFocused = YES;
   poster.previewFocused = YES;
   XCTAssertTrue(poster.previewFocused);
-  if (!UIAccessibilityIsReduceMotionEnabled()) {
-    XCTAssertEqualWithAccuracy(poster.previewSurface.transform.a,1.1,0.001);
-    XCTAssertEqual(poster.previewSurface.motionEffects.count,2);
-    XCTAssertEqual(poster.previewSheen.alpha,1);
-  }
+  XCTAssertEqualWithAccuracy(poster.previewSurface.transform.a,1.1,0.001);
+  XCTAssertEqual(poster.previewSurface.motionEffects.count,2);
+  XCTAssertEqual(poster.previewSheen.alpha,1);
   poster.previewFocused = NO;
   XCTAssertFalse(poster.previewFocused);
   XCTAssertTrue(CGAffineTransformIsIdentity(poster.previewSurface.transform));
@@ -548,7 +574,7 @@ typedef void (^TVReject)(NSString *, NSString *, NSError *);
   [NSURLProtocol registerClass:TVFixtureProtocol.class];
   TVPosterView *poster = [[TVPosterView alloc] initWithFrame:CGRectMake(0,0,300,180)];
   [poster updateMotion];
-  XCTAssertEqual(poster.adjustsImageWhenAncestorFocused, !UIAccessibilityIsReduceMotionEnabled());
+  XCTAssertTrue(poster.adjustsImageWhenAncestorFocused);
   poster.uri = @"file:///not-remote"; XCTAssertNil(poster.task);
   poster.uri = @"https://poster.example.test/first";
   NSURLSessionDataTask *first = poster.task;
