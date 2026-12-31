@@ -15,6 +15,7 @@ import type { GameRecap } from '../../common/gameRecap'
 import type { GameSocket, GameSocketEvent } from '../../common/gameSocket'
 import { preferMotion } from '../../test/gameFormDom'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { steadily } from '../../test/steadyClock'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameScreen } from './GameScreen'
@@ -408,46 +409,59 @@ describe('the Recap pill', function () {
     }
   })
 
-  it('goes when the game is reopened: the article slides out as the next section slides in, with no empty frame', async () => {
-    restore()
-    restore = preferMotion(false)
-    for (const [fields, next, key, asked] of [
-      [PLAYING, 'Box score', 'boxScore', false],
-      [PLAYING, 'Box score', 'boxScore', true],
-      [{ ...PLAYING, videos: [LIVE_VIDEO] }, 'Videos', 'watch', true]
-    ] satisfies Array<
-      [Parameters<typeof pageOf>[0], string, string, boolean]
-    >) {
-      const { render, becomes, tabs } = pageOf({
-        ...FINAL,
-        videos: fields === PLAYING ? [] : [LIVE_VIDEO]
-      })
-      await render(asked ? { initialTab: 'recap' } : {})
-      await settle(400)
-      expect(selected()).equals('Recap')
-      expect(document.body.textContent).includes('Owls hold on')
-      await becomes(fields)
-      expect(selected()).equals(next)
-      // An address that names Recap is put right; one that names nothing stands.
-      expect(tabs).deep.equals(asked ? [key] : [])
-      // Both on the page, the article to the left of what takes over.
-      const leaving = key === 'watch' ? 'sections' : 'recap'
-      expect(document.body.textContent).includes('Owls hold on')
-      expect(page(leaving)!.getAttribute('aria-hidden')).equals('true')
-      expect(page(key)).not.equals(null)
-      if (key !== 'watch') {
-        expect(offset('recap')).lessThan(0)
-        expect(offset(key)).greaterThan(0)
+  it(
+    'goes when the game is reopened: the article slides out as the next section slides in, with no empty frame',
+    steadily(async () => {
+      restore()
+      restore = preferMotion(false)
+      for (const [fields, next, key, asked] of [
+        [PLAYING, 'Box score', 'boxScore', false],
+        [PLAYING, 'Box score', 'boxScore', true],
+        [{ ...PLAYING, videos: [LIVE_VIDEO] }, 'Videos', 'watch', true]
+      ] satisfies Array<
+        [Parameters<typeof pageOf>[0], string, string, boolean]
+      >) {
+        const { render, becomes, tabs } = pageOf({
+          ...FINAL,
+          videos: fields === PLAYING ? [] : [LIVE_VIDEO]
+        })
+        await render(asked ? { initialTab: 'recap' } : {})
+        await settle(400)
+        expect(selected()).equals('Recap')
+        expect(document.body.textContent).includes('Owls hold on')
+        await becomes(fields)
+        expect(selected()).equals(next)
+        // An address that names Recap is put right; one that names nothing stands.
+        expect(tabs).deep.equals(asked ? [key] : [])
+        // Both on the page, the article to the left of what takes over.
+        const leaving = key === 'watch' ? 'sections' : 'recap'
+        expect(document.body.textContent).includes('Owls hold on')
+        expect(page(leaving)!.getAttribute('aria-hidden')).equals('true')
+        expect(page(key)).not.equals(null)
+        if (key !== 'watch') {
+          expect(offset('recap')).lessThan(0)
+          expect(offset(key)).greaterThan(0)
+        }
+        // The hero of the page that comes changes as one that stays does.
+        const status = [
+          ...document.querySelectorAll('[data-testid="game-hero-status"]')
+        ].at(-1)!
+        expect(status.textContent).match(/final/i)
+        expect(status.textContent).match(/in progress/i)
+        await settle(700)
+        expect(
+          document.querySelector('[data-testid="game-hero-status"]')!
+            .textContent
+        ).not.match(/final/i)
+        expect(document.body.textContent).not.includes('Owls hold on')
+        expect(pills()).not.includes('Recap')
+        await act(async () => root?.unmount())
+        root = undefined
+        document.body.replaceChildren()
+        listeners.clear()
       }
-      await settle(700)
-      expect(document.body.textContent).not.includes('Owls hold on')
-      expect(pills()).not.includes('Recap')
-      await act(async () => root?.unmount())
-      root = undefined
-      document.body.replaceChildren()
-      listeners.clear()
-    }
-  })
+    })
+  )
 
   it('slides Plays out too, when an undo takes the game’s only pitch', async () => {
     restore()

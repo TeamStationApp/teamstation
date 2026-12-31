@@ -1,6 +1,12 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
-import Animated from 'react-native-reanimated'
+import Animated, {
+  interpolateColor,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -8,11 +14,17 @@ import {
   HeroReplayButton,
   type HeroReplayButtonProps
 } from './HeroReplayButton'
-import { InPlaceFade } from './InPlaceFade'
+import { InPlaceFade, widthOf } from './InPlaceFade'
 import { LivePill } from './LivePill'
-import { useSlidAcross } from './presenceMotion'
+import {
+  FADE_EASE,
+  FADE_IN_MS,
+  fromFirstFrame,
+  useSlidAcross
+} from './presenceMotion'
 import { Reveal } from './Reveal'
 import { SettingsGear } from './SettingsGear'
+import { SlideSlot } from './SlideSlot'
 import { TeamEmblem } from './TeamEmblem'
 import { useBreakpoint } from './useBreakpoint'
 import { VideoPoster } from './VideoPoster'
@@ -127,6 +139,11 @@ export interface GameHeroCardProps {
  * but a designed state: plenty of games are scored and never recorded, and a
  * panel says the score plainly where an empty grey rectangle would say
  * nothing at all.
+ *
+ * What a reopen or an End Game changes eases on a card already showing: the
+ * stats, the actions and the Live / Replay row grow and shrink, and the
+ * status, the winner's star and the records cross-fade. The first draw stands
+ * still.
  */
 /** One side's half of the card's stat block. */
 export interface TeamStatLine {
@@ -140,8 +157,73 @@ export interface TeamStatLine {
   kDef: number
 }
 
-/** Names the live pill among the status pill's words. */
-const LIVE_PILL = 'live pill'
+/** What the hero last drawn of a game showed, for the one that takes over. */
+export interface HeroHandover {
+  gameId: string
+  props: GameHeroCardProps
+  /** The card that drew it. */
+  card: object
+}
+
+/** What fades or eases on a card already showing, as one string. */
+const changing = (props: GameHeroCardProps): string =>
+  JSON.stringify([
+    props.status,
+    props.live,
+    props.winner,
+    props.awayScore,
+    props.homeScore,
+    props.awayRecord,
+    props.homeRecord,
+    props.replay?.kind,
+    props.teamStats != null,
+    props.actions != null,
+    props.onSettings != null
+  ])
+
+/**
+ * The hero of a page with two layouts, each with a card of its own. A change
+ * of the game can turn the page to the other layout: its card is first drawn
+ * as the one before it was, then takes the change, so that it eases as on a
+ * card that stays.
+ */
+export function HandedHeroCard({
+  gameId,
+  handover,
+  ...props
+}: GameHeroCardProps & {
+  gameId: string
+  handover: React.RefObject<HeroHandover | undefined>
+}): React.ReactElement {
+  const [card] = useState(() => ({}))
+  const [before, setBefore] = useState(() => {
+    const last = handover.current
+    return last?.gameId === gameId && changing(last.props) !== changing(props)
+      ? last.props
+      : undefined
+  })
+  useLayoutEffect(() => {
+    handover.current = { gameId, props, card }
+  })
+  useLayoutEffect(
+    () => () => {
+      // Gone with no card in its place, such as a phone on its side.
+      if (handover.current?.card === card) handover.current = undefined
+    },
+    [card, handover]
+  )
+  // Once it has been laid out: the star slides from its width.
+  useEffect(() => {
+    if (before == null) return
+    const frame = requestAnimationFrame(() => {
+      setBefore(undefined)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+    }
+  }, [before])
+  return <GameHeroCard {...(before ?? props)} />
+}
 
 export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
   const {
@@ -184,7 +266,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
   // Whether the gear takes room in its row: until it has shrunk away.
   const [geared, setGeared] = useState(props.onSettings != null)
   if (props.onSettings != null && !geared) setGeared(true)
-  const across = useSlidAcross(geared ? 'gear' : '')
+  const across = useSlidAcross(geared ? 'gear' : '', 'end')
   const ungear = (): void => {
     setGeared(false)
   }
@@ -208,40 +290,46 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     (date != null && date !== '') ||
     (venue != null && venue !== '')
 
-  const line =
-    teamStats == null ||
-    (teamStats.away == null && teamStats.home == null) ? null : (
-      <View style={styles.line}>
-        <StatLines name={awayName} stats={teamStats.away} />
-        <StatLines name={homeName} stats={teamStats.home} />
-      </View>
-    )
-
-  // The game goes live, and ends, with its page on show: each part comes and
-  // goes eased, moving what is under it.
-  const part = (content: React.ReactNode): React.ReactElement => (
-    <Reveal resizes shown={content != null}>
-      {content}
-    </Reveal>
-  )
+  const counted =
+    teamStats != null && (teamStats.away != null || teamStats.home != null)
+  const acts = actions != null
 
   const plain = compact || posterUrl == null || posterUrl === ''
   // The score rows, the stats line and the actions row each end in the card's
-  // inset, so the row takes one above only straight under the poster.
-  const replayRow =
-    replay == null ? null : (
-      <View
+  // inset, so the Live / Replay row takes one above only straight under the
+  // poster.
+  const rows = (
+    <>
+      <Reveal resizes shown={counted} style={styles.line}>
+        {teamStats != null && (
+          <>
+            <StatLines name={awayName} stats={teamStats.away} />
+            <StatLines name={homeName} stats={teamStats.home} />
+          </>
+        )}
+      </Reveal>
+      <Reveal resizes shown={acts}>
+        {actions}
+      </Reveal>
+      <Reveal
         testID="game-hero-replay-row"
+        resizes
+        shown={replay != null}
         style={[
           styles.replayRow,
-          !plain && line == null && actions == null && styles.replayRowAlone
+          !plain && !counted && !acts && styles.replayRowAlone
         ]}
       >
-        <InPlaceFade id={replay.kind} anchor="center">
-          <HeroReplayButton {...replay} />
-        </InPlaceFade>
-      </View>
-    )
+        {replay != null && (
+          <InPlaceFade id={replay.kind}>
+            <View style={styles.replayButton}>
+              <HeroReplayButton {...replay} />
+            </View>
+          </InPlaceFade>
+        )}
+      </Reveal>
+    </>
+  )
 
   if (plain) {
     // A light card, not the dark panel: the panel was drawn for a screen with
@@ -289,7 +377,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
               </InPlaceFade>
             </Reveal>
             <View style={styles.actions}>
-              <Animated.View layout={across}>
+              <Animated.View layout={across} testID="game-hero-status">
                 <Reveal eases shown={pill !== ''} onGone={unpill}>
                   <InPlaceFade id={lastPill.current} anchor="end">
                     {lastPill.current === LIVE_PILL ? (
@@ -332,7 +420,12 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             shown={!hasMeta}
             gapBefore={narrow ? theme.rem(theme.spaceSmRem) : undefined}
           >
-            <Text style={styles.plainStatus}>{status}</Text>
+            {/* Between the sides its middle stays; stacked, its left edge. */}
+            <View testID="game-hero-status">
+              <InPlaceFade id={status} anchor={narrow ? 'start' : 'center'}>
+                <Text style={styles.plainStatus}>{status}</Text>
+              </InPlaceFade>
+            </View>
           </Reveal>
           <ScoreLine
             teamId={props.homeTeamId}
@@ -347,9 +440,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             onPress={onOpenHomeTeam}
           />
         </View>
-        {part(line)}
-        {part(actions)}
-        {part(replayRow)}
+        {rows}
       </View>
     )
   }
@@ -370,7 +461,13 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
           <Text style={styles.team} numberOfLines={1}>
             {`${homeName} ${homeScore ?? ''}`.trim()}
           </Text>
-          {!pendingApproval && <Text style={styles.status}>{status}</Text>}
+          {!pendingApproval && (
+            <View testID="game-hero-status">
+              <InPlaceFade id={status} anchor="start">
+                <Text style={styles.status}>{status}</Text>
+              </InPlaceFade>
+            </View>
+          )}
         </View>
       </VideoPoster>
       {pendingApproval && (
@@ -378,12 +475,13 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
           <Text style={styles.statusChipText}>{status}</Text>
         </View>
       )}
-      {part(line)}
-      {part(actions)}
-      {part(replayRow)}
+      {rows}
     </View>
   )
 }
+
+/** Names the live pill among the status pill's words. */
+const LIVE_PILL = 'live pill'
 
 /**
  * `Hawks  4R · 7H · 1E`, leaving out what the plays cannot say.
@@ -490,34 +588,29 @@ function ScoreLine(props: {
    * ellipsis moved with it. `onPress` on the text itself changes no layout at
    * all, which on a card this tight is the whole point.
    */
-  const said = `${name}${won ? ' ★' : ''}`
   const nameText = (
-    <InPlaceFade
-      id={said}
-      anchor={alignEnd ? 'end' : 'start'}
-      style={styles.sideNameBox}
+    <Text
+      style={styles.sideName}
+      numberOfLines={1}
+      onPress={onPress}
+      accessibilityRole={onPress == null ? undefined : 'link'}
+      accessibilityLabel={won ? `${name} ★` : undefined}
     >
-      <Text
-        style={styles.sideName}
-        numberOfLines={1}
-        onPress={onPress}
-        accessibilityRole={onPress == null ? undefined : 'link'}
-      >
-        {said}
-      </Text>
-    </InPlaceFade>
+      {name}
+    </Text>
   )
-  // A run or an official result fades in where the last score stood.
-  const figure = (
-    <InPlaceFade
-      id={`${score ?? '–'}${won ? ' won' : ''}`}
-      anchor={stacked || alignEnd ? 'end' : 'start'}
-      style={stacked && styles.sideScoreStacked}
-    >
-      <Text style={[styles.sideScore, won && styles.sideScoreWon]}>
-        {score ?? '–'}
-      </Text>
-    </InPlaceFade>
+  // The name gives way to the star, and right-aligned slides with it.
+  const named = (
+    <View style={[styles.sideNamed, stacked && styles.sideNamedStacked]}>
+      <View style={styles.sideNameBox}>{nameText}</View>
+      <WinnerStar won={won} stacked={stacked} />
+    </View>
+  )
+  const words = record == null || record === '' ? note : `${note} · ${record}`
+  const noteText = (
+    <Text style={styles.sideNote} numberOfLines={1}>
+      {words}
+    </Text>
   )
 
   // Stacked — a phone — each side is one line: the name at the left margin and
@@ -527,12 +620,12 @@ function ScoreLine(props: {
       <View style={styles.sideStacked}>
         {mark}
         <View style={styles.sideRowText}>
-          {nameText}
-          <Text style={styles.sideNote} numberOfLines={1}>
-            {record == null || record === '' ? note : `${note} · ${record}`}
-          </Text>
+          {named}
+          <InPlaceFade id={words} anchor="start">
+            {noteText}
+          </InPlaceFade>
         </View>
-        {figure}
+        <SideScore score={score} won={won} stacked />
       </View>
     )
   }
@@ -543,13 +636,145 @@ function ScoreLine(props: {
     <View style={[styles.side, alignEnd && styles.sideEnd]}>
       <View style={[styles.sideNameRow, alignEnd && styles.sideNameRowEnd]}>
         {mark}
-        {nameText}
+        {named}
       </View>
-      {figure}
-      <Text style={styles.sideNote} numberOfLines={1}>
-        {record == null || record === '' ? note : `${note} · ${record}`}
-      </Text>
+      <SideScore score={score} won={won} alignEnd={alignEnd} />
+      <InPlaceFade id={words} anchor={alignEnd ? 'topEnd' : 'start'}>
+        {noteText}
+      </InPlaceFade>
     </View>
+  )
+}
+
+/**
+ * The star after a winner's name, whose room opens and closes beside it. A
+ * star's width is its font's, so one that may still come is measured before it
+ * does, unseen and out of the flow.
+ */
+function WinnerStar({
+  won,
+  stacked
+}: {
+  won: boolean
+  stacked: boolean
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const [width, setWidth] = useState<number>()
+  const view = useRef<React.ComponentRef<typeof View>>(null)
+  // One there from the first draw is as wide as it is until it has to go. The
+  // slot of one that may come has its width before it does: a style reaches
+  // the page a frame after what is in it.
+  const [stood] = useState(won)
+  const [turned, setTurned] = useState(false)
+  if (won !== stood && !turned) setTurned(true)
+  const star = (
+    <View
+      ref={view}
+      onLayout={event => {
+        setWidth(widthOf(view.current, event.nativeEvent.layout.width))
+      }}
+    >
+      <Star stacked={stacked} />
+    </View>
+  )
+  return (
+    <>
+      <View
+        testID="game-hero-star"
+        style={stacked ? styles.starStacked : styles.starAcross}
+      >
+        <SlideSlot shown={won} width={stood && !turned ? undefined : width}>
+          {star}
+        </SlideSlot>
+      </View>
+      {!won && !turned && width == null && (
+        <View aria-hidden pointerEvents="none" style={styles.starMeasured}>
+          {star}
+        </View>
+      )}
+    </>
+  )
+}
+
+/**
+ * The winner's star, which is said with the name. The app's font has none, so
+ * it comes from one of the device's, whose taller line has its baseline lower
+ * than the name's. A star that is not seen keeps the room of that line, and
+ * the one that is stands on the baseline of a gap in the name's font, which is
+ * where the name is: at the top of that room, or stacked in the middle of it.
+ */
+function Star({ stacked }: { stacked: boolean }): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <View aria-hidden>
+      <Text style={[styles.sideName, styles.starRoom]}>{'\u00a0★'}</Text>
+      <View style={[styles.starPlace, stacked && styles.starPlaceStacked]}>
+        <View style={styles.starLine}>
+          <Text style={styles.sideName}>{'\u00a0'}</Text>
+          <Text style={[styles.sideName, styles.star]}>★</Text>
+        </View>
+      </View>
+    </View>
+  )
+}
+
+interface SideScoreProps {
+  score: number | null
+  won: boolean
+}
+
+/**
+ * A side's score: a run or an official result fades in where the last one
+ * stood, and its colour eases as the side becomes the winner.
+ */
+function SideScore({
+  alignEnd = false,
+  stacked = false,
+  ...figure
+}: SideScoreProps & {
+  alignEnd?: boolean
+  stacked?: boolean
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <InPlaceFade
+      id={String(figure.score ?? '–')}
+      anchor={stacked || alignEnd ? 'end' : 'start'}
+      style={stacked && styles.sideScoreStacked}
+    >
+      <ScoreFigure {...figure} />
+    </InPlaceFade>
+  )
+}
+
+function ScoreFigure({ score, won }: SideScoreProps): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const winning = useSharedValue(won ? 1 : 0)
+  useEffect(() => {
+    winning.value = fromFirstFrame(
+      withTiming(won ? 1 : 0, {
+        duration: FADE_IN_MS,
+        easing: FADE_EASE,
+        reduceMotion: ReduceMotion.Never
+      })
+    )
+  }, [winning, won])
+  const { primaryTextColor, activeColor } = theme
+  const color = useAnimatedStyle(
+    () => ({
+      color: interpolateColor(
+        winning.value,
+        [0, 1],
+        [primaryTextColor, activeColor]
+      )
+    }),
+    [primaryTextColor, activeColor]
+  )
+  return (
+    <Animated.Text style={[styles.sideScore, color]}>
+      {score ?? '–'}
+    </Animated.Text>
   )
 }
 
@@ -559,7 +784,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderRadius: theme.rem(theme.radiusRem),
     borderWidth: 1,
     borderColor: theme.defaultBorderColor,
-    overflow: 'hidden',
     // Heavier than an ordinary card's. This one is the thing the screen is
     // about, and on the game screen the list passes underneath it — a shadow
     // is what says *underneath* rather than *cut off*.
@@ -567,7 +791,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     shadowOpacity: 1,
     shadowRadius: theme.rem(0.75),
     shadowOffset: { width: 0, height: theme.rem(0.25) },
-    elevation: elevationFor(theme.rem(0.75))
+    elevation: elevationFor(theme.rem(0.75)),
+    overflow: 'hidden'
   },
   over: {
     gap: theme.rem(0.0625)
@@ -588,12 +813,14 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // The Live / Replay row: the card's inset at the sides and below, and above
   // only where nothing over it already ends in that inset.
   replayRow: {
-    alignItems: 'center',
     paddingHorizontal: theme.rem(theme.cardContentInsetRem),
     paddingBottom: theme.rem(theme.cardContentInsetRem)
   },
   replayRowAlone: {
     paddingTop: theme.rem(theme.cardContentInsetRem)
+  },
+  replayButton: {
+    alignItems: 'center'
   },
   actions: {
     flexDirection: 'row',
@@ -671,9 +898,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.75)
   },
-  sideScoreWon: {
-    color: theme.activeColor
-  },
   plainStatus: {
     color: theme.secondaryTextColor,
     fontFamily: theme.semiBoldTextFont,
@@ -704,6 +928,57 @@ const getStyles = cacheStyles((theme: Theme) => ({
   sideNameRowEnd: {
     flexDirection: 'row-reverse'
   },
+  // The name and its star, which stays against it.
+  sideNamed: {
+    flexShrink: 1,
+    flexDirection: 'row',
+    alignItems: 'flex-start'
+  },
+  sideNamedStacked: {
+    alignItems: 'center'
+  },
+  sideNameBox: {
+    flexShrink: 1
+  },
+  // The star's line is taller than the name's and must not count, or the name,
+  // and stacked all that is below it, would move as the star came or went.
+  starAcross: {
+    marginBottom: -theme.rem(1)
+  },
+  // Stacked, its middle is the name's.
+  starStacked: {
+    marginVertical: -theme.rem(1)
+  },
+  // Wider than any star, which a box with no width would squeeze.
+  starMeasured: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: theme.rem(3),
+    alignItems: 'flex-start',
+    opacity: 0
+  },
+  starRoom: {
+    opacity: 0
+  },
+  starPlace: {
+    position: 'absolute',
+    top: 0,
+    left: 0
+  },
+  starPlaceStacked: {
+    bottom: 0,
+    justifyContent: 'center'
+  },
+  starLine: {
+    flexDirection: 'row',
+    alignItems: 'baseline'
+  },
+  // Out of the way of the gap, whose line is then no taller than the name's.
+  star: {
+    flexShrink: 0,
+    marginVertical: -theme.rem(1)
+  },
   // Stacked, one side per line, and a style of its own rather than `side`
   // with overrides. `flex: 1` is a basis of 0, and React Native keeps that
   // basis even under a later `flexBasis: 'auto'`, which it reads as unset.
@@ -726,9 +1001,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     flexShrink: 0
   },
 
-  sideNameBox: {
-    flexShrink: 1
-  },
   sideName: {
     color: theme.primaryTextColor,
     flexShrink: 1,
@@ -747,7 +1019,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderTopWidth: 1,
     borderTopColor: theme.defaultBorderColor,
     paddingHorizontal: theme.rem(theme.cardContentInsetRem),
-    paddingVertical: theme.rem(theme.cardContentInsetRem),
+    // By side, over the padding a `Reveal` gives what it holds.
+    paddingTop: theme.rem(theme.cardContentInsetRem),
+    paddingBottom: theme.rem(theme.cardContentInsetRem),
     gap: theme.rem(0.125)
   },
   lineText: {

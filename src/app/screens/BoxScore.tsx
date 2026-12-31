@@ -1,4 +1,4 @@
-import React, { useRef } from 'react'
+import React, { useMemo, useRef } from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -29,6 +29,7 @@ import { Reveal } from '../components/Reveal'
 import { TableRows } from '../components/TableRows'
 import { TickerText } from '../components/TickerText'
 import { usePaneWidth } from '../components/useBreakpoint'
+import { useManyChanged } from '../components/useManyChanged'
 import { lstrings } from '../locales/strings'
 import { cacheStyles } from '../theme/ThemeContext'
 import type { Theme } from '../theme/types'
@@ -141,9 +142,12 @@ function OfficialResultLine({
  * before the game an empty line score over "The game has not started", so
  * his first look is never a blank page.
  *
- * It stays on show while it is read again, and what changes in it eases. The
- * spinner of a first read fades out as the box fades in where it stood. A
- * line score, the words before a game and the key grow in and shrink out.
+ * It stays on show while it is read again, as the game is scored, reopened and
+ * ended, and what changes in it eases. The spinner of a first read fades out
+ * as the box fades in where it stood. A line score, the words before a game,
+ * each table and the key grow in and shrink out. A figure that changes fades
+ * in its cell; once many lines do, as on coming back to it after an inning
+ * away, the tables cross-fade as one.
  */
 export function BoxScore(props: BoxScoreProps): React.ReactElement {
   const { game, box, theme, first } = props
@@ -211,6 +215,7 @@ function BoxTables(
 ): React.ReactElement {
   const { game, box, theme, sideBySide, first, lineups, onOpenPlayer } = props
   const styles = getStyles(theme)
+  const many = useManyChanged(useMemo(() => wordsOf(box), [box]))
 
   const flags = box.statFlags ?? BASEBALL_STAT_FLAGS
   const sides = [
@@ -334,32 +339,34 @@ function BoxTables(
       style={styles.boxScore}
       testID="box-tables"
     >
-      {first != null ? (
-        <View style={styles.boxSide}>
-          {[...sides]
-            .sort((a, b) => (a.key === first ? -1 : b.key === first ? 1 : 0))
-            .map(side => (
+      <InPlaceFade id={String(many)}>
+        {first != null ? (
+          <View style={styles.boxSide}>
+            {[...sides]
+              .sort((a, b) => (a.key === first ? -1 : b.key === first ? 1 : 0))
+              .map(side => (
+                <View key={side.key}>{tables(side)}</View>
+              ))}
+          </View>
+        ) : sideBySide ? (
+          <View style={styles.boxColumns}>
+            {sides.map(side => (
+              <View key={side.key} style={styles.boxColumn}>
+                {tables(side)}
+              </View>
+            ))}
+          </View>
+        ) : (
+          // One long column rather than a row of pills. Four tables of nine
+          // rows is a scroll, not a decision, and a pill for each is four
+          // taps to read what one thumb can.
+          <View style={styles.boxSide}>
+            {[...sides].reverse().map(side => (
               <View key={side.key}>{tables(side)}</View>
             ))}
-        </View>
-      ) : sideBySide ? (
-        <View style={styles.boxColumns}>
-          {sides.map(side => (
-            <View key={side.key} style={styles.boxColumn}>
-              {tables(side)}
-            </View>
-          ))}
-        </View>
-      ) : (
-        // One long column rather than a row of pills. Four tables of nine
-        // rows is a scroll, not a decision, and a pill for each is four
-        // taps to read what one thumb can.
-        <View style={styles.boxSide}>
-          {[...sides].reverse().map(side => (
-            <View key={side.key}>{tables(side)}</View>
-          ))}
-        </View>
-      )}
+          </View>
+        )}
+      </InPlaceFade>
       <Reveal
         shown={props.keyShown}
         gapBefore={theme.rem(theme.spaceMdRem)}
@@ -377,6 +384,26 @@ function BoxTables(
       </Reveal>
     </ReducedCrossFade>
   )
+}
+
+/** The figures of each line of the tables. */
+function wordsOf(box: BoxScoreData): ReadonlyMap<string, string> {
+  const words = new Map<string, string>()
+  const say = <T extends BattingLine | PitchingRow>(
+    table: string,
+    rows: readonly T[],
+    columns: ReadonlyArray<StatColumn<T>>
+  ): void => {
+    rows.forEach((row, index) => {
+      words.set(
+        [table, row.teamId, row.userId ?? index].join(' '),
+        columns.map(column => column.value(row)).join(' ')
+      )
+    })
+  }
+  say<BattingLine>('batting', box.batting, allBattingColumns)
+  say('pitching', box.pitching, allPitchingColumns)
+  return words
 }
 
 /**
@@ -551,6 +578,7 @@ function LineScore(props: {
           nameWidth={LINE_NAME_MIN_REM}
           nameMaxWidth={(LINE_NAME_MAX_SHARE * paneWidth) / theme.rem(1)}
           columnWidth={2}
+          eases
           headBackground={theme.cardBackgroundColor}
           nameBackground={theme.cardBackgroundColor}
           sideways={sideways}
@@ -686,6 +714,7 @@ function BattingTable(props: {
         rowLabel={line => line.shortName ?? ''}
         compact
         nameWidth={PLAYER_NAME_REM}
+        eases
         headBackground={theme.backgroundColor}
         nameBackground={theme.backgroundColor}
         motion={motion}
@@ -802,6 +831,7 @@ function PitchingTable(props: {
         rowLabel={line => line.shortName ?? ''}
         compact
         nameWidth={PLAYER_NAME_REM}
+        eases
         headBackground={theme.backgroundColor}
         nameBackground={theme.backgroundColor}
         motion={motion}

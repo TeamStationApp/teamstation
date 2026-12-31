@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { BoxScore, TeamStationClient } from '../../common/api'
 import { useSceneReveals } from '../components/sceneShown'
+import { REREAD_FIRST_MS, REREAD_MAX_MS } from '../plays/usePlays'
 
 /**
  * How long after a notice the box is read again. A post sends two notices, a
@@ -20,8 +21,9 @@ const NO_BOX: BoxScore = { batting: [], pitching: [], stats: undefined }
  * over this one: a short wait after it while the tab is open, as the tab
  * opens otherwise. The box on show stays meanwhile. One read is out at a
  * time, and however much is heard during it, one more follows. A read that
- * fails is not tried again until the next notice, or until the tab opens
- * again.
+ * fails, or finds the server still working its figures out, which it does not
+ * say when it has, is tried again after a wait that grows, at the next notice
+ * or as the tab opens again, whichever comes first.
  */
 export function useGameBox(options: {
   client: TeamStationClient
@@ -39,42 +41,74 @@ export function useGameBox(options: {
   /** The read whose answer is awaited. */
   const reading = useRef<object | null>(null)
   const waiting = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** The wait for the next try, and how many came before it. */
+  const trying = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const tries = useRef(0)
   // Refs, so that a notice alone draws nothing: the page has other tabs.
   const latest = useRef({ client, gameId, wanted })
+
+  const stopTrying = useCallback((): void => {
+    if (trying.current != null) clearTimeout(trying.current)
+    trying.current = null
+  }, [])
 
   const readIfDue = useCallback((): void => {
     const { client, gameId, wanted } = latest.current
     if (!wanted || !due.current) return
     if (reading.current != null || waiting.current != null) return
     due.current = false
+    stopTrying()
     const mine = {}
     reading.current = mine
+    /** What was heard meanwhile is read now, and this again after a wait. */
+    const settle = (again: boolean): void => {
+      reading.current = null
+      readIfDue()
+      if (!again) tries.current = 0
+      else if (reading.current == null) {
+        due.current = true
+        trying.current = setTimeout(
+          () => {
+            trying.current = null
+            readIfDue()
+          },
+          Math.min(REREAD_FIRST_MS * 2 ** tries.current, REREAD_MAX_MS)
+        )
+        tries.current++
+      }
+    }
     client.boxScore(gameId).then(
       rows => {
         if (reading.current !== mine) return
-        reading.current = null
         setBox(rows)
-        readIfDue()
+        settle(rows.stats?.status === 'pending')
       },
       () => {
         if (reading.current !== mine) return
-        reading.current = null
         setBox(shown => shown ?? NO_BOX)
-        readIfDue()
-        // Still to be read, but by whatever comes next, not at once.
-        if (reading.current == null) due.current = true
+        settle(true)
       }
     )
-  }, [])
+  }, [stopTrying])
 
   const stopWaiting = useCallback((): void => {
     if (waiting.current != null) clearTimeout(waiting.current)
     waiting.current = null
-  }, [])
-  useEffect(() => stopWaiting, [stopWaiting])
+    stopTrying()
+    tries.current = 0
+  }, [stopTrying])
+  useEffect(
+    () => () => {
+      // An answer still on its way asks for nothing more.
+      reading.current = null
+      stopWaiting()
+    },
+    [stopWaiting]
+  )
 
   const hear = useCallback((): void => {
     due.current = true
+    tries.current = 0
     if (!latest.current.wanted || waiting.current != null) return
     waiting.current = setTimeout(() => {
       waiting.current = null
