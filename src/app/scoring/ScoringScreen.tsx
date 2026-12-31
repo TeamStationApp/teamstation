@@ -3262,7 +3262,7 @@ function ScoringPanel(props: {
     dirty: rosterChanged,
     // Never waits for this screen's own save: one still out reads as the
     // game's lineups before it, and its echo is told apart by its digest.
-    read: async () => (await props.client.gameLineups(gameId)).digest,
+    read: async () => await props.client.gameLineups(gameId),
     onReload: () => {
       if (currentSheet.current !== 'rosters') return
       followServer().catch(() => undefined)
