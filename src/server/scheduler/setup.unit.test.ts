@@ -112,7 +112,14 @@ describe('a division’s field priorities', () => {
             {
               division_id: 'div_b',
               field_ids: ['fld_b'],
-              field_ranks: { fld_b: 9 }
+              field_ranks: { fld_b: 9 },
+              blocks: [
+                {
+                  hours: [{ weekday: 2, start: '16:00', end: '19:00' }],
+                  weekdayPractices: 1,
+                  weekendPractices: 0
+                }
+              ]
             }
           ]
         }
@@ -129,8 +136,11 @@ describe('a division’s field priorities', () => {
             practices
           ])
         ).deep.equals([
-          [{ fld_a: 4.5 }, { fieldIds: [], fieldRanks: {} }],
-          [{}, { fieldIds: ['fld_b'], fieldRanks: { fld_b: 9 } }]
+          [{ fld_a: 4.5 }, { fieldIds: [], fieldRanks: {}, scheduled: false }],
+          [
+            {},
+            { fieldIds: ['fld_b'], fieldRanks: { fld_b: 9 }, scheduled: true }
+          ]
         ])
       }
     )

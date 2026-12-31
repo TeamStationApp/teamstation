@@ -11,7 +11,11 @@ import {
 } from '../../common/practiceSettings'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as rights from '../groups/rights'
-import { practiceSettingsOf, savePracticeSettings } from './practiceSettings'
+import {
+  practiceSettingsOf,
+  practiceSettingsOfAll,
+  savePracticeSettings
+} from './practiceSettings'
 import * as setup from './setup'
 
 const admin = { userId: 'owner', isAdmin: false, scopes: [] }
@@ -35,6 +39,7 @@ const chosen = asPracticeSettings({
 })
 const nothing = asPracticeSettings({ fieldRanks: {} })
 const stored = {
+  division_id: 'division',
   field_ids: chosen.fieldIds,
   blocks: chosen.blocks,
   // A date column can answer with dates, in any order.
@@ -64,6 +69,26 @@ describe('practice settings storage', () => {
         }
       )
     }
+  })
+  it('reads every division’s settings at once, the defaults for one that saved none, and nothing for none', async () => {
+    let reads = 0
+    await withQueryReplies(
+      query => {
+        reads++
+        expect(query.parameters).deep.equals(['division', 'other'])
+        return [stored]
+      },
+      async db => {
+        expect(await practiceSettingsOfAll(db, [])).deep.equals(new Map())
+        expect([
+          ...(await practiceSettingsOfAll(db, ['division', 'other']))
+        ]).deep.equals([
+          ['division', chosen],
+          ['other', nothing]
+        ])
+      }
+    )
+    expect(reads).equals(1)
   })
   it('locks the league, checks live fields including practice-only fields, and upserts one whole configuration', async () => {
     const check = mock.method(

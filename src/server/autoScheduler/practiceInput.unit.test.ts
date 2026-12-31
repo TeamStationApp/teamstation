@@ -32,6 +32,19 @@ const ownDivision = {
   starts_on: '2027-02-01',
   ends_on: '2027-05-15'
 }
+/** The same practice settings for every division asked for. */
+const eachDivision =
+  (value: object) =>
+  async (_db: unknown, ids: readonly string[]): Promise<Map<string, unknown>> =>
+    new Map(ids.map(id => [id, value]))
+/** A published practice as the read of the usual slots answers it. */
+const slot = (row: object): object => ({
+  divisionId: 's',
+  teamId: 'mine',
+  fieldId: 'f',
+  localStart: '2026-11-06 17:30',
+  ...row
+})
 describe('practice preparation calendar', () => {
   // One mock per test: a second `mock.method` on it would leave this one in
   // place after `restoreAll`, leaking into every later test file.
@@ -46,19 +59,23 @@ describe('practice preparation calendar', () => {
   })
   it('reads the run and outside coach’s teams, pending game days, pre-game buffer, team and field holds', async () => {
     mock.method(setup, 'divisionRows', async () => [ownDivision])
-    mock.method(settings, 'practiceSettingsOf', async () => ({
-      fieldIds: ['f', 'deleted', 'missing', 'main'],
-      blocks: [{ from: '2026-11-01', until: '2027-03-23' }],
-      blackouts: ['2027-03-08'],
-      timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }],
-      // Two fields share the top number; a stored one that is gone counts
-      // for nothing.
-      fieldRanks: { f: 12.5, deleted: 40 },
-      teamPreferences: {
-        mine: [{ weekday: 2, on: true, start: '17:00', end: '19:00' }],
-        gone: [{ weekday: 3, on: true, start: '17:00', end: '19:00' }]
-      }
-    }))
+    mock.method(
+      settings,
+      'practiceSettingsOfAll',
+      eachDivision({
+        fieldIds: ['f', 'deleted', 'missing', 'main'],
+        blocks: [{ from: '2026-11-01', until: '2027-03-23' }],
+        blackouts: ['2027-03-08'],
+        timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }],
+        // Two fields share the top number; a stored one that is gone counts
+        // for nothing.
+        fieldRanks: { f: 12.5, deleted: 40 },
+        teamPreferences: {
+          mine: [{ weekday: 2, on: true, start: '17:00', end: '19:00' }],
+          gone: [{ weekday: 3, on: true, start: '17:00', end: '19:00' }]
+        }
+      })
+    )
     const shared = {
       timezone: 'America/New_York',
       startsOn: null,
@@ -102,11 +119,11 @@ describe('practice preparation calendar', () => {
     )
     mock.method(
       hours,
-      'leagueFieldWindowsOf',
+      'leagueRowsOf',
       async () =>
         new Map([
           [
-            'f',
+            hours.rowKey('L', 'f'),
             {
               fieldId: 'f',
               windows: null,
@@ -192,7 +209,7 @@ describe('practice preparation calendar', () => {
         ['from "venue_claims"', []],
         [
           'from "league_schedule_setups"',
-          [{ avoid_head_coach_conflicts: true }]
+          [{ league_id: 'L', avoid_head_coach_conflicts: true }]
         ],
         [
           'from "division_schedule_settings"',
@@ -200,17 +217,18 @@ describe('practice preparation calendar', () => {
         ],
         [
           'from "team_events"',
-          [{ teamId: 'mine', fieldId: 'f', localStart: '2026-11-06 17:30' }],
+          [
+            slot({ id: 'one', teamId: 'mine' }),
+            // A team this build does not place, and one off the windows' days.
+            slot({ id: 'two', teamId: 'joined' }),
+            slot({ id: 'three', localStart: '2026-10-31 17:30' })
+          ],
           q => {
+            // Either scheduler's marker makes a published start a guide.
             expect(q.sql).includes('"practice_preview_id" is not null')
+            expect(q.sql).includes('"schedule_preview_id" is not null')
             expect(q.sql).includes('"field_id" is not null')
-            expect(q.parameters).includes.members([
-              'mine',
-              'scheduled',
-              's',
-              'America/New_York'
-            ])
-            expect(q.parameters).not.includes('outside')
+            expect(q.parameters).includes.members(['scheduled', 's'])
             expect(q.parameters.filter(p => p instanceof Date)).deep.equals([
               new Date('2026-11-01T04:00:00Z'),
               new Date('2027-03-24T04:00:00Z')
@@ -314,12 +332,16 @@ describe('practice preparation calendar', () => {
       ownDivision,
       { ...ownDivision, id: 'utc', timezone: 'UTC' }
     ])
-    mock.method(settings, 'practiceSettingsOf', async () => ({
-      fieldIds: [],
-      blocks: [],
-      blackouts: [],
-      timedBlackouts: []
-    }))
+    mock.method(
+      settings,
+      'practiceSettingsOfAll',
+      eachDivision({
+        fieldIds: [],
+        blocks: [],
+        blackouts: [],
+        timedBlackouts: []
+      })
+    )
     mock.method(calendar, 'occupancy', async () => [])
     mock.method(calendar, 'teamEventHolds', async () => ({
       fieldHolds: [],
@@ -347,7 +369,7 @@ describe('practice preparation calendar', () => {
         ],
         [
           'from "league_schedule_setups"',
-          [{ avoid_head_coach_conflicts: false }]
+          [{ league_id: 'L', avoid_head_coach_conflicts: false }]
         ]
       ],
       async db => {
@@ -393,12 +415,19 @@ describe('practice preparation calendar', () => {
       coach: { teamIds: new Set() },
       assistant: { teamIds: new Set() }
     }))
-    mock.method(settings, 'practiceSettingsOf', async () => ({
-      fieldIds: [],
-      blocks: [],
-      blackouts: [],
-      timedBlackouts: []
-    }))
+    mock.method(
+      settings,
+      'practiceSettingsOfAll',
+      eachDivision({
+        fieldIds: ['f'],
+        blocks: [],
+        blackouts: [],
+        timedBlackouts: []
+      })
+    )
+    mock.method(facts, 'fieldFacts', async () => new Map())
+    mock.method(hours, 'leagueRowsOf', async () => new Map())
+    mock.method(ownership, 'venueRoles', async () => new Map())
     mock.method(calendar, 'occupancy', async () => [])
     mock.method(calendar, 'teamEventHolds', async () => ({
       fieldHolds: [
@@ -455,7 +484,7 @@ describe('practice preparation calendar', () => {
         ],
         [
           'from "league_schedule_setups"',
-          [{ avoid_head_coach_conflicts: false }]
+          [{ league_id: 'L', avoid_head_coach_conflicts: false }]
         ]
       ],
       async db => {
@@ -513,19 +542,23 @@ describe('practice preparation calendar', () => {
   })
   it('skips the coach and game buffer queries when the league turns the rule off and there are no games', async () => {
     mock.method(setup, 'divisionRows', async () => [ownDivision])
-    mock.method(settings, 'practiceSettingsOf', async () => ({
-      fieldIds: [],
-      blocks: [],
-      blackouts: [],
-      timedBlackouts: []
-    }))
+    mock.method(
+      settings,
+      'practiceSettingsOfAll',
+      eachDivision({
+        fieldIds: [],
+        blocks: [],
+        blackouts: [],
+        timedBlackouts: []
+      })
+    )
     const coach = mock.method(snapshots, 'headCoachesOf', async () => ({}))
     await withQueryReplies(
       [
         ['from "division_teams"', []],
         [
           'from "league_schedule_setups"',
-          [{ avoid_head_coach_conflicts: false }]
+          [{ league_id: 'L', avoid_head_coach_conflicts: false }]
         ]
       ],
       async db => {
@@ -539,20 +572,24 @@ describe('practice preparation calendar', () => {
   })
   it('reports an overlong legacy practice calendar to the administrator at preparation', async () => {
     mock.method(setup, 'divisionRows', async () => [ownDivision])
-    mock.method(settings, 'practiceSettingsOf', async () => ({
-      fieldIds: [],
-      blocks: [
-        {
-          from: '2027-03-01',
-          until: '2030-03-01',
-          weekdayPractices: 1,
-          weekendPractices: 0,
-          hours: []
-        }
-      ],
-      blackouts: [],
-      timedBlackouts: []
-    }))
+    mock.method(
+      settings,
+      'practiceSettingsOfAll',
+      eachDivision({
+        fieldIds: [],
+        blocks: [
+          {
+            from: '2027-03-01',
+            until: '2030-03-01',
+            weekdayPractices: 1,
+            weekendPractices: 0,
+            hours: []
+          }
+        ],
+        blackouts: [],
+        timedBlackouts: []
+      })
+    )
     await withQueryReplies([['from "division_teams"', []]], async db => {
       await assert.rejects(practiceInput(db, actor, 'L', ['s'], clock), {
         code: 'badRequest',
@@ -610,12 +647,16 @@ describe('practice preparation calendar', () => {
     /** League L's practice input, with the field's venue owned by `owners`. */
     async function build(owners: string[]): Promise<PracticeSnapshot> {
       mock.method(setup, 'divisionRows', async () => [ownDivision])
-      mock.method(settings, 'practiceSettingsOf', async () => ({
-        fieldIds: ['f'],
-        blocks: [],
-        blackouts: [],
-        timedBlackouts: []
-      }))
+      mock.method(
+        settings,
+        'practiceSettingsOfAll',
+        eachDivision({
+          fieldIds: ['f'],
+          blocks: [],
+          blackouts: [],
+          timedBlackouts: []
+        })
+      )
       mock.method(
         facts,
         'fieldFacts',
@@ -637,11 +678,11 @@ describe('practice preparation calendar', () => {
       )
       mock.method(
         hours,
-        'leagueFieldWindowsOf',
+        'leagueRowsOf',
         async () =>
           new Map([
             [
-              'f',
+              hours.rowKey('L', 'f'),
               {
                 fieldId: 'f',
                 windows: [
@@ -689,7 +730,7 @@ describe('practice preparation calendar', () => {
           q.sql.includes('from "division_teams"')
             ? [{ id: 'mine', name: 'Hawks', division_id: 's' }]
             : q.sql.includes('from "league_schedule_setups"')
-              ? [{ avoid_head_coach_conflicts: false }]
+              ? [{ league_id: 'L', avoid_head_coach_conflicts: false }]
               : [],
         async db => {
           snap = await practiceInput(db, actor, 'L', ['s'], clock)

@@ -331,10 +331,18 @@ const asWireSetupDivision = asObject({
   teams: asArray(asObject({ id: asString, name: asString })),
   saved: asBoolean,
   settings: asWireSettings,
-  /** The fields it practises on, and its priority on each. */
+  /**
+   * The fields it practises on, its priority on each, and whether it has
+   * practices to schedule (`hasPracticeDates`), which an older server leaves
+   * out.
+   */
   practices: asOptional(
-    asObject({ fieldIds: asArray(asString), fieldRanks: asFieldRanks }),
-    () => ({ fieldIds: [], fieldRanks: {} })
+    asObject({
+      fieldIds: asArray(asString),
+      fieldRanks: asFieldRanks,
+      scheduled: asOptional(asBoolean)
+    }),
+    () => ({ fieldIds: [], fieldRanks: {}, scheduled: undefined })
   ),
   /**
    * The division's own first and last days, or its year's, which bound game
@@ -348,7 +356,11 @@ export type SetupDivision = Omit<
   'divisionDates' | 'changedAt' | 'sentAt' | 'practices' | 'seasonId'
 > & {
   seasonId?: string | null
-  practices?: { fieldIds: string[]; fieldRanks: FieldRanks }
+  practices?: {
+    fieldIds: string[]
+    fieldRanks: FieldRanks
+    scheduled?: boolean
+  }
   changedAt?: string | null
   sentAt?: string | null
   divisionDates?: { startsOn: string; endsOn: string }
@@ -356,10 +368,15 @@ export type SetupDivision = Omit<
 
 /** Keep missing fields absent on setup responses from older servers. */
 export function asSetupDivision(raw: unknown): SetupDivision {
-  const { divisionDates, changedAt, sentAt, seasonId, ...division } =
+  const { divisionDates, changedAt, sentAt, seasonId, practices, ...division } =
     asWireSetupDivision(raw)
+  const { scheduled, ...practice } = practices
   return {
     ...division,
+    practices: {
+      ...practice,
+      ...(scheduled === undefined ? {} : { scheduled })
+    },
     ...(seasonId === undefined ? {} : { seasonId }),
     ...(divisionDates == null ? {} : { divisionDates }),
     ...(changedAt === undefined ? {} : { changedAt }),

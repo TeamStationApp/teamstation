@@ -24,6 +24,10 @@ import {
 import { badRequest, conflict, notFound } from '../../common/errors'
 import type { WindowPeriod } from '../../common/fieldAvailability'
 import { calendarDateText } from '../../common/groupCreation'
+import {
+  hasPracticeDates,
+  type PracticeBlock
+} from '../../common/practiceSettings'
 import { asFieldSize, type VenueUse } from '../../common/venues'
 import { adminScopes } from '../access'
 import type { Actor } from '../auth/sessions'
@@ -434,7 +438,10 @@ export async function schedulingTeams(
   return (await schedulingTeamsOf(db, [divisionId])).get(divisionId)!
 }
 
-/** The fields each division practises on and its priority on each, by id. */
+/**
+ * The fields each division practises on, its priority on each, and whether it
+ * has practices to schedule, by id.
+ */
 async function practiceFieldsOf(
   db: Db,
   divisionIds: string[]
@@ -442,7 +449,7 @@ async function practiceFieldsOf(
   if (divisionIds.length === 0) return new Map()
   const rows = await db
     .selectFrom('division_practice_settings')
-    .select(['division_id', 'field_ids', 'field_ranks'])
+    .select(['division_id', 'field_ids', 'field_ranks', 'blocks'])
     .where('division_id', 'in', divisionIds)
     .execute()
   return new Map(
@@ -450,7 +457,12 @@ async function practiceFieldsOf(
       row.division_id,
       {
         fieldIds: row.field_ids,
-        fieldRanks: asFieldRanks(row.field_ranks ?? {})
+        fieldRanks: asFieldRanks(row.field_ranks ?? {}),
+        scheduled: hasPracticeDates({
+          fieldIds: row.field_ids,
+          // Saved through the settings' cleaner, whose windows have these.
+          blocks: row.blocks as PracticeBlock[]
+        })
       }
     ])
   )
@@ -750,7 +762,8 @@ export async function scheduleSetup(
         },
         practices: practices.get(division.id) ?? {
           fieldIds: [],
-          fieldRanks: {}
+          fieldRanks: {},
+          scheduled: false
         },
         divisionDates: {
           startsOn:
