@@ -31,7 +31,9 @@ export { TeamEmblem, type TeamEmblemProps } from './TeamEmblem'
 export {
   GameHeroCard,
   type TeamStatLine,
-  type GameHeroCardProps
+  type GameHeroCardProps,
+  HandedHeroCard,
+  type HeroHandover
 } from './GameHeroCard'
 export { GameRow, type GameRowProps } from './GameRow'
 export {
