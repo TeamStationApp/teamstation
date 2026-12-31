@@ -116,6 +116,14 @@ function heightNow(
     : node.getBoundingClientRect().height
 }
 
+/** On the web, how wide a view has just been laid out. None elsewhere. */
+function widthNow(
+  view: React.ComponentRef<typeof View> | null
+): number | undefined {
+  if (Platform.OS !== 'web') return undefined
+  return (view as unknown as HTMLElement | null)?.offsetWidth
+}
+
 /**
  * On the web, where the box around a view is drawn now, as a place out of the
  * page's flow: where it was last painted, its parent's own animations since
@@ -373,6 +381,12 @@ export interface RevealProps {
    */
   resizes?: boolean
   /**
+   * On the web, takes at once the height its children have for being wider or
+   * narrower than they were: for what a render lays out anew as the edge of
+   * the window is dragged.
+   */
+  followsWidth?: boolean
+  /**
    * On the phones, comes and goes easing in and out, on a clock slow frames
    * cannot skip (`steadyTiming`): for a tall block and what it takes the place
    * of. Easing out alone, a week's grid is past the foot of the screen in its
@@ -497,6 +511,7 @@ function MovingReveal({
   glass = false,
   eases = false,
   resizes = false,
+  followsWidth = false,
   gentle = false,
   waits = false,
   leavesAtOnce = false,
@@ -558,6 +573,8 @@ function MovingReveal({
   ended.current = onGone
   // How it was at its last commit: none before its first.
   const last = useRef<{ drawn: boolean; shown: boolean } | null>(null)
+  // How wide its children last stood, for `followsWidth`.
+  const width = useRef<number | undefined>(undefined)
   // Whether the view it draws now comes in, rather than standing there:
   // drawn again after it went, or first drawn to appear.
   const coming =
@@ -911,6 +928,8 @@ function MovingReveal({
     }
     owed.current = false
     const now = heightNow(inner.current)
+    const stoodAt = width.current
+    if (followsWidth) width.current = widthNow(inner.current)
     // Measured: as tall as its children again, unless it eases from there.
     if (heldBox.current != null) heldBox.current.style.height = 'auto'
     heldBox.current = null
@@ -976,6 +995,7 @@ function MovingReveal({
       // phones, as tall as they are, it has drawn their new one already.
       if (before == null || Math.abs(now - before) < 1) return
       if (Platform.OS !== 'web') return
+      if (stoodAt !== width.current) return
       sizing.current = true
       // One that `swaps` was held as tall as before.
       const pulled =
@@ -1062,12 +1082,13 @@ function MovingReveal({
     const node = inner.current as unknown as HTMLElement | null
     if (still || !watches || node == null) return
     return watchHeight(node, next => {
+      if (followsWidth) width.current = widthNow(inner.current)
       // Hidden with what holds it (a kept tab), it has no height to ease from
       // when it is on show again.
       if (next === 0 && node.offsetParent == null) natural.current = undefined
       else hear(next)
     })
-  }, [drawn, hear, still, watches])
+  }, [drawn, followsWidth, hear, still, watches])
   const onLayout = (event: LayoutChangeEvent): void => {
     hear(event.nativeEvent.layout.height)
   }
