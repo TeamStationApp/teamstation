@@ -74,6 +74,13 @@ describe('resizePage', function () {
     expect(sent).deep.equals([{ ...PHONE, mobile: true }, PHONE])
   })
 
+  it('names the device pixels of each CSS pixel only when the size does', async function () {
+    const { m, sent } = browser()
+    await resizePage(m, { ...PHONE, deviceScaleFactor: 2 })
+    await resizePage(m, PHONE)
+    expect(sent).deep.equals([{ ...PHONE, deviceScaleFactor: 2 }, PHONE])
+  })
+
   it('gives the page the size asked for in one step, by the client’s method or by its name', async function () {
     for (const named of [false, true]) {
       const { m, sent } = browser({ named })
