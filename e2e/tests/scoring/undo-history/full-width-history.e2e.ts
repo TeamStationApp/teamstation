@@ -55,7 +55,7 @@ async function newestIsVisible(f: FieldPlays): Promise<void> {
 
 /**
  * Holding Undo opens the game's history full width above the button,
- * without taking anything back; a tap on its margin closes it, and a short
+ * without taking anything back; a tap above it closes it, and a short
  * press then takes back one pitch even when the next one has the same
  * label. In short landscape the history clears the browser's unsafe strips
  * and a modal host's offset, and keeps its newest row in view.
@@ -131,8 +131,10 @@ export default defineHarness({
             expect(portrait.right).closeTo(390, 1)
             expect(rows, 'one row a pitch').equals(6)
           })
-          // The visible backdrop margin, outside the full-width rows.
-          await f.m.tapOnPoint(tapPoint({ x: 6, y: 100 }))
+          // Above the history and inside its width, where its own place in the
+          // window lies over the backdrop.
+          expect(portrait.top, 'room above the history').greaterThan(40)
+          await f.m.tapOnPoint(tapPoint({ x: 201, y: portrait.top / 2 }))
           await f.gone(HISTORY)
           const afterClose = await undoLabel(f)
           await f.verify('history-closes-without-undo', () => {
