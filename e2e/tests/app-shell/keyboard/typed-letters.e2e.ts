@@ -821,34 +821,44 @@ async function noteInSight(ctx: HarnessContext): Promise<void> {
   await ctx.signIn('ada', m)
   await openSchedule(stage, world.ids.league)
   await toNotes(m)
-  const start = await nodesOf(m)
-  const screen = screenBoxOf(start)
+  const screen = screenBoxOf(await nodesOf(m))
   const boxWith = (nodes: Node[], id: string): Box | undefined => {
     const node = nodes.find(one => one.id === id && boxOf(one) != null)
     return node == null ? undefined : boxOf(node)!
   }
-  const head = start.find(one => one.text === 'Uniform' && boxOf(one) != null)
-  if (head == null) throw new Error('no head over the notes')
-  const heads = boxOf(head)!.y + boxOf(head)!.height
-  /** Drags the page until a shut note's foot is within 8 points of `foot`. */
-  const bring = async (game: string, foot: number): Promise<Box> => {
+  /** The foot of the heads, which the page takes along until they are pinned. */
+  const headsOf = (nodes: Node[]): number => {
+    const heads = boxWith(nodes, 'umpire-sticky-stack')
+    if (heads == null) throw new Error('no heads over the table')
+    return heads.y + heads.height
+  }
+  /** Drags the page by `dy`, by the last column, which has no text. */
+  const drag = async (dy: number): Promise<void> => {
+    const x = Math.round(screen.x + screen.width * 0.88)
+    const y = Math.round(screen.y + screen.height * (dy < 0 ? 0.7 : 0.35))
+    await m.swipe({
+      startX: x,
+      startY: y,
+      endX: x,
+      endY: Math.round(y + dy),
+      duration: 900
+    })
+    await pause(700)
+  }
+  /** Drags the page until a shut note's foot is within 12 points of `foot`. */
+  const bring = async (
+    game: string,
+    foot: (nodes: Node[]) => number
+  ): Promise<Box> => {
     for (let turn = 0; ; turn++) {
-      const box = boxWith(await nodesOf(m), `umpire-note-${game}-${type}`)
-      const by = box == null ? -250 : foot - (box.y + box.height)
-      if (box != null && Math.abs(by) <= 8) return box
-      if (turn === 12) throw new Error('the note never came to its place')
-      const dy = Math.max(-250, Math.min(250, by))
-      // By the last column, which has no text.
-      const x = Math.round(screen.x + screen.width * 0.88)
-      const y = Math.round(screen.y + screen.height * (dy < 0 ? 0.7 : 0.35))
-      await m.swipe({
-        startX: x,
-        startY: y,
-        endX: x,
-        endY: Math.round(y + dy),
-        duration: 900
-      })
-      await pause(700)
+      const nodes = await nodesOf(m)
+      const box = boxWith(nodes, `umpire-note-${game}-${type}`)
+      const by = box == null ? -250 : foot(nodes) - (box.y + box.height)
+      say(`${turn}: ${JSON.stringify({ box, by })}`)
+      if (box != null && Math.abs(by) <= 12) return box
+      if (turn === 8) throw new Error('the note never came to its place')
+      // An iPhone takes the first 10 points of a drag for itself.
+      await drag(Math.max(-250, Math.min(250, by + 10 * Math.sign(by))))
     }
   }
   /** Where the open note is, which must be in sight; and the keyboard's top. */
@@ -858,6 +868,7 @@ async function noteInSight(ctx: HarnessContext): Promise<void> {
     const nodes = await nodesOf(m)
     const box = boxWith(nodes, `umpire-note-input-${game}-${type}`)
     const keyboard = iphoneKeyboardTop(nodes)
+    const heads = headsOf(nodes)
     say(`${what}: ${JSON.stringify({ box, heads, keyboard })}`)
     await prove(ctx, m, `${what.replaceAll(' ', '-')}.png`)
     if (box == null) throw new Error(`${what}: the note is not open`)
@@ -869,7 +880,8 @@ async function noteInSight(ctx: HarnessContext): Promise<void> {
     return keyboard
   }
 
-  const cut = await bring(long, heads + 32)
+  const cut = await bring(long, nodes => headsOf(nodes) + 32)
+  const heads = headsOf(await nodesOf(m))
   expect(cut.y, 'most of the note is behind the heads').lessThan(heads - 30)
   await m.tapOn({
     point: `${Math.round(cut.x + 40)},${Math.round(cut.y + cut.height - 10)}`
@@ -877,19 +889,28 @@ async function noteInSight(ctx: HarnessContext): Promise<void> {
   const keyboard = await inSight('tapped under the heads', long)
 
   // Dragging the page puts the keyboard away, and the note shuts.
-  const at = await bring(low, keyboard - 8)
+  await drag(60)
+  await keyboardGone(m)
+  const at = await bring(low, () => keyboard - 8)
   await tapBox(m, at)
   await inSight('opened low', low)
   await pressDelete(stage)
   await m.inputText({ text: OTHER_LONG })
-  await pause(500)
-  const key = (await nodesOf(m)).find(
-    one =>
-      /^next:?$/i.test(one.text ?? one.id ?? '') &&
-      (boxOf(one)?.y ?? 0) > keyboard
-  )
-  if (key == null) throw new Error('no Next key on the keyboard')
-  await tapBox(m, boxOf(key)!)
+  // Mason's typing can send the keyboard down and up again: its key is tapped
+  // once two reads have it at one place on the screen.
+  let last: number | undefined
+  for (let read = 0; ; read++) {
+    await pause(1000)
+    const key = (await nodesOf(m)).find(one => /^next:?$/i.test(one.id ?? ''))
+    const box = key == null ? null : boxOf(key)
+    const on = box != null && box.y + box.height <= screen.y + screen.height
+    if (on && box.y === last) {
+      await tapBox(m, box)
+      break
+    }
+    if (read === 6) throw new Error('no Next key at rest on the keyboard')
+    last = on ? box.y : undefined
+  }
   await inSight('opened by Next', next)
   const after = await nodesOf(m)
   const grown = boxWith(after, `umpire-note-${low}-${type}`)
