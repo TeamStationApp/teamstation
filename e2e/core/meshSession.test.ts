@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { resizePage } from './meshSession'
+import { PageSizeKept, resizePage } from './meshSession'
 import { BlockedError, isAssertion } from './result'
 
 const REFUSED =
@@ -74,6 +74,13 @@ describe('resizePage', function () {
     expect(sent).deep.equals([{ ...PHONE, mobile: true }, PHONE])
   })
 
+  it('names the device pixels of each CSS pixel only when the size does', async function () {
+    const { m, sent } = browser()
+    await resizePage(m, { ...PHONE, deviceScaleFactor: 2 })
+    await resizePage(m, PHONE)
+    expect(sent).deep.equals([{ ...PHONE, deviceScaleFactor: 2 }, PHONE])
+  })
+
   it('gives the page the size asked for in one step, by the client’s method or by its name', async function () {
     for (const named of [false, true]) {
       const { m, sent } = browser({ named })
@@ -101,6 +108,7 @@ describe('resizePage', function () {
       })
     )
     expect(error).instanceOf(BlockedError)
+    expect(error).not.instanceOf(PageSizeKept)
     expect((error as Error).message).equals(
       `mason-gap:browser-resize: ${REFUSED}`
     )
@@ -167,7 +175,7 @@ describe('resizePage', function () {
   it('is Blocked when the page answers another size than it was given', async function () {
     const { m } = browser({ drawn: '[500,844]' })
     const error = await thrown(resizePage(m, PHONE))
-    expect(error).instanceOf(BlockedError)
+    expect(error).instanceOf(PageSizeKept)
     expect((error as Error).message).equals(
       'mason-gap:browser-resize: asked 390x844, the page is 500x844'
     )
@@ -194,6 +202,7 @@ describe('resizePage', function () {
     })
     const gap = await thrown(resizePage(missing.m, PHONE))
     expect(gap).instanceOf(BlockedError)
+    expect(gap).not.instanceOf(PageSizeKept)
     expect((gap as Error).message).equals(
       'mason-gap:browser-resize: Error: unknown command: setViewport'
     )

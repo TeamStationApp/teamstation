@@ -7269,7 +7269,6 @@ export class Scenarios {
           const mediaStart = Number(
             (
               await this.access.control(this.f, 'snapshot', {
-                kind: 'media',
                 conversationId: this.group
               })
             ).lastEvent

@@ -329,10 +329,11 @@ export async function emulateSafeArea(
     )
 }
 
-/** A page's size in CSS pixels, and whether it is laid out as a phone's (`Emulation.phoneLayout`). */
+/** A page's size in CSS pixels, its device pixels for each (left out, the browser's own), and whether it is laid out as a phone's (`Emulation.phoneLayout`). */
 export interface PageSize {
   width: number
   height: number
+  deviceScaleFactor?: number
   mobile?: boolean
 }
 
@@ -380,6 +381,14 @@ function resizeGap(why: string): string {
 }
 
 /**
+ * The Blocked reason of a page that answers another size though Mason's step
+ * gave it the one asked for, as a phone's page with content wider than its
+ * screen does. A check of the page's own size reads on from this one; a size
+ * Mason refused, or has no step for, is a plain `BlockedError`.
+ */
+export class PageSizeKept extends BlockedError {}
+
+/**
  * Sizes a Mason browser's page through Mason's `setViewport`, which returns
  * once the page has the size: its layout, points, screenshots and media
  * queries follow. What `setDeviceEmulation` set (touch, zone, motion) stays,
@@ -409,6 +418,9 @@ export async function resizePage(
   const value = {
     width: size.width,
     height: size.height,
+    ...(size.deviceScaleFactor == null
+      ? {}
+      : { deviceScaleFactor: size.deviceScaleFactor }),
     ...(size.mobile === true ? { mobile: true } : {})
   }
   const until = clock() + RESIZE_MS
@@ -443,7 +455,7 @@ export async function resizePage(
     throw brokenResize(error)
   })
   if (drawn != null && !sameSize(drawn, size)) {
-    throw new BlockedError(
+    throw new PageSizeKept(
       resizeGap(
         `asked ${size.width}x${size.height}, the page is ${drawn.width}x${drawn.height}`
       )

@@ -1,0 +1,533 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { expect } from 'chai'
+import { after, describe, it } from 'mocha'
+import { PNG } from 'pngjs'
+
+import type { MaestroDevice } from '../../../core/maestro'
+import type {
+  NetworkExchange,
+  NetworkLog,
+  NetworkRequestEntry
+} from '../../../core/networkLog'
+import { BlockedError } from '../../../core/result'
+import {
+  pageRequests,
+  type WebFrame,
+  type WebSteps,
+  webSteps,
+  type WebUi
+} from './conversationWeb'
+
+const TOUCH: WebFrame = { width: 390, height: 844, dpr: 2, coarse: true }
+
+type Json = Record<string, unknown>
+
+/** A PNG of one colour, `width` by `height`. */
+const picture = (width: number, height: number): Buffer =>
+  PNG.sync.write(new PNG({ width, height }))
+
+interface Page {
+  steps: WebSteps
+  ui: WebUi & { steps: Json[] }
+  /** What Mason was sent, in order. */
+  sent: unknown[]
+  /** What the page answers of its frame; a test changes it. */
+  read: Json
+  frames: WebFrame[]
+}
+
+/** The steps on a page that takes each size and preference it is given, unless `options` say otherwise. */
+function page(
+  options: {
+    /** Runs at each read of the page, before it answers. */
+    onRead?: (read: Json, reads: number) => void | Promise<void>
+    /** Changes the frame the page takes. */
+    takes?: (frame: Json) => Json
+    shot?: () => Buffer
+    /** Whether the page ignores this colour scheme. */
+    ignores?: (scheme: string) => boolean
+    /** How long a resize may take. */
+    resizeMs?: number
+  } = {}
+): Page {
+  const sent: unknown[] = []
+  const frames: WebFrame[] = []
+  const media: Record<string, string> = {
+    'prefers-color-scheme': 'light',
+    'prefers-reduced-motion': 'no-preference'
+  }
+  const read: Json = { ...TOUCH, scale: 1, scrollX: 0, scrollY: 0 }
+  let reads = 0
+  const m = {
+    setViewport: async (value: Json) => {
+      sent.push(value)
+      const taken = {
+        width: value.width,
+        height: value.height,
+        dpr: value.deviceScaleFactor,
+        coarse: value.mobile === true
+      }
+      Object.assign(read, options.takes?.(taken) ?? taken)
+    },
+    setDeviceEmulation: async (value: {
+      mediaFeatures: Record<string, string>
+    }) => {
+      sent.push(value.mediaFeatures)
+      if (
+        options.ignores?.(value.mediaFeatures['prefers-color-scheme']) === true
+      )
+        return
+      Object.assign(media, value.mediaFeatures)
+    },
+    evalBrowserScript: async ({ script }: { script: string }) =>
+      script.includes('innerWidth')
+        ? { data: JSON.stringify([read.width, read.height]) }
+        : {
+            data: JSON.stringify(
+              options.ignores?.(
+                /prefers-color-scheme: (\w+)/.exec(script)?.[1] ?? ''
+              ) === true
+                ? ['(prefers-color-scheme)']
+                : []
+            )
+          },
+    screenshot: async () => (options.shot ?? (() => picture(780, 1688)))()
+  }
+  const ui = {
+    surface: 'web-touch',
+    deadline: AbortSignal.timeout(60_000),
+    steps: [] as Json[],
+    dom: async (script: string, signal?: AbortSignal) => {
+      signal?.throwIfAborted()
+      if (script.includes('prefers-color-scheme'))
+        return {
+          dark: media['prefers-color-scheme'] === 'dark',
+          motion: media['prefers-reduced-motion'] === 'reduce',
+          transparency: false
+        }
+      await options.onRead?.(read, ++reads)
+      return { ...read }
+    }
+  } as unknown as Page['ui']
+  return {
+    steps: webSteps(
+      m as unknown as MaestroDevice,
+      ui,
+      TOUCH,
+      frame => {
+        frames.push(frame)
+      },
+      { resizeMs: options.resizeMs }
+    ),
+    ui,
+    sent,
+    read,
+    frames
+  }
+}
+
+const failure = async (act: Promise<unknown>): Promise<Error> =>
+  await act.then(
+    () => {
+      throw new Error('it did not fail')
+    },
+    (error: unknown) => error as Error
+  )
+
+/** Runs `act` with a clock that jumps a second at each reading. */
+async function hurried<T>(act: () => Promise<T>): Promise<T> {
+  const now = Date.now
+  let jumped = 0
+  Date.now = () => now() + (jumped += 1000)
+  try {
+    return await act()
+  } finally {
+    Date.now = now
+  }
+}
+
+describe('conversationWeb: a browser page through Mason', function () {
+  const dir = mkdtempSync(join(tmpdir(), 'conversation-web-'))
+  after(function () {
+    rmSync(dir, { recursive: true, force: true })
+  })
+  let shots = 0
+  const file = (): string => join(dir, `shot-${++shots}.png`)
+
+  describe('resize', function () {
+    it('keeps the pixel scale and the phone’s layout, and tells the UI its new frame', async function () {
+      const { steps, sent, frames, ui } = page()
+      await steps.resize(390, 600)
+      expect(sent).deep.equals([
+        { width: 390, height: 600, deviceScaleFactor: 2, mobile: true }
+      ])
+      expect(frames).deep.equals([{ ...TOUCH, height: 600 }])
+      expect(ui.steps.at(-1)?.outcome).equals('passed')
+    })
+
+    it('waits out a layout the page is still leaving', async function () {
+      let last = 0
+      const { steps, ui } = page({
+        onRead: (read, reads) => {
+          last = reads
+          read.scale = reads === 1 ? 0.7 : 1
+        }
+      })
+      await steps.resize(390, 600)
+      expect(last).equals(2)
+      expect(ui.steps.at(-1)?.outcome).equals('passed')
+    })
+
+    for (const [what, wrong] of Object.entries({
+      width: { width: 561 },
+      height: { height: 701 },
+      'pixel scale': { dpr: 1 },
+      pointer: { coarse: false },
+      zoom: { scale: 0.7 }
+    }))
+      it('fails a page that keeps another ' + what, async function () {
+        const { steps, frames, ui } = page({
+          takes: frame => ({ ...frame, ...wrong })
+        })
+        const error = await hurried(
+          async () => await failure(steps.resize(390, 600))
+        )
+        expect(error.message).contains(
+          'Actual resized viewport/pointer/pixel scale differs'
+        )
+        expect(error).not.instanceOf(BlockedError)
+        expect(ui.steps.at(-1)?.outcome).equals('failed')
+        expect(ui.steps.at(-1)?.actual).deep.includes(wrong)
+        expect(frames).deep.equals([])
+      })
+
+    it('ends a page that stays wrong in the failed check, not in a read its limit cut off', async function () {
+      // One read, a pause longer than the limit, and the last read.
+      const { steps, ui } = page({
+        resizeMs: 50,
+        takes: frame => ({ ...frame, dpr: 1 })
+      })
+      const error = await failure(steps.resize(390, 600))
+      expect(isAssertion(error)).equals(true)
+      expect(ui.steps).length(1)
+      expect(ui.steps[0].outcome).equals('failed')
+      expect(ui.steps[0].actual).deep.includes({ dpr: 1 })
+    })
+
+    it('waits out a page that took the size and is still laid out wider', async function () {
+      const { steps, ui, frames } = page({
+        takes: frame => ({ ...frame, width: 561 }),
+        onRead: (read, reads) => {
+          if (reads === 2) read.width = 390
+        }
+      })
+      await steps.resize(390, 600)
+      expect(ui.steps.at(-1)?.outcome).equals('passed')
+      expect(frames).deep.equals([{ ...TOUCH, height: 600 }])
+    })
+
+    it('is Blocked when Mason refused the size, whatever the page reads later', async function () {
+      const { steps, ui, frames } = page({
+        takes: () => {
+          throw new Error(
+            'setViewport: the page did not take the size 390x600, it is at 390x844: context deadline exceeded'
+          )
+        },
+        onRead: read => {
+          read.height = 600
+        }
+      })
+      const error = await hurried(
+        async () => await failure(steps.resize(390, 600))
+      )
+      expect(error).instanceOf(BlockedError)
+      expect(error.message).contains('the page did not take the size 390x600')
+      expect(ui.steps).deep.equals([])
+      expect(frames).deep.equals([])
+    })
+
+    it('is Blocked in a browser without the step', async function () {
+      const { steps, ui } = page({
+        takes: () => {
+          throw new BlockedError('mason-gap:browser-resize: no such step')
+        }
+      })
+      expect(await failure(steps.resize(390, 600))).instanceOf(BlockedError)
+      expect(ui.steps).deep.equals([])
+    })
+
+    it('passes on a read that failed', async function () {
+      const { steps } = page({
+        onRead: () => {
+          throw new Error('the page is gone')
+        }
+      })
+      expect((await failure(steps.resize(390, 600))).message).equals(
+        'the page is gone'
+      )
+    })
+  })
+
+  describe('captureImage', function () {
+    it('keeps the page’s picture at its exact raster', async function () {
+      const { steps, ui } = page()
+      const path = file()
+      const kept = await steps.captureImage(path)
+      expect(readFileSync(path).equals(picture(780, 1688))).equals(true)
+      expect(kept).deep.includes({ format: 'PNG', width: 780, height: 1688 })
+      expect(kept.sha256).equals(kept.rawSha256)
+      expect(ui.steps.at(-1)?.outcome).equals('passed')
+    })
+
+    it('expects the raster of the size the page was last given', async function () {
+      const { steps } = page({ shot: () => picture(780, 1200) })
+      await steps.resize(390, 600)
+      expect(await steps.captureImage(file())).deep.includes({ height: 1200 })
+    })
+
+    const faults: Array<[string, Parameters<typeof page>[0], string]> = [
+      [
+        'a picture of another raster',
+        { shot: () => picture(390, 844) },
+        'differ from the exact measured browser raster'
+      ],
+      [
+        'bytes that are no PNG',
+        { shot: () => Buffer.from([255, 216, 255, 0]) },
+        'must be actual PNG bytes'
+      ],
+      [
+        'a page that scrolled while it was taken',
+        {
+          onRead: (read, reads) => {
+            read.scrollY = reads === 1 ? 0 : 12
+          }
+        },
+        'Read-only capture changed'
+      ],
+      [
+        'a page that is not the size it was given',
+        {
+          onRead: read => {
+            read.width = 561
+          }
+        },
+        'differs from its measured frame'
+      ],
+      [
+        'a page that answers no size',
+        {
+          onRead: read => {
+            delete read.height
+          }
+        },
+        'capture geometry required'
+      ]
+    ]
+    for (const [what, options, words] of faults)
+      it('fails ' + what, async function () {
+        const { steps } = page(options)
+        expect((await failure(steps.captureImage(file()))).message).contains(
+          words
+        )
+      })
+  })
+
+  describe('variant', function () {
+    const LIGHT = { 'prefers-color-scheme': 'light' }
+
+    it('sweeps in dark, then puts light back', async function () {
+      const { steps, sent, ui } = page()
+      let during: unknown[] = []
+      await steps.variant('dark', async () => {
+        during = [...sent]
+      })
+      const dark = { 'prefers-color-scheme': 'dark' }
+      expect(during).deep.equals([dark])
+      expect(sent).deep.equals([dark, LIGHT])
+      expect(ui.steps.at(-1)).deep.includes({
+        variant: 'dark',
+        outcome: 'passed',
+        osPreferenceApplied: true
+      })
+    })
+
+    it('puts light back after a sweep that failed', async function () {
+      const { steps, sent, ui } = page()
+      const error = await failure(
+        steps.variant('light', async () => {
+          throw new Error('the sweep failed')
+        })
+      )
+      expect(error.message).equals('the sweep failed')
+      expect(sent).deep.equals([LIGHT, LIGHT])
+      expect(ui.steps.at(-1)?.outcome).equals('failed')
+      expect(ui.steps.at(-1)).not.to.have.property('restoreError')
+    })
+
+    it('keeps the sweep’s own error when light is not put back either', async function () {
+      const { steps, ui } = page({ ignores: scheme => scheme === 'light' })
+      const lost = new assert.AssertionError({ message: 'the sweep failed' })
+      const error = await failure(
+        steps.variant('dark', async () => {
+          throw lost
+        })
+      )
+      expect(error).equals(lost)
+      expect(isAssertion(error)).equals(true)
+      expect(String(error.cause)).contains('did not set')
+      expect(ui.steps).length(1)
+      expect(ui.steps[0].outcome).equals('failed')
+      expect(ui.steps[0].restoreError).contains('did not set')
+    })
+
+    it('fails, never Blocked, when the sweep passed and light is not put back', async function () {
+      const { steps, ui } = page({ ignores: scheme => scheme === 'light' })
+      const error = await failure(steps.variant('dark', async () => {}))
+      expect(error).not.instanceOf(BlockedError)
+      expect(error.message).contains('the browser was not put back in light')
+      expect(ui.steps[0].outcome).equals('failed')
+      expect(ui.steps[0]).not.to.have.property('restoredAt')
+    })
+
+    it('stays Blocked when the browser refuses the scheme and is back in light', async function () {
+      const { steps } = page({ ignores: scheme => scheme === 'dark' })
+      const error = await failure(steps.variant('dark', async () => {}))
+      expect(error).instanceOf(BlockedError)
+    })
+
+    it('refuses the variants no browser takes', async function () {
+      const { steps, sent } = page()
+      expect(
+        (await failure(steps.variant('large-text', async () => {}))).message
+      ).contains('No browser runs the accessibility variant large-text')
+      expect(sent).deep.equals([])
+    })
+  })
+
+  it('is Blocked without a script before the page, and runs no check', async function () {
+    const { steps, sent } = page()
+    const error = await failure(
+      steps.withoutWasm(async () => {
+        throw new Error('the check ran')
+      })
+    )
+    expect(error).instanceOf(BlockedError)
+    expect(error.message).contains('mason-gap:browser-init-script: mason#80')
+    expect(sent).deep.equals([])
+  })
+
+  describe('pageRequests', function () {
+    const APP = 'https://stack.example.test'
+
+    /** A network log of `urls`, whose matching is Mason's own: text the address holds. */
+    function log(urls: string[]): Pick<NetworkLog, 'mark' | 'exchanges'> {
+      const sent = (url: string, seq: number): NetworkExchange => {
+        const request: NetworkRequestEntry = {
+          type: 'request',
+          seq,
+          time: '2026-01-01T00:00:00.000Z',
+          requestId: String(seq),
+          method: 'GET',
+          url,
+          resourceType: 'Fetch',
+          source: 'page'
+        }
+        return {
+          seq,
+          method: 'GET',
+          path: new URL(url).pathname,
+          url,
+          request
+        }
+      }
+      return {
+        mark: async () => urls.length,
+        exchanges: async (match, options) =>
+          urls
+            .map(sent)
+            .slice(options?.since ?? 0)
+            .filter(
+              ({ url, request }) =>
+                url.includes(match.url) && (match.where?.(request) ?? true)
+            )
+      }
+    }
+
+    it('answers the requests to other hosts since a position', async function () {
+      const urls = [APP + '/chat', 'https://media.example.test/early']
+      const requests = pageRequests(APP)
+      requests.observe(log(urls))
+      const mark = await requests.mark()
+      urls.push(
+        APP + '/api/v1/chat',
+        `blob:${APP}/00000000`,
+        'https://media.example.test/late?key=1'
+      )
+      expect(await requests.since(mark)).deep.equals([
+        { method: 'GET', path: '/late' }
+      ])
+      expect(await requests.since(0)).length(2)
+    })
+
+    it('answers none only from a log that saw the page ask the app', async function () {
+      const requests = pageRequests(APP)
+      requests.observe(log([APP + '/chat']))
+      expect(await requests.since(1)).deep.equals([])
+      requests.observe(log([]))
+      expect((await failure(requests.since(0))).message).contains(
+        'cannot show what the page never sent'
+      )
+    })
+
+    it('answers none from a mark the log still holds, whatever it let go of before it', async function () {
+      const urls = [APP + '/chat']
+      const held = log(urls)
+      let gone = 0
+      const requests = pageRequests(APP)
+      requests.observe({
+        mark: held.mark,
+        exchanges: async (match, options) => {
+          if ((options?.since ?? 0) < gone)
+            throw new Error('let go of entries since the mark')
+          return await held.exchanges(match, options)
+        }
+      })
+      await requests.mark()
+      urls.push(APP + '/api/v1/chat')
+      const mark = await requests.mark()
+      gone = 1
+      expect(await requests.since(mark)).deep.equals([])
+      // The window itself has to be whole.
+      expect((await failure(requests.since(0))).message).contains('let go of')
+      urls.push('https://media.example.test/late')
+      expect(await requests.since(mark)).deep.equals([
+        { method: 'GET', path: '/late' }
+      ])
+    })
+
+    it('never takes a log that had let go before it was first read as one that records', async function () {
+      const requests = pageRequests(APP)
+      requests.observe({
+        mark: async () => 5,
+        exchanges: async (match, options) => {
+          if ((options?.since ?? 0) < 5)
+            throw new Error('let go of entries since the mark')
+          return []
+        }
+      })
+      expect(await requests.mark()).equals(5)
+      expect((await failure(requests.since(5))).message).contains('let go of')
+    })
+
+    it('has none in a run with no browser', async function () {
+      const requests = pageRequests(APP)
+      expect(await requests.mark()).equals(0)
+      expect(await requests.since(0)).deep.equals([])
+    })
+  })
+})

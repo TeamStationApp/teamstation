@@ -6,11 +6,12 @@ import { expect } from 'chai'
 import { after, describe, it } from 'mocha'
 
 import { APP_STARTED_BY_LINK } from '../../../../src/test/chat2Ui'
+import { BlockedError } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
 import type { Chat2Fixture } from '../../../fixtures/chat2Fixture'
 import type { AndroidCaptureIme } from '../../../rigs/chat2Maestro'
 import type { ImeMode, ImeObservation } from './androidIme'
-import { conversationUi } from './conversationUi'
+import { conversationUi, WEB_SURFACES } from './conversationUi'
 
 /** Mason 2.1.0's keyboardVisible answers on a 1080 x 2400 Android phone. */
 const FRAME = { x: 0, y: 1496, width: 1080, height: 904 }
@@ -174,4 +175,107 @@ describe('conversationUi: on a phone', function () {
     expect((await phoneUi('ios')).ui.nativeVariant).a('function')
     expect((await phoneUi('android')).ui.nativeVariant).equals(undefined)
   })
+})
+
+describe('conversationUi: the page of a Mason browser', function () {
+  const runDir = mkdtempSync(join(tmpdir(), 'conversation-ui-web-'))
+  after(function () {
+    rmSync(runDir, { recursive: true, force: true })
+  })
+
+  /** Opens `surface` on a fake browser whose page reads the frame it was given, with `wrong` over it. */
+  async function openPage(
+    surface: keyof typeof WEB_SURFACES,
+    wrong: Record<string, unknown> = {}
+  ): Promise<{ asked: unknown[]; sent: unknown[]; ui: any }> {
+    const asked: unknown[] = []
+    const sent: unknown[] = []
+    let frame: Record<string, unknown> = {}
+    const m = {
+      openLink: async ({ link }: { link: string }) => {
+        sent.push(link)
+      },
+      setViewport: async (value: Record<string, unknown>) => {
+        sent.push(value)
+        frame = value
+      },
+      evalBrowserScript: async ({ script }: { script: string }) => ({
+        data: script.startsWith('return JSON.stringify([innerWidth')
+          ? JSON.stringify([
+              wrong.width ?? frame.width,
+              wrong.height ?? frame.height
+            ])
+          : JSON.stringify({
+              width: frame.width,
+              height: frame.height,
+              dpr: frame.deviceScaleFactor,
+              coarse: frame.mobile === true,
+              scale: 1,
+              ...wrong
+            })
+      })
+    }
+    const ctx = {
+      runDir,
+      stack: { origin: 'https://stack.example.test' },
+      browser: async (...args: unknown[]) => {
+        asked.push(...args)
+        return {
+          m,
+          get page() {
+            throw new Error('a Mason browser has no page')
+          }
+        }
+      }
+    } as unknown as HarnessContext
+    const { ui } = await conversationUi(
+      ctx,
+      { webUrl: 'https://stack.example.test/' } as unknown as Chat2Fixture,
+      surface,
+      'E1'
+    )
+    return { asked, sent, ui }
+  }
+
+  for (const [surface, { width, height, coarse }] of Object.entries(
+    WEB_SURFACES
+  ))
+    it(`opens ${surface} at its size, two pixels to the point`, async function () {
+      const { asked, sent, ui } = await openPage(
+        surface as keyof typeof WEB_SURFACES
+      )
+      expect(asked).deep.equals([
+        { width, height },
+        {
+          observeNetwork: true,
+          ...(coarse ? { touch: { width, height } } : {})
+        }
+      ])
+      expect(sent).deep.equals([
+        'https://stack.example.test/',
+        {
+          width,
+          height,
+          deviceScaleFactor: 2,
+          ...(coarse ? { mobile: true } : {})
+        }
+      ])
+      expect(ui.metrics()).deep.equals({ width, height, coarse, dpr: 2 })
+      await ui.resize(width, 600)
+      expect(ui.metrics()).deep.equals({ width, height: 600, coarse, dpr: 2 })
+    })
+
+  for (const wrong of [
+    { width: 561 },
+    { height: 701 },
+    { dpr: 1 },
+    { coarse: false }
+  ])
+    it(`fails a page that reads ${JSON.stringify(wrong)}`, async function () {
+      const error = await openPage('web-touch', wrong).catch(
+        (caught: unknown) => caught
+      )
+      expect(String(error)).contains('differs from requested surface')
+      expect(error).not.instanceOf(BlockedError)
+    })
 })
