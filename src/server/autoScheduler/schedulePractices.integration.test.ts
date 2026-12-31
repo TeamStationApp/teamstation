@@ -1787,7 +1787,7 @@ describe('practices prepared, checked and stored with a schedule', function () {
       })
     })
 
-    it('keeps a preview of games alone, or of just some teams, without practices', async () => {
+    it('makes no practices for a preview of games alone or of just some teams, and only the first replaces old ones', async () => {
       const { prepared, view } = await build({
         run: run(),
         existing: 'replace'
@@ -1795,13 +1795,15 @@ describe('practices prepared, checked and stored with a schedule', function () {
       expect(view.options[0].practices).deep.equals([])
       // It has practices to make since, and one on the calendar.
       await practicesOn(majors(), [ids.westsideField2])
-      const old = await published(
-        ids.westsideTeamHawks,
-        majors(),
-        ids.westsideField2,
-        addDays(monday, 3),
-        '17:00'
-      )
+      const old = async (): Promise<string> =>
+        await published(
+          ids.westsideTeamHawks,
+          majors(),
+          ids.westsideField2,
+          addDays(monday, 3),
+          '17:00'
+        )
+      await old()
       const edited = await edit(prepared.id, { add: [added(monday, '17:00')] })
       expect(displaced(edited)).deep.equals([])
       // An app from before practices recalculates it as it always did.
@@ -1811,13 +1813,18 @@ describe('practices prepared, checked and stored with a schedule', function () {
       const again = await recalculate(prepared.id)
       expect(again.practices).deep.equals([])
       const next = await complete(again, await place(again))
+      expect(next.replacingPractices).equals(1)
+      await assert.rejects(publish(next.id, { supportsPractices: false }), {
+        status: 410
+      })
       const answer = await publish(next.id)
-      expect(answer).not.have.property('practices')
+      expect(answer.practices).deep.equals({ scheduled: 0, removed: 1 })
       expect(answer.scheduled + answer.awaiting).equals(
         view.options[0].games.length + 1
       )
-      expect((await onCalendar()).map(({ id }) => id)).deep.equals([old])
+      expect(await onCalendar()).deep.equals([])
 
+      const stays = await old()
       const some = await prepare({
         mode: 'partial',
         run: run(),
@@ -1832,7 +1839,7 @@ describe('practices prepared, checked and stored with a schedule', function () {
       expect(more).not.any.keys('practices', 'keep')
       const { practices: _still, ...rest } = await place(more)
       await publish((await complete(more, rest)).id)
-      expect((await onCalendar()).map(({ id }) => id)).deep.equals([old])
+      expect((await onCalendar()).map(({ id }) => id)).deep.equals([stays])
     })
 
     it('refuses an app that places no practices, and prepares nothing', async () => {
