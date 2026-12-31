@@ -9,6 +9,7 @@ import { decodeFirstFrame } from '../../core/video'
 import { navTab } from '../app/navTab'
 import { appLink, openInApp } from '../app/pointAtStack'
 import { tapTeamTab } from '../app/teamTab'
+import { tapSection } from '../platform/existingPlayerNative'
 import { darkAt, flatten, topOf, type ViewNode } from './stackMotionLogic'
 
 /**
@@ -91,7 +92,11 @@ export async function navigationPhone(
       () => false
     )
   const tap = async (text: string): Promise<void> => {
-    await m.tapOn({ text, timeout: 15000 })
+    if (text === 'Team') {
+      // The team's tab, not the pill in its header that reads Team too.
+      await visible('Team sections')
+      await tapSection(m, text)
+    } else await m.tapOn({ text, timeout: 15000 })
     await sleep(700)
   }
   const phone: NavigationPhone = {
