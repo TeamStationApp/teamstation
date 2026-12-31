@@ -7966,6 +7966,27 @@ describe('the phone outbox', function () {
           }
         })
 
+      it('sent at once from a phone with the game alone, goes again as it went when its answer is lost', async function () {
+        const g = scoredServer()
+        const p = phone(g.handler)
+        g.peerSwaps()
+        g.peerSwaps()
+        await p.client.game('g1')
+        g.onSwap.run = () => {
+          g.peerSwaps()
+          g.swaps.answer = 'offline'
+        }
+        await p.client.queueSwap('g1', 'reset').catch(() => undefined)
+        // Somebody scores the game it swapped: nothing to confirm anew.
+        g.peerScores()
+        g.swaps.answer = undefined
+        await drain(g, p)
+        const [first, again] = swapsSent(p)
+        expect(again).deep.equals(first)
+        expect(p.rows()).deep.equals([])
+        expect(g.state()).deep.include({ swapped: true, plays: 1 })
+      })
+
       it('one this phone stopped for want of an id goes again as it went', async function () {
         const { g, p } = await opened()
         g.online.value = false
