@@ -234,6 +234,20 @@ describe("an entity's section chips", function () {
     expect(calls).to.deep.equal(['swipe 80%,31% 20%,31%', 'tap 330,265'])
   })
 
+  it("swipes the row of chips, not the team's card, whose pill reads Team", async function () {
+    const pill: PublicNode = {
+      text: 'Team',
+      bounds: { x: 304, y: 168, width: 56, height: 21 }
+    }
+    const { device, calls } = chips([
+      [pill],
+      [pill, ...chipRow(0)],
+      [pill, ...chipRow(80)]
+    ])
+    await tapSectionChip(device, 'Chats', 2000)
+    expect(calls).to.deep.equal(['swipe 80%,31% 20%,31%', 'tap 330,265'])
+  })
+
   it("reads the screen's size from its largest node, past a Galaxy's navigation bar frame listed first", async function () {
     const navBar: PublicNode = {
       id: 'com.android.systemui:id/navigation_bar_frame',
