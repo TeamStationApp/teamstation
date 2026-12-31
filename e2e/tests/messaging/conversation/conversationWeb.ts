@@ -40,6 +40,8 @@ export interface WebSteps {
   captureImage: (destination: string) => Promise<Json>
   variant: (name: string, sweep: () => Promise<void>) => Promise<void>
   withoutWasm: (check: () => Promise<void>) => Promise<void>
+  /** Submits the sign-in form again while the API refuses it as busy; it answers how often. */
+  submitWhileBusy: () => Promise<number>
 }
 
 /** How long a page may take to lay itself out again at a new size: a long history relays every mounted row. */
@@ -135,6 +137,138 @@ export function pageRequests(
       return sent.map(({ method, path }) => ({ method, path }))
     }
   }
+}
+
+/** What the page answers of its password sign-in. */
+export interface SignInRead {
+  /** Whether the form still shows. */
+  form: boolean
+  /** Whether the API refused it for having every password job taken (`src/server/auth/passwords.ts`). */
+  busy: boolean
+  /** Whether its password field has the keyboard. */
+  focused: boolean
+}
+
+/**
+ * Page code, sent as source: it closes over nothing and uses no `?.` or `??`.
+ * `refocus` gives the password field of a refused form the keyboard again: a
+ * one-line field lets go of it at the Enter that submits it, and an Enter
+ * after that reaches no form.
+ */
+export function signInInPage(refocus: boolean): SignInRead {
+  const field = document.querySelector<HTMLInputElement>('input[type=password]')
+  const busy = document.body.innerText.includes('Password verification is busy')
+  if (refocus && busy && field !== null) field.focus()
+  return {
+    form: field !== null,
+    busy,
+    focused: field !== null && document.activeElement === field
+  }
+}
+
+const readSignIn = async (
+  ui: Pick<Chat2UI, 'dom'>,
+  refocus: boolean
+): Promise<Json> =>
+  await ui.dom(
+    // A bundler's keep-names transform wraps names in `__name(…)`; the page has no such helper.
+    `const __name=target=>target;return (${signInInPage.toString()})(${String(refocus)})`
+  )
+
+/**
+ * Submits the page's sign-in again for as long as the API refuses it as busy,
+ * as parallel rows make it; it answers how often. The form going away ends
+ * it. Any other answer, or `budgetMs` spent, is left for the caller to find.
+ */
+export async function submitWhileBusy(
+  ui: Pick<Chat2UI, 'dom'>,
+  submit: () => Promise<unknown>,
+  { budgetMs = 30_000, pauseMs = 1000 } = {}
+): Promise<number> {
+  const end = Date.now() + budgetMs
+  let again = 0
+  while (Date.now() < end) {
+    const { form, busy } = await readSignIn(ui, false)
+    if (form !== true) break
+    if (busy === true) {
+      // Spread out, so rows refused together do not come back together.
+      await new Promise(resolve =>
+        setTimeout(resolve, pauseMs * (1 + Math.random()))
+      )
+      // The page may have signed in during the wait: read it again, so the
+      // press never lands on what came after the form.
+      const now = await readSignIn(ui, true)
+      if (now.busy === true && now.focused === true) {
+        await submit()
+        again++
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, pauseMs / 4))
+  }
+  return again
+}
+
+/** Mason's steps of a pointer held between them, which only a browser has. */
+export type PointerSteps = Record<
+  'pointerDown' | 'pointerMove' | 'pointerUp',
+  (at: { x?: number; y?: number; pointerType: 'touch' }) => Promise<unknown>
+>
+
+/** How many moves a finger's stroke is made of. */
+const STROKE_MOVES = 8
+
+/**
+ * One stroke of a finger down the middle of a touch page. Mason's `swipe` is
+ * a mouse drag in a browser, which scrolls nothing. It stays clear of the
+ * bars at the page's top and bottom.
+ */
+export async function fingerSwipe(
+  m: PointerSteps,
+  frame: Pick<WebFrame, 'width' | 'height'>,
+  { direction, duration }: { direction: 'UP' | 'DOWN'; duration: number },
+  start: { x: number; y: number } = {
+    x: Math.round(frame.width / 2),
+    y: Math.round(frame.height * (direction === 'DOWN' ? 0.3 : 0.7))
+  }
+): Promise<void> {
+  const { x } = start
+  const travel = frame.height * (direction === 'DOWN' ? 0.4 : -0.4)
+  const y = (part: number): number => Math.round(start.y + travel * part)
+  await m.pointerDown({ x, y: y(0), pointerType: 'touch' })
+  for (let move = 1; move <= STROKE_MOVES; move++) {
+    await new Promise(resolve => setTimeout(resolve, duration / STROKE_MOVES))
+    await m.pointerMove({ x, y: y(move / STROKE_MOVES), pointerType: 'touch' })
+  }
+  await m.pointerUp({ pointerType: 'touch' })
+}
+
+/** A point on a message's own text in the page's upper half, under no button. */
+const READ_TEXT_POINT = `
+  const list = document.querySelector('[data-testid="chat-message-history"]')
+  for (let y = Math.round(innerHeight * 0.2); y < innerHeight * 0.5; y += 10)
+    for (const x of [0.5, 0.3, 0.65].map(part => Math.round(innerWidth * part))) {
+      const hit = document.elementFromPoint(x, y)
+      if (hit !== null && list !== null && list.contains(hit) &&
+        hit.closest('[data-testid^="chat-bubble-"]') !== null &&
+        hit.closest('button') === null)
+        return { x, y }
+    }
+  return {}`
+
+/**
+ * Where a finger lands on a message's text. A stroke that starts on a button
+ * in a message scrolls the list too, but the app does not take it for the
+ * reader's scroll, so a check of that scroll starts on text.
+ */
+export async function textPoint(
+  ui: Pick<Chat2UI, 'dom'>
+): Promise<{ x: number; y: number }> {
+  const { x, y } = await ui.dom(READ_TEXT_POINT)
+  assert(
+    typeof x === 'number' && typeof y === 'number',
+    'Message text under no button required for the stroke'
+  )
+  return { x, y }
 }
 
 /** The browser's steps for `ui`, whose page was given `opened`; `onFrame` hears each size the page takes after it. */
@@ -303,6 +437,9 @@ export function webSteps(
 
     withoutWasm: async () => {
       throw new BlockedError(INIT_SCRIPT_GAP)
-    }
+    },
+
+    submitWhileBusy: async () =>
+      await submitWhileBusy(ui, async () => await m.pressKey({ key: 'ENTER' }))
   }
 }
