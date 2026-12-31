@@ -68344,6 +68344,44 @@
       "file": "e2e/tests/scoring/coach-game/coach-lineup.e2e.ts"
     },
     {
+      "id": "scoring/coach-game/coach-lineup#c14-other-team-no-warning",
+      "title": "A team's coach opens Coach Game from his game, reads its box score, and stages, saves and keeps his lineup against the scorekeeper's",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/server/routes/lineups.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-plan"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/coach-game/coach-lineup",
+      "file": "e2e/tests/scoring/coach-game/coach-lineup.e2e.ts"
+    },
+    {
       "id": "scoring/coach-game/coach-lineup#c2-full-screen-header-tabs-and-bar",
       "title": "A team's coach opens Coach Game from his game, reads its box score, and stages, saves and keeps his lineup against the scorekeeper's",
       "kind": "e2e",
