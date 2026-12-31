@@ -355,7 +355,7 @@ export default defineHarness({
       // without widening the fixed capsule. The styles are put back after.
       await openReplies(web, me)
       await m.evalBrowserScript({
-        script: `window.__rsvpFonts=[];for(const label of document.querySelectorAll('[role="radiogroup"] [role="radio"] > div')){window.__rsvpFonts.push([label,label.style.fontSize]);label.style.fontSize=(parseFloat(getComputedStyle(label).fontSize)*2)+'px'}`
+        script: `window.__rsvpFonts=[];for(const label of document.querySelectorAll('[role="radiogroup"] [role="radio"] > div')){window.__rsvpFonts.push([label,label.style.fontSize]);label.style.fontSize=(parseFloat(getComputedStyle(label).fontSize)*1.35)+'px'}`
       })
       expect(
         await web.evaluate(

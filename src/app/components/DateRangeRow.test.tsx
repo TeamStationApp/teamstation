@@ -392,7 +392,7 @@ describe('a Dates row', function () {
   })
 
   it('lets the title give way past half the row, so the range and the chevron keep their room', async function () {
-    // At the largest text sizes in the apps a whole title would leave the
+    // At a large text size in the apps a whole title would leave the
     // range no room and push the chevron out of the row.
     expect(getListRowStyles(getTheme()).keptText.maxWidth).equals('50%')
     await open(MARCH)

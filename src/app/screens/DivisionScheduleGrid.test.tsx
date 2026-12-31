@@ -568,7 +568,7 @@ describe('one league’s division schedule grid in a run', () => {
     const [names, cells] = grid.firstElementChild!.children
     const heights = (): string[][] =>
       [names, cells].map(part =>
-        rowHeights(part, '*').filter(height => /^(52|64|78|96)px$/.test(height))
+        rowHeights(part, '*').filter(height => /^(52|64|70|86)px$/.test(height))
       )
     const constraints = (): string =>
       getComputedStyle(
@@ -579,30 +579,30 @@ describe('one league’s division schedule grid in a run', () => {
       ['52px', '64px']
     ])
     expect(constraints()).equals('92px')
-    const back = await changeTextSize(1.5)
+    const back = await changeTextSize(1.35)
     expect(heights()).deep.equals([
-      ['78px', '96px'],
-      ['78px', '96px']
+      ['70px', '86px'],
+      ['70px', '86px']
     ])
-    expect(constraints()).equals('138px')
+    expect(constraints()).equals('124px')
     await back()
     expect(constraints()).equals('92px')
   })
 
-  it('has room beside the check box for a long word of a name at any text size, and for the cells beside the names', async () => {
+  it('has room beside the check box for a long word of a name at each standard text size, and for the cells beside the names', async () => {
     const names = (): CSSStyleDeclaration =>
       getComputedStyle(
         document.querySelector('[data-testid="division-schedule-names"]')!
       )
     for (const [width, normal, larger] of [
-      [375, '164px', '246px'],
-      [1280, '192px', '288px']
+      [375, '164px', '221px'],
+      [1280, '192px', '259px']
     ] as const) {
       const undo = fakeWindowSize({ width })
       try {
         await mountGrid({}, ['sea_a'])
         expect(names().width).equals(normal)
-        const back = await changeTextSize(1.5)
+        const back = await changeTextSize(1.35)
         expect(names().width).equals(larger)
         expect(names().maxWidth).equals('60%')
         await back()

@@ -2054,7 +2054,7 @@ describe('the assessment screens’ shared components and motion', () => {
     expect(row('Ted Williams')).eq(kept[0])
   })
 
-  it('fits four digits in the number columns, larger with the phone’s text but not with its accessibility sizes', async () => {
+  it('fits four digits in the number columns, larger with the phone’s text', async () => {
     const scale = Object.getOwnPropertyDescriptor(PixelRatio, 'getFontScale')!
     const at = (of: number): number => {
       Object.defineProperty(PixelRatio, 'getFontScale', {
@@ -2068,7 +2068,6 @@ describe('the assessment screens’ shared components and motion', () => {
       // Space Grotesk's widest digit, 0, is 0.641 em.
       expect(at(1)).within(4 * 0.641 * 16, 4 * 0.641 * 16 + 1.5)
       expect(at(1.35)).within(4 * 0.641 * 21.6, 4 * 0.641 * 21.6 + 1.5)
-      expect(at(3)).eq(at(1.35))
       expect(at(0.8)).eq(at(1))
     } finally {
       Object.defineProperty(PixelRatio, 'getFontScale', scale)

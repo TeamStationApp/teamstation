@@ -171,7 +171,7 @@ export function CardSpacingFixture(): React.ReactElement {
     )
   }, [])
   const base = dark ? tsDark : tsBallpark
-  const theme = { ...base, rem: (n: number) => n * (large ? 24 : 16) }
+  const theme = { ...base, rem: (n: number) => n * (large ? 21.6 : 16) }
   const textStyle = { color: theme.primaryTextColor, fontSize: theme.rem(1) }
   const contentStyle = { padding: 16, gap: 16 }
   const go = (label: string): void => {

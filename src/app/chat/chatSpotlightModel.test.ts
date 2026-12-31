@@ -68,11 +68,11 @@ describe('spotlightLayout', function () {
   })
 
   it('U4 keeps the largest text inside short bands, compact below its threshold', function () {
-    const threshold = 16 + 96 + 48 + 48 + 8 + 8
+    const threshold = 16 + 65 + 32.5 + 48 + 8 + 8
     for (let band = 0; band <= 260; band += 4) {
       const options = {
         ...phone,
-        minimumPanel: 96,
+        minimumPanel: 65,
         keyboardTop: leaving(phone, band)
       }
       const result = spotlightLayout(options)
@@ -83,7 +83,7 @@ describe('spotlightLayout', function () {
         expect(result.panel, String(band)).equals(band)
         expect(result.preview, String(band)).equals(0)
         expect(result.reactions, String(band)).equals(0)
-      } else expect(result.panel, String(band)).at.least(96)
+      } else expect(result.panel, String(band)).at.least(65)
     }
   })
 
@@ -140,7 +140,7 @@ describe('spotlightLayout', function () {
     for (let available = 0; available <= 900; available += 7)
       for (const panel of [100, 289, 600])
         for (const preview of [20, 400, 2000])
-          for (const minimumPanel of [44, 96])
+          for (const minimumPanel of [44, 65])
             for (const reactions of [0, 48])
               for (const mine of [true, false]) {
                 const label = JSON.stringify({

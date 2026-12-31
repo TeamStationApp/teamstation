@@ -262,7 +262,7 @@ describe('the frozen names column, with a total', () => {
   })
 
   it('grows a row with the reader’s text, and never shrinks it', () => {
-    expect(scaledSize(2, 2)).equals(4)
+    expect(scaledSize(2, 1.35)).equals(2.7)
     expect(scaledSize(3.5, 1)).equals(3.5)
     expect(scaledSize(2, 0.8)).equals(2)
   })

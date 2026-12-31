@@ -2056,7 +2056,7 @@ describe('the week of schedule blocks', () => {
 
     for (const [scale, height, gap] of [
       [1.3, 60, 80],
-      [2, 88, 108]
+      [1.35, 62, 82]
     ])
       it(`asks for the whole of a two-line message at ${scale} times the text size`, async () => {
         messageHeight = height

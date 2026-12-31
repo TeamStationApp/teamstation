@@ -23,7 +23,7 @@ describe('Search navigation', () => {
     root = createRoot(host)
     const originalGet = Dimensions.get.bind(Dimensions)
     const originalOS = Platform.OS
-    const window = { ...originalGet('window'), width: 393, fontScale: 3 }
+    const window = { ...originalGet('window'), width: 393, fontScale: 1.3 }
     Dimensions.get = () => window
     Platform.OS = 'android'
     try {

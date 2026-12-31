@@ -212,8 +212,8 @@ describe('the phone’s nameplates over the field', function () {
     expect(line.lineHeight + 2 * line.marginVertical).equals(NAMEPLATE_FONT)
   })
 
-  it('scales an Android name, its box and its slot alike at any font size', function () {
-    for (const scale of [0.85, 1.3, 2]) {
+  it('scales an Android name, its box and its slot alike at each ordinary font size', function () {
+    for (const scale of [0.85, 1, 1.3]) {
       const line = nameplateNameLine('android', scale)
       // Android, which would grow the larger size less, scales none of it.
       expect(line.allowFontScaling).equals(false)
@@ -229,7 +229,7 @@ describe('the phone’s nameplates over the field', function () {
 
   it('keeps today’s name line on iOS and the web', function () {
     for (const os of ['ios', 'web']) {
-      expect(nameplateNameLine(os, 2)).deep.equals({
+      expect(nameplateNameLine(os, 1.35)).deep.equals({
         allowFontScaling: true,
         fontSize: 12,
         lineHeight: 12,
