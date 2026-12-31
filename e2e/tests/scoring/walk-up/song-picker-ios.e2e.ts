@@ -119,6 +119,7 @@ export default defineHarness({
       devices: [{ role: 'device', needs: ['ios-phone'], simulator: 'never' }]
     }
   },
+  scenarioNeeds: { 'fade-switch-and-apple-music': ['apple-music'] },
   services: [],
   apps: ['teamstation-ios'],
   secrets: [],
