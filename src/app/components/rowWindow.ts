@@ -26,19 +26,29 @@ const LEAST_SCREEN = 480
 
 /** The heights a list's rows were laid out at. */
 export class RowHeights {
-  private readonly rows = new Map<string, number>()
+  private readonly rows: Map<string, number>
   /**
    * The heights of the first block of rows with a line under their name, and
    * of those without. Those not laid out yet are taken to have the commonest
    * of them, and it stays: a taller row, as one whose name wraps, neither
    * stands for the others nor moves and draws again every blank one.
    */
-  private readonly kinds = new Map<boolean, number[]>()
-  private readonly guesses = new Map<boolean, number>()
+  private readonly kinds: Map<boolean, number[]>
+  private readonly guesses: Map<boolean, number>
   /** How many times a row came out at another height than `of` gave for it. */
   changes = 0
 
-  constructor(private readonly fallback: number) {}
+  /** Starts from the heights of `like`, a list this one takes the place of. */
+  constructor(
+    private readonly fallback: number,
+    like?: RowHeights
+  ) {
+    this.rows = new Map(like?.rows)
+    this.kinds = new Map(
+      [...(like?.kinds ?? [])].map(([lined, seen]) => [lined, [...seen]])
+    )
+    this.guesses = new Map(like?.guesses)
+  }
 
   set(id: string, lined: boolean, height: number): void {
     if (height === 0) return
@@ -95,6 +105,21 @@ function firstTop(
   return low
 }
 
+/** The rows any part of which is between two heights of their list. */
+export function rowsBetween(
+  tops: readonly number[],
+  above: number,
+  below: number
+): RowRange {
+  // A row ends where the one after it begins.
+  const from = Math.max(0, firstTop(tops, top => top > above) - 1)
+  const to = Math.min(
+    tops.length - 1,
+    firstTop(tops, top => top >= below)
+  )
+  return { from, to: Math.max(from, to) }
+}
+
 /**
  * The rows a page scrolled by `offset` draws: those on the screen, and
  * `SPARE` screens' worth above and below, in whole blocks. An `offset` past
@@ -109,11 +134,10 @@ export function rowsNear(
 ): RowRange {
   const count = tops.length - 1
   const at = Math.max(0, Math.min(offset, tops[count] - screen))
-  // A row ends where the one after it begins.
-  const from = Math.max(0, firstTop(tops, top => top > at - SPARE * screen) - 1)
-  const to = Math.min(
-    count,
-    firstTop(tops, top => top >= at + (1 + SPARE) * screen)
+  const { from, to } = rowsBetween(
+    tops,
+    at - SPARE * screen,
+    at + (1 + SPARE) * screen
   )
   return {
     from: Math.floor(from / BLOCK) * BLOCK,

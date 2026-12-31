@@ -632,6 +632,34 @@ export function editedPractices(
 }
 
 /**
+ * The answer to an edit or a publication, with the practices of the preview it
+ * changed: the server leaves out of it what neither ever changes, which may be
+ * thousands. One of another preview stays as answered.
+ */
+export function withPracticesOf(
+  answer: SchedulePreview,
+  before: SchedulePreview | undefined
+): SchedulePreview {
+  if (before?.id !== answer.id) return answer
+  return {
+    ...answer,
+    options: answer.options.map((option, index) => {
+      if (option.practices != null || option.practicesFailed === true)
+        return option
+      const { practices, shortfalls, joinedTeamIds, bookedOver } =
+        before.options[index] ?? {}
+      return {
+        ...option,
+        ...(practices != null && { practices }),
+        ...(shortfalls != null && { shortfalls }),
+        ...(joinedTeamIds != null && { joinedTeamIds }),
+        ...(bookedOver != null && { bookedOver })
+      }
+    })
+  }
+}
+
+/**
  * The league's most recent open or published preview
  * (`GET /leagues/:leagueId/schedule-previews/latest`), or null.
  */

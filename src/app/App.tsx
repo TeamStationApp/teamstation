@@ -3509,6 +3509,7 @@ function Shell(props: AppProps): React.ReactElement {
               ...runSeason(top.runSeasonId)
             })
           }}
+          onNotice={notify}
         />
       </SeasonGate>
     ) : top.name === 'divisionPractices' ? (
