@@ -420,16 +420,36 @@ export async function disabled(page: Reader, text: string): Promise<boolean> {
 }
 
 /**
- * The text of each game box the preview's calendar draws. The games shown
- * before them fade out over them, hidden from a screen reader, and are left
- * out.
+ * The text of each game box of the preview's calendar, which draws the rows
+ * near the screen alone: week by week, each brought into view until it is
+ * whole, and then the first again. The games shown before them fade out over
+ * them, hidden from a screen reader, and are left out.
  */
 export async function boxTexts(page: Reader): Promise<string[]> {
-  return (await page.evaluate(
-    `[...document.querySelectorAll('[data-testid="preview-game"]')]
-      .filter(box => box.closest('[aria-hidden="true"]') === null)
-      .map(box => box.innerText)`
-  )) as string[]
+  const shownIn = (part: string, css: string): string =>
+    `[...${part}.querySelectorAll(${scriptLiteral(css)})]
+      .filter(node => node.closest('[aria-hidden="true"]') === null)`
+  const weeks = shownIn('document', '[data-testid="preview-week"]')
+  const count = Number(await page.evaluate(`${weeks}.length`))
+  const texts: string[] = []
+  for (let i = 0; i < count; i++) {
+    const week = `${weeks}[${i}]`
+    await page.evaluate(`${week}.scrollIntoView({ block: 'center' })`)
+    await until(
+      page,
+      `${week}.querySelector('[data-testid^="preview-rows-"]') === null`,
+      STEP_MS,
+      `week ${i + 1} of the preview whole`
+    )
+    texts.push(
+      ...((await page.evaluate(
+        `${shownIn(week, '[data-testid="preview-game"]')}.map(box => box.innerText)`
+      )) as string[])
+    )
+  }
+  if (count > 0)
+    await page.evaluate(`${weeks}[0].scrollIntoView({ block: 'center' })`)
+  return texts
 }
 
 /**
@@ -552,7 +572,9 @@ export async function wheelTo(
 /**
  * Wheels the page down as far as it goes, then waits for the scroller the
  * wheel turned to hold at its end and for the page to stop moving: a page's
- * foot, its last card and the space below it.
+ * foot, its last card and the space below it. A list that measures its rows as
+ * they come into sight grows past the end the wheel reached, so it is taken to
+ * its new end until it holds.
  */
 export async function toPageEnd(web: WebSession): Promise<void> {
   await wheel(web.m, 100_000)
@@ -572,9 +594,13 @@ export async function toPageEnd(web: WebSession): Promise<void> {
         node === null || node === document.body
           ? document.documentElement
           : node
-      return (
-        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+      if (
+        scroller.scrollTop + scroller.clientHeight >=
+        scroller.scrollHeight - 1
       )
+        return true
+      scroller.scrollBy(0, scroller.scrollHeight)
+      return false
     },
     { timeout: 15000 }
   )
@@ -625,9 +651,11 @@ export async function pageApi(
   path: string,
   body?: unknown
 ): Promise<PageAnswer> {
-  const result = await m.evalBrowserScript({
-    script: apiScript(method, path, body)
-  })
+  const result = await m
+    .evalBrowserScript({ script: apiScript(method, path, body) })
+    .catch((error: unknown) => {
+      throw new Error(`${method} ${path}: ${String(error)}`, { cause: error })
+    })
   return readAnswer(result.data)
 }
 
@@ -651,13 +679,15 @@ interface Keys extends Driver {
 
 /**
  * Sets a number in one of the grid's spreadsheet cells: a tap opens it with
- * its whole number selected, typing replaces it, and Enter saves.
+ * its whole number selected, typing replaces it, and Enter saves. `typed` runs
+ * before Enter, as what the number changes is scrolled to.
  */
 export async function setNumber(
   m: Keys,
   page: Reader,
   cell: string,
-  value: string
+  value: string,
+  typed?: () => Promise<void>
 ): Promise<void> {
   const input = `input[aria-label="${cssString(`Edit ${cell.slice(0, cell.lastIndexOf(':'))}`)}"]`
   await tapLabel(m, cell)
@@ -672,6 +702,7 @@ export async function setNumber(
     `${input} focused and selected`
   )
   await m.inputText({ text: value })
+  await typed?.()
   await m.pressKey({ key: 'Enter' })
   await element(page, input, true)
 }

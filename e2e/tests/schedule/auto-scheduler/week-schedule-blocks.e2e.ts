@@ -8,7 +8,6 @@ import {
 } from '../../../../src/app/components/weekScheduleGeometry'
 import { clockLabel, compactClockLabel } from '../../../../src/common/clockText'
 import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
-import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { VenueDetail, WeekdayHours } from '../../../../src/common/venues'
 import { eventually } from '../../../core/readback'
@@ -677,7 +676,8 @@ async function dragAndTab(ctx: HarnessContext): Promise<void> {
     throw new BlockedError(`runs on web-chromium, not ${ctx.surface}`)
   const { web, ids, admin, visit } = await openStageWeb(ctx, 'setup', {
     size: PHONE_TOUCH,
-    emulation: { touch: PHONE_TOUCH }
+    // A phone's scrollbars lie over the page; some shared browsers' take width.
+    emulation: { touch: PHONE_TOUCH, phoneLayout: true }
   })
   const paths = stagePaths(ids)
   await seedWeeks(web, ids)
@@ -995,7 +995,7 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
   })
   await web.m.takeScreenshot(ctx.artifact('practice-hours-after.png'))
   await dayPills(ctx, web)
-  const preview: PracticePreview = await buildPracticeRun(world)
+  const preview = await buildPracticeRun(world)
   await ctx.checkpoint('practices-within-hours', {
     readBack: async () => {
       const zone = preview.timezones[division]

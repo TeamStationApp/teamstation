@@ -24,7 +24,11 @@ import {
   storedSettings,
   tapText
 } from '../../../rigs/schedule/divisionStages'
-import { chooseRange, readerOf } from '../../../rigs/schedule/schedulerSteps'
+import {
+  chooseRange,
+  readerOf,
+  toPageEnd
+} from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * How the Auto-Scheduler's constraints are saved and used (legacy
@@ -67,7 +71,7 @@ async function failedSaveRetries(ctx: HarnessContext): Promise<void> {
   await visit(stagePaths(ids).scheduler)
   await pageHolds(web, 'Step 7: Select division schedule constraints')
   await ctx.checkpoint('scheduler-open', {
-    expect: [{ text: 'Build schedule' }]
+    expect: [{ text: 'Build Schedule' }]
   })
   await control.call('PUT', 'refuse', {
     method: 'PUT',
@@ -174,9 +178,9 @@ async function datedWindowsBuild(ctx: HarnessContext): Promise<void> {
     { windows: periods }
   )
   await visit(stagePaths(ids).scheduler)
-  await pageHolds(web, 'Build schedule')
+  await pageHolds(web, 'Build Schedule')
   const { network } = web
-  await tapText(web, 'Build schedule')
+  await tapText(web, 'Build Schedule')
   await pageHolds(web, 'Work around them')
   // Counted from here: the build's first request is refused, for the times
   // already taken, which is what the page asks about.
@@ -223,15 +227,16 @@ async function datedWindowsBuild(ctx: HarnessContext): Promise<void> {
     }
   })
   const publishing = await network.mark()
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
   const { response: publication } = await network.waitForResponse(
     { url: '/publications', method: 'POST' },
     { since: publishing, timeout: 60000 }
   )
   expect(publication.status).equals(200)
-  await pageHolds(web, 'games scheduled')
+  await pageHolds(web, 'Choose Send notifications')
   await ctx.checkpoint('published', {
-    expect: [{ text: '.*games scheduled.*' }]
+    expect: [{ text: '.*Choose Send notifications.*' }]
   })
 }
 

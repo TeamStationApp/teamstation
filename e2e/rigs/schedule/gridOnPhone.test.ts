@@ -109,6 +109,30 @@ describe('gridOnPhone', () => {
     })
   })
 
+  it('takes the grid from under the app’s top bar before it drags it', async () => {
+    const swipes: unknown[] = []
+    let y = 65
+    const m: any = {
+      hierarchy: async () => ({
+        bounds: screen,
+        children: [
+          { ...grid, bounds: { ...grid.bounds, y } },
+          { id: 'cell', bounds: { x: 100, y: y + 40, width: 80, height: 40 } }
+        ]
+      }),
+      swipe: async (options: unknown) => {
+        swipes.push(options)
+        y += 200
+      },
+      scrollUntilVisible: async () => undefined,
+      waitForAnimationToEnd: async () => undefined
+    }
+    await revealCell(m, 'cell')
+    expect(swipes).deep.equals([
+      { start: '3%,40%', end: '3%,65%', duration: 1000 }
+    ])
+  })
+
   it('reveals a cell, or says it could not', async () => {
     const shown = phone(350)
     await revealCell(shown.m, 'cell')

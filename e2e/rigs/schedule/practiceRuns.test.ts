@@ -5,6 +5,7 @@ import type {
   ClearCounts,
   ClearSelection
 } from '../../../src/common/scheduleClearing'
+import type { SchedulePreview } from '../../../src/common/schedulePreviews'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import { fakeNetwork } from '../scoring/fakeNetwork'
@@ -19,6 +20,7 @@ import {
   buildPracticeRun,
   clearPracticeCalendar,
   openPracticeWorld,
+  practiceRunOf,
   publishPracticeRun
 } from './practiceRuns'
 
@@ -113,63 +115,159 @@ describe('practiceRuns: the practice world', function () {
 describe('practiceRuns: publishing a practice run', function () {
   it('answers its own request, not an earlier one to the same path', async function () {
     const web = meshSession(
-      fakeWeb('<div role="button">Publish practices</div>')
+      fakeWeb('<div role="button">Publish this option</div>')
     )
+    // The button is at the page's end, which is where it is scrolled to.
+    const { document } = web.dom.window
+    document.elementFromPoint = () => document.body
+    document.documentElement.scrollBy = () => undefined
+    Object.assign(web.m, { waitForAnimationToEnd: async () => undefined })
     const net = fakeNetwork()
     Object.defineProperty(web, 'network', { value: net.network })
-    const path = '/api/v1/practice-previews/pre_1/publications'
+    const path = '/api/v1/schedule-previews/pre_1/publications'
     const publish = (status: number, body: unknown): void => {
       net
         .send('POST', `https://stack.example.test${path}`)
         .answer(status, JSON.stringify(body))
     }
     publish(409, { code: 'conflict' })
+    const body = {
+      preview: { id: 'pre_1', status: 'published' },
+      practices: { scheduled: 2, removed: 0 }
+    }
     onTap(web, () => {
-      publish(200, { id: 'pre_1', status: 'published' })
+      publish(200, body)
     })
     expect(await publishPracticeRun(web, 'pre_1')).deep.equals({
       path,
       status: 200,
-      body: { id: 'pre_1', status: 'published' }
+      body
     })
   })
 })
 
+/** An open preview of one division's practices, as the API answers it. */
+const PREVIEW = {
+  id: 'pre 1',
+  status: 'open',
+  options: [
+    {
+      games: [],
+      practices: [{ key: 'p1', teamId: 'tea_1', fieldId: 'fld_1' }],
+      shortfalls: []
+    }
+  ],
+  divisions: [
+    { id: 'div_2', timezone: 'America/New_York', participants: ['tea_1'] }
+  ],
+  teams: [
+    { id: 'tea_1', name: 'Cubs' },
+    { id: 'tea_9', name: 'Another run’s' }
+  ],
+  practiceFields: [
+    { id: 'fld_1', name: 'North', venueName: 'Example Park', byVenue: false },
+    { id: 'fld_2', name: 'Main field', venueName: 'Bayside Lot', byVenue: true }
+  ]
+}
+
+/** What a practice preview answers of its practices, and their names. */
+const RUN = {
+  id: 'pre 1',
+  practices: PREVIEW.options[0].practices,
+  shortfalls: [],
+  bookedOver: {},
+  timezones: { div_2: 'America/New_York' },
+  teamNames: { tea_1: 'Cubs' },
+  fieldNames: { fld_1: 'Example Park/North', fld_2: 'Bayside Lot' }
+}
+
+describe('practiceRuns: the practices of a preview', function () {
+  it('names a preview built without any', function () {
+    expect(() =>
+      practiceRunOf({
+        ...PREVIEW,
+        options: [{ games: [] }]
+      } as unknown as SchedulePreview)
+    ).throws('The preview pre 1 has no practices')
+  })
+})
+
 describe('practiceRuns: a practice build', function () {
-  it('waits for the preview’s address, and answers the open preview', async function () {
-    const web = meshSession(fakeWeb('<div role="button">Build practices</div>'))
+  /** The scheduler, whose build opens its preview a second after it goes on. */
+  function scheduler(asks: boolean): {
+    web: MeshSession
+    tapped: string[]
+    called: string[]
+    saved: unknown[]
+  } {
+    const web = meshSession(fakeWeb('<div role="button">Build Schedule</div>'))
+    const { document } = web.dom.window
     const tapped: string[] = []
+    let opensAt = Infinity
     onTap(web, name => {
       tapped.push(name)
+      if (asks && name === 'Build Schedule')
+        document.body.innerHTML = '<div role="button">Work around them</div>'
+      else opensAt = web.clock.now + 1000
     })
-    // The build takes a second to open its preview.
     const read = web.m.evalBrowserScript
     web.m.evalBrowserScript = async (step: { script: string }) => {
-      if (web.clock.now >= 1000)
+      if (web.clock.now >= opensAt)
         web.dom.reconfigure({
-          url: 'https://stack.example.test/groups/league/lea_1/scheduler/practice-previews/pre%201'
+          url: 'https://stack.example.test/groups/league/lea_1/scheduler/previews/pre%201'
         })
       return await read(step)
     }
-    const fetched: string[] = []
+    const called: string[] = []
+    const saved: unknown[] = []
+    const answers: Record<string, unknown> = {
+      '/api/v1/leagues/lea_1/schedule-setup': {
+        divisionIds: ['div_1', 'div_2'],
+        divisions: [
+          { id: 'div_1', settings: { regularGames: 8 } },
+          { id: 'div_2', settings: { regularGames: 0 } },
+          { id: 'div_3', settings: { regularGames: 8 } }
+        ]
+      },
+      '/api/v1/divisions/div_1/schedule-settings': {
+        settings: { regularGames: 8, gameMinutes: 60 }
+      },
+      '/api/v1/schedule-previews/pre%201': PREVIEW
+    }
     Object.assign(web.dom.window, {
-      fetch: async (url: string) => {
-        fetched.push(url)
+      fetch: async (url: string, init: { method?: string; body?: string }) => {
+        const method = init?.method ?? 'GET'
+        called.push(`${method} ${url}`)
+        if (method === 'PUT') saved.push(JSON.parse(String(init.body)))
         return {
           status: 200,
-          text: async () => '{"id":"pre 1","status":"open"}'
+          text: async () => JSON.stringify(answers[url] ?? null)
         }
       }
     })
+    return { web, tapped, called, saved }
+  }
+
+  it('plays no games in the chosen divisions, waits for the preview’s address, and answers its practices', async function () {
+    const { web, tapped, called, saved } = scheduler(false)
     const visited: string[] = []
-    expect(await buildPracticeRun(worldOn(web, visited))).deep.equals({
-      id: 'pre 1',
-      status: 'open'
-    })
+    expect(await buildPracticeRun(worldOn(web, visited))).deep.equals(RUN)
     expect(visited).deep.equals(['/groups/league/lea_1/scheduler'])
-    expect(tapped).deep.equals(['Build practices'])
+    expect(tapped).deep.equals(['Build Schedule'])
     expect(web.clock.now).equals(1000)
-    expect(fetched).deep.equals(['/api/v1/practice-previews/pre 1'])
+    expect(saved).deep.equals([{ regularGames: 0, gameMinutes: 60 }])
+    expect(called).deep.equals([
+      'GET /api/v1/leagues/lea_1/schedule-setup',
+      'GET /api/v1/divisions/div_1/schedule-settings',
+      'PUT /api/v1/divisions/div_1/schedule-settings',
+      'GET /api/v1/schedule-previews/pre%201'
+    ])
+  })
+
+  it('works around what is scheduled when it is asked', async function () {
+    const { web, tapped } = scheduler(true)
+    expect(await buildPracticeRun(worldOn(web))).deep.equals(RUN)
+    expect(tapped).deep.equals(['Build Schedule', 'Work around them'])
   })
 })
 

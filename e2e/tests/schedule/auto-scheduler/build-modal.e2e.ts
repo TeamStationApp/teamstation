@@ -17,6 +17,7 @@ import {
   sessionOf
 } from '../../../rigs/motionSession'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { stableGolden } from '../../../rigs/platform/groupPages'
 import {
   apiGet,
   bodyText,
@@ -45,8 +46,8 @@ import {
   watchLastLine,
   WORKER
 } from '../../../rigs/schedule/autoScheduler'
+import { openedPreview } from '../../../rigs/schedule/divisionStages'
 import { polled } from '../../../rigs/schedule/schedulerSteps'
-import { EMBLEMS } from '../../../rigs/tessWeb'
 
 /**
  * A schedule build on the web shows in a modal: a log of each step and the
@@ -57,9 +58,9 @@ import { EMBLEMS } from '../../../rigs/tessWeb'
  * browser without WebAssembly is told it can't build.
  * After a build the Auto-Scheduler offers the previous preview, and the
  * packed league's 338 games publish in seconds. In the `pilot-practices`
- * world, whose Lent2 another league owns and books, the log names each pass
- * of a game build and of a practice build, whose time limits the server
- * sizes to what each has to place.
+ * world, whose Lent2 another league owns and books, the log of one build names
+ * each pass of its games, then the practices of each option; the server sizes
+ * the games' time limit and the practices' to what each has to place.
  */
 
 const COMMAND = (scenario: string): string =>
@@ -100,8 +101,8 @@ async function sentLimits(web: WebSession): Promise<number[]> {
 }
 
 /**
- * Keeps the time limit the server sent each build of the page, games then
- * practices, and holds each finished build's upload until the scenario lets
+ * Keeps the time limits the server sent the page's build, its games' then its
+ * practices', and holds the finished build's upload until the scenario lets
  * it go, so the modal can be read with its last pass done.
  */
 const HOLD_RESULTS = `
@@ -110,29 +111,23 @@ const HOLD_RESULTS = `
   const fetchBefore = window.fetch.bind(window)
   window.fetch = async (input, init) => {
     const { pathname } = new URL(String(input && input.url ? input.url : input), location.href)
-    if (/-previews\\/[^/]+\\/result$/.test(pathname))
+    if (/\\/schedule-previews\\/[^/]+\\/result$/.test(pathname))
       await new Promise(resolve => { window.__letGo = resolve })
     const response = await fetchBefore(input, init)
-    if (/-previews\\/preparations$/.test(pathname) && response.ok) {
+    if (/\\/schedule-previews\\/preparations$/.test(pathname) && response.ok) {
       const body = await response.clone().json()
-      window.__solverLimits.push(
-        body.solverLimitMs === undefined ? body.input.solverLimitMs : body.solverLimitMs
-      )
+      window.__solverLimits.push(body.solverLimitMs, body.practiceLimitMs)
     }
     return response
   }
 `
 
 /** Lets the held upload go, and waits for the preview it opens. */
-async function letResultGo(web: WebSession, path: string): Promise<void> {
+async function letResultGo(web: WebSession): Promise<string> {
   await web.web.evaluate(() => {
     ;(window as unknown as { __letGo: () => void }).__letGo()
   })
-  await web.web.waitFor(
-    (wanted: string) => location.pathname.includes(wanted),
-    { timeout: 60_000 },
-    path
-  )
+  return await openedPreview(web, 60_000)
 }
 
 /** Waits for a line of the build's full log that holds `text`. */
@@ -259,7 +254,7 @@ async function buildAnswering(
   } = {}
 ): Promise<Built> {
   const maxLimits = options.maxLimits ?? 0
-  await web.m.tapOn({ text: 'Build schedule' })
+  await web.m.tapOn({ text: 'Build Schedule' })
   const tapped = Date.now()
   await web.m.assertVisible({ text: BUILDING, timeout: 10_000 })
   const limits: string[] = []
@@ -390,7 +385,7 @@ interface Preview {
   status: string
   provenOptimal: boolean
   publishedOption: number | null
-  options: Array<{ games: unknown[] }>
+  options: Array<{ games: unknown[]; practices?: unknown[] }>
 }
 
 async function preview(web: WebSession, id: string): Promise<Preview> {
@@ -455,7 +450,7 @@ export default defineHarness({
     'log-and-cancel': async ctx => {
       blockOnAbsoluteTimeLimit()
       const { web, league } = await openScheduler(ctx)
-      await web.m.tapOn({ text: 'Build schedule' })
+      await web.m.tapOn({ text: 'Build Schedule' })
       const tapped = Date.now()
       // Each step's line, and the solver's progress, within 10 s.
       await ctx.checkpoint('log-within-10-s', {
@@ -485,7 +480,7 @@ export default defineHarness({
       await ctx.checkpoint('canceled', {
         expect: [
           { text: BUILDING, absent: true, timeout: 10_000 },
-          { text: 'Build schedule' }
+          { text: 'Build Schedule' }
         ],
         readBack: async () => {
           expect(runningWorkers).lengthOf(1)
@@ -515,7 +510,7 @@ export default defineHarness({
       await ctx.checkpoint('no-preview', {
         expect: [
           { text: PREVIEW_OPEN, absent: true },
-          { text: 'Build schedule' }
+          { text: 'Build Schedule' }
         ],
         readBack: async () => {
           expect(await requested(web, RESULT)).deep.equals([])
@@ -631,12 +626,14 @@ export default defineHarness({
       // Westside Owners' bookings hold Lent2 on four Saturdays: the build can
       // only book over them.
       const over = 'Booked over other leagues’ time'
-      await web.m.tapOn({ text: 'Build schedule', timeout: 30_000 })
+      await web.m.tapOn({ text: 'Build Schedule', timeout: 30_000 })
       await logged(web, over, 240_000)
       await web.m.takeScreenshot(ctx.artifact('named-passes-games.png'))
+      await logged(web, 'Practices placed', 240_000)
+      await web.m.takeScreenshot(ctx.artifact('named-passes-practices.png'))
       await logged(web, 'Saving…', 240_000)
-      const games = await buildLog(web)
-      await letResultGo(web, '/previews/')
+      const log = await buildLog(web)
+      const stored = await preview(web, await letResultGo(web))
       const gamePasses = [
         'Placing games…',
         'Games placed',
@@ -644,30 +641,29 @@ export default defineHarness({
         over,
         'Polishing options…'
       ]
-      await ctx.checkpoint('games-built', {
+      // The practices of each option, once its games are all chosen.
+      const practicePasses = stored.options.flatMap((_, index) => {
+        const whose =
+          stored.options.length > 1 ? ` for Option ${index + 1}` : ''
+        return [`Placing practices${whose}…`, `Practices placed${whose}`]
+      })
+      await ctx.checkpoint('built', {
         expect: [{ text: PREVIEW_OPEN, timeout: 30_000 }],
         readBack: async () => {
-          expect(passes(games, gamePasses)).deep.equals(gamePasses)
-          // 240 games to place: 30 s, and half a second each.
-          expect(await sentLimits(web)).deep.equals([30_000 + 240 * 500])
-        }
-      })
-
-      await open()
-      await web.m.tapOn({ text: 'Build practices', timeout: 30_000 })
-      await logged(web, 'Practices placed', 240_000)
-      await logged(web, 'Saving…', 30_000)
-      await web.m.takeScreenshot(ctx.artifact('named-passes-practices.png'))
-      const practices = await buildLog(web)
-      const [limit] = await sentLimits(web)
-      await letResultGo(web, '/practice-previews/')
-      await ctx.checkpoint('practices-built', {
-        readBack: async () => {
-          expect(
-            passes(practices, ['Placing practices…', 'Practices placed'])
-          ).deep.equals(['Placing practices…', 'Practices placed'])
-          // 960 practices to place: 30 s, and a quarter of a second each.
-          expect(limit).equals(30_000 + 960 * 250)
+          expect(passes(log, [...gamePasses, ...practicePasses])).deep.equals([
+            ...gamePasses,
+            ...practicePasses
+          ])
+          for (const { games, practices } of stored.options) {
+            expect(games.length).greaterThan(0)
+            expect(practices?.length).greaterThan(0)
+          }
+          // 240 games to place: 30 s, and half a second each. 960 practices
+          // in each of three options is the most a build gets, 10 minutes.
+          expect(await sentLimits(web)).deep.equals([
+            30_000 + 240 * 500,
+            600_000
+          ])
         }
       })
 
@@ -675,31 +671,30 @@ export default defineHarness({
         ctx.artifact('named-passes.log'),
         [
           `$ ${COMMAND('named-passes')}`,
-          'Games:',
-          ...games.map(line => `  ${line}`),
-          'Practices:',
-          ...practices.map(line => `  ${line}`),
+          ...log.map(line => `  ${line}`),
           ''
         ].join('\n')
       )
     },
 
     'no-solver': async ctx => {
-      const { web, league } = await openScheduler(ctx, {
+      const { web, league, nonce } = await openScheduler(ctx, {
         beforeLoad: `Object.defineProperty(globalThis, 'WebAssembly', { value: undefined, configurable: true })`
       })
-      await web.m.tapOn({ text: 'Build schedule' })
+      await web.m.tapOn({ text: 'Build Schedule' })
+      await web.m.assertVisible({ text: NO_SOLVER, timeout: 60_000 })
       // The dialog's words are the same every run, so its golden is what a
-      // lost font or a shifted page is caught by; its log's timings are not.
+      // lost font or a shifted page is caught by; its log's timings are not,
+      // nor are the league's name and the account's picture behind it.
       await ctx.checkpoint('no-solver', {
         expect: [
           { text: NO_SOLVER, timeout: 60_000 },
           { text: '.*This browser has no WebAssembly.*' },
           { text: 'Close' }
         ],
-        golden: {
-          mask: [...EMBLEMS, { css: '[data-testid="schedule-build-log"]' }]
-        },
+        golden: await stableGolden(web, nonce, [
+          '[data-testid="schedule-build-log"]'
+        ]),
         readBack: async () => {
           expect(await requested(web, MODULE)).deep.equals([])
           expect(await requested(web, RESULT)).deep.equals([])
@@ -719,7 +714,7 @@ export default defineHarness({
       await ctx.checkpoint('closed', {
         expect: [
           { text: NO_SOLVER, absent: true, timeout: 10_000 },
-          { text: 'Build schedule' }
+          { text: 'Build Schedule' }
         ]
       })
     },
@@ -733,10 +728,10 @@ export default defineHarness({
         expect: [
           { text: 'Show previous schedule preview', timeout: 30_000 },
           { text: 'Built .*' },
-          { text: 'Build schedule' }
+          { text: 'Build Schedule' }
         ],
         readBack: async () => {
-          // The button sits above Build schedule.
+          // The button sits above Build Schedule.
           const tops = await web.web.evaluate(() => {
             const top = (label: string): number | null => {
               const found = [...document.querySelectorAll('[role="button"]')]
@@ -747,7 +742,7 @@ export default defineHarness({
             }
             return {
               previous: top('Show previous schedule preview'),
-              build: top('Build schedule')
+              build: top('Build Schedule')
             }
           })
           expect(tops.previous).not.equals(null)

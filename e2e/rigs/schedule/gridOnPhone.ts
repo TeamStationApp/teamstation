@@ -92,7 +92,14 @@ export async function steer(
 /** The heading of the grid's step, whichever its number. */
 const GRID_HEADING = '(?i)step \\d+: select division schedule constraints'
 
-/** Scrolls the Auto-Scheduler, just opened, down to its division grid. */
+/** The least a header row may be down the screen, clear of the app's top bar. */
+const CLEAR_OF_BAR = 0.2
+
+/**
+ * Scrolls the Auto-Scheduler, just opened, down to its division grid. Come to
+ * from below, the grid counts as in view while the app's top bar still covers
+ * its header row, where a drag would not reach it: the page then goes down.
+ */
 export async function scrollToGrid(m: GridDevice): Promise<void> {
   await m.scrollUntilVisible({
     element: { text: GRID_HEADING },
@@ -104,6 +111,11 @@ export async function scrollToGrid(m: GridDevice): Promise<void> {
     centerElement: true,
     timeout: 20000
   })
+  await m.waitForAnimationToEnd()
+  const { line } = gridError(await nodesOf(m), undefined, undefined)
+  if (line >= CLEAR_OF_BAR) return
+  // By the page's edge, beside the grid.
+  await m.swipe({ start: '3%,40%', end: '3%,65%', duration: 1000 })
   await m.waitForAnimationToEnd()
 }
 
