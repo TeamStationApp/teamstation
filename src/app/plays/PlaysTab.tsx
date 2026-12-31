@@ -24,7 +24,6 @@ import Animated, {
   ReduceMotion,
   type SharedValue,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
@@ -37,6 +36,7 @@ import { ButtonIcon } from '../components/ButtonIcon'
 import { ContentEase } from '../components/contentEase'
 import { Emblem } from '../components/Emblem'
 import { PersonEmblem } from '../components/PersonEmblem'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, plural, sprintf } from '../locales/strings'
 import { MembershipAccess } from '../screens/MembershipAccess'
 import { pillPadding } from '../theme/pill'
@@ -223,7 +223,7 @@ interface StreamMotion {
 }
 
 function useStreamMotion(): StreamMotion {
-  const reduced = useReducedMotion()
+  const reduced = useMotionPreference()
   return useMemo(
     () => ({
       entering: reduced
@@ -331,7 +331,7 @@ function Smooth(props: {
   still: boolean
   children: React.ReactNode
 }): React.ReactElement {
-  const reduced = useReducedMotion()
+  const reduced = useMotionPreference()
   const ease = useContext(ContentEase)
   // Fixed at mount: drawn with the stream, it is there at its own height.
   const grows = useArrivedLive()
@@ -588,7 +588,7 @@ function useOpenness(open: boolean): {
   shown: boolean
   reduced: boolean
 } {
-  const reduced = useReducedMotion()
+  const reduced = useMotionPreference()
   const [progress, setProgress] = useState<SharedValue<number> | undefined>(
     () => (open ? makeMutable(1) : undefined)
   )

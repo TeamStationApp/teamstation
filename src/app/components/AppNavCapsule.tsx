@@ -41,7 +41,7 @@ import {
 } from './tabBarModel'
 import { TAB_GLYPH_VIEW_BOX, TAB_GLYPHS } from './tabGlyphs'
 import { useCapsuleDrag } from './useCapsuleDrag'
-import { useMotionPreference } from './useMotionPreference'
+import { launchDrawn, useMotionPreference } from './useMotionPreference'
 
 /**
  * The highlight of the bar on screen. Moving between a signed-out screen and
@@ -339,6 +339,9 @@ function CapsuleTab(props: {
     justifyContent: 'center'
   } as const
   const glyph = useGlyphPoints(props.maxIconSize)
+  // The bar the launch draws has its labels at once; one that comes later,
+  // or grows back to full, fades them in.
+  const fadesIn = !reducedMotion && launchDrawn()
   return (
     <>
       <Pressable
@@ -363,7 +366,7 @@ function CapsuleTab(props: {
         </Animated.View>
         {!compact && (
           <Animated.Text
-            entering={reducedMotion ? undefined : FadeIn.duration(160)}
+            entering={fadesIn ? FadeIn.duration(160) : undefined}
             exiting={reducedMotion ? undefined : FadeOut.duration(120)}
             allowFontScaling={false}
             numberOfLines={1}

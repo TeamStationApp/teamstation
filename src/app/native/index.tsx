@@ -4,6 +4,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 
 import { App } from '../App'
+import { LibraryMotion } from '../components/LibraryMotion'
 import { lstrings, sprintf } from '../locales/strings'
 import { seedRoute } from '../navigation/useAddressBar'
 import { deviceStorage } from '../platform/deviceStorage'
@@ -109,34 +110,40 @@ export function Root(): React.ReactElement {
   }, [])
 
   return (
-    <SafeAreaProvider>
-      <GestureHandlerRootView style={{ flex: 1 }}>
-        {/*
-          Only the one property. Android is drawn edge to edge by default from
-          React Native 0.87, so a bar colour and a `translucent` flag are both
-          gone — the window already runs under the status bar and the insets
-          are what keep the header out from under it.
-        */}
-        <StatusBar barStyle={theme.isDark ? 'light-content' : 'dark-content'} />
-        {opened == null ? (
-          // The launch screen's own colour, so the wait is invisible.
-          <View style={{ flex: 1, backgroundColor: theme.backgroundColor }} />
-        ) : (
-          <App
-            apiBaseUrl={opened.api}
-            initialToken={opened.token}
-            initialUser={opened.user}
-            onToken={token => {
-              saveToken(token).catch(() => undefined)
-            }}
-            onUser={user => {
-              saveUser(user).catch(() => undefined)
-            }}
-            forgetSessionCookie={forgetSessionCookie}
-            documentCache={openDocumentCache}
+    <>
+      {/* Beside the provider, which draws no children until it has the insets. */}
+      <LibraryMotion />
+      <SafeAreaProvider>
+        <GestureHandlerRootView style={{ flex: 1 }}>
+          {/*
+            Only the one property. Android is drawn edge to edge by default from
+            React Native 0.87, so a bar colour and a `translucent` flag are both
+            gone — the window already runs under the status bar and the insets
+            are what keep the header out from under it.
+          */}
+          <StatusBar
+            barStyle={theme.isDark ? 'light-content' : 'dark-content'}
           />
-        )}
-      </GestureHandlerRootView>
-    </SafeAreaProvider>
+          {opened == null ? (
+            // The launch screen's own colour, so the wait is invisible.
+            <View style={{ flex: 1, backgroundColor: theme.backgroundColor }} />
+          ) : (
+            <App
+              apiBaseUrl={opened.api}
+              initialToken={opened.token}
+              initialUser={opened.user}
+              onToken={token => {
+                saveToken(token).catch(() => undefined)
+              }}
+              onUser={user => {
+                saveUser(user).catch(() => undefined)
+              }}
+              forgetSessionCookie={forgetSessionCookie}
+              documentCache={openDocumentCache}
+            />
+          )}
+        </GestureHandlerRootView>
+      </SafeAreaProvider>
+    </>
   )
 }

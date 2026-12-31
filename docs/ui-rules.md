@@ -64,11 +64,11 @@ When a picker needs a search field, or holds more than a screenful of rows,
 it is its own scene that slides up from the bottom (a full-screen `Modal`
 with `animationType="slide"`). The scene has its title and a red **Cancel**
 text button at the top. Cancelling changes nothing. Choosing a row closes the
-scene and returns the choice. `PickerScene`
-(`src/app/components/PickerScene.tsx`) is the frame, which fades with Reduce
-Motion; `TeamSelectorScene`, `SeasonPicker` and the time zone picker are the
-examples. Such a picker is never a list expanding inside a card on the screen
-beneath.
+scene and returns the choice. The frame, `PickerScene` in `src/app/components`,
+takes its answer on reduced motion from `useMotionPreference.ts`, which is off
+today, so it always slides; `TeamSelectorScene`, `SeasonPicker` and the time
+zone picker are the examples. Such a picker is never a list expanding inside a
+card on the screen beneath.
 
 A list with no limit, read once the picker is up, is always a scene, however
 few rows it has today: a league's seasons (`SeasonPicker`). Its loading, empty
@@ -350,7 +350,8 @@ there is no room beside the column and the table is as wide as the rest.
 ## Text in compact table cells
 
 Use `TickerText` when a single-line identity must fit a fixed table column.
-It pans only overflowing text, pauses at both ends, respects reduced motion,
-and exposes one complete accessible label. Names and affiliated teams in
-umpire assignment cells use this component. Ordinary descriptive table cells
-use two-line wrapping instead.
+It pans only overflowing text, pauses at both ends, takes its answer on reduced
+motion from `useMotionPreference.ts`, which is off today, and exposes one
+complete accessible label. Names and affiliated teams in umpire assignment
+cells use this component. Ordinary descriptive table cells use two-line
+wrapping instead.

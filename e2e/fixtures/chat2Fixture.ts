@@ -203,8 +203,6 @@ const asFixture = asObject({
   variants: asOptional(
     asObject(
       asObject({
-        applicability: asValue('applicable', 'not-applicable'),
-        reason: asOptional(asString),
         set: asArray(
           asObject({
             command: asString,

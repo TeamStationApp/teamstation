@@ -27,7 +27,6 @@ import Reanimated, {
   ReduceMotion,
   type SharedValue,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withDelay,
   withSequence,
@@ -40,6 +39,7 @@ import type { LogoPlacement } from '../../common/nodeSettings'
 import type { GameSponsorLogo } from '../../common/sponsors/types'
 import { Modal } from '../components/Modal'
 import { EASE_OUT, FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { useVideoAnalytics } from '../observability/useVideoAnalytics'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -111,11 +111,8 @@ const rotation = gridRotation(
   NativeModules.TSOrientation as NativeOrientation | undefined
 )
 
-/**
- * The viewer's Reduce Motion setting, as Reanimated read it when the app
- * started; a test stands in for it here.
- */
-export const tileMotion = { reduced: useReducedMotion }
+/** Whether motion is reduced; a test stands in for it here. */
+export const tileMotion = { reduced: useMotionPreference }
 
 /** Every move here eases to a stop, whatever Reanimated reads of the setting. */
 const SLIDE = {

@@ -147,6 +147,10 @@ globalThis.HTMLElement.prototype.scrollBy ??= function (options) {
   this.scrollTop += options?.top ?? 0
   this.scrollLeft += options?.left ?? 0
 }
+// The shipped app does not follow Reduce Motion; the suites do, as they stub
+// the system's answer. Every bundle of app tests reads this as it loads its
+// own copy of `useMotionPreference`.
+globalThis.TS_FOLLOW_REDUCE_MOTION = true
 // The test page prefers reduced motion, so a screen suite sees one screen at
 // a time rather than two mid-slide; a suite about motion stubs
 // `AccessibilityInfo` for itself.

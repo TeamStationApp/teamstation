@@ -127,11 +127,12 @@ static UIColor *TSColorFromHex(NSString *hex)
  * The web app tints its glass because a CSS `backdrop-filter` is a plain blur
  * and needs help to stay legible; `UIGlassEffect` already adapts to what is
  * behind it, which is the whole point of it, and a tint on top of that is a
- * pane of coloured plastic. Where the reader has asked for less transparency
- * the JavaScript side draws a plain filled `View` and never mounts this at
- * all, so a colour never has to cross the bridge — which is just as well,
- * since a colour crossing the legacy interop arrives as a number whose alpha
- * channel is anybody's guess.
+ * pane of coloured plastic. The JavaScript side takes its answer on reduced
+ * transparency from `followsTransparency.ts`, which is off today, so it mounts
+ * this whatever the reader has asked for. Turned on, it draws them a plain
+ * filled `View` instead. Either way no colour has to cross the bridge — which
+ * is just as well, since a colour crossing the legacy interop arrives as a
+ * number whose alpha channel is anybody's guess.
  *
  * The one exception is `glassTint`, for a control that carries the app's
  * colour — the selected tab's pill, in TeamStation green. It crosses as a hex
