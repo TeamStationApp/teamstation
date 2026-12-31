@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { AppRegistry } from 'react-native'
 
 import { App } from '../App'
+import { LibraryMotion } from '../components/LibraryMotion'
 import { ScoreboardPage } from '../scoreboard/ScoreboardPage'
 import { scoreboardPageFor } from '../scoreboard/scoreboardRoute'
 
@@ -70,7 +71,10 @@ export function startWeb(start: WebStart): 'scoreboard' | 'app' {
   const registry = start.registry ?? AppRegistry
   function Root(): React.ReactElement {
     return (
-      <App apiBaseUrl={start.apiBaseUrl} fieldPreview={start.fieldPreview} />
+      <>
+        <LibraryMotion />
+        <App apiBaseUrl={start.apiBaseUrl} fieldPreview={start.fieldPreview} />
+      </>
     )
   }
   registry.registerComponent('TeamStation', () => Root)

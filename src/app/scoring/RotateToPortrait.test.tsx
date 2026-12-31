@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Pressable, Text, TextInput } from 'react-native'
 
+import { ignoredReduceMotion } from '../../test/ignoredReduceMotion'
 import { onSteadyClock } from '../../test/steadyClock'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -569,6 +570,18 @@ describe('a phone browser held sideways while scoring', function () {
       // It takes every touch from its first frame.
       expect(window.getComputedStyle(cover()!).pointerEvents).not.equals('none')
       await comesIn(look())
+    })
+
+    it('comes in from its smaller size whatever the system says of Reduce Motion', async function () {
+      const system = ignoredReduceMotion()
+      try {
+        await render()
+        await turn('landscape')
+        await comesIn(look())
+        expect(system.asked).deep.equals([])
+      } finally {
+        system.restore()
+      }
     })
 
     it('comes in the same way when scoring opens already sideways', async function () {

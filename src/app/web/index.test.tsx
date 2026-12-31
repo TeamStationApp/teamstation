@@ -1,7 +1,9 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import { act } from 'react'
+import React, { act } from 'react'
 
+import { App } from '../App'
+import { LibraryMotion } from '../components/LibraryMotion'
 import { startWeb } from './index'
 
 function page(
@@ -79,6 +81,37 @@ describe('the web entry', function () {
       'run TeamStation into #root'
     ])
     expect(document.body.style.background).equals('')
+  })
+
+  it('sets how Reanimated moves before the app', function () {
+    const { root } = page('/games/g1')
+    let Root: React.ComponentType | undefined
+    startWeb({
+      document,
+      location: {
+        pathname: '/games/g1',
+        search: '',
+        protocol: 'http:',
+        host: 'localhost'
+      },
+      apiBaseUrl: '/api/v1',
+      registry: {
+        registerComponent: (name, provider) => {
+          Root = provider() as React.ComponentType
+          return name
+        },
+        runApplication: () => undefined
+      }
+    })
+    expect(root.childElementCount).equals(0)
+    const drawn = (
+      Root as () => React.ReactElement<{ children: React.ReactElement[] }>
+    )()
+    expect(
+      React.Children.toArray(drawn.props.children).map(
+        child => (child as React.ReactElement).type
+      )
+    ).deep.equals([LibraryMotion, App])
   })
 
   it('refuses a page with no #root', function () {
