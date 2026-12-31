@@ -1305,8 +1305,10 @@ function ConversationRow(props: {
               {title}
             </Text>
             {pill != null && (
-              <View style={styles.pill}>
-                <Text style={styles.pillText}>{pill}</Text>
+              <View testID="chat-kind-pill" style={styles.pill}>
+                <Text style={styles.pillText} numberOfLines={1}>
+                  {pill}
+                </Text>
               </View>
             )}
           </View>
@@ -1442,21 +1444,31 @@ const getStyles = cacheStyles((theme: Theme) => ({
     gap: theme.rem(0.625),
     paddingVertical: theme.rem(0.75)
   },
-  text: { flex: 1, minWidth: 0, gap: theme.rem(0.25) },
+  // As tall as the row's content, so the pill's top is the row's.
+  text: {
+    flex: 1,
+    minWidth: 0,
+    alignSelf: 'stretch',
+    gap: theme.rem(0.25)
+  },
   line: { flexDirection: 'row', alignItems: 'center', gap: theme.rem(0.375) },
-  titleLine: { flexWrap: 'wrap' },
+  // Takes the height a short row has to spare, its title centred in it.
+  titleLine: { flexGrow: 1 },
   title: {
     flexGrow: 1,
     flexShrink: 1,
-    flexBasis: theme.rem(6),
-    minWidth: theme.rem(6),
+    // The pill gives way only once the title is down to this.
+    flexBasis: 0,
+    minWidth: theme.rem(3.75),
     color: theme.primaryTextColor,
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.9375)
   },
   titleUnread: { fontFamily: theme.boldTextFont, fontWeight: '700' },
   pill: {
-    flexShrink: 0,
+    alignSelf: 'flex-start',
+    flexShrink: 1,
+    minWidth: 0,
     borderRadius: theme.rem(2),
     backgroundColor: theme.pillBackground,
     paddingHorizontal: theme.rem(0.375),
