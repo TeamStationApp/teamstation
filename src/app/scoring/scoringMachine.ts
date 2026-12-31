@@ -228,7 +228,10 @@ export function overrideProblem(
   }
 }
 
-/** A copy of the screen without the game, its history or the inning entered. */
+/**
+ * A copy of the screen without the game, its history, the inning entered or
+ * whether a finger is on the field.
+ */
 export function screenOf(state: ScoringState): ScoringScreenState {
   const {
     past: _past,
@@ -236,6 +239,7 @@ export function screenOf(state: ScoringState): ScoringScreenState {
     session: _session,
     log: _log,
     inningStart: _inningStart,
+    activeGesture: _activeGesture,
     ...screen
   } = state
   return copyState(screen)
@@ -244,6 +248,13 @@ export function screenOf(state: ScoringState): ScoringScreenState {
 /** `state`'s inning last entered, for a state rebuilt without it. */
 function inningStartOf(state: ScoringState): Pick<ScoringState, 'inningStart'> {
   return state.inningStart == null ? {} : { inningStart: state.inningStart }
+}
+
+/** Whether a finger is on `state`'s field, for a state rebuilt without it. */
+function gestureOf(state: ScoringState): Pick<ScoringState, 'activeGesture'> {
+  return state.activeGesture == null
+    ? {}
+    : { activeGesture: state.activeGesture }
 }
 
 /**
@@ -444,14 +455,11 @@ export function withStep(
 }
 
 /** Where a draft begins: here, recorded so cancelling can come back. */
-export function draftAt(
-  state: ScoringState,
-  screen: ScoringScreenState = screenOf(state)
-): ScoringDraft {
+export function draftAt(state: ScoringState): ScoringDraft {
   return {
     historyLength: state.past.length,
     logLength: state.log.length,
-    screen
+    screen: screenOf(state)
   }
 }
 
@@ -532,7 +540,8 @@ function gameAt(
 
 /**
  * The state as it was when the log was `where.logLength` long and the screen
- * was `where.screen`, with the history as far back as `historyLength`.
+ * was `where.screen`, with the history as far back as `historyLength`. A
+ * finger on the field now is still there, and one that has left stays gone.
  */
 function restoreTo(
   state: ScoringState,
@@ -543,6 +552,7 @@ function restoreTo(
   return {
     ...copyState(where.screen),
     ...inningStartOf(state),
+    ...gestureOf(state),
     session,
     log: state.log.slice(0, where.logLength),
     past: state.past.slice(0, historyLength),
@@ -621,7 +631,7 @@ function runnerTransition(
               logLength: state.moreDraft.logLength,
               screen: state.moreDraft.screen
             }
-          : draftAt(state, { ...screenOf(state), activeGesture: false })),
+          : draftAt(state)),
       checkpoints: checkpointsFor(state)
     }
   const draft = state.runnerDraft

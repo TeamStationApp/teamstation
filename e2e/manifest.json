@@ -70643,6 +70643,42 @@
       "file": "e2e/tests/scoring/correction-window/touch-advance-restarts.e2e.ts"
     },
     {
+      "id": "scoring/correction-window/undo-after-back#window-closes",
+      "title": "The correction window runs on after Back is undone",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/app/field/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "concurrent-scoring"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/correction-window/undo-after-back",
+      "file": "e2e/tests/scoring/correction-window/undo-after-back.e2e.ts"
+    },
+    {
       "id": "scoring/current-play-runner/retire-and-finish#one-defender",
       "title": "Retiring the batter's runner in his own play finishes the at-bat",
       "kind": "e2e",

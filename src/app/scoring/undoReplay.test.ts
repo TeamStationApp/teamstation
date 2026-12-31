@@ -217,6 +217,16 @@ function nextEvent(state: ScoringState, roll: () => number): ScoringEvent {
   return choices[0][1]()
 }
 
+/**
+ * Whether a finger is on the field, as `state` has it. It is no part of the
+ * history: an Undo or a cancel leaves it as it finds it.
+ */
+function fingerOf(state: ScoringState): Pick<ScoringState, 'activeGesture'> {
+  return state.activeGesture == null
+    ? {}
+    : { activeGesture: state.activeGesture }
+}
+
 /** The state without its history, as plain data to compare. */
 function plain(state: object): unknown {
   // The inning last entered is not the screen's: an Undo keeps it, so its
@@ -289,6 +299,7 @@ class FullCopyReference {
     const entry = state.past.at(-1)!
     const next: ScoringSnapshot = {
       ...copyState(this.fullCopy(state, entry)),
+      ...fingerOf(state),
       presentation: null,
       celebration: null,
       generation: state.generation + 1
@@ -307,6 +318,7 @@ class FullCopyReference {
     const draft = (state.runnerDraft ?? state.moreDraft)!
     const next: ScoringSnapshot = {
       ...copyState(this.fullCopy(state, draft)),
+      ...fingerOf(state),
       celebration: null,
       generation: state.generation + 1
     }
