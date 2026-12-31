@@ -665,6 +665,9 @@ export interface OutboxOptions {
 export const OLDER_SAVE_HELD =
   'These plays were saved on an older version of TeamStation, and the game has been scored on a newer one since. They cannot be saved as they are.'
 
+/** What the server says of a game player whose side has not their team. */
+export const TEAMS_CHANGED = "This game's teams changed. Open it again."
+
 /** What the server says of a reset that would delete plays not confirmed. */
 export const PLAYS_CHANGED = "This game's plays changed. Open it again."
 
@@ -3923,9 +3926,15 @@ export class Outbox {
         !this.direct.has(row.id) &&
         (row.leaseUntil == null || row.leaseUntil < now)
       ) {
+        // The app was closed with it out: sent, and not answered.
         row.state = 'pending'
         row.leaseUntil = null
-        await tx.update(row.id, { state: 'pending', leaseUntil: null })
+        row.attempts++
+        await tx.update(row.id, {
+          state: 'pending',
+          leaseUntil: null,
+          attempts: row.attempts
+        })
       }
     await this.recallSeen(tx, rows)
     const heads = new Map<string, OutboxRow>()
@@ -3952,6 +3961,7 @@ export class Outbox {
     let leaseEnds: number | undefined
     const ready: OutboxRow[] = []
     for (const head of heads.values()) {
+      if (await this.putRight(tx, rows, head)) changed = true
       if (
         isHeld(head.state) ||
         this.outdated.has(head.chain) ||
@@ -4382,6 +4392,55 @@ export class Outbox {
       })
     })
     return undefined
+  }
+
+  /**
+   * Puts right a placeholder an older build queued for the side its team has
+   * after a swap that waits behind it, once the server refused it for that:
+   * it takes the side at its own place in the queue, and goes again under
+   * its key, which a refusal never claims. Refused for that very side, with
+   * a swap behind it that was sent and not answered, the server has that
+   * swap: it takes the other side, once (`crossed`). Otherwise another
+   * device changed the sides, and it stays held.
+   */
+  private async putRight(
+    tx: CacheTransaction,
+    rows: OutboxRow[],
+    head: OutboxRow
+  ): Promise<boolean> {
+    if (head.state !== 'dead' || head.message !== TEAMS_CHANGED) return false
+    const call = callOfRow(head)
+    if (call.kind !== 'guestPlayer') return false
+    const body = parsed(head.body)
+    const sides = sidesAt(rows, {}, call.gameId, head.seq)
+    const side =
+      body.teamId == null
+        ? undefined
+        : body.teamId === sides.homeTeamId
+          ? 'home'
+          : body.teamId === sides.awayTeamId
+            ? 'away'
+            : undefined
+    if (side == null) return false
+    if (side !== body.side) body.side = side
+    else if (
+      body.crossed !== true &&
+      (swapBehind(rows, head)?.attempts ?? 0) > 0
+    )
+      Object.assign(body, {
+        side: side === 'home' ? 'away' : 'home',
+        crossed: true
+      })
+    else return false
+    head.body = JSON.stringify(body)
+    head.state = 'pending'
+    head.message = null
+    await tx.update(head.id, {
+      body: head.body,
+      state: 'pending',
+      message: null
+    })
+    return true
   }
 
   /**
@@ -5140,15 +5199,33 @@ function preparedSwap(sent: unknown): unknown {
 }
 
 /**
- * A row's body as it is sent: a reset's `effect`, `prepared` and `seen`, and
- * the run a save of plays was last sent with (`merged`), stay on the phone.
+ * A row's body as it is sent: a reset's `effect`, `prepared` and `seen`, a
+ * placeholder's `crossed`, and the run a save of plays was last sent with
+ * (`merged`), stay on the phone.
  */
 function onTheWire(call: QueuedCall, body: unknown): unknown {
   if (!isJson(body)) return body
   if (call.kind === 'events') return withoutMerged(body)
+  if (call.kind === 'guestPlayer') {
+    const { crossed: _crossed, ...sent } = body
+    return sent
+  }
   if (call.kind !== 'swapSides') return body
   const { effect: _effect, prepared: _prepared, seen: _seen, ...rest } = body
   return rest
+}
+
+/** The first swap of its game queued behind `row`. */
+function swapBehind(
+  rows: OutboxRow[],
+  row: Pick<OutboxRow, 'gameId' | 'seq'>
+): OutboxRow | undefined {
+  return rows.find(
+    other =>
+      other.gameId === row.gameId &&
+      other.seq > row.seq &&
+      SWAP_PATH.test(other.path)
+  )
 }
 
 /**
@@ -5162,9 +5239,7 @@ function sidesAt(
   gameId: string,
   seq: number
 ): { homeTeamId: unknown; awayTeamId: unknown } {
-  const swap = rows.find(
-    row => row.gameId === gameId && row.seq > seq && SWAP_PATH.test(row.path)
-  )
+  const swap = swapBehind(rows, { gameId, seq })
   const { homeTeamId, awayTeamId } = swap == null ? game : parsed(swap.body)
   return { homeTeamId, awayTeamId }
 }
