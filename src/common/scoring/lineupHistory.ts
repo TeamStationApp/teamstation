@@ -1,11 +1,13 @@
 import {
   asArray,
+  asBoolean,
   asEither,
   asNull,
   asNumber,
   asObject,
   asOptional,
   asString,
+  asUndefined,
   type Cleaner
 } from 'cleaners'
 
@@ -18,9 +20,10 @@ import {
 import { asGumboId } from '../userId'
 import type { ScoringAction } from './actions'
 import { recordOf, replayPlays, storedRecordOf } from './gumbo'
-import { addPlayer, begun } from './lineup'
+import { addPlayer, begun, newSetup } from './lineup'
 import {
   copyState,
+  deferredFor,
   type GamePlayer,
   type GameSetup,
   type GameState,
@@ -32,6 +35,7 @@ import {
   setupOf,
   type Side
 } from './state'
+import { actionWithoutNames } from './storedNames'
 import { ownTeams } from './teamRecord'
 
 /**
@@ -86,6 +90,21 @@ export interface SideLineups {
    * waiting to bat); null for a game without TeamStation's record.
    */
   current: Lineup | null
+  /**
+   * True when the record opened with this side in a lineup of its own, as its
+   * team's default gives it, and a save has changed it since. Absent
+   * otherwise, so also for a side in roster order because its saver could not
+   * see the default, and from an older server.
+   */
+  arranged?: boolean
+  /**
+   * What neither `current` nor `changes` shows of the side, told apart but not
+   * told: a digest of who has joined or left its players since the record
+   * opened, its pinch runners who keep the order, its batter due out of turn
+   * and its lineups held until the play ends. Null when there is none of it.
+   * Absent for a record that does not replay, and from an older server.
+   */
+  unshown?: string | null
 }
 
 export interface StoredLineupGame {
@@ -144,6 +163,11 @@ export interface GameLineups {
    * alone.
    */
   due: DueBatter | null
+  /**
+   * What the server sends of each side as the digest `SideLineups.unshown`,
+   * written out. Absent when the record no longer replays.
+   */
+  unshown?: Record<Side, string | null>
   /**
    * Whether the game has begun, as `begun` says; null when the record no
    * longer replays, so nobody can say.
@@ -207,12 +231,24 @@ const asLineupChange: Cleaner<LineupChange> = asObject({
   description: asString
 })
 
-/** Checks one side's lineups, as `GET /games/:gameId/lineups` sends them. */
-export const asSideLineups: Cleaner<SideLineups> = asObject({
+const asSentSideLineups = asObject({
   start: asEither(asNull, asLineup),
   changes: asArray(asLineupChange),
-  current: asEither(asNull, asLineup)
+  current: asEither(asNull, asLineup),
+  arranged: asOptional(asBoolean, false),
+  // `asOptional` would read null as absent, and the two are told apart.
+  unshown: asEither(asUndefined, asNull, asString)
 })
+
+/** Checks one side's lineups, as `GET /games/:gameId/lineups` sends them. */
+export const asSideLineups: Cleaner<SideLineups> = raw => {
+  const { arranged, unshown, ...sent } = asSentSideLineups(raw)
+  return {
+    ...sent,
+    ...(arranged ? { arranged } : {}),
+    ...(unshown === undefined ? {} : { unshown })
+  }
+}
 
 /**
  * A team's default lineup: the starting lineup of the game it was taken
@@ -348,6 +384,42 @@ function lineupFromSetup(setup: GameSetup, side: Side): Lineup {
     },
     side,
     setup.players
+  )
+}
+
+/**
+ * The roster order of one side of `setup`: its players but the game-only
+ * ones, as a save leaves a team whose default lineup its saver may not read.
+ */
+export function rosterOrderOf(
+  teams: Record<Side, GameTeam>,
+  setup: Pick<GameSetup, 'players' | 'sides'>,
+  side: Side
+): Lineup {
+  const roster = setup.sides[side].players
+    .map(id => setup.players[id])
+    .filter(player => !player.local)
+    .map(player => ({
+      gumboId: player.id,
+      shortName: player.fullName,
+      jersey: player.jersey,
+      positions: player.positions
+    }))
+  const made = newSetup(teams, { away: [], home: [], [side]: roster })
+  return lineupFromSetup(made, side)
+}
+
+/** Whether `current` is a save's doing, as `SideLineups.arranged` says. */
+function arrangedSince(
+  opening: GameSetup,
+  teams: Record<Side, GameTeam>,
+  side: Side,
+  current: Lineup
+): boolean {
+  const opened = lineupFromSetup(opening, side)
+  return (
+    !sameArrangement(opened, current) &&
+    !sameArrangement(opened, rosterOrderOf(teams, opening, side))
   )
 }
 
@@ -639,6 +711,7 @@ export function readLineups(
       bench: noBench(),
       courtesy: courtesyOf(played, {}),
       due: null,
+      unshown: { away: null, home: null },
       begun: hasBegun,
       problem: null
     }
@@ -672,21 +745,75 @@ export function readLineups(
     state.liveData.plays.allPlays[0] ?? state.liveData.plays.currentPlay
   const began = hasBegun ? (first?.lineups?.began ?? null) : null
   const now = lineupsOf(state)
+  const courtesy = courtesyOf(played, players)
+  const due = dueOf(state, stored)
+  const unshown = (side: Side): string | null =>
+    unshownOf(state, firstRecord.setupBefore, side, courtesy, due)
   return {
     sides: sidesOf(
       changesOf(played, context, players),
       side => (began == null ? null : lineupOf(began, side, players)),
-      side => lineupOf(now, side, players)
+      side => lineupOf(now, side, players),
+      (side, current) =>
+        arrangedSince(firstRecord.setupBefore, context.teams, side, current)
     ),
     bench: benchOf(state),
-    courtesy: courtesyOf(played, players),
-    due: dueOf(state, stored),
+    courtesy,
+    due,
+    unshown: { away: unshown('away'), home: unshown('home') },
     ...(state.deferredLineups == null || state.deferredLineups.length === 0
       ? {}
       : { deferred: copyState(state.deferredLineups) }),
     begun: hasBegun,
     problem: null
   }
+}
+
+/**
+ * What neither the lineup nor the changes of `side` show, as
+ * `SideLineups.unshown` says, or null. People are told by id and jersey, and
+ * by name only without an id, so a corrected name changes nothing. Its players
+ * are counted whole, in the lineup or not, so that moving one to the bench,
+ * which the lineup shows, changes nothing here.
+ */
+function unshownOf(
+  state: GameState,
+  opening: GameSetup,
+  side: Side,
+  courtesy: readonly CourtesyRunner[],
+  due: DueBatter | null
+): string | null {
+  const { players, teams } = state.gameData
+  const key = (person: LineupPerson | null): unknown =>
+    person == null ? null : [person.gumboId ?? person.name, person.jersey]
+  const isHis = ({ gumboId }: LineupPerson): boolean =>
+    gumboId != null && players[gumboId]?.teamId === teams[side].id
+  const listed = (
+    people: GameSetup['players'],
+    ids: readonly number[]
+  ): string =>
+    JSON.stringify(
+      [...ids].sort((a, b) => a - b).map(id => [id, people[id]?.jersey])
+    )
+  const roster = listed(players, state.liveData.boxscore.teams[side].players)
+  const parts = {
+    roster:
+      roster === listed(opening.players, opening.sides[side].players)
+        ? null
+        : roster,
+    courtesy: courtesy
+      .filter(({ player }) => isHis(player))
+      .map(each => [each.atBatIndex, key(each.player), key(each.replaced)]),
+    due:
+      due != null && isHis(due.player) ? [due.awaiting, key(due.player)] : null,
+    deferred: deferredFor(state, side).map(actionWithoutNames)
+  }
+  return parts.roster == null &&
+    parts.courtesy.length === 0 &&
+    parts.due == null &&
+    parts.deferred.length === 0
+    ? null
+    : JSON.stringify(parts)
 }
 
 /** Who is due up when the order alone does not say so, or null. */
@@ -720,13 +847,18 @@ function dueOf(state: GameState, stored: StoredLineupGame): DueBatter | null {
 function sidesOf(
   changes: LineupChange[],
   start: ((side: Side) => Lineup | null) | null,
-  current: ((side: Side) => Lineup) | null
+  current: ((side: Side) => Lineup) | null,
+  arranged: (side: Side, current: Lineup) => boolean = () => false
 ): Record<Side, SideLineups> {
-  const side = (which: Side): SideLineups => ({
-    start: start?.(which) ?? null,
-    changes: changes.filter(change => change.side === which),
-    current: current?.(which) ?? null
-  })
+  const side = (which: Side): SideLineups => {
+    const now = current?.(which) ?? null
+    return {
+      start: start?.(which) ?? null,
+      changes: changes.filter(change => change.side === which),
+      current: now,
+      ...(now != null && arranged(which, now) ? { arranged: true } : {})
+    }
+  }
   return { away: side('away'), home: side('home') }
 }
 

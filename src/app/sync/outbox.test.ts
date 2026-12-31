@@ -1893,6 +1893,15 @@ describe('the phone outbox', function () {
     expect(
       (lineups.away as { current: { batters: unknown[] } }).current.batters
     ).deep.equals([{ gumboId: null, name: '', jersey: '' }, null])
+    // What the save leaves of the rest of his side only the server can say.
+    const side = { start: null, changes: [], current: null, unshown: 'u' }
+    const held = appliedLineups(
+      { away: side, home: side },
+      { side: 'away' },
+      'local-d'
+    )
+    expect(held.away).not.to.have.property('unshown')
+    expect(held.home).deep.equals(side)
   })
 
   it('does not send a later post of a game while an earlier one waits, and sends another game’s (Chain order)', async function () {

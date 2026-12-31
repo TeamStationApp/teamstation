@@ -9,6 +9,7 @@ import { Client, Pool } from 'pg'
 import {
   asDjGame,
   asGameLineupsResponse,
+  type GameLineupsResponse,
   type SaveLineupsBody
 } from '../../common/api'
 import { storedGuests } from '../../common/guests'
@@ -1552,8 +1553,23 @@ describe("saving a side's lineup (U8)", function () {
       await session.flush()
       const reopened = await scoring(gameId)
       expect(reopened.state.deferredLineups).has.length(1)
+      // Nobody's lineup shows it: each side it names says so by a digest.
+      const unshown = ({ home, away }: GameLineupsResponse): boolean[] =>
+        [home.unshown, away.unshown].map(each => {
+          if (each !== null) expect(each).matches(/^[0-9a-f]{64}$/)
+          return each != null
+        })
+      const queued = await ask('GET', `/games/${gameId}/lineups`, FAN)
+      expect(unshown(asGameLineupsResponse(queued.body))).deep.equals([
+        true,
+        scope === 'both'
+      ])
       const original = bodyOf(reopened.state, 'home')
       const answer = await save(gameId, COACH, original)
+      expect(unshown(asGameLineupsResponse(answer.body))).deep.equals([
+        false,
+        scope === 'both'
+      ])
       expect(answer.status, JSON.stringify(answer.body)).equals(200)
       const restored = await scoring(gameId)
       if (scope === 'both') {
@@ -1675,6 +1691,24 @@ describe("saving a side's lineup (U8)", function () {
       const seen = await save(games.seen, SCORER, hosts)
       expect(seen.status, JSON.stringify(seen.body)).equals(200)
       expect(await awayBatters(games.seen)).deep.equals([...order].reverse())
+      // Neither save arranged the visitors. The scorekeeper's next one puts
+      // them in the roster order he was not shown, which tells it from the
+      // same order the hosts' coach left. The coach did move his own team
+      // from its default, the nine who started the games above, which the
+      // scorekeeper may not see.
+      const arranged = async (gameId: string): Promise<unknown> => {
+        const read = asGameLineupsResponse(
+          (await ask('GET', `/games/${gameId}/lineups`, FAN)).body
+        )
+        return [read.away.arranged, read.home.arranged]
+      }
+      expect(await arranged(games.blind)).deep.equals([undefined, true])
+      expect(await arranged(games.seen)).deep.equals([undefined, undefined])
+      const visitors = bodyOf(opened.state, 'away')
+      const chosen = await save(games.seen, SCORER, visitors)
+      expect(chosen.status, JSON.stringify(chosen.body)).equals(200)
+      expect(await awayBatters(games.seen)).deep.equals(order)
+      expect(await arranged(games.seen)).deep.equals([true, undefined])
     } finally {
       await db!
         .updateTable('teams')

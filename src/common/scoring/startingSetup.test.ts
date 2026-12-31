@@ -32,6 +32,7 @@ import {
   shownWithDefault,
   startingSetup,
   teamsOf,
+  unsavedLineups,
   withVisibleDefaults
 } from './startingSetup'
 import {
@@ -748,6 +749,34 @@ describe('a reader who can see a side left unseen', function () {
     // A default that is the stored order has nothing to apply.
     const stands = lineupOf(lineupsOf(state), 'away', state.gameData.players)
     expect(defaultPending(state, [blind], 'away', stands)).equals(false)
+  })
+
+  it('names the lineups a first save may give a side: the one it opened with, and roster order', function () {
+    const shown = shownWithDefault(state, [blind], 'away', reversed)
+    // A game-only player is never in the roster order a save leaves.
+    const { players } = shown.gameData
+    const team = shown.liveData.boxscore.teams.away
+    players[901] = { ...players[101], id: 901, local: true }
+    team.players = [901, ...team.players]
+    const orders = (side: Side): Array<Array<number | null>> =>
+      unsavedLineups(shown, side).map(({ batters }) =>
+        batters.map(({ gumboId }) => gumboId)
+      )
+    const rosterOrder = [101, 102, 103, 104, 105, 106, 107, 108, 109]
+    expect(orders('away')).deep.equals([
+      [...rosterOrder].reverse(),
+      rosterOrder
+    ])
+    // Everybody fields in the second as a save of the bare roster has it.
+    expect(unsavedLineups(shown, 'away')[1]).deep.equals(
+      lineupOf(stored.sides, 'away', stored.players)
+    )
+    const [opened, inOrder] = unsavedLineups(shown, 'home')
+    expect(opened).deep.equals(inOrder)
+    // A save that arranged the side was shown another order than the roster's.
+    expect(unsavedLineups(shown, 'away', true)).deep.equals([
+      unsavedLineups(shown, 'away')[0]
+    ])
   })
 
   it('shows the stored lineup once it is no longer that order', function () {
