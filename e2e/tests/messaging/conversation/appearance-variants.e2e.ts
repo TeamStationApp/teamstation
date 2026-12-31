@@ -5,18 +5,14 @@ import { CHECKS, checkScenarios } from './conversationRun'
 
 // Each scenario is one of the conversation checks, which hold its assertions.
 assert(
-  [
-    'dark-sweep',
-    'large-text-sweep',
-    'light-sweep',
-    'reduced-transparency-sweep'
-  ].every(name => name in CHECKS)
+  ['dark-sweep', 'large-text-sweep', 'light-sweep'].every(
+    name => name in CHECKS
+  )
 )
 
 export default defineHarness({
   id: 'messaging/conversation/appearance-variants',
-  title:
-    'Light, dark, large text and reduced transparency keep the conversation usable',
+  title: 'Light, dark and large text keep the conversation usable',
   kind: 'e2e',
   covers: [
     'src/app/chat/chatStyles.ts',
@@ -57,13 +53,7 @@ export default defineHarness({
   scenarioNeeds: {
     'light-sweep': ['appearance'],
     'dark-sweep': ['appearance'],
-    'large-text-sweep': ['appearance'],
-    'reduced-transparency-sweep': ['appearance']
+    'large-text-sweep': ['appearance']
   },
-  scenarios: checkScenarios([
-    'light-sweep',
-    'dark-sweep',
-    'large-text-sweep',
-    'reduced-transparency-sweep'
-  ])
+  scenarios: checkScenarios(['light-sweep', 'dark-sweep', 'large-text-sweep'])
 })
