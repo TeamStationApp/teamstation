@@ -466,6 +466,26 @@ describe('the tie-breaker setup', function () {
       'Available only before the half inning starts'
     )
   })
+
+  it('is over in Baseball once a pinch runner is in for a placed one, and not in softball', function () {
+    const setup = (rules: GameRulesForGame): GameState =>
+      after(
+        gameUnder(rules),
+        { type: 'gameFlow', kind: 'placeRunner', runner: 9, base: '2B' },
+        {
+          type: 'lineup',
+          kind: 'addPlayer',
+          player: 19,
+          side: 'away',
+          name: 'Freeman'
+        },
+        { type: 'lineup', kind: 'runner', side: 'away', base: '2B', player: 19 }
+      )
+    expect(tiebreakerSetupError(setup(BASEBALL_GAME_RULES))).equals(
+      'Available only before the inning starts'
+    )
+    expect(tiebreakerSetupError(setup(IPRIDE_C))).equals(undefined)
+  })
 })
 
 describe('the shared count of one pitch', function () {

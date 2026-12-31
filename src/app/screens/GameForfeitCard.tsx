@@ -57,7 +57,7 @@ function consequences(startAt: string | null | undefined): string {
  * one held with its Undo. Drawn while the caller may do any of it; what is
  * allowed, and the score it records, are the server's (`gameForfeit`).
  */
-export function GameForfeitCard({
+export const GameForfeitCard = React.memo(function GameForfeitCard({
   client,
   gameId,
   read,
@@ -273,7 +273,7 @@ export function GameForfeitCard({
       {confirmation.sheet}
     </>
   )
-}
+})
 
 const getStyles = cacheStyles((theme: Theme) => ({
   section: { gap: theme.rem(0.75) },

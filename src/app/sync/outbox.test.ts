@@ -10391,6 +10391,39 @@ describe('the phone outbox', function () {
       expect(r.p.document(gameRulesKey('g1'))).equals(undefined)
     })
 
+    it('rebuilds a save an older build queued ahead of a swap from the plays on its own side of it, on the sides the swap was made from', async function () {
+      const asked: Array<[SessionLog, string | undefined]> = []
+      const r = await rig(
+        {
+          rebuildEvents: async (_gameId, log, _signal, rules, homeTeamId) => {
+            asked.push([log, homeTeamId])
+            return rebuiltUnder(rules)
+          }
+        },
+        null
+      )
+      await r.save({ scoringMutation: mutation(1), log: kept })
+      await r.p.client.queueSwap('g1', 'swap')
+      await r.save({
+        plays: [play(2)],
+        scoringMutation: mutation(2),
+        log: longer
+      })
+      r.p.sql("UPDATE outbox SET fold_version = 8 WHERE game_id = 'g1'")
+      const behind = r.p.rows().at(-1)!
+      r.answers.push(refusal(503, 'unavailable', 'Try again in a moment'))
+      await r.go()
+      expect(asked).deep.equals([[kept, gameFixture.homeTeamId]])
+      expect(r.events().map(at)).deep.equals([[0, 1, 2]])
+      const rows = r.p.rows()
+      expect(rows.map(row => row.path)).deep.equals([
+        '/games/g1/events',
+        '/games/g1/swap-sides',
+        behind.path
+      ])
+      expect(rows[2].body).equals(behind.body)
+    })
+
     it('writes the swapped game with no rules, on the phone and in its answer', async function () {
       const r = await rig()
       const { swapped } = await r.p.client.queueSwap('g1', 'swap')

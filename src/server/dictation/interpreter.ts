@@ -1783,6 +1783,18 @@ export class Interpretation {
         continue
       }
       const off = offPlay(cleaned.action, this.config.rules)
+      // A strikeout beside its third strike, no dropped one said, only says
+      // the pitch again.
+      if (
+        off != null &&
+        cleaned.action.type === 'result' &&
+        !DROPPED_THIRD_SAID.test(this.transcript) &&
+        (calls.some(other => other.function.name === 'pitch') ||
+          this.actions.some(action => action.type === 'pitch'))
+      ) {
+        kept++
+        continue
+      }
       if (off != null) {
         this.dropped.push({ code: 'illegal', message: off })
         kept++
@@ -2270,6 +2282,10 @@ const BATTERY_PLAY: Record<string, RuledOutPlay> = {
   passed_ball: 'Passed Ball',
   balk: 'Balk'
 }
+
+/** The words name a third strike the catcher did not hold. */
+const DROPPED_THIRD_SAID =
+  /\b(?:drop(?:s|ped)?|uncaught|gets? (?:away|by)|got (?:away|by)|reach(?:es|ed)?|safe)\b/i
 
 /** How a play the rules turn off is named to the scorer. */
 const OFF_WORDS: Record<RuledOutPlay, string> = {

@@ -979,6 +979,32 @@ function logOfRow(row: OutboxRow): SessionLog | undefined {
 const isSwapRow = (row: Pick<OutboxRow, 'method' | 'path'>): boolean =>
   row.method === 'POST' && SWAP_PATH.test(row.path)
 
+/** Whether a queued row is a save of plays, told without reading its body. */
+const isEventsRow = (row: Pick<OutboxRow, 'method' | 'path'>): boolean =>
+  row.method === 'POST' && EVENTS_PATH.test(row.path)
+
+/** The first swap queued behind `row` in its chain's `rows`, if any. */
+const swapBehind = (
+  rows: OutboxRow[],
+  row: Pick<OutboxRow, 'id'>
+): OutboxRow | undefined =>
+  rows.slice(rows.findIndex(({ id }) => id === row.id) + 1).find(isSwapRow)
+
+/** The `rows` of `row`'s chain on its side of the next swap behind it. */
+const aheadOfSwap = (
+  rows: OutboxRow[],
+  row: Pick<OutboxRow, 'id'>
+): OutboxRow[] => {
+  const swap = swapBehind(rows, row)
+  return swap == null ? rows : rows.slice(0, rows.indexOf(swap))
+}
+
+/** The home team a queued swap was made from. */
+function homeBefore(swap: OutboxRow | undefined): string | undefined {
+  const home = swap == null ? undefined : parsed(swap.body).homeTeamId
+  return typeof home === 'string' ? home : undefined
+}
+
 /** The call a queued row is. */
 function callOfRow(row: OutboxRow): QueuedCall {
   const body = parsed(row.body)
@@ -3649,9 +3675,13 @@ export class Outbox {
   ): Promise<void> {
     const taken = asGameRulesAnswer(answer)
     const { rules } = taken
-    const behind = later.map(callOfRow)
     const rulesKey = gameRulesKey(call.gameId)
-    const swapped = behind.some(other => other.kind === 'swapSides')
+    const swapped = later.some(isSwapRow)
+    // A save of plays writes neither document below, and holds the whole
+    // game: only the few other writes are read.
+    const writing = later
+      .filter(other => !isEventsRow(other) && !isSwapRow(other))
+      .flatMap(other => documentsOf(callOfRow(other)).map(doc => doc.key))
     const direct = row != null && this.direct.has(row.id)
     const otherwise = rules.answer !== checkHomeRunAnswer(sent)
     if (swapped && direct && rules.answer != null)
@@ -3674,9 +3704,7 @@ export class Outbox {
         ...held,
         body: served(held.body),
         serverBody: held.serverBody == null ? null : served(held.serverBody),
-        pending: behind.some(other =>
-          documentsOf(other).some(doc => doc.key === key)
-        )
+        pending: writing.includes(key)
       })
     }
     if (otherwise && rules.answer != null)
@@ -3687,11 +3715,7 @@ export class Outbox {
     // The other order's rules on the copy are under the answer sent.
     if (otherwise && row != null && !direct && !swapped)
       landing.reads.push(`/games/${encodeURIComponent(call.gameId)}`)
-    if (
-      row != null &&
-      !direct &&
-      !behind.some(other => other.kind === 'events')
-    )
+    if (row != null && !direct && !later.some(isEventsRow))
       landing.notices.push({
         gameId: call.gameId,
         message: '',
@@ -4773,7 +4797,10 @@ export class Outbox {
   ): Promise<boolean> {
     const needsBase = missingScoringBase(row)
     const needsRules = rules != null
-    let verdict = verdicts.get(row.chain)
+    // The saves behind a queued swap are of the other sides, judged apart.
+    const swap = await this.nextSwap(store, row)
+    const side = JSON.stringify([row.chain, swap?.id ?? null])
+    let verdict = verdicts.get(side)
     // Made under other rules, it is made again.
     if (
       verdict != null &&
@@ -4783,7 +4810,7 @@ export class Outbox {
     )
       verdict = undefined
     if (verdict == null) {
-      const log = await this.newestLog(store, row.chain)
+      const log = await this.newestLog(store, row)
       // Reads of the chain's, which `giveUp`'s deadline aborts like its
       // sends (`chainRead`).
       const read = this.chainRead(row)
@@ -4795,7 +4822,8 @@ export class Outbox {
                 call.gameId,
                 log,
                 read.signal,
-                rules
+                rules,
+                homeBefore(swap)
               )) ?? null)
         // A game the log cannot be played on again still goes as it was
         // queued where that build folded it as this one does.
@@ -4829,7 +4857,7 @@ export class Outbox {
       } finally {
         read.end()
       }
-      verdicts.set(row.chain, rules == null ? verdict : { ...verdict, rules })
+      verdicts.set(side, rules == null ? verdict : { ...verdict, rules })
     }
     const { change, alike } = verdict
     await store.atomically(async tx => {
@@ -4840,9 +4868,11 @@ export class Outbox {
         // under. The last of them sends it, in its place, on what it was
         // built on, so a lineup change queued between them still goes
         // before it; the earlier ones go.
-        const older = (await tx.outbox()).filter(
+        const older = aheadOfSwap(
+          (await tx.outbox()).filter(other => other.chain === row.chain),
+          row
+        ).filter(
           other =>
-            other.chain === row.chain &&
             callOfRow(other).kind === 'events' &&
             ((other.foldVersion ?? 0) < FOLD_VERSION ||
               missingScoringBase(other) ||
@@ -4899,25 +4929,38 @@ export class Outbox {
   }
 
   /**
-   * The newest session log `chain` holds, which covers every save before it
-   * back to a swap of the game's sides, with the server's ids for the players the phone made that landed, as a
-   * body is sent; none when no row of it kept one. `of` takes the rows of
-   * the chain it may come from, all of them unless given.
+   * The newest session log `row`'s chain holds on its side of a queued swap
+   * of the game's sides, which covers every save before it back to the swap
+   * before, with the server's ids for the players the phone made that landed,
+   * as a body is sent; none when no such row kept one.
    */
   private async newestLog(
     store: DocumentStore,
-    chain: string,
-    of: (rows: OutboxRow[]) => OutboxRow[] = rows => rows
+    row: OutboxRow
   ): Promise<SessionLog | undefined> {
     return await store.atomically(async tx => {
-      const kept = of(
-        (await tx.outbox()).filter(other => other.chain === chain)
+      const kept = aheadOfSwap(
+        (await tx.outbox()).filter(other => other.chain === row.chain),
+        row
       ).filter(other => other.log != null)
       const newest = kept.length === 0 ? undefined : logOfRow(kept.at(-1)!)
       return newest == null
         ? undefined
         : (withServerIds(newest, await this.landedIds(tx)) as SessionLog)
     })
+  }
+
+  /** The swap of the game's sides queued next behind `row`, if any. */
+  private async nextSwap(
+    store: DocumentStore,
+    row: OutboxRow
+  ): Promise<OutboxRow | undefined> {
+    return await store.atomically(async tx =>
+      swapBehind(
+        (await tx.outbox()).filter(other => other.chain === row.chain),
+        row
+      )
+    )
   }
 
   /**
@@ -4953,24 +4996,8 @@ export class Outbox {
     const posted =
       given === undefined ? BASEBALL_GAME_RULES : asGameRulesForGame(given)
     if (posted == null || foldsAlike(posted, rules)) return false
-    const nextSwap = (rows: OutboxRow[]): number => {
-      const refusedAt = rows.findIndex(({ id }) => id === row.id)
-      return rows.findIndex(
-        (other, index) =>
-          index > refusedAt && callOfRow(other).kind === 'swapSides'
-      )
-    }
-    const aheadOfSwap = (rows: OutboxRow[]): OutboxRow[] => {
-      const swap = nextSwap(rows)
-      return swap < 0 ? rows : rows.slice(0, swap)
-    }
-    const queued = await store.atomically(async tx =>
-      (await tx.outbox()).filter(other => other.chain === row.chain)
-    )
-    const behind = nextSwap(queued)
-    const home = behind < 0 ? undefined : parsed(queued[behind].body).homeTeamId
-    const homeTeamId = typeof home === 'string' ? home : undefined
-    const log = await this.newestLog(store, row.chain, aheadOfSwap)
+    const homeTeamId = homeBefore(await this.nextSwap(store, row))
+    const log = await this.newestLog(store, row)
     if (log == null) return false
     // Reads of the chain's, which `giveUp`'s deadline aborts like its sends.
     const out = this.chainRead(row)
@@ -5001,7 +5028,8 @@ export class Outbox {
     const { plays, remove, currentPlay, fenceDistanceFt } = locked
     await store.atomically(async tx => {
       const chain = aheadOfSwap(
-        (await tx.outbox()).filter(other => other.chain === row.chain)
+        (await tx.outbox()).filter(other => other.chain === row.chain),
+        row
       )
       const otherRules = (other: OutboxRow): boolean => {
         const own = asGameRulesForGame(parsed(other.body).rules)

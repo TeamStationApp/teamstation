@@ -175,7 +175,7 @@ import {
   rosterPlayerBody
 } from './playerDraft'
 import { usePriorRunnerCorrection } from './priorRunnerCorrection'
-import { PRACTICE_TARGET, useDictationHandover } from './rosterDictation'
+import { practiceTarget, useDictationHandover } from './rosterDictation'
 import { sameValue } from './rosterDirty'
 import {
   RosterEditor,
@@ -2183,12 +2183,16 @@ function ScoringPanel(props: {
     session.pending != null ||
     state.pendingPlay != null ||
     awaitingResult(session)
+  // A question another device's change brought, read before the game is.
+  const [rulesAnswer, setRulesAnswer] = useState<GameRulesAnswer>()
+  const questionHeard = (rulesAnswer?.rules.pending.length ?? 0) > 0
   const setupReady =
     hasActivePlay ||
     (missing.length === 0 &&
       lineupAccepted &&
       // The first pitch waits for the choice its league leaves to game start.
-      (rulesOf(session).pending.length === 0 || begun(session)))
+      (begun(session) ||
+        (rulesOf(session).pending.length === 0 && !questionHeard)))
   const choosingRunnerPitch =
     props.active &&
     state.phase === 'runnerPitchType' &&
@@ -2678,7 +2682,7 @@ function ScoringPanel(props: {
     url: socketUrl,
     token: props.client.token,
     gameId: props.gameId,
-    ...(practising ? { target: PRACTICE_TARGET } : {}),
+    ...(practising ? { target: practiceTarget(session) } : {}),
     model: dictationModel,
     session,
     log: state.log,
@@ -3032,9 +3036,17 @@ function ScoringPanel(props: {
     // is taken up again, losing the times a correction keeps. With nothing
     // logged, a lineup filled from a roster read late shows in the setup
     // alone.
+    // A read whose only news is the game's rules (written before the first
+    // pitch) resets the screen to them too.
+    const rulesRead = rulesOf(props.game.state)
+    const rulesShown = rulesOf(scoringNow.current.session)
+    const rulesMoved =
+      rulesRead !== rulesShown &&
+      JSON.stringify(rulesRead) !== JSON.stringify(rulesShown)
     if (
       changed &&
-      (!sameActions(shownLog.current, props.game.actions, 'exact') ||
+      (rulesMoved ||
+        !sameActions(shownLog.current, props.game.actions, 'exact') ||
         (shownLog.current.length === 0 &&
           !sameValue(
             setupOf(currentSetup.current),
@@ -3055,6 +3067,8 @@ function ScoringPanel(props: {
         ...(keepHistory ? { keepHistory } : {}),
         ...(rulesMoved ? { rulesMoved } : {})
       })
+      // What was heard of the rules before this read is in it.
+      if (rulesMoved) setRulesAnswer(undefined)
     }
     // A roster-triggered read may defer behind a save or another read. The
     // eventual automatic follow must refresh the open clean editor too.
@@ -3205,18 +3219,49 @@ function ScoringPanel(props: {
   // nothing. Answered rules that differ from the session's are taken up the
   // way another device's change is: the session reads the game again.
   const pitched = begun(state.session)
-  const [rulesAnswer, setRulesAnswer] = useState<GameRulesAnswer>()
   const takeRules = useCallback((answer: GameRulesAnswer): void => {
-    setRulesAnswer(answer)
-    if (
+    const same =
       JSON.stringify(answer.rules) ===
       JSON.stringify(rulesOf(scoringNow.current.session))
-    )
-      return
+    // The session's own rules again: nothing to hold, or to draw.
+    setRulesAnswer(same ? undefined : answer)
+    if (same) return
     echoes.current = null
     stale.current = true
     setStaleCheck(value => value + 1)
   }, [])
+  // The scorer's own answer, which the device holds whatever the network
+  // does: the session and the screen play under it at once, and the game is
+  // read again behind it.
+  const takeAnswer = (answer: GameRulesAnswer): void => {
+    takeRules(answer)
+    if (
+      begun(scoringNow.current.session) ||
+      answer.rules.pending.length > 0 ||
+      !props.game.takeRules(answer.rules)
+    )
+      return
+    setRulesAnswer(undefined)
+    const keepHistory = !follow.current.observing
+    const taken = withVisibleLineups(
+      resumedScoringState(
+        props.game.state,
+        [...props.game.actions],
+        state.presentationEnabled,
+        { following: !keepHistory }
+      ),
+      props.latestDefaults()
+    )
+    refreshedLog.current = taken.log
+    dispatch({
+      type: 'RESET',
+      following: !keepHistory,
+      session: taken.session,
+      log: taken.log,
+      ...(keepHistory ? { keepHistory } : {}),
+      rulesMoved: true
+    })
+  }
   const loadRules = useCallback(async (): Promise<void> => {
     if (!persistent || pitched) return
     let answer: GameRulesAnswer
@@ -3919,14 +3964,11 @@ function ScoringPanel(props: {
     } else dispatch(event)
   }
   const gameRules = rulesOf(session)
-  // An answer the screen holds (a post's, or a read's) before the session
-  // has taken its rules: its choices are the game's already, so nothing asks
-  // for them in between. Once pitched nothing asks, so nothing compares.
+  // A question the rules read since ask is asked before the session has taken
+  // them. One they no longer ask goes only as the session takes them, so the
+  // message is there for as long as the pitch buttons wait for an answer.
   const takingRules =
-    !pitched &&
-    rulesAnswer != null &&
-    rulesAnswer.rules !== gameRules &&
-    JSON.stringify(rulesAnswer.rules) !== JSON.stringify(gameRules)
+    !pitched && rulesAnswer != null && questionHeard
       ? rulesAnswer.rules
       : gameRules
   const choicesPending = takingRules.pending.length > 0 && !pitched
@@ -5095,6 +5137,26 @@ function ScoringPanel(props: {
         onRetry={retryPlan}
         onAccept={acceptPlan}
       />
+      <HeldSheet>
+        {choicesShown && (
+          <RuleChoicesSheet
+            rules={takingRules}
+            teams={{
+              home: session.gameData.teams.home.name,
+              away: session.gameData.teams.away.name
+            }}
+            client={client}
+            gameId={props.gameId}
+            onClose={() => {
+              setChoicesOpen(false)
+            }}
+            onAnswered={answer => {
+              setChoicesOpen(false)
+              takeAnswer(answer)
+            }}
+          />
+        )}
+      </HeldSheet>
       <FieldMotion
         open={state.session.final}
         appear={false}

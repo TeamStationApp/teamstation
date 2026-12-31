@@ -814,6 +814,8 @@ export function teamRoutes(
               ) ?? null),
         status: game.status,
         hasRecap: game.status === 'final' && game.hasRecapPlays,
+        // The played scores: a final game's official result, which the
+        // lists serve as its scores, is beside them.
         homeScore: game.home_score,
         awayScore: game.away_score,
         officialResult: officialResultOf(game),
@@ -1355,6 +1357,7 @@ export function teamRoutes(
         rates: pitchingRates(line)
       }))
       const lines = await boxScoreOrder(db, gameId, battingLines(rows), plays)
+      const mba = mbaCounts(rows)
       // The batter a withdrawn line stands in for in this game, so an order
       // that still names him shows the line, not his name beside it. The
       // game's plays name him already.
@@ -1371,7 +1374,7 @@ export function teamRoutes(
           gumboIds: gumboIds.get(line.userId) ?? [],
           openable: opens.has(line.userId),
           shortName: names.get(line.userId) ?? 'Unknown',
-          rates: battingRates(line),
+          rates: battingRates(line, rules.statFlags, mba.get(line.userId)),
           divisionAvg: divisionAvg.get(line.userId) ?? null,
           countedDivisionId: lineDivision(line.teamId),
           standsFor: standsFor.get(line.userId) ?? null

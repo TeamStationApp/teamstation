@@ -9,10 +9,10 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../testDatabase'
-import { migration168OfficialResults as migration } from './168officialResults'
+import { migration169OfficialResults as migration } from './169officialResults'
 import { migrations as all } from './index'
 
-const through167 = all.slice(
+const through168 = all.slice(
   0,
   all.findIndex(m => m.name === migration.name) + 1
 )
@@ -49,7 +49,7 @@ interface Official {
   status_before_forfeit: string | null
 }
 
-describe('167: a final game holds an official result, whole, on its own sides', function () {
+describe('169: a final game holds an official result, whole, on its own sides', function () {
   this.timeout(120000)
   const name = `teamstation_official_results_${process.pid}_${Date.now()}`
   let admin: Pool | undefined
@@ -163,7 +163,7 @@ describe('167: a final game holds an official result, whole, on its own sides', 
       this.skip()
       return
     }
-    await createMigratedDatabase(admin, name, through167.slice(0, -1))
+    await createMigratedDatabase(admin, name, through168.slice(0, -1))
     pool = new Pool({ connectionString: testDatabaseUrlOf(name), max: 4 })
     await live().query(
       `insert into leagues (id, name) values ($1, 'Demo Official League')`,
@@ -184,11 +184,11 @@ describe('167: a final game holds an official result, whole, on its own sides', 
     }
   })
 
-  it('applies only 167, and nothing on a second run', async function () {
-    expect((await migrateUp(live(), through167)).applied).deep.equals([
+  it('applies only 169, and nothing on a second run', async function () {
+    expect((await migrateUp(live(), through168)).applied).deep.equals([
       migration.name
     ])
-    expect((await migrateUp(live(), through167)).applied).deep.equals([])
+    expect((await migrateUp(live(), through168)).applied).deep.equals([])
   })
 
   it('adds the five official columns, the five constraints and the trigger', async function () {
@@ -419,7 +419,7 @@ describe('167: a final game holds an official result, whole, on its own sides', 
   })
 
   it('drops every column, constraint, the trigger and its function on the way down', async function () {
-    expect(await migrateDown(live(), through167)).deep.equals([migration.name])
+    expect(await migrateDown(live(), through168)).deep.equals([migration.name])
     expect(await columns()).deep.equals([])
     expect(await constraints()).deep.equals([])
     expect(await triggers()).deep.equals([])
@@ -427,7 +427,7 @@ describe('167: a final game holds an official result, whole, on its own sides', 
   })
 
   it('goes up again on the games the way down left', async function () {
-    expect((await migrateUp(live(), through167)).applied).deep.equals([
+    expect((await migrateUp(live(), through168)).applied).deep.equals([
       migration.name
     ])
     expect(await columns()).has.length(5)

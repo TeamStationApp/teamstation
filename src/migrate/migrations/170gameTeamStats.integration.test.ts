@@ -9,10 +9,10 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../testDatabase'
-import { migration169GameTeamStats as migration } from './169gameTeamStats'
+import { migration170GameTeamStats as migration } from './170gameTeamStats'
 import { migrations as all } from './index'
 
-const through168 = all.slice(
+const through169 = all.slice(
   0,
   all.findIndex(m => m.name === migration.name) + 1
 )
@@ -33,7 +33,7 @@ const TEAM_COLUMNS = [
   ['team_id', 'text', 'NO']
 ]
 
-describe('168: a team’s own line in a game', function () {
+describe('170: a team’s own line in a game', function () {
   this.timeout(120000)
   const name = `teamstation_team_stats_${process.pid}_${Date.now()}`
   let admin: Pool | undefined
@@ -69,7 +69,7 @@ describe('168: a team’s own line in a game', function () {
       this.skip()
       return
     }
-    await createMigratedDatabase(admin, name, through168.slice(0, -1))
+    await createMigratedDatabase(admin, name, through169.slice(0, -1))
     pool = new Pool({ connectionString: testDatabaseUrlOf(name), max: 4 })
     await live().query(
       `insert into leagues (id, name) values ($1, 'Demo Team Line League')`,
@@ -107,12 +107,12 @@ describe('168: a team’s own line in a game', function () {
     }
   })
 
-  it('applies only 168, and nothing on a second run', async function () {
+  it('applies only 170, and nothing on a second run', async function () {
     const before = await states()
-    expect((await migrateUp(live(), through168)).applied).deep.equals([
+    expect((await migrateUp(live(), through169)).applied).deep.equals([
       migration.name
     ])
-    expect((await migrateUp(live(), through168)).applied).deep.equals([])
+    expect((await migrateUp(live(), through169)).applied).deep.equals([])
     // It asks for no game's stats again.
     expect(await states()).deep.equals(before)
   })
@@ -156,9 +156,9 @@ describe('168: a team’s own line in a game', function () {
   })
 
   it('drops the table on the way down, and makes it again on the way up', async function () {
-    expect(await migrateDown(live(), through168)).deep.equals([migration.name])
+    expect(await migrateDown(live(), through169)).deep.equals([migration.name])
     expect(await tables()).deep.equals([])
-    expect((await migrateUp(live(), through168)).applied).deep.equals([
+    expect((await migrateUp(live(), through169)).applied).deep.equals([
       migration.name
     ])
     expect(await tables()).deep.equals(['game_team_stats'])

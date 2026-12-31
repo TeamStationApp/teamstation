@@ -574,7 +574,9 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
         currentPlay.playEvents.some(
           event =>
             event.isSubstitution !== true &&
-            !SETUP_CODES.has(event.details.code) &&
+            // Baseball's inning has started once a pinch runner is in.
+            (!SETUP_CODES.has(event.details.code) ||
+              (!softball && event.details.code === 'ts_courtesy_runner')) &&
             event.details.code !== 'runner_placed'
         )))
   )

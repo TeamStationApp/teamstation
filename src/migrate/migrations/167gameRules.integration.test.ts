@@ -17,14 +17,14 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../testDatabase'
-import { migration166GameRules as columnsStep } from './166gameRules'
-import { migration167LockScoredGames as lockStep } from './167lockScoredGames'
+import { migration167GameRules as columnsStep } from './167gameRules'
+import { migration168LockScoredGames as lockStep } from './168lockScoredGames'
 import { migrations as all } from './index'
 
 const through = (name: string): typeof all =>
   all.slice(0, all.findIndex(m => m.name === name) + 1)
-const through165 = through(columnsStep.name)
-const through166 = through(lockStep.name)
+const through166 = through(columnsStep.name)
+const through167 = through(lockStep.name)
 
 const LEAGUE = 'lea_rules_league'
 const DIVISION = 'div_rules_division'
@@ -54,7 +54,7 @@ interface Lock {
   away_division_id: string | null
 }
 
-describe('165 and 166: Game Rules are stored, and games already scored lock Baseball', function () {
+describe('167 and 168: Game Rules are stored, and games already scored lock Baseball', function () {
   this.timeout(120000)
   const name = `teamstation_game_rules_${process.pid}_${Date.now()}`
   let admin: Pool | undefined
@@ -103,7 +103,7 @@ describe('165 and 166: Game Rules are stored, and games already scored lock Base
       this.skip()
       return
     }
-    await createMigratedDatabase(admin, name, through165.slice(0, -1))
+    await createMigratedDatabase(admin, name, through166.slice(0, -1))
     pool = new Pool({ connectionString: testDatabaseUrlOf(name), max: 4 })
     db = new Kysely<Database>({ dialect: new PostgresDialect({ pool }) })
     await live().query(
@@ -156,8 +156,8 @@ describe('165 and 166: Game Rules are stored, and games already scored lock Base
     }
   })
 
-  it('adds every rules column with 165, locking nothing', async function () {
-    expect((await migrateUp(live(), through165)).applied).deep.equals([
+  it('adds every rules column with 167, locking nothing', async function () {
+    expect((await migrateUp(live(), through166)).applied).deep.equals([
       columnsStep.name
     ])
     expect(await columns()).deep.equals(COLUMNS)
@@ -165,11 +165,11 @@ describe('165 and 166: Game Rules are stored, and games already scored lock Base
       expect((await lock(id)).locked, id).equals(false)
   })
 
-  it('applies only 166 next, and nothing on a second run', async function () {
-    expect((await migrateUp(live(), through166)).applied).deep.equals([
+  it('applies only 168 next, and nothing on a second run', async function () {
+    expect((await migrateUp(live(), through167)).applied).deep.equals([
       lockStep.name
     ])
-    expect((await migrateUp(live(), through166)).applied).deep.equals([])
+    expect((await migrateUp(live(), through167)).applied).deep.equals([])
   })
 
   it('locks a game with a stored play, and one with only an at-bat, as Baseball with no snapshot', async function () {
@@ -204,17 +204,17 @@ describe('165 and 166: Game Rules are stored, and games already scored lock Base
     expect(unscored).deep.equals(softballGame({ homeRunLimit: 1 }))
   })
 
-  it('releases the locks with 166 on the way down, then drops every column with 165', async function () {
-    expect(await migrateDown(live(), through166)).deep.equals([lockStep.name])
+  it('releases the locks with 168 on the way down, then drops every column with 167', async function () {
+    expect(await migrateDown(live(), through167)).deep.equals([lockStep.name])
     expect((await lock(PLAYED)).locked).equals(false)
-    expect(await migrateDown(live(), through165)).deep.equals([
+    expect(await migrateDown(live(), through166)).deep.equals([
       columnsStep.name
     ])
     expect(await columns()).deep.equals([])
   })
 
   it('goes up again on the same scored games, which lock as Baseball once more', async function () {
-    expect((await migrateUp(live(), through166)).applied).deep.equals([
+    expect((await migrateUp(live(), through167)).applied).deep.equals([
       columnsStep.name,
       lockStep.name
     ])

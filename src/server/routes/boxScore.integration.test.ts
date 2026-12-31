@@ -6,6 +6,7 @@ import { Client, Pool } from 'pg'
 
 import { asBoxScore } from '../../common/api'
 import { makeId } from '../../common/ids'
+import { emptyStatExtras } from '../../common/statExtras'
 import { BASEBALL_STAT_FLAGS, statFlagsOf } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
@@ -551,6 +552,11 @@ describe('GET /games/:gameId/box-score stats', function () {
 
     after(async function () {
       await db
+        ?.updateTable('game_player_stats')
+        .set({ extra: null })
+        .where('game_id', '=', gameId)
+        .execute()
+      await db
         ?.updateTable('games')
         .set({ locked_rules: null, locked_at: null })
         .where('id', '=', gameId)
@@ -569,7 +575,10 @@ describe('GET /games/:gameId/box-score stats', function () {
       for (const line of [...body.batting, ...body.pitching])
         for (const key of ['mbaAb', 'mbaH', 'mbaRoe'])
           expect(line).not.has.property(key)
-      for (const line of body.batting) expect(line).to.include({ hrx: 0 })
+      for (const line of body.batting) {
+        expect(line).to.include({ hrx: 0 })
+        expect(line.rates).not.has.property('mba')
+      }
     })
 
     it('answers an iPride game’s flags, and its Team lines as stored', async function () {
@@ -592,6 +601,18 @@ describe('GET /games/:gameId/box-score stats', function () {
           computed_at: new Date()
         })
         .execute()
+      // MBA counts the times a batter reached on an error, once each here.
+      const extra = JSON.stringify({ ...emptyStatExtras(), roe: 1 })
+      await db!
+        .updateTable('game_player_stats')
+        .set({ extra })
+        .where('game_id', '=', gameId)
+        .execute()
+      const { batting } = await raw()
+      const batters = batting.filter((line: { ab: number }) => line.ab > 0)
+      expect(batters).not.deep.equals([])
+      for (const line of batters)
+        expect(line.rates.mba).closeTo((line.h + 1) / line.ab, 0.0006)
       const box = await ask()
       expect(box.statFlags).deep.equals(
         statFlagsOf(IPRIDE.rules, IPRIDE.homeRunLimit)

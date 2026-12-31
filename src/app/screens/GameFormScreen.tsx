@@ -529,6 +529,12 @@ export function GameFormScreen({
     setForfeit(read => (read == null ? read : afterForfeit(read, answer)))
     refresh().catch(() => undefined)
   }
+  // One function for the card, which draws again only for its own changes.
+  const latestForfeit = useRef(forfeitChanged)
+  latestForfeit.current = forfeitChanged
+  const onForfeit = useCallback((answer: ForfeitAnswer): void => {
+    latestForfeit.current(answer)
+  }, [])
   /** Swaps the game's sides, resetting its plays once the scorer confirmed. */
   const swapGame = async (): Promise<void> => {
     if (draft == null || loaded == null || gameId == null) return
@@ -1257,7 +1263,7 @@ export function GameFormScreen({
                   startAt={loaded?.game.startAt}
                   disabled={busy || prompting || refreshing}
                   gapBefore={gap}
-                  onChanged={forfeitChanged}
+                  onChanged={onForfeit}
                 />
               )}
               {creating && !permitted && (

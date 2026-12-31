@@ -5343,6 +5343,37 @@ describe("the plays a game's rules turn off", function () {
     })
   })
 
+  it('says nothing of a dropped third strike nobody mentioned when the strikeout comes beside its pitch', async function () {
+    const answered = async (said: string): Promise<unknown> => {
+      const { fetch } = provider([
+        call('c1', 'pitch', { call: 'S' }),
+        call('c2', 'result', { eventType: 'strikeout' })
+      ])
+      return await new Interpretation(
+        config(fetch, { rules: iPride }),
+        runner,
+        said
+      ).start()
+    }
+    expect(await answered('Swing and a miss, he strikes out.')).deep.equals({
+      kind: 'actions',
+      actions: [{ type: 'pitch', call: 'S' }],
+      dropped: []
+    })
+    expect(
+      await answered('Swing and a miss, dropped third strike.')
+    ).deep.equals({
+      kind: 'actions',
+      actions: [{ type: 'pitch', call: 'S' }],
+      dropped: [
+        {
+          code: 'illegal',
+          message: 'A dropped third strike is off in this game.'
+        }
+      ]
+    })
+  })
+
   it('keeps the same steal in a Baseball game, and with no rules given', async function () {
     for (const rules of [BASEBALL_GAME_RULES, undefined]) {
       const { fetch } = provider([
