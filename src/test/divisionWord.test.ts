@@ -28,9 +28,11 @@ const SKIPPED = new Set(['node_modules', 'build'])
 const BINARY_PROBE = 8000
 
 /**
- * What may say the word. To let a new line in, copy its text from the failure
- * and put it under its path as `"<text>": 1`, or raise the number that is
- * there. Only a line that means the word belongs in it.
+ * What may say the word. To let a new line in, copy its text from the failure,
+ * without the `path:line: ` before it and the `(1 allowed in this file)` after
+ * it. Put a backslash before each `"` and `\` in it, as JSON asks, and add it
+ * under its path as `"<text>": 1`, or raise the number that is there. Only a
+ * line that means the word belongs in it.
  */
 const ALLOWLIST = 'src/test/divisionWord.allow.json'
 
