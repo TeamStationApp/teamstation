@@ -548,7 +548,7 @@ describe('the phone document cache', function () {
     await store.close()
   })
 
-  it('returns an inflight outbox row whose lease ran out to pending on open (Lease)', async function () {
+  it('returns an inflight outbox row whose lease ran out to pending on open, its send counted (Lease)', async function () {
     const path = join(dir, 'lease.sqlite')
     const first = nodeSqliteExecutor(path)
     await (await openCacheStore(first)).close()
@@ -564,15 +564,25 @@ describe('the phone document cache', function () {
     insert.run('parked', 'k4', 4, 'parked', null)
     const store = await openCacheStore(db, { now: () => 5_000 })
     const states = db.db
-      .prepare('SELECT id, state, lease_until FROM outbox ORDER BY seq')
+      .prepare(
+        'SELECT id, state, lease_until, attempts FROM outbox ORDER BY seq'
+      )
       .all()
       .map(row => ({ ...row }))
     expect(states).deep.equals([
-      { id: 'expired', state: 'pending', lease_until: null },
-      { id: 'leased', state: 'inflight', lease_until: 9_000 },
-      { id: 'unleased', state: 'pending', lease_until: null },
-      { id: 'parked', state: 'parked', lease_until: null }
+      { id: 'expired', state: 'pending', lease_until: null, attempts: 1 },
+      { id: 'leased', state: 'inflight', lease_until: 9_000, attempts: 0 },
+      { id: 'unleased', state: 'pending', lease_until: null, attempts: 1 },
+      { id: 'parked', state: 'parked', lease_until: null, attempts: 0 }
     ])
+    // Opened once more, no send is counted again.
+    await openCacheStore(db, { now: () => 5_000 })
+    expect(
+      db.db
+        .prepare('SELECT attempts FROM outbox ORDER BY seq')
+        .all()
+        .map(row => row.attempts)
+    ).deep.equals([1, 0, 1, 0])
     const players = db.db
       .prepare("SELECT name FROM sqlite_master WHERE name = 'local_players'")
       .all()

@@ -996,7 +996,8 @@ const TESS_PURGED_VERSION = 1
 /**
  * Opens the cache on `executor`: makes the tables if they are not there, and
  * returns to `pending` every queued write whose send was in flight when the
- * process last stopped and whose lease has run out.
+ * process last stopped and whose lease has run out. That send counts as an
+ * attempt: the server may have it.
  */
 export async function openCacheStore(
   executor: SqlExecutor,
@@ -1028,7 +1029,8 @@ export async function openCacheStore(
         await tx.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
     }
     await tx.execute(
-      `UPDATE outbox SET state = 'pending', lease_until = NULL
+      `UPDATE outbox SET state = 'pending', lease_until = NULL,
+         attempts = attempts + 1
        WHERE state = 'inflight' AND (lease_until IS NULL OR lease_until < ?)`,
       [now()]
     )

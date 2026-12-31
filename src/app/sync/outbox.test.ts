@@ -88,6 +88,7 @@ import {
   queuedCallOf,
   STAND_IN_MESSAGE,
   swapEffectOf,
+  TEAMS_CHANGED,
   UNVERIFIED_SCORING_HELD
 } from './outbox'
 import { heldGameText, PARKED_GAME_MESSAGE } from './useOffline'
@@ -4072,6 +4073,29 @@ describe('the phone outbox', function () {
     expect((await p.client.outboxSummary()).count).equals(1)
   })
 
+  for (const again of [false, true])
+    it(`counts a send the app was closed with once, ${again ? 'as the app opens again' : 'as the queue finds it'}, and the next one after it`, async function () {
+      const p = phone(
+        server({ '/games/g1/lineups': lineupsDoc('D0') }, () => 'offline')
+      )
+      await p.client.gameLineups('g1')
+      await p.client.saveLineups('g1', lineupSave('D0'))
+      p.sql(
+        "UPDATE outbox SET state = 'inflight', lease_until = 1, attempts = 0"
+      )
+      const sends = p.posts().length
+      // Opened again, the phone sends at once.
+      if (again) {
+        await p.client.sessionRefused()
+        p.client.openFor('usr_1')
+      } else p.client.wakeOutbox(true)
+      await p.client.drainOutbox()
+      expect(p.posts().length - sends).equals(1)
+      expect(p.rows().map(row => [row.state, row.attempts])).deep.equals([
+        ['pending', 2]
+      ])
+    })
+
   it('waits 1s, 2s, 4s, 8s and 15s between failed sends, a fifth longer at most, and starts again after a 2xx', async function () {
     let answer: Answer = 'offline'
     const p = phone(
@@ -6213,7 +6237,14 @@ describe('the phone outbox', function () {
       team: 'home' | 'away' = 'home'
     ): Promise<{
       p: ReturnType<typeof phone>
-      server: { online: boolean; swapped: boolean; guestsLost: boolean }
+      server: {
+        online: boolean
+        swapped: boolean
+        guestsLost: boolean
+        guestsRefused: boolean
+        /** It has the phone's swap, whose answer was lost. */
+        hasSwap: boolean
+      }
       /** Adds Mookie Betts to `team` and saves him in its lineup. */
       addPlayer: () => Promise<number>
       /** The signal is back: everything that can goes. */
@@ -6221,7 +6252,13 @@ describe('the phone outbox', function () {
       /** What the server got of the game's writes. */
       posts: () => Sent[]
     }> {
-      const server = { online: false, swapped: false, guestsLost: false }
+      const server = {
+        online: false,
+        swapped: false,
+        guestsLost: false,
+        guestsRefused: false,
+        hasSwap: false
+      }
       let generation = 0
       let revision = 0
       const teamAt = (at: 'home' | 'away'): string =>
@@ -6269,7 +6306,8 @@ describe('the phone outbox', function () {
         taken.push(sent)
         if (sent.path === '/games/g1/guest-players')
           // `guestGate`: the side holds the team the caller means.
-          return teamAt(body.side as 'home' | 'away') === body.teamId
+          return !server.guestsRefused &&
+            teamAt(body.side as 'home' | 'away') === body.teamId
             ? { status: 201, body: serverEntry(556, 'Placeholder') }
             : refusal(
                 409,
@@ -6278,13 +6316,14 @@ describe('the phone outbox', function () {
               )
         revision++
         if (sent.path === '/games/g1/swap-sides') {
-          if (body.homeTeamId !== teamAt('home'))
+          if (server.hasSwap) server.hasSwap = false
+          else if (body.homeTeamId !== teamAt('home'))
             return refusal(
               409,
               'conflict',
               "This game's teams changed. Open it again."
             )
-          server.swapped = !server.swapped
+          else server.swapped = !server.swapped
           const reset = 'generation' in body
           if (reset) generation++
           return {
@@ -6380,6 +6419,206 @@ describe('the phone outbox', function () {
             ...swaps.flatMap(() => ['swap-sides', 'events'])
           ])
         })
+
+    describe('a placeholder the app before this build queued for the wrong side (#920)', function () {
+      const GUESTS = '/games/g1/guest-players'
+
+      const REFUSED_IN_SQL = TEAMS_CHANGED.replaceAll("'", "''")
+
+      /**
+       * Its row as that app left it: for the side its team has after the
+       * swap behind it, and refused for that, or changed as `row` says.
+       */
+      async function stuck(
+        row: { set?: string; swap?: 'swap' | 'reset' | null } = {},
+        team: 'home' | 'away' = 'home'
+      ): Promise<Awaited<ReturnType<typeof addNotTaken>>> {
+        const g = await addNotTaken('held', team)
+        const { p, server } = g
+        await g.addPlayer()
+        const { swap = 'reset' } = row
+        if (swap != null) await p.client.queueSwap('g1', swap)
+        await p.client.saveGameEvents('g1', { plays: [play(1)], remove: [] })
+        server.guestsLost = true
+        await g.drain()
+        server.guestsLost = false
+        p.sql(
+          `UPDATE outbox SET ${row.set ?? `state = 'dead', message = '${REFUSED_IN_SQL}'`}, body = json_set(body, '$.side', '${team === 'home' ? 'away' : 'home'}') WHERE path = '${GUESTS}'`
+        )
+        return g
+      }
+
+      it('takes its side at its own place and goes, with nobody trying again, and all behind it', async function () {
+        const { p, drain, posts } = await stuck()
+        const before = p.rows()
+        expect(before.map(row => [row.path, row.state])).deep.equals([
+          [GUESTS, 'dead'],
+          ['/games/g1/lineups', 'pending'],
+          ['/games/g1/swap-sides', 'pending'],
+          ['/games/g1/events', 'pending']
+        ])
+        expect((await p.client.outboxSummary()).games.g1.state).equals('dead')
+        await drain()
+        expect(p.rows()).deep.equals([])
+        expect((await p.client.outboxSummary()).games).deep.equals({})
+        const [first, ...rest] = posts()
+        expect(first).deep.include({
+          path: GUESTS,
+          key: before[0].idempotency_key,
+          body: {
+            ...(JSON.parse(String(before[0].body)) as object),
+            side: 'home'
+          }
+        })
+        expect(rest.map(call => call.path)).deep.equals([
+          '/games/g1/lineups',
+          '/games/g1/swap-sides',
+          '/games/g1/events'
+        ])
+        expect(p.summaries.at(-1)?.games).deep.equals({})
+      })
+
+      it('takes the away side when its team is the away one there', async function () {
+        const { p, drain, posts } = await stuck({}, 'away')
+        await drain()
+        expect(p.rows()).deep.equals([])
+        expect(posts()[0].body).deep.include({ side: 'away', teamId: 'away' })
+      })
+
+      it('is changed in its side alone, and nothing behind it', async function () {
+        const { p, server, drain } = await stuck()
+        const before = p.rows()
+        server.guestsLost = true
+        await drain()
+        const [row, ...behind] = p.rows()
+        expect(behind).deep.equals(before.slice(1))
+        expect({
+          ...row,
+          attempts: before[0].attempts,
+          body: JSON.parse(String(row.body)) as unknown
+        }).deep.equals({
+          ...before[0],
+          state: 'pending',
+          message: null,
+          body: {
+            ...(JSON.parse(String(before[0].body)) as object),
+            side: 'home'
+          }
+        })
+      })
+
+      it('goes as it went while its answer is not known, and takes its side once refused', async function () {
+        const { p, drain, posts } = await stuck({ set: "state = 'pending'" })
+        await drain()
+        expect(p.rows()).deep.equals([])
+        expect(
+          posts()
+            .filter(call => call.path === GUESTS)
+            .map(call => (call.body as { side: string }).side)
+        ).deep.equals(['away', 'home'])
+      })
+
+      for (const [name, change, swapped] of [
+        [
+          'for another reason',
+          { set: "state = 'dead', message = 'Refused'" },
+          false
+        ],
+        ['with no swap of its own behind it', { swap: null }, false],
+        ['once another device made the swap', { swap: 'swap' }, true]
+      ] as const)
+        it(`stays refused ${name}`, async function () {
+          const { p, server, drain, posts } = await stuck(change)
+          server.swapped = swapped
+          if (swapped)
+            p.sql(
+              `UPDATE outbox SET body = json_set(body, '$.side', 'home') WHERE path = '${GUESTS}'`
+            )
+          const before = p.rows()
+          await drain()
+          expect(p.rows()).deep.equals(before)
+          expect(posts()).deep.equals([])
+          // Tried again, it goes once as it is, or is stopped again.
+          if (!swapped) return
+          await p.client.retryGame('g1')
+          await drain()
+          expect(posts().map(call => call.path)).deep.equals([GUESTS])
+          expect(p.rows()[0]).deep.include({
+            state: 'dead',
+            message: TEAMS_CHANGED
+          })
+        })
+
+      for (const [sent, left, taken] of [
+        ['sent and not answered', 'attempts = 1', true],
+        ['sent and not answered', 'attempts = 1', false],
+        [
+          'out as the app was closed',
+          "state = 'inflight', lease_until = 1",
+          true
+        ],
+        [
+          'out as the app was closed, and the app opened again',
+          "state = 'inflight', lease_until = 1",
+          true
+        ]
+      ] as const)
+        it(`for its own place, with the swap behind it ${sent}, ${taken ? 'takes the side the server has it on, and all behind it goes' : 'tries the other side once, and is held as it was'}`, async function () {
+          const { p, server, drain, posts } = await stuck({
+            set: "state = 'pending'"
+          })
+          p.sql(
+            `UPDATE outbox SET body = json_set(body, '$.side', 'home') WHERE path = '${GUESTS}'`
+          )
+          p.sql(`UPDATE outbox SET ${left} WHERE path = '/games/g1/swap-sides'`)
+          if (taken) server.swapped = server.hasSwap = true
+          else server.guestsRefused = true
+          const behind = p.rows().slice(1)
+          // Opened again, the phone sends at once.
+          if (sent.endsWith('opened again')) {
+            await p.client.sessionRefused()
+            p.client.openFor('usr_1')
+          }
+          await drain()
+          await drain()
+          const guests = posts().filter(call => call.path === GUESTS)
+          expect(
+            guests.map(call => (call.body as { side: string }).side)
+          ).deep.equals(taken ? ['home', 'away'] : ['home', 'away', 'home'])
+          // What the phone keeps for itself never leaves it.
+          for (const call of guests)
+            expect(call.body).not.has.property('crossed')
+          if (taken) {
+            expect(p.rows()).deep.equals([])
+            expect(posts().map(call => call.path)).deep.equals([
+              GUESTS,
+              GUESTS,
+              '/games/g1/lineups',
+              '/games/g1/swap-sides',
+              '/games/g1/events'
+            ])
+          } else {
+            expect(p.rows()[0]).deep.include({
+              state: 'dead',
+              message: TEAMS_CHANGED
+            })
+            expect(p.rows().slice(1)).deep.equals(behind)
+          }
+        })
+
+      it('stays refused when it names no team', async function () {
+        const { p, drain, posts } = await stuck({
+          set: `state = 'dead', message = '${REFUSED_IN_SQL}', names = NULL`
+        })
+        p.sql(
+          `UPDATE outbox SET body = json_remove(body, '$.teamId') WHERE path = '${GUESTS}'`
+        )
+        const before = p.rows()
+        await drain()
+        expect(p.rows()).deep.equals(before)
+        expect(posts()).deep.equals([])
+      })
+    })
 
     it('makes the placeholder of an add to the away team for its side, with a Reset and Swap behind it', async function () {
       const { p, addPlayer, drain, posts } = await addNotTaken('held', 'away')
