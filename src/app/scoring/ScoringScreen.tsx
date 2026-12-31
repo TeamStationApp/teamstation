@@ -124,7 +124,7 @@ import {
   setupEditable,
   shortPlayerNames,
   withRosterDetails,
-  withSidesFilledSince,
+  withUnchangedSidesFrom,
   withVisibleLineups
 } from './currentSetup'
 import { DefensiveRosterSheet } from './DefensiveRosterSheet'
@@ -4781,7 +4781,7 @@ function ScoringPanel(props: {
                 onClose={closeRosters}
                 onReload={rosterCancelled}
                 onSave={async (edited, nextBatter, runners, openedOver) => {
-                  const draft = withSidesFilledSince(
+                  const draft = withUnchangedSidesFrom(
                     edited,
                     openedOver,
                     state.session
@@ -4799,14 +4799,16 @@ function ScoringPanel(props: {
                   // only on this device renames nobody. The corrections
                   // are told against the game the editor was opened over:
                   // one followed from another device since may name a
-                  // guest anew, which the draft does not undo.
+                  // guest anew, which the draft does not undo. They are
+                  // read from his own edit, not the draft saved, which
+                  // holds the other device's names too.
                   dispatch({ type: 'ROSTER', draft, nextBatter, runners })
                   rostersDone()
                   if (props.persistent)
                     sendGuestRenames(
                       props.client,
                       props.gameId,
-                      guestRenames(openedOver, draft),
+                      guestRenames(openedOver, edited),
                       [...props.guests, ...createdGuests.current],
                       props.lookUpGuests,
                       { background: true }

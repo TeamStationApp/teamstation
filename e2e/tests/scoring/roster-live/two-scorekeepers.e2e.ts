@@ -29,6 +29,9 @@ import { scenarioState } from '../../../rigs/scenarioState'
  * A's browser offline: each roster, lineup and defense change shows at
  * once. L5 has both profiles change one side's lineup, the earlier change
  * saved last: the later creation time wins on both screens.
+ *
+ * Two people who change different teams at once keep both lineups, whether or
+ * not the one who saves last has heard of the other's save.
  */
 const WIDTH = 402
 const HEIGHT = 874
@@ -40,6 +43,30 @@ interface Edges {
 }
 const BANNER =
   'Someone else edited this roster. Saving may overwrite their changes. Cancel takes theirs.'
+
+/** Each side's batting order as the world's game opens: its first nine. */
+const VISITORS = [
+  'Judge',
+  'Altuve',
+  'Bregman',
+  'Alvarez',
+  'Tucker',
+  'Pena',
+  'Diaz',
+  'Maldonado',
+  'Valdez'
+]
+const HOSTS = [
+  'Ohtani',
+  'Lindor',
+  'Alonso',
+  'Nimmo',
+  'Marte',
+  'McNeil',
+  'Escobar',
+  'Canha',
+  'Senga'
+]
 
 /** The game, and the scorekeeper's API token for reading it back. */
 interface Game {
@@ -79,6 +106,27 @@ async function hold(ctx: HarnessContext, fault: string | null): Promise<void> {
   if (setFault == null)
     throw new BlockedError('needs a stack whose fault server can be set')
   await setFault(fault)
+}
+
+/** Both batting orders as the server holds them, by last name. */
+async function storedOrders(
+  ctx: HarnessContext,
+  game: Game
+): Promise<Record<'away' | 'home', string[]>> {
+  const stored = (await readJson(
+    ctx.stack.origin,
+    `/api/v1/games/${game.gameId}/lineups`,
+    { headers: { Authorization: `Bearer ${await game.token()}` } }
+  )) as Record<
+    'away' | 'home',
+    { current: { batters: Array<{ name: string } | null> } | null }
+  >
+  const names = (side: 'away' | 'home', all: string[]): string[] =>
+    (stored[side].current?.batters ?? []).map(batter => {
+      const name = String(batter?.name ?? '')
+      return all.find(one => name.includes(one)) ?? name
+    })
+  return { away: names('away', VISITORS), home: names('home', HOSTS) }
 }
 
 /** One scorekeeper's browser, and what the scenarios do in it. */
@@ -203,6 +251,22 @@ class Scorer {
       { timeout: 15000 },
       names
     )
+  }
+
+  /** One team's Lineup tab, in the roster sheet that is open. */
+  async teamLineup(team: 'Away' | 'Home', names: string[]): Promise<void> {
+    await this.tap(`${team} Team`, 'tab')
+    await this.tap('Lineup', 'tab')
+    await this.waitLineup(names)
+  }
+
+  /** The game read again, as the screen does once it hears of a peer's save. */
+  async readGame(gameId: string, since: number): Promise<void> {
+    await this.network.waitForResponse(
+      { url: `/api/v1/games/${gameId}/events`, method: 'GET' },
+      { since, timeout: 30000, need: 'finished' }
+    )
+    await this.settled()
   }
 
   async saveDisabled(): Promise<boolean> {
@@ -377,6 +441,91 @@ async function scorers(
   return [made[0], made[1]]
 }
 
+/**
+ * B takes the away team's last batter out and does not save; A moves the home
+ * team's leadoff batter to third and saves. Answers both orders as each left
+ * them. `offline`: B has no network from before A's save.
+ */
+async function changeATeamEach(
+  ctx: HarnessContext,
+  game: Game,
+  [a, b]: [Scorer, Scorer],
+  { offline = false } = {}
+): Promise<{ away: string[]; home: string[] }> {
+  await a.scoreGame(game.gameId)
+  await b.scoreGame(game.gameId)
+  await a.openRosters()
+  await b.openRosters()
+  await b.waitLineup(VISITORS)
+  await b.tap('Remove Valdez')
+  const away = VISITORS.slice(0, -1)
+  await b.waitLineup(away)
+  await a.teamLineup('Home', HOSTS)
+  await a.dragAfter(0, 2)
+  const home = await a.lineup()
+  expect(home).deep.equals(['Lindor', 'Alonso', 'Ohtani', ...HOSTS.slice(3)])
+  await b.settled()
+  if (offline) await b.offline(true)
+  const heard = await b.network.mark()
+  const saving = await a.network.mark()
+  await a.saveShownWithin(3000)
+  const saved = await a.scoringResponse(game.gameId, saving)
+  expect(saved.response.status).equals(200)
+  await a.waitSaved()
+  if (!offline) await b.readGame(game.gameId, heard)
+  return { away, home }
+}
+
+/**
+ * Two people each change a team, B saving last, with A's save read by B's
+ * browser or, `offline`, not heard of at all: both teams' changes are stored
+ * and shown on both screens.
+ */
+async function bothKept(ctx: HarnessContext, offline: boolean): Promise<void> {
+  const half = offline ? 'not heard' : 'heard'
+  const game = await lineupGame(ctx)
+  const [a, b] = await scorers(ctx, 'bodies')
+  try {
+    const { away, home } = await changeATeamEach(ctx, game, [a, b], { offline })
+    log(`      ${half}: B staged away ${away.join(', ')}`)
+    log(`      ${half}: A saved home ${home.join(', ')}`)
+    const before = await storedOrders(ctx, game)
+    log(`      ${half}: stored home before B's save ${before.home.join(', ')}`)
+    expect(before.home).deep.equals(home)
+    const saving = await b.network.mark()
+    await b.saveShownWithin(3000)
+    if (offline) {
+      await b.offline(false)
+      const refused = await b.scoringResponse(game.gameId, saving, 409)
+      const { code, details } = b.network.json(refused)
+      expect({ code, details }).deep.equals({
+        code: 'conflict',
+        details: { stale: true }
+      })
+    }
+    const accepted = await b.scoringResponse(game.gameId, saving, 200)
+    expect(accepted.response.status).equals(200)
+    await b.waitSaved()
+    const stored = await storedOrders(ctx, game)
+    log(`      ${half}: stored away after B's save ${stored.away.join(', ')}`)
+    log(`      ${half}: stored home after B's save ${stored.home.join(', ')}`)
+    await b.openRosters()
+    await b.waitLineup(away)
+    await b.tap('Home Team', 'tab')
+    await b.shot(`home-order-after-b-saves-${half.replace(' ', '-')}.png`)
+    expect(stored.away, `${half}: the away team B saved`).deep.equals(away)
+    expect(stored.home, `${half}: the home team A saved`).deep.equals(home)
+    await b.waitLineup(home)
+    await a.settled()
+    await a.openRosters()
+    await a.waitLineup(away)
+    await a.teamLineup('Home', home)
+  } finally {
+    await a.session.close()
+    await b.session.close()
+  }
+}
+
 /** Runs a scenario with its log kept in the run directory. */
 function logged(
   name: string,
@@ -525,6 +674,13 @@ export default defineHarness({
         expect(await a.lineup()).deep.equals(theirs)
         expect(await a.banner()).equals(null)
         await a.tap('Back')
+      }
+    ),
+    'different-teams-both-kept': logged(
+      'different-teams-both-kept',
+      async ctx => {
+        await bothKept(ctx, false)
+        await bothKept(ctx, true)
       }
     ),
     'other-pitch-within-3s': logged('other-pitch-within-3s', async ctx => {

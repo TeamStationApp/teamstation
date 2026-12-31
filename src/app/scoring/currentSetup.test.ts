@@ -17,6 +17,7 @@ import { projectPlayerLabel } from '../field/playerPresentation'
 import {
   assignDefender,
   battingWarningKey,
+  changedSides,
   defensiveRosterLabel,
   emptyDefensePlayers,
   emptyPositions,
@@ -26,7 +27,7 @@ import {
   setupEditable,
   shortPlayerNames,
   withRosterDetails,
-  withSidesFilledSince
+  withUnchangedSidesFrom
 } from './currentSetup'
 import { gameFixture } from './isUnscoredGame.test'
 import { addPlaceholderPlayers } from './placeholderPlayers'
@@ -610,6 +611,130 @@ describe('current scoring setup', function () {
   })
 })
 
+describe('the sides a roster edit changed', function () {
+  type Teams = ScoringSessionState['liveData']['boxscore']['teams']
+  const edited = (
+    change: (teams: Teams, draft: ScoringSessionState) => void
+  ): ScoringSessionState => {
+    const draft = game()
+    change(draft.liveData.boxscore.teams, draft)
+    return draft
+  }
+
+  it('counts a side’s order, defense, players and their details, and not its place in the order', function () {
+    const opened = game()
+    expect(changedSides(opened, game())).deep.equals([])
+    const cases: Array<[ScoringSessionState, string[]]> = [
+      [edited(teams => teams.away.battingOrder.reverse()), ['away']],
+      [
+        edited(teams => {
+          teams.home.defense.C = null
+        }),
+        ['home']
+      ],
+      [edited(teams => teams.away.players.pop()), ['away']],
+      [
+        edited((teams, draft) => {
+          draft.gameData.players[teams.home.players[0]].jersey = '77'
+        }),
+        ['home']
+      ],
+      [
+        edited(teams => {
+          teams.away.battingIndex = 4
+          teams.home.battingIndex = 2
+        }),
+        []
+      ],
+      [
+        edited(teams => {
+          teams.away.battingOrder.reverse()
+          teams.home.battingOrder.pop()
+        }),
+        ['away', 'home']
+      ]
+    ]
+    for (const [draft, sides] of cases)
+      expect(changedSides(opened, draft)).deep.equals(sides)
+  })
+})
+
+describe('a roster edit saved after another device changed the game', function () {
+  /** The game with `side` changed: its order, a detail and a new player. */
+  const changedBy = (
+    side: 'away' | 'home',
+    addedId: number
+  ): ScoringSessionState => {
+    const state = game()
+    const team = state.liveData.boxscore.teams[side]
+    const [first] = team.players
+    state.gameData.players[addedId] = {
+      ...state.gameData.players[first],
+      id: addedId
+    }
+    state.gameData.players[first].jersey = String(addedId % 100)
+    team.players.push(addedId)
+    team.battingOrder = [addedId, ...team.battingOrder.slice(1).reverse()]
+    team.battingIndex = 3
+    state.meta.tagOrder.push(addedId)
+    return state
+  }
+
+  it('takes the side he left alone whole, with its players and their details', function () {
+    for (const [mine, theirs] of [
+      ['away', 'home'],
+      ['home', 'away']
+    ] as const) {
+      const draft = changedBy(mine, 987651)
+      const now = changedBy(theirs, 987652)
+      const saved = withUnchangedSidesFrom(draft, game(), now)
+      const teams = saved.liveData.boxscore.teams
+      expect(teams[mine]).deep.equals(draft.liveData.boxscore.teams[mine])
+      expect(teams[theirs]).deep.equals(now.liveData.boxscore.teams[theirs])
+      for (const id of teams[mine].players)
+        expect(saved.gameData.players[id]).deep.equals(
+          draft.gameData.players[id]
+        )
+      for (const id of teams[theirs].players)
+        expect(saved.gameData.players[id]).deep.equals(now.gameData.players[id])
+      expect(saved.meta.tagOrder).to.include.members([987651, 987652])
+      expect(new Set(saved.meta.tagOrder).size).equals(
+        saved.meta.tagOrder.length
+      )
+      // Neither the draft nor the game is written to.
+      expect(draft).deep.equals(changedBy(mine, 987651))
+      expect(now).deep.equals(changedBy(theirs, 987652))
+    }
+  })
+
+  it('leaves out a player the other device took off the side', function () {
+    const draft = game()
+    draft.liveData.boxscore.teams.away.battingOrder.reverse()
+    const now = game()
+    const home = now.liveData.boxscore.teams.home
+    const gone = home.players.pop()!
+    home.battingOrder = home.battingOrder.filter(id => id !== gone)
+    for (const position of POSITIONS)
+      if (home.defense[position] === gone) home.defense[position] = null
+    Reflect.deleteProperty(now.gameData.players, gone)
+    now.meta.tagOrder = now.meta.tagOrder.filter(id => id !== gone)
+    const saved = withUnchangedSidesFrom(draft, game(), now)
+    expect(saved.liveData.boxscore.teams.home).deep.equals(home)
+    expect(saved.gameData.players).not.to.have.property(String(gone))
+    expect(saved.meta.tagOrder).not.includes(gone)
+  })
+
+  it('answers the draft itself when both sides are his, or nothing differs', function () {
+    const both = changedBy('away', 987651)
+    both.liveData.boxscore.teams.home.battingOrder.reverse()
+    expect(
+      withUnchangedSidesFrom(both, game(), changedBy('home', 987652))
+    ).equals(both)
+    const one = changedBy('away', 987651)
+    expect(withUnchangedSidesFrom(one, game(), game())).equals(one)
+  })
+})
+
 describe('a roster edit saved after a late side was filled', function () {
   /** The game with nobody batting, fielding or listed for the visitors. */
   const withoutAway = (): ScoringSessionState => {
@@ -631,7 +756,7 @@ describe('a roster edit saved after a late side was filled', function () {
     const draft = copyState(opened)
     draft.liveData.boxscore.teams.home.battingOrder.reverse()
     const now = game()
-    const saved = withSidesFilledSince(draft, opened, now)
+    const saved = withUnchangedSidesFrom(draft, opened, now)
     expect(saved.liveData.boxscore.teams.away).deep.equals(
       now.liveData.boxscore.teams.away
     )
@@ -656,7 +781,7 @@ describe('a roster edit saved after a late side was filled', function () {
     draft.gameData.players[added.id] = added
     draft.liveData.boxscore.teams.away.players.push(added.id)
     draft.meta.tagOrder.push(added.id)
-    const saved = withSidesFilledSince(draft, opened, now)
+    const saved = withUnchangedSidesFrom(draft, opened, now)
     expect(saved.liveData.boxscore.teams.away.players).deep.equals([
       ...now.liveData.boxscore.teams.away.players,
       added.id
@@ -673,11 +798,11 @@ describe('a roster edit saved after a late side was filled', function () {
     // Set by hand while the roster was late.
     const set = game()
     set.liveData.boxscore.teams.away.battingOrder.reverse()
-    expect(withSidesFilledSince(set, empty, full)).equals(set)
+    expect(withUnchangedSidesFrom(set, empty, full)).equals(set)
     // Emptied in the edit itself.
-    expect(withSidesFilledSince(empty, full, full)).equals(empty)
+    expect(withUnchangedSidesFrom(empty, full, full)).equals(empty)
     // Nothing came.
-    expect(withSidesFilledSince(empty, empty, withoutAway())).equals(empty)
+    expect(withUnchangedSidesFrom(empty, empty, withoutAway())).equals(empty)
   })
 })
 describe('names drawn on the field', function () {

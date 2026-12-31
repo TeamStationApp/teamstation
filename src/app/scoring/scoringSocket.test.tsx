@@ -53,6 +53,7 @@ import type { GameChanges } from './rosterLive'
 import { ScoringFollow } from './scoringFollow'
 import { isRefreshedLog, sameActions, ScoringScreen } from './ScoringScreen'
 import { memoryStore, type ScoringSource } from './scoringSource'
+import { POSITIONS } from './scoringTypes'
 
 /** The app's game socket, as the screen hears it: the test says what arrives. */
 class FakeChanges implements GameChanges {
@@ -340,6 +341,7 @@ async function scoring(
   /** Each inning column the screen downloaded, as `team inning`. */
   inningReads: string[]
   changes: FakeChanges
+  client: CachingClient
   store: ReturnType<typeof memoryStore>
   other: () => Promise<GameSession>
   session: () => GameSession
@@ -511,6 +513,7 @@ async function scoring(
   return {
     inningReads,
     changes,
+    client,
     store,
     other: open,
     session: () => opened!,
@@ -3585,6 +3588,215 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
         id => stored.state.gameData.players[id].fullName
       )
     ).deep.equals(mine)
+  })
+
+  /** Another device saves `side` with its first two batters swapped. */
+  async function swapFirstTwo(peer: GameSession, side: Side): Promise<void> {
+    const setup = setupOf(peer.state)
+    const [first, second, ...rest] = setup.sides[side].battingOrder
+    setup.sides[side].battingOrder = [second, first, ...rest]
+    await saveSetup(peer, setup)
+  }
+  async function saveSetup(
+    peer: GameSession,
+    setup: ReturnType<typeof setupOf>
+  ): Promise<void> {
+    expect(
+      peer.apply({ type: 'lineup', kind: 'roster', setup }).problems
+    ).deep.equals([])
+    await peer.flush()
+  }
+  /** The roster sheet open on this team's Lineup tab. */
+  async function openLineup(side: Side): Promise<void> {
+    await click('Open scoring menu')
+    await click('Set Team Rosters')
+    await settle()
+    await click(side === 'away' ? 'Away Team' : 'Home Team')
+    await click('Lineup')
+    await settle()
+  }
+  /** The scorer moves the last batter shown up one place, and saves nothing. */
+  async function moveLastUp(): Promise<void> {
+    const last = [
+      ...document.querySelectorAll<HTMLElement>('[aria-label^="Reorder "]')
+    ].at(-1)!
+    for (const key of ['Enter', 'ArrowUp', 'Enter'])
+      await act(async () => {
+        last.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key, bubbles: true })
+        )
+      })
+    await settle()
+  }
+  /** Both batting orders, by player id, in the game as it is stored. */
+  const orders = async (
+    other: () => Promise<GameSession>
+  ): Promise<Record<Side, number[]>> => {
+    const { away, home } = (await other()).state.liveData.boxscore.teams
+    return { away: away.battingOrder, home: home.battingOrder }
+  }
+  const AWAY = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+  const HOME = AWAY.map(id => id + 9)
+  const lastUp = (order: number[]): number[] => [
+    ...order.slice(0, 7),
+    order[8],
+    order[7]
+  ]
+  const firstSwapped = ([first, second, ...rest]: number[]): number[] => [
+    second,
+    first,
+    ...rest
+  ]
+
+  for (const mine of ['away', 'home'] as const)
+    it(`keeps another device's ${mine === 'away' ? 'home' : 'away'} lineup, heard under an unsaved ${mine} change, when that is saved`, async function () {
+      const { changes, other, digest, session } = await scoring()
+      await openLineup(mine)
+      await moveLastUp()
+      await swapFirstTwo(await other(), mine === 'away' ? 'home' : 'away')
+      digest.value = 'd2'
+      await changes.plays()
+      await changes.lineups('d2')
+      await click('Save Rosters')
+      await settle()
+      await session().flush()
+      expect(await orders(other)).deep.equals(
+        mine === 'away'
+          ? { away: lastUp(AWAY), home: firstSwapped(HOME) }
+          : { away: firstSwapped(AWAY), home: lastUp(HOME) }
+      )
+    })
+
+  it('keeps both teams’ lineups after the first pitch', async function () {
+    const { changes, other, session } = await scoring()
+    await click('Ball')
+    await settle()
+    await session().flush()
+    await openLineup('away')
+    await moveLastUp()
+    await swapFirstTwo(await other(), 'home')
+    await changes.plays()
+    await click('Save Rosters')
+    await settle()
+    await session().flush()
+    expect(await orders(other)).deep.equals({
+      away: lastUp(AWAY),
+      home: firstSwapped(HOME)
+    })
+  })
+
+  it('keeps both teams’ lineups when the other device’s save was not heard of', async function () {
+    const lineups = { value: 'd1' }
+    const { other, reloads, session } = await scoring({ lineups })
+    await openLineup('away')
+    await moveLastUp()
+    const reads = reloads.length
+    await swapFirstTwo(await other(), 'home')
+    lineups.value = 'd2'
+    await click('Save Rosters')
+    await settle()
+    await session().flush()
+    // Nothing had it read in before the save, which was refused as stale.
+    expect(reloads.length).equals(reads)
+    expect(await orders(other)).deep.equals({
+      away: lastUp(AWAY),
+      home: firstSwapped(HOME)
+    })
+  })
+
+  it('keeps the other team’s new lineup beside a next batter chosen here', async function () {
+    const { changes, other, reopen, session } = await scoring()
+    const scorer = await other()
+    const setup = setupOf(scorer.state)
+    setup.sides.away.battingOrder = [1]
+    await saveSetup(scorer, setup)
+    for (let ball = 0; ball < 4; ball++)
+      scorer.apply({ type: 'pitch', call: 'B' })
+    scorer.apply({ type: 'gameFlow', kind: 'closePlay' })
+    await scorer.flush()
+    // The only batter is on base: the game waits for the next one.
+    expect(scorer.state.awaitingBatter).to.include({ duePlayerId: 1 })
+    await reopen()
+    await openLineup('away')
+    await click('Add Player 2 to Lineup')
+    await click('Next batter Player 2')
+    await swapFirstTwo(await other(), 'home')
+    await changes.plays()
+    await click('Save Rosters')
+    await settle()
+    await session().flush()
+    expect(await orders(other)).deep.equals({
+      away: [1, 2],
+      home: firstSwapped(HOME)
+    })
+    const { offense } = (await other()).state.liveData.linescore
+    expect(offense.batter?.id).equals(2)
+  })
+
+  it('sends no name another device corrected on the other team', async function () {
+    const { changes, client, other, reopen, session } = await scoring()
+    const sent: unknown[] = []
+    client.renameGuestPlayer = async (...rename) => {
+      sent.push(rename)
+      throw new Error('No name was corrected here')
+    }
+    const named = (lastName: string): Record<string, unknown> => ({
+      fullName: `Shohei ${lastName}`,
+      firstName: 'Shohei',
+      lastName
+    })
+    const guest = 500
+    const peer = await other()
+    const setup = setupOf(peer.state)
+    setup.players[guest] = {
+      ...setup.players[10],
+      ...named('Otani'),
+      id: guest,
+      local: true
+    }
+    setup.sides.home.players.push(guest)
+    setup.tagOrder.push(guest)
+    await saveSetup(peer, setup)
+    await reopen()
+    await openLineup('away')
+    await moveLastUp()
+    const again = await other()
+    const corrected = setupOf(again.state)
+    Object.assign(corrected.players[guest], named('Ohtani'))
+    await saveSetup(again, corrected)
+    await changes.plays()
+    await click('Save Rosters')
+    await settle()
+    await session().flush()
+    expect(sent).deep.equals([])
+    const stored = await other()
+    expect(stored.state.gameData.players[guest].lastName).equals('Ohtani')
+    expect((await orders(other)).away).deep.equals(lastUp(AWAY))
+  })
+
+  it('leaves off a player another device took off the other team', async function () {
+    const { changes, other, session } = await scoring()
+    await openLineup('away')
+    await moveLastUp()
+    const peer = await other()
+    const setup = setupOf(peer.state)
+    const { home } = setup.sides
+    const gone = 18
+    home.players = home.players.filter(id => id !== gone)
+    home.battingOrder = home.battingOrder.filter(id => id !== gone)
+    for (const position of POSITIONS)
+      if (home.defense[position] === gone) home.defense[position] = null
+    await saveSetup(peer, setup)
+    await changes.plays()
+    await click('Save Rosters')
+    await settle()
+    await session().flush()
+    const { state } = await other()
+    const stored = state.liveData.boxscore.teams
+    expect(stored.home.players).deep.equals(home.players)
+    expect(stored.home.battingOrder).deep.equals(home.battingOrder)
+    expect(stored.home.defense).deep.equals(home.defense)
+    expect(stored.away.battingOrder).deep.equals(lastUp(AWAY))
   })
 })
 
