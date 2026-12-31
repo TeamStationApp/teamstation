@@ -72,6 +72,12 @@ Motion; `TeamSelectorScene`, `SeasonPicker` and the time zone picker are the
 examples. Such a picker is never a list expanding inside a card on the screen
 beneath.
 
+A long list that is only read, such as all of a schedule preview's practice
+shortfalls, opens in a `PickerScene` too, from a text button under the few
+lines the page has room for. Its rows take no press, and **Cancel** closes it.
+It is kept drawn and closed by `visible`, and shows its rows 50 at a time, with
+a text button, **Show more**, in a `Reveal` under them while some are left.
+
 A list with no limit, read once the picker is up, is always a scene, however
 few rows it has today: a league's seasons (`SeasonPicker`). Its loading, empty
 and error states, with Retry, are in the scene. A `ChoiceSheet` is for a few

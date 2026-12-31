@@ -102,6 +102,7 @@ async function show(
       leagueId="lea_a"
       previewId="spv_one"
       onOpenPreview={() => undefined}
+      onNotice={() => undefined}
     />
   )
   await settle(50)
@@ -153,9 +154,9 @@ describe('the tab strips of a schedule preview', () => {
     await tapText('Fairness')
     await settle(500)
     check('Fairness', ['Preview sections', 'Fairness divisions', 'Options'])
-    await tapText('Schedule')
+    await tapText('All Events')
     await settle(500)
-    check('Schedule again', STRIPS)
+    check('All Events again', STRIPS)
   })
 
   it('leave the page that has none its fade', async () => {
@@ -190,7 +191,7 @@ describe('what stands under a schedule preview’s weeks', () => {
       await settle(500)
       expect(text()).includes('Publish this option')
       width = 1400
-      await tapText('Schedule')
+      await tapText('All Events')
       await settle(500)
       expect(standing('[data-testid="preview-week"]')).length(1)
       expect(text()).includes('Add game')
@@ -260,7 +261,9 @@ describe('the weeks of a schedule preview turned back to', () => {
       }))
     }
   }
-  const weeks = (): number => standing('[data-testid="preview-week"]').length
+  const heads = (): number =>
+    standing('[data-testid="preview-week-head"]').length
+  const rows = (): number => standing('[data-testid="preview-week-row"]').length
 
   for (const platform of ['ios', 'android', 'web'] as const)
     it(`${platform === 'web' ? 'are all drawn with the turn' : 'fill the screen first, the rest drawn once the page has turned,'} on ${platform}`, async () => {
@@ -270,19 +273,20 @@ describe('the weeks of a schedule preview turned back to', () => {
         get: () => 1400
       })
       await show([long()])
-      expect(weeks(), 'opened').equals(14)
+      expect(rows(), 'opened').equals(14)
       await tapLabel('Fairness')
       await settle(500)
-      expect(weeks(), 'Fairness').equals(0)
-      await tapLabel('Schedule')
-      if (platform === 'web') expect(weeks(), 'turning').equals(14)
-      // Nine weeks of one row, 80 points and a gap of 6, are short of 844.
-      else expect(weeks(), 'turning').equals(10)
+      expect(rows(), 'Fairness').equals(0)
+      await tapLabel('All Events')
+      expect(heads(), 'turning').equals(14)
+      // Four weeks, each a head and a row of 80 with the gaps between, are the
+      // most that 844 has room for.
+      expect(rows(), 'turning').equals(platform === 'web' ? 14 : 4)
       await settle(600)
-      expect(weeks(), 'turned').equals(14)
+      expect(rows(), 'turned').equals(14)
       // A filter, chosen further down the page, draws them all at once.
       await tapLabel('Majors')
-      expect(weeks(), 'filtered').equals(14)
+      expect(rows(), 'filtered').equals(14)
     })
 })
 

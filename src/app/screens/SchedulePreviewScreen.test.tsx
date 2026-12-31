@@ -12,6 +12,10 @@ import type {
 } from '../../common/autoScheduler/types'
 import { foreignZoneName } from '../../common/eventTime'
 import type {
+  PlannedPractice,
+  PracticeShortfall
+} from '../../common/practiceScheduler/types'
+import type {
   AddedGame,
   BuildSession,
   SchedulePreview
@@ -25,7 +29,7 @@ import {
   standing,
   standingText
 } from '../../test/fadingCopy'
-import { propsOf } from '../../test/fiberProps'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import { FRAME_MS, installFrameClock, runFrames } from '../../test/frameClock'
 import {
   mount,
@@ -47,12 +51,15 @@ import {
   PickerDialog,
   type PickerDialogProps
 } from '../components/PickerDialog'
+import { PickerScene, type PickerSceneProps } from '../components/PickerScene'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { PAGE_MS } from '../components/TabPages'
 import {
   addRunLeague,
   removeRunLeague,
   schedulerRun
 } from '../scheduling/schedulerRun'
+import { CalendarRows } from './previewRows'
 import {
   boxTimeLabel,
   fairnessLine,
@@ -219,6 +226,8 @@ function fakeClient(
     engine?: (session: BuildSession) => Promise<void>
     /** Where each game stands once published; else the second one waits. */
     published?: SchedulePreview['published']
+    /** The practices an added game takes the place of. */
+    displaced?: string[]
   } = {}
 ): {
   client: TeamStationClient
@@ -286,7 +295,14 @@ function fakeClient(
               key: `added:${index}`,
               ...item
             }))
-          ]
+          ],
+          ...(edits.addedGames != null &&
+            options.displaced != null && {
+              displacedPracticeKeys: [
+                ...(current.edits.displacedPracticeKeys ?? []),
+                ...options.displaced
+              ]
+            })
         }
       }
       return current
@@ -320,7 +336,9 @@ function fakeClient(
 
 async function show(
   client: TeamStationClient,
-  opened: string[] = []
+  opened: string[] = [],
+  /** What it says in the app's toast. */
+  said: string[] = []
 ): Promise<void> {
   await mount(
     <SchedulePreviewScreen
@@ -329,6 +347,9 @@ async function show(
       previewId="spv_one"
       onOpenPreview={id => {
         opened.push(id)
+      }}
+      onNotice={notice => {
+        said.push(notice)
       }}
     />
   )
@@ -520,7 +541,7 @@ describe('a schedule preview', () => {
     expect(again.isConnected).equals(false)
   })
 
-  it('slides Schedule and Fairness past each other, the filters fading over', async () => {
+  it('slides All Events and Fairness past each other, the filters fading over', async () => {
     const undo = preferMotion(false)
     try {
       await show(fakeClient(previewOf()).client)
@@ -528,10 +549,10 @@ describe('a schedule preview', () => {
         [...document.querySelectorAll<HTMLElement>('[data-page]')].map(
           page => page.dataset.page
         )
-      expect(pages()).deep.equals(['schedule'])
+      expect(pages()).deep.equals(['all'])
       const filters = firstStanding('[aria-label="Teams"]')!
       await tapText('Fairness')
-      expect(pages()).deep.equals(['schedule', 'fairness'])
+      expect(pages()).deep.equals(['all', 'fairness'])
       expect(leaves(filters)).equals(true)
       await settle(500)
       expect(pages()).deep.equals(['fairness'])
@@ -541,12 +562,13 @@ describe('a schedule preview', () => {
     }
   })
 
-  it('on a phone, turns back to the weeks that fill the screen, and draws the rest once it has landed', async () => {
+  it('on a phone, turns to the rows that fill the screen under every week’s head, and draws the rest once it has landed', async () => {
     const was = Platform.OS
     const undo = [preferMotion(false), fakeWindowSize({ height: 100 })]
     const clock = installFrameClock()
-    const weeks = (): number =>
-      standing('[data-page="schedule"] [data-testid="preview-week"]').length
+    const drawn = (page: string, of: string): number =>
+      standing(`[data-page="${page}"] [data-testid="preview-${of}"]`).length
+    const rows = (page = 'all'): number => drawn(page, 'week-row')
     try {
       const preview = previewOf()
       const games = Array.from({ length: 6 }, (_, week) =>
@@ -562,21 +584,28 @@ describe('a schedule preview', () => {
         }).client
       )
       await runFrames(clock, 400)
-      expect(weeks()).equals(6)
+      expect(rows()).equals(6)
       await tapText('Fairness')
       await runFrames(clock, 600)
-      expect(weeks()).equals(0)
+      expect(rows()).equals(0)
       Platform.OS = 'ios'
-      await tapText('Schedule')
-      const first = weeks()
-      expect(first).within(1, 5)
-      // A slow phone: by the clock the slide is over, by its frames it is not.
-      await runFrames(clock, 100)
-      await settle(PAGE_MS + 60)
-      expect(weeks()).equals(first)
-      await runFrames(clock, 600)
-      await settle(50)
-      expect(weeks()).equals(6)
+      // From Fairness, or from another calendar.
+      for (const [tab, page] of [
+        ['All Events', 'all'],
+        ['Games', 'games']
+      ]) {
+        await tapText(tab)
+        const first = rows(page)
+        expect(first, tab).within(1, 5)
+        expect(drawn(page, 'week-head'), tab).equals(6)
+        // A slow phone: by the clock the slide is over, by its frames it is not.
+        await runFrames(clock, 100)
+        await settle(PAGE_MS + 60)
+        expect(rows(page), tab).equals(first)
+        await runFrames(clock, 600)
+        await settle(50)
+        expect(rows(page), tab).equals(6)
+      }
     } finally {
       Platform.OS = was
       clock.restore()
@@ -851,7 +880,14 @@ describe('a schedule preview', () => {
         options: [
           {
             ...preview.options[0],
-            games: [preview.options[0].games[0]],
+            games: [
+              preview.options[0].games[0],
+              game('g3', {
+                homeTeamId: 'tem_foxes',
+                awayTeamId: 'tem_otters',
+                fieldId: 'fld_two'
+              })
+            ],
             fairness: [
               ...preview.options[0].fairness,
               fairness('tem_bears', { divisionId: 'sea_b' })
@@ -869,14 +905,19 @@ describe('a schedule preview', () => {
             participants: ['tem_bears']
           }
         ],
-        teams: [...preview.teams, { id: 'tem_bears', name: 'Demo Bears' }]
+        teams: [...preview.teams, { id: 'tem_bears', name: 'Demo Bears' }],
+        fields: [
+          ...preview.fields,
+          { ...preview.fields[0], id: 'fld_two', name: 'Field 2' }
+        ]
       }).client
     )
     await tapText('Demo Otters')
-    expect(text()).includes('No games match these filters.')
+    await tapText('XMPL PRK/Field 1')
+    expect(text()).includes('No events match these filters.')
     await tapText('Fairness')
     expect(addGameShown()).equals(false)
-    expect(text()).not.includes('No games match')
+    expect(text()).not.includes('No events match')
     // The first division shows first, then another's pill shows only its rows.
     const rows = (): string[] =>
       standing('[aria-label*=": "]')
@@ -890,14 +931,15 @@ describe('a schedule preview', () => {
     expect(rows()).deep.equals([
       `Demo Bears: ${fairnessLine(fairness('tem_bears'))}`
     ])
-    await tapText('Schedule')
+    await tapText('All Events')
     expect(addGameShown()).equals(true)
   })
 
   it('confirms a reject, then recalculates once there is an edit, and publishes', async () => {
     const fake = fakeClient(previewOf())
     const opened: string[] = []
-    await show(fake.client, opened)
+    const said: string[] = []
+    await show(fake.client, opened, said)
     // Drawn, and greyed out until an edit.
     expect(recalculateDisabled()).equals(true)
     const rejects = [
@@ -937,7 +979,9 @@ describe('a schedule preview', () => {
     await tapText('Reject')
     await settle(20)
     expect(fake.edits).deep.equals([{ option: 0, rejectedGameKeys: ['g1'] }])
-    expect(text()).includes('Game rejected.')
+    // In the toast: nothing on the page moves for it.
+    expect(said).deep.equals(['Game rejected.'])
+    expect(text()).not.includes('Game rejected.')
     // How many are left to place again stays said, beside Publish.
     expect(text()).includes(
       '1 game rejected. Recalculate to place them again; everything else stays.'
@@ -1225,7 +1269,8 @@ describe('a schedule preview', () => {
         ]
       })
     )
-    await show(fake.client)
+    const said: string[] = []
+    await show(fake.client, [], said)
     // An edit to a published preview does not make it recalculable.
     expect(recalculateDisabled()).equals(true)
     const rejects = [
@@ -1245,7 +1290,7 @@ describe('a schedule preview', () => {
     expect(fake.edits).deep.equals([
       { option: 0, rejectedGameKeys: ['added:one'] }
     ])
-    expect(text()).includes('Game rejected. It is listed for rescheduling.')
+    expect(said).deep.equals(['Game rejected. It is listed for rescheduling.'])
   })
 
   it('offers an added game only the fields its division selected', async () => {
@@ -1668,7 +1713,25 @@ describe('a schedule preview', () => {
     })
 
     it('cross-fades the games for a pill, and for none that match', async () => {
-      const fake = fakeClient(together())
+      const preview = together()
+      const [first, second] = preview.options
+      const fake = fakeClient({
+        ...preview,
+        options: [
+          {
+            ...first,
+            // The Foxes' on a field of its own.
+            games: first.games.map(each =>
+              each.key === 'g2' ? { ...each, fieldId: 'fld_two' } : each
+            )
+          },
+          second
+        ],
+        fields: [
+          ...preview.fields,
+          { ...preview.fields[0], id: 'fld_two', name: 'Field 2' }
+        ]
+      })
       await show(fake.client)
       const shown = (): HTMLElement =>
         standing('[data-testid="preview-week"]')[0]
@@ -1678,19 +1741,27 @@ describe('a schedule preview', () => {
       await tapText('All teams')
       await settle(400)
 
-      await rejectGame('Rays')
-      await settle(400)
-      // Its last game rejected, Rays has none.
       await tapText('Rays')
-      expect(standingText()).includes('No games match these filters.')
+      await tapText('XMPL PRK/Field 2')
+      expect(standingText()).includes('No events match these filters.')
       expect(shown()).equals(undefined)
       await settle(400)
       const none = [...document.querySelectorAll<HTMLElement>('div')].findLast(
-        node => node.textContent === 'No games match these filters.'
+        node => node.textContent === 'No events match these filters.'
       )!
       await tapText('All teams')
       expect(leaves(none)).equals(true)
       expect(shown()).not.equals(undefined)
+      await tapText('All fields')
+      await settle(400)
+      // Its last game rejected, Rays has none, and no pill.
+      await rejectGame('Rays')
+      await settle(400)
+      expect(
+        standing('[aria-label="Teams"] [role="tab"]').map(
+          node => node.textContent
+        )
+      ).not.includes('Rays')
     })
 
     it('keeps what a game’s box says from one pill to the next', async () => {
@@ -2062,7 +2133,8 @@ describe('a schedule preview', () => {
       const fake = fakeClient(together())
       const undo = preferMotion(false)
       try {
-        await show(fake.client)
+        const said: string[] = []
+        await show(fake.client, [], said)
         await tapText('Add game')
         expect(hasLabel('Division: Demo Regular · Westside')).equals(true)
         await tapLabel('Home: Choose')
@@ -2088,7 +2160,7 @@ describe('a schedule preview', () => {
         // Its form has gone, and nothing says that it publishes.
         expect(hasLabel('Home: Demo Hawks')).equals(false)
         expect(text()).includes('Publish this option')
-        expect(text()).includes('Game added.')
+        expect(said).deep.equals(['Game added.'])
         await settle(20)
         expect(fake.edits[0].addedGames?.[0]).includes({
           divisionId: 'sea_a',
@@ -2102,6 +2174,777 @@ describe('a schedule preview', () => {
       } finally {
         undo()
       }
+    })
+  })
+
+  describe('of games and practices', () => {
+    const at = (
+      day: string,
+      minutes = 90
+    ): Pick<PlannedPractice, 'startAt' | 'endAt'> => {
+      const startAt = `2027-04-${day}T22:00:00.000Z`
+      const end = new Date(Date.parse(startAt) + minutes * 60_000)
+      return { startAt, endAt: end.toISOString() }
+    }
+    const practice = (
+      key: string,
+      teamId: string,
+      day: string,
+      fieldId = 'fld_one'
+    ): PlannedPractice => ({
+      key,
+      divisionId: 'sea_a',
+      teamId,
+      fieldId,
+      ...at(day)
+    })
+    /** Hawks and Owls together on Tuesday, Foxes alone the week before. */
+    const PRACTICES = [
+      practice('p1', 'tem_hawks', '13'),
+      practice('p2', 'tem_owls', '13'),
+      practice('p3', 'tem_foxes', '06', 'fld_cage')
+    ]
+    function both(
+      practices: Partial<SchedulePreview['options'][number]> = {},
+      overrides: Partial<SchedulePreview> = {}
+    ): SchedulePreview {
+      const base = previewOf()
+      return previewOf({
+        options: [
+          {
+            ...option(),
+            practices: PRACTICES,
+            shortfalls: [],
+            bookedOver: { p3: { league: 'Eastside', kind: 'practice' } },
+            ...practices
+          }
+        ],
+        // No first day: the weeks count from the first event.
+        divisions: [{ ...base.divisions[0], startsOn: undefined }],
+        practiceFields: [
+          { ...base.fields[0] },
+          {
+            id: 'fld_cage',
+            name: 'Cage',
+            venueName: 'Demo Grove',
+            byVenue: false,
+            timezone: 'America/Los_Angeles'
+          }
+        ],
+        ...overrides
+      })
+    }
+    const chosen = (row: string): string =>
+      standing(`[aria-label="${row}"] [aria-selected="true"]`)[0].textContent!
+    const pills = (row: string): string[] =>
+      standing(`[aria-label="${row}"] [role="tab"]`).map(
+        node => node.textContent!
+      )
+    const boxes = (kind: 'game' | 'practice'): string[] =>
+      standing(`[data-testid="preview-${kind}"]`).map(node => node.textContent!)
+    const titles = (): string[] =>
+      standing('[data-testid="preview-week-title"]').map(
+        node => node.textContent!
+      )
+    const turnTo = async (tab: string): Promise<void> => {
+      await tapText(tab)
+      await settle(500)
+    }
+    const button = (label: string): HTMLElement =>
+      standing('[role="button"]').find(node => node.textContent === label)!
+    const opacityOf = (label: string): number => {
+      const { opacity } = getComputedStyle(button(label))
+      return opacity === '' ? 1 : Number(opacity)
+    }
+
+    let undo: () => void
+    beforeEach(() => {
+      undo = preferMotion(false)
+    })
+    afterEach(() => {
+      undo()
+    })
+
+    it('opens on All Events, and has each kind on a tab of its own, a week with one number on all', async () => {
+      await show(fakeClient(both()).client)
+      expect(pills('Preview sections')).deep.equals([
+        'All Events',
+        'Games',
+        'Practices',
+        'Fairness'
+      ])
+      expect(chosen('Preview sections')).equals('All Events')
+      const [first, second, third] = [
+        'Week 1 · Apr 5 – Apr 11',
+        'Week 2 · Apr 12 – Apr 18',
+        'Week 3 · Apr 19 – Apr 25'
+      ]
+      expect(titles()).deep.equals([first, second, third])
+      expect([boxes('game').length, boxes('practice').length]).deep.equals([
+        2, 2
+      ])
+      await turnTo('Games')
+      expect(titles()).deep.equals([second, third])
+      expect([boxes('game').length, boxes('practice').length]).deep.equals([
+        2, 0
+      ])
+      await turnTo('Practices')
+      expect(titles()).deep.equals([first, second])
+      // Two teams at one practice are in one box, the kind last; nothing in it
+      // rejects.
+      expect(boxes('practice')).deep.equals([
+        '3 - 4:30 PMDEMO GROVE/CageDemo FoxesBooked over Eastside’s practicePractice',
+        '3 - 4:30 PM · 6 - 7:30 PM EDT at the fieldXMPL PRK/Field 1Demo HawksDemo OwlsPractice'
+      ])
+      expect(standing('[aria-label^="Reject "]')).length(0)
+    })
+
+    it('shares the filter between the calendar tabs, its rows standing still, with what each tab’s events offer', async () => {
+      await show(fakeClient(both()).client)
+      const rows = standing('[aria-label="Teams"]')[0]
+      const every = ['All teams', 'Demo Foxes', 'Demo Hawks']
+      expect(pills('Teams')).deep.equals([...every, 'Demo Otters', 'Demo Owls'])
+      expect(pills('Fields')).deep.equals([
+        'All fields',
+        'DEMO GROVE/Cage',
+        'XMPL PRK/Field 1'
+      ])
+      await tapText('Demo Hawks')
+      expect([boxes('game').length, boxes('practice').length]).deep.equals([
+        1, 1
+      ])
+      await turnTo('Practices')
+      expect(chosen('Teams')).equals('Demo Hawks')
+      expect(boxes('practice')).length(1)
+      expect(pills('Teams')).deep.equals([...every, 'Demo Owls'])
+      expect(standing('[aria-label="Teams"]')[0] === rows).equals(true)
+      await tapText('DEMO GROVE/Cage')
+      expect(standingText()).includes('No practices match these filters.')
+      await tapText('All fields')
+      await turnTo('Games')
+      expect(chosen('Teams')).equals('Demo Hawks')
+      expect(boxes('game')).length(1)
+      expect(pills('Fields')).deep.equals(['All fields', 'XMPL PRK/Field 1'])
+      // Fairness has no filter, and leaves it as it was.
+      await turnTo('Fairness')
+      await turnTo('All Events')
+      expect(chosen('Teams')).equals('Demo Hawks')
+      // A team with no event on a tab goes back to all of them.
+      await turnTo('Games')
+      await tapText('Demo Otters')
+      await turnTo('Practices')
+      expect(chosen('Teams')).equals('All teams')
+    })
+
+    it('says so on a tab with none, and draws an option without practices as games only', async () => {
+      const none = (words: string): boolean =>
+        standingText().includes(`No ${words} in this schedule.`)
+      await show(fakeClient(previewOf()).client)
+      expect([boxes('game').length, boxes('practice').length]).deep.equals([
+        2, 0
+      ])
+      expect(standing('[data-testid="preview-shortfall"]')).length(0)
+      expect(text()).not.includes('could not be built')
+      await turnTo('Practices')
+      expect(none('practices')).equals(true)
+      expect(standingText()).not.includes('Add game')
+      await unmount()
+      await show(fakeClient(both({ games: [] })).client)
+      await turnTo('Games')
+      expect(none('games')).equals(true)
+      await unmount()
+      await show(fakeClient(both({ games: [], practices: [] })).client)
+      expect(none('events')).equals(true)
+    })
+
+    it('says what practices that broke leave, on every option, with the published ones that go', async () => {
+      const failed = { ...option(), practicesFailed: true as const }
+      await show(
+        fakeClient(
+          both({}, { options: [failed, failed], replacingPractices: 30 })
+        ).client
+      )
+      const words =
+        'The practices could not be built. Publishing this option removes 30 published practices and puts none in their place. You can publish the games, or build again.'
+      expect(text()).includes(words)
+      expect(text()).includes(
+        'Every team · replaces 2 upcoming games and 30 practices'
+      )
+      await tapText('Option 2')
+      await settle(400)
+      expect(standingText()).includes(words)
+      expect(boxes('practice')).length(0)
+      await unmount()
+      await show(
+        fakeClient(
+          both({}, { options: [failed], replacing: 0, replacingPractices: 0 })
+        ).client
+      )
+      expect(text()).includes(
+        'The practices could not be built. You can publish the games, or build again.'
+      )
+      expect(text()).not.includes('replaces')
+    })
+
+    /** Demo Regular, which practices alone, and two divisions that play. */
+    function divisions(
+      playsGames: Array<boolean | undefined>
+    ): Pick<SchedulePreview, 'divisions' | 'groups'> {
+      const [base] = previewOf().divisions
+      const ids = ['sea_a', 'sea_b', 'sea_c']
+      return {
+        divisions: ids.map((id, index) => ({
+          ...base,
+          id,
+          name: `Demo ${['Regular', 'Majors', 'Minors'][index]}`,
+          playsGames: playsGames[index]
+        })),
+        groups: [
+          { id: 'grp_all', name: 'Everyone', divisionIds: ids },
+          { id: 'grp_two', name: 'Two', divisionIds: ids.slice(0, 2) }
+        ]
+      }
+    }
+
+    it('offers Fairness and Add game only the divisions that play games', async () => {
+      await show(
+        fakeClient(both({}, divisions([false, true, undefined]))).client
+      )
+      await tapText('Add game')
+      // The form starts on the first it offers, and a group is of those alone.
+      await tapLabel('Division: Demo Majors')
+      const page = standing('[data-testid="add-game-choices"]')[0]
+      expect(
+        [...page.querySelectorAll('[role="button"]')].map(node =>
+          node.getAttribute('aria-label')
+        )
+      ).deep.equals(['Demo Majors', 'Demo Minors', 'Everyone'])
+      await unmount()
+      await show(
+        fakeClient(both({}, divisions([false, true, undefined]))).client
+      )
+      await turnTo('Fairness')
+      expect(pills('Fairness divisions')).deep.equals([
+        'Demo Majors',
+        'Demo Minors'
+      ])
+    })
+
+    it('has no Add game and an empty Fairness when no division plays games', async () => {
+      await show(
+        fakeClient(both({ games: [] }, divisions([false, false, false]))).client
+      )
+      for (const tab of ['All Events', 'Games', 'Practices', 'Fairness']) {
+        await turnTo(tab)
+        expect(addGameShown(), tab).equals(false)
+      }
+      expect(standing('[aria-label="Fairness divisions"]')).length(0)
+      expect(standingText()).includes('No games in this schedule.')
+      expect(button('Publish this option')).not.equals(undefined)
+    })
+
+    it('has five lines of what a build stopped at its limit left out, and all of them in a scene to read', async () => {
+      const clubs = Array.from({ length: 100 }, (_, index) => ({
+        id: `tem_${index}`,
+        name: `Club ${String(index).padStart(2, '0')}`
+      }))
+      const shortfalls: PracticeShortfall[] = clubs.flatMap(({ id }) =>
+        Array.from({ length: 9 }, (_, week) => ({
+          divisionId: 'sea_a',
+          teamId: id,
+          weekOf: new Date(Date.UTC(2027, 3, 5 + week * 7))
+            .toISOString()
+            .slice(0, 10),
+          part: 'weekdays',
+          wanted: 1,
+          placed: 0,
+          cause: 'noFieldTime',
+          timeLimit: true
+        }))
+      )
+      await show(
+        fakeClient(
+          both({ shortfalls }, { teams: [...previewOf().teams, ...clubs] })
+        ).client
+      )
+      const lines = (): string[] =>
+        standing('[data-testid="preview-shortfall"]').map(
+          node => node.textContent!
+        )
+      for (const tab of ['Games', 'Practices', 'Fairness', 'All Events']) {
+        await turnTo(tab)
+        expect(lines(), tab).length(5)
+      }
+      expect(lines()[0]).equals(
+        'Club 00, Demo Regular: 9 practices short in 9 weeks, Apr 5 to May 31.Why: stopped at the build’s time limit.'
+      )
+      const all = button('Show all 100 shortfalls')
+      // On the page's own background, not in the yellow card.
+      expect(all.closest('[data-testid="preview-unmet"]')).equals(null)
+      let undoLayout = layOutEach(() => 40)
+      await tapText('Show all 100 shortfalls')
+      undoLayout()
+      const scene = document.querySelector<HTMLElement>(
+        '[data-testid="preview-shortfalls"]'
+      )!
+      const read = (): number =>
+        scene.textContent!.split('practices short in').length - 1
+      expect(read()).equals(50)
+      // Only Cancel and Show more take a press.
+      expect(
+        [...scene.querySelectorAll('[role="button"]')].map(
+          node => node.textContent
+        )
+      ).deep.equals(['Cancel', 'Show more'])
+      undoLayout = layOutEach(() => 40)
+      try {
+        const more = button('Show more')
+        await act(async () => {
+          more.click()
+        })
+        // With the last of them it goes in its `Reveal`, not in one frame.
+        expect(more.isConnected).equals(true)
+        expect(propsAbove<RevealProps>(more, Reveal)[0].shown).equals(false)
+        await settle(400)
+        expect(more.isConnected).equals(false)
+      } finally {
+        undoLayout()
+      }
+      expect(read()).equals(100)
+      // Cancel closes it by `visible`, kept drawn on its way out.
+      const { visible } = propsOf<PickerSceneProps>(PickerScene)[0]
+      expect(visible).equals(true)
+      await act(async () => {
+        ;[...scene.querySelectorAll<HTMLElement>('[role="button"]')]
+          .find(node => node.textContent === 'Cancel')!
+          .click()
+      })
+      expect(propsOf<PickerSceneProps>(PickerScene)[0].visible).equals(false)
+      await tapText('Show all 100 shortfalls')
+      expect(propsOf<PickerSceneProps>(PickerScene)[0].visible).equals(true)
+    })
+
+    /** Fills in Add game's teams, field, size and date. */
+    const fillGame = async (
+      home: string,
+      away: string,
+      date: string
+    ): Promise<void> => {
+      await tapText('Add game')
+      for (const [row, choice] of [
+        ['Home', home],
+        ['Away', away],
+        ['Field', 'Example Park/Field 1'],
+        ['Size', '50/70']
+      ]) {
+        await tapLabel(`${row}: Choose`)
+        await press(choice)
+      }
+      await tapLabel('Date: Choose')
+      await chooseCalendarDate(date)
+    }
+    const startAt = async (
+      now: string,
+      hour: number,
+      period: string
+    ): Promise<void> => {
+      await tapLabel(`Start: ${now}`)
+      await tapLabel(`Hour ${String(hour).padStart(2, '0')}`)
+      await tapLabel('Minute 00')
+      await tapLabel(`Period ${period}`)
+      await tapText('Use time')
+      await settle(400)
+    }
+    const warned = (): string[] =>
+      standing('[data-testid="add-game-warnings"]').flatMap(card =>
+        [...card.children].map(node => node.textContent!)
+      )
+
+    it('warns of the practices a game takes off, places it all the same, and says how many left', async () => {
+      const fake = fakeClient(both(), { displaced: ['p1', 'p2'] })
+      const said: string[] = []
+      await show(fake.client, [], said)
+      expect(recalculateDisabled()).equals(true)
+      expect(opacityOf('Recalculate')).equals(0.5)
+      await fillGame('Demo Hawks', 'Demo Foxes', '2027-04-13')
+      expect(warned()).deep.equals([])
+      expect(opacityOf('Add this game')).equals(0.5)
+      await startAt('Choose', 6, 'PM')
+      const goes = 'Adding it takes the practice off this schedule.'
+      const time = '3 - 4:30 PM · 6 - 7:30 PM EDT at the field'
+      expect(warned()).deep.equals([
+        `This game overlaps an existing practice: Demo Hawks, ${time}. ${goes}`,
+        `This game overlaps an existing practice: Demo Owls, ${time}. ${goes}`
+      ])
+      // The last value turned the button on, whatever is warned of.
+      expect(opacityOf('Add this game')).closeTo(1, 0.001)
+      await startAt('6:00 PM', 10, 'AM')
+      expect(warned()).deep.equals([
+        `Demo Hawks already practice that day, ${time}. ${goes}`
+      ])
+      // One cleared turns it off again, where it stands.
+      await tapLabel('Division: Demo Regular')
+      await press('Demo Regular')
+      await settle(400)
+      expect(warned()).deep.equals([])
+      expect(opacityOf('Add this game')).closeTo(0.5, 0.001)
+      await tapLabel('Home: Choose')
+      await press('Demo Hawks')
+      await tapLabel('Away: Choose')
+      await press('Demo Foxes')
+      await settle(400)
+      const edit = fake.client.editSchedulePreview.bind(fake.client)
+      let finish = (): void => undefined
+      fake.client.editSchedulePreview = async (...given) => {
+        await new Promise<void>(resolve => {
+          finish = resolve
+        })
+        return await edit(...given)
+      }
+      await tapText('Add this game')
+      await settle(300)
+      // On its way, all of them stand faint.
+      for (const label of ['Add game', 'Publish this option', 'Recalculate'])
+        expect(opacityOf(label), label).closeTo(0.5, 0.001)
+      await act(async () => {
+        finish()
+      })
+      await settle(60)
+      for (const label of ['Add game', 'Publish this option', 'Recalculate'])
+        expect(opacityOf(label), label).within(0.51, 0.999)
+      await settle(400)
+      for (const label of ['Add game', 'Publish this option', 'Recalculate'])
+        expect(opacityOf(label), label).closeTo(1, 0.001)
+      expect(said).deep.equals([
+        'Game added. 2 practices left the schedule to make room for it.'
+      ])
+      // Over the page, not on it.
+      expect(text()).not.includes('Game added.')
+      expect(text()).includes(
+        '2 practices left the schedule for a changed game. Recalculate places them again.'
+      )
+      expect(boxes('practice')).length(1)
+      expect(boxes('practice')[0]).includes('Demo Foxes')
+      // Published, they are still gone.
+      await tapText('Publish this option')
+      await settle(400)
+      expect(boxes('practice')).length(1)
+      expect(standingText()).not.includes('left the schedule')
+    })
+
+    it('counts only the practices this game took, and warns of none at a clear time or once published', async () => {
+      const edits = {
+        option: 0,
+        rejectedGameKeys: [],
+        addedGames: [],
+        displacedPracticeKeys: ['p1']
+      }
+      const said: string[] = []
+      await show(
+        fakeClient(both({}, { edits }), { displaced: ['p2'] }).client,
+        [],
+        said
+      )
+      // A practice that left is enough to recalculate.
+      expect(recalculateDisabled()).equals(false)
+      expect(boxes('practice')[1]).not.includes('Demo Hawks')
+      await fillGame('Demo Hawks', 'Demo Foxes', '2027-04-27')
+      await startAt('Choose', 6, 'PM')
+      expect(warned()).deep.equals([])
+      await tapText('Add this game')
+      await settle(20)
+      expect(said).deep.equals([
+        'Game added. 1 practice left the schedule to make room for it.'
+      ])
+      await unmount()
+      await show(
+        fakeClient(both({}, { status: 'published', publishedOption: 0 }))
+          .client,
+        [],
+        said
+      )
+      await fillGame('Demo Hawks', 'Demo Foxes', '2027-04-13')
+      await startAt('Choose', 6, 'PM')
+      expect(warned()).deep.equals([])
+      await tapText('Add this game')
+      await settle(20)
+      expect(said.at(-1)).equals('Game added and proposed.')
+    })
+
+    it('says how many of both a publication put in and replaced', async () => {
+      for (const [counts, words] of [
+        [
+          {
+            scheduled: 24,
+            awaiting: 0,
+            removed: 10,
+            practices: { scheduled: 60, removed: 12 }
+          },
+          '24 games and 60 practices scheduled, 10 games and 12 practices replaced. Choose Send'
+        ],
+        [{ scheduled: 0, awaiting: 0, removed: 0 }, '0 games scheduled. Choose']
+      ] as const) {
+        const fake = fakeClient(both())
+        const publish = fake.client.publishSchedulePreview.bind(fake.client)
+        fake.client.publishSchedulePreview = async (...given) => ({
+          ...(await publish(...given)),
+          ...counts
+        })
+        await show(fake.client)
+        await tapText('Publish this option')
+        await settle(50)
+        expect(text()).includes(words)
+        await unmount()
+      }
+    })
+
+    describe('9,000 boxes long', () => {
+      const PER_DAY = 143
+      const day = (index: number): string =>
+        new Date(Date.UTC(2027, 3, 5, 20) + index * 86_400_000).toISOString()
+      const long = (): SchedulePreview => {
+        const every = Array.from({ length: 63 * PER_DAY }, (_, index) => index)
+        const start = (index: number): string =>
+          day(Math.floor(index / PER_DAY))
+        return both({
+          // On each day the games in one half of its boxes, practices in the
+          // other.
+          games: every
+            .filter(index => index % 2 === 0)
+            .map(index =>
+              game(`g${index}`, {
+                startAt: start(index),
+                endAt: start(index)
+              })
+            ),
+          practices: every
+            .filter(index => index % 2 === 1)
+            .map(index => ({
+              ...practice(`p${index}`, 'tem_hawks', '13'),
+              divisionId: `sea_${index}`,
+              startAt: start(index),
+              endAt: start(index)
+            })),
+          bookedOver: {}
+        })
+      }
+      let scrolled = 0
+      const calendar = (): HTMLElement =>
+        standing('[data-testid="preview-calendar"]')[0]
+      const weeks = (): HTMLElement[] =>
+        standing('[data-testid="preview-week"]')
+      const rows = (): HTMLElement[] =>
+        standing('[data-testid="preview-week-row"]')
+      const scrollTo = async (to: number): Promise<void> => {
+        scrolled = to
+        await act(async () => {
+          for (
+            let node = calendar().parentElement;
+            node != null;
+            node = node.parentElement
+          )
+            node.dispatchEvent(new window.Event('scroll'))
+        })
+        await settle(150)
+      }
+      /** What each week and the calendar around them were last drawn with. */
+      const eased = (): unknown[] =>
+        weeks().flatMap(week => propsAbove<RevealProps>(week, Reveal))
+      const still = (): void => {
+        for (const week of weeks())
+          for (
+            let node: HTMLElement | null = week;
+            node != null;
+            node = node.parentElement
+          )
+            expect(['', 'auto']).includes(node.style.height)
+      }
+
+      beforeEach(() => {
+        scrolled = 0
+        Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
+          configurable: true,
+          value(this: HTMLElement) {
+            const top = this.dataset.testid === 'preview-calendar'
+            return new window.DOMRect(0, top ? -scrolled : 0, 300, 40)
+          }
+        })
+      })
+      afterEach(() => {
+        Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+      })
+
+      it('draws no more than the rows near the screen on each tab, with every week’s head', async () => {
+        await show(fakeClient(long()).client)
+        for (const tab of ['All Events', 'Games', 'Practices']) {
+          await turnTo(tab)
+          expect(titles(), tab).length(9)
+          expect(rows().length, tab).within(10, 60)
+          expect(standing('[data-testid="preview-rows-below"]'), tab).length(9)
+          for (const head of standing('[data-testid="preview-week-days"]'))
+            expect(head.children, tab).length(7)
+        }
+      })
+
+      it('eases nothing as a scroll draws rows, or as one is laid out at another height than its blank had', async () => {
+        await show(fakeClient(long()).client)
+        await settle(400)
+        const before = eased()
+        const stood = weeks()
+        const [top] = rows()
+        const unmoved = (when: string): void => {
+          expect(same(weeks(), stood), when).equals(true)
+          const now = eased()
+          expect(now.length, when).equals(before.length)
+          expect(
+            now.every((props, index) => props === before[index]),
+            when
+          ).equals(true)
+          still()
+        }
+        await scrollTo(40_000)
+        expect(rows().length).within(10, 80)
+        expect(top.isConnected).equals(false)
+        expect(
+          standing('[data-testid="preview-rows-above"]').length
+        ).greaterThan(0)
+        unmoved('scrolled')
+        const blank = (): string =>
+          standing('[data-testid="preview-rows-below"]').at(-1)!.style.height
+        const was = blank()
+        await act(async () => {
+          for (const row of rows())
+            (
+              row as HTMLElement & {
+                __reactLayoutHandler?: (event: unknown) => void
+              }
+            ).__reactLayoutHandler?.({
+              nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 120 } }
+            })
+          await Promise.resolve()
+        })
+        expect(blank()).not.equals(was)
+        unmoved('laid out')
+        await scrollTo(0)
+        expect(standing('[data-testid="preview-rows-above"]')).length(0)
+        unmoved('scrolled back')
+      })
+    })
+  })
+})
+
+describe('the rows of a calendar near the screen', () => {
+  /** Ten weeks of thirty rows, at 100 each with their gap, under heads of 100. */
+  const WEEKS = Array.from({ length: 10 }, (_, index) => ({
+    monday: `week ${index}`,
+    mark: 'as built',
+    rows: Array.from({ length: 30 }, () => [])
+  }))
+  function calendar(brief = false): {
+    rows: CalendarRows
+    scrollTo: (to: number) => void
+    parts: () => string[]
+  } {
+    let at = 0
+    const rows = new CalendarRows(
+      {
+        rowHeight: 90,
+        gap: 10,
+        weekGap: 0,
+        place: { past: () => at, watch: () => () => undefined }
+      },
+      brief
+    )
+    rows.show(WEEKS, 1000)
+    return {
+      rows,
+      scrollTo: to => {
+        at = to
+        rows.refresh()
+      },
+      parts: () =>
+        WEEKS.flatMap(({ monday, mark }, index) => {
+          const { from, to } = rows.partOf(monday, mark)!
+          return to > from ? [`${index}: ${from}-${to}`] : []
+        })
+    }
+  }
+
+  it('draws those within two screens, and blanks as high as the rest', () => {
+    const { rows, scrollTo, parts } = calendar()
+    expect(parts()).deep.equals(['0: 0-29'])
+    expect(rows.partOf('week 0', 'as built')).deep.equals({
+      from: 0,
+      to: 29,
+      above: 0,
+      below: 90
+    })
+    // Thirty rows and the gaps between them.
+    expect(rows.partOf('week 9', 'as built')).deep.equals({
+      from: 0,
+      to: 0,
+      above: 0,
+      below: 2990
+    })
+    scrollTo(15_500)
+    const near = parts()
+    expect(near.length).within(2, 3)
+    for (const { monday } of WEEKS) {
+      const { from, to, above, below } = rows.partOf(monday, 'as built')!
+      const drawn = (to - from) * 100
+      const blanks = [above, below].filter(height => height > 0)
+      // With a gap between it and what is beside it, a week keeps its height.
+      expect(
+        drawn + blanks.reduce((sum, height) => sum + height + 10, 0)
+      ).equals(3000)
+    }
+  })
+
+  it('tells only of a change, and keeps the part of a week that has none', async () => {
+    const { rows, scrollTo } = calendar()
+    scrollTo(500)
+    let told = 0
+    const stop = rows.subscribe(() => {
+      told++
+    })
+    const last = rows.partOf('week 9', 'as built')
+    scrollTo(530)
+    expect(told).equals(0)
+    scrollTo(9000)
+    expect(told).equals(1)
+    expect(rows.partOf('week 9', 'as built')).equals(last)
+    // Rows laid out in one frame are taken together.
+    for (let row = 0; row < 3; row++)
+      rows.rowLaidOut('week 2', 'as built', row, 120)
+    rows.headLaidOut('week 2', 50)
+    await Promise.resolve()
+    expect(told).equals(2)
+    // At the height it was taken to have, or gone, a row changes nothing.
+    rows.rowLaidOut('week 2', 'as built', 0, 120)
+    rows.rowLaidOut('week 2', 'gone', 5, 300)
+    await Promise.resolve()
+    expect(told).equals(2)
+    stop()
+    scrollTo(20_000)
+    expect(told).equals(2)
+  })
+
+  it('starts with one screen of rows as a phone turns to it, and fills in after', () => {
+    const { rows, scrollTo, parts } = calendar(true)
+    expect(parts()).deep.equals(['0: 0-9'])
+    scrollTo(5000)
+    expect(parts()).deep.equals(['0: 0-9'])
+    scrollTo(0)
+    rows.fill()
+    expect(parts()).deep.equals(['0: 0-29'])
+    // One shorter than the screen is all there.
+    const short = calendar(true)
+    short.rows.show([{ ...WEEKS[0], rows: [[], []] }], 1000)
+    expect(short.rows.partOf('week 0', 'as built')).deep.equals({
+      from: 0,
+      to: 2,
+      above: 0,
+      below: 0
     })
   })
 })

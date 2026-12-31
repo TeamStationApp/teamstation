@@ -1,7 +1,6 @@
 import React, {
   createContext,
   memo,
-  startTransition,
   useCallback,
   useContext,
   useEffect,
@@ -37,8 +36,13 @@ import {
 } from '../../common/eventTime'
 import { wallInstant } from '../../common/fieldAvailability'
 import { gameCalendarDay } from '../../common/gameTime'
+import { compareText } from '../../common/nameOrder'
+import { displacedBy } from '../../common/practiceScheduler/planned'
+import type { PlannedPractice } from '../../common/practiceScheduler/types'
 import {
   editedGames,
+  editedPractices,
+  type Publication,
   type PublishedState,
   type SchedulePreview
 } from '../../common/schedulePreviews'
@@ -55,6 +59,7 @@ import {
   CardBand,
   HandoffView,
   ListCard,
+  ListRow,
   PillBand,
   PillTabs,
   PinnedContent,
@@ -74,27 +79,48 @@ import { ChoiceSheet } from '../components/ChoiceSheet'
 import { EasedHolds } from '../components/EasedHolds'
 import { CalendarPicker, TimePicker } from '../components/EventScheduleFields'
 import { InPlaceFade } from '../components/InPlaceFade'
+import { MotionListCard } from '../components/MotionListCard'
 import { NameLine } from '../components/NameLine'
 import { PickerDialog, useKeptDialog } from '../components/PickerDialog'
+import { PickerScene } from '../components/PickerScene'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import { PAGE_MS, TabPages, usePageMoves } from '../components/TabPages'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { warningCardStyles } from '../components/warningCard'
+import { WarningLines } from '../components/WarningLines'
 import { useLatestRequest } from '../hooks/useLatestRequest'
+import {
+  bookedOverWords,
+  bothKinds,
+  displacementLines,
+  failedPracticesLine,
+  leftOverLine,
+  type ShortfallLine,
+  shortfallLines
+} from '../scheduling/practiceWords'
 import { markLeagueChanged } from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
-  ALL_GAMES,
+  CalendarRows,
+  type FollowedPage,
+  useBlockPlace,
+  useFollowedPage,
+  useWeekPart
+} from './previewRows'
+import {
+  ALL_EVENTS,
   awayDivisions,
   awayTeams,
   calendarWeeks,
   crossoverLine,
   dayHeader,
   divisionLabels,
+  type EventWords,
   fieldLabels,
-  filteredGames,
+  filteredEvents,
+  gameEvent,
   type GameScope,
   gameScopes,
   type GameTeam,
@@ -102,21 +128,40 @@ import {
   homeTeams,
   normalizeFilter,
   playsOn,
+  type PracticeEvent,
+  practiceEvents,
+  type PracticeWords,
+  type PreviewEvent,
   type PreviewFilter,
+  previewPlaces,
+  sameEventWords,
   sameFilter,
-  sameGameWords,
   sameWeekWords,
   weekAnchor,
   type WeekWords,
   weekWords
 } from './schedulePreviewCalendar'
 
-type Tab = 'schedule' | 'fairness'
+type Tab = 'all' | 'games' | 'practices' | 'fairness'
 
 const TABS: Array<{ id: Tab; label: string }> = [
-  { id: 'schedule', label: 'Schedule' },
+  { id: 'all', label: 'All Events' },
+  { id: 'games', label: 'Games' },
+  { id: 'practices', label: 'Practices' },
   { id: 'fairness', label: 'Fairness' }
 ]
+
+/** What each calendar tab says it has none of. */
+const HOLDS: Record<Exclude<Tab, 'fairness'>, string> = {
+  all: 'events',
+  games: 'games',
+  practices: 'practices'
+}
+
+/** The practice lines "What couldn't be met" has room for. */
+const SHORTFALLS_SHOWN = 5
+/** The lines `Show more` adds to the scene of them all. */
+const SHORTFALLS_MORE = 50
 
 /** The id of each filter row's first pill, which stands for all of them. */
 const ALL = '*'
@@ -191,6 +236,27 @@ export function boxTimeLabel(
   return there === '' ? clock(viewer) : `${clock(viewer)} · ${there}`
 }
 
+/** What a publication did, and what is left to do. */
+function publishedLine({
+  scheduled,
+  awaiting,
+  removed,
+  practices
+}: Publication): string {
+  const placed = bothKinds(scheduled, practices?.scheduled ?? 0)
+  const replaced = bothKinds(removed, practices?.removed ?? 0)
+  return (
+    [
+      `${placed === '' ? '0 games' : placed} scheduled`,
+      ...(awaiting > 0
+        ? [`${plural(awaiting, 'game')} waiting for a team’s approval`]
+        : []),
+      ...(replaced === '' ? [] : [`${replaced} replaced`])
+    ].join(', ') +
+    '. Choose Send notifications in the Auto-Scheduler to notify teams and release approval requests.'
+  )
+}
+
 /** A team's fairness line, said plainly. */
 export function fairnessLine(row: FairnessRow): string {
   const days = row.weekdays
@@ -217,7 +283,6 @@ function Line({
   text,
   role,
   below = false,
-  waits,
   paced = false,
   style
 }: {
@@ -226,8 +291,6 @@ function Line({
   role?: 'alert'
   /** Under the schedule, rather than first on the page. */
   below?: boolean
-  /** Comes once the calendar it says something of has faded. */
-  waits?: boolean
   /** On the phones, moves by the frames drawn, as what it takes over from. */
   paced?: boolean
   style: StyleProp<TextStyle>
@@ -236,7 +299,6 @@ function Line({
   return (
     <Reveal
       resizes
-      waitsForSwap={waits}
       paced={paced && Platform.OS !== 'web'}
       shown={text !== ''}
       gapBefore={below ? gap : undefined}
@@ -362,7 +424,40 @@ export const GameBox = memo(
     )
   },
   (was, now) =>
-    was.onReject === now.onReject && sameGameWords(was.words, now.words)
+    was.onReject === now.onReject && sameEventWords(was.words, now.words)
+)
+
+/**
+ * The box of a division's practice, with the teams that share it, drawn again
+ * only when what it says changes. Nothing in it can be rejected.
+ */
+const PracticeBox = memo(
+  function PracticeBox({
+    words
+  }: {
+    words: PracticeWords
+  }): React.ReactElement {
+    const styles = getStyles(useTheme())
+    return (
+      <View style={styles.box} testID="preview-practice">
+        <Text style={styles.boxTime}>{words.time}</Text>
+        <Text style={styles.boxDetail}>{words.place}</Text>
+        {words.division != null && (
+          <Text style={styles.boxDetail}>{words.division}</Text>
+        )}
+        {words.teams.map((team, index) => (
+          <Text key={index} style={styles.boxTeam} numberOfLines={2}>
+            {team}
+          </Text>
+        ))}
+        {words.bookedOver != null && (
+          <Text style={styles.boxDetail}>{words.bookedOver}</Text>
+        )}
+        <Text style={styles.boxDetail}>Practice</Text>
+      </View>
+    )
+  },
+  (was, now) => sameEventWords(was.words, now.words)
 )
 
 /** The scrollers of a calendar's weeks, which move sideways together. */
@@ -422,35 +517,89 @@ function Sideways({
   )
 }
 
-/** One week's games, a row for each game on its busiest day. */
-const WeekRows = memo(function WeekRows({
-  rows,
-  width,
-  together,
+/** A row of a week: up to one event of each day. */
+const WeekRow = memo(function WeekRow({
+  row,
+  index,
+  onLaidOut,
   onReject
 }: {
-  rows: WeekWords['rows']
-  width: number
-  together: Together
+  row: WeekWords['rows'][number]
+  index: number
+  onLaidOut: (index: number, height: number) => void
   onReject: (gameKey: string) => void
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   return (
-    <Sideways together={together} leads>
-      <View style={[styles.weekRows, { width }]}>
-        {rows.map((row, index) => (
-          <View key={index} style={styles.weekRow} testID="preview-week-row">
-            {row.map((words, day) =>
-              words == null ? (
-                <View key={day} style={styles.emptyCell} />
-              ) : (
-                <View key={day} style={styles.cell}>
-                  <GameBox words={words} onReject={onReject} />
-                </View>
-              )
+    <View
+      style={styles.weekRow}
+      testID="preview-week-row"
+      onLayout={event => {
+        onLaidOut(index, event.nativeEvent.layout.height)
+      }}
+    >
+      {row.map((words, day) =>
+        words == null ? (
+          <View key={day} style={styles.emptyCell} />
+        ) : (
+          <View key={day} style={styles.cell}>
+            {words.kind === 'game' ? (
+              <GameBox words={words} onReject={onReject} />
+            ) : (
+              <PracticeBox words={words} />
             )}
           </View>
+        )
+      )}
+    </View>
+  )
+})
+
+/**
+ * One week's events, a row for each on its busiest day: those near the screen,
+ * and a blank as high as the rest above them, and below. It reads which those
+ * are itself, under every `Reveal`, so none of them eases as the page scrolls.
+ */
+const WeekRows = memo(function WeekRows({
+  week,
+  width,
+  drawn,
+  together,
+  onReject
+}: {
+  week: WeekWords
+  width: number
+  drawn: CalendarRows
+  together: Together
+  onReject: (gameKey: string) => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const { monday, mark, rows } = week
+  const { from, to, above, below } = useWeekPart(drawn, monday, mark)
+  const handleLaidOut = useCallback(
+    (index: number, height: number): void => {
+      drawn.rowLaidOut(monday, mark, index, height)
+    },
+    [drawn, monday, mark]
+  )
+  return (
+    <Sideways together={together} leads>
+      <View style={[styles.weekRows, { width }]}>
+        {above > 0 && (
+          <View style={{ height: above }} testID="preview-rows-above" />
+        )}
+        {rows.slice(from, to).map((row, index) => (
+          <WeekRow
+            key={from + index}
+            row={row}
+            index={from + index}
+            onLaidOut={handleLaidOut}
+            onReject={onReject}
+          />
         ))}
+        {below > 0 && (
+          <View style={{ height: below }} testID="preview-rows-below" />
+        )}
       </View>
     </Sideways>
   )
@@ -460,18 +609,20 @@ interface PreviewWeekProps {
   week: WeekWords
   /** The last of the calendar, with no gap under it. */
   last: boolean
-  /** Off once its last game has gone: it fades, and leaves no room. */
+  /** Off once its last event has gone: it fades, and leaves no room. */
   shown: boolean
   /** It comes, rather than standing at once. */
   fresh: boolean
   width: number
+  /** Which rows of it are drawn. */
+  drawn: CalendarRows
   together: Together
   headPin?: StyleProp<ViewStyle>
   onReject: (gameKey: string) => void
 }
 
 /**
- * A week, drawn again only when something in it changes. Other games in it
+ * A week, drawn again only when something in it changes. Other events in it
  * fade in over the old ones, and the weeks under it ease to where they go.
  */
 const PreviewWeek = memo(
@@ -481,6 +632,7 @@ const PreviewWeek = memo(
     shown,
     fresh,
     width,
+    drawn,
     together,
     headPin,
     onReject
@@ -497,6 +649,12 @@ const PreviewWeek = memo(
               <View
                 style={[styles.weekHead, headPin]}
                 testID="preview-week-head"
+                onLayout={event => {
+                  drawn.headLaidOut(
+                    week.monday,
+                    event.nativeEvent.layout.height
+                  )
+                }}
               >
                 <InPlaceFade id={week.title}>
                   <Text style={styles.weekTitle} testID="preview-week-title">
@@ -518,8 +676,9 @@ const PreviewWeek = memo(
               </View>
               <InPlaceFade id={week.mark}>
                 <WeekRows
-                  rows={week.rows}
+                  week={week}
                   width={width}
+                  drawn={drawn}
                   together={together}
                   onReject={onReject}
                 />
@@ -535,6 +694,7 @@ const PreviewWeek = memo(
     was.last === now.last &&
     was.shown === now.shown &&
     was.width === now.width &&
+    was.drawn === now.drawn &&
     was.together === now.together &&
     was.headPin === now.headPin &&
     was.onReject === now.onReject &&
@@ -543,38 +703,24 @@ const PreviewWeek = memo(
 
 const mondayOf = (week: WeekWords): string => week.monday
 
-/** How many of the weeks, the first ones, are sure to fill `height`. */
-function weeksFilling(
-  weeks: WeekWords[],
-  height: number,
-  theme: Theme
-): number {
-  let left = height
-  const count = weeks.findIndex(({ rows }) => {
-    // Its rows at their least, less than it takes with its head.
-    left -= rows.length * theme.rem(ROW_REM + COLUMN_GAP_REM)
-    return left <= 0
-  })
-  return count < 0 ? weeks.length : count + 1
-}
-
 /**
  * The weeks of a schedule, one under another. Each week's day headers and
  * rows scroll sideways in a scroller of their own, outside which the header
  * can stick; the scrollers move together, and a calendar that takes another's
- * place starts where that one stood (`scrollX`). A game that comes or goes
- * changes its own week alone, and a week comes with its first game and goes
+ * place starts where that one stood (`scrollX`). An event that comes or goes
+ * changes its own week alone, and a week comes with its first event and goes
  * with its last.
  *
- * On a phone, drawing them all holds up the turn to their page (`turning`):
- * it draws those that fill the screen, and the rest under them once it has
- * turned.
+ * Every week's head is there, and the rows near the screen (`CalendarRows`).
+ * On a phone, drawing those holds up the turn to their page (`turning`): it
+ * draws the first screen of them, and the rest once it has turned.
  */
 const PreviewCalendar = memo(function PreviewCalendar({
   weeks,
   width,
   scrollX,
   turning,
+  page,
   headPin,
   onReject
 }: {
@@ -583,6 +729,8 @@ const PreviewCalendar = memo(function PreviewCalendar({
   scrollX: React.RefObject<number>
   /** Set as its tab is chosen; the first calendar drawn since clears it. */
   turning: React.RefObject<boolean>
+  /** The page it scrolls with. */
+  page: FollowedPage
   /** What holds a week's header under the pinned rows. */
   headPin?: StyleProp<ViewStyle>
   onReject: (gameKey: string) => void
@@ -591,38 +739,56 @@ const PreviewCalendar = memo(function PreviewCalendar({
     () => ({ all: new Set(), x: scrollX }),
     [scrollX]
   )
-  // One that has gone keeps its place, empty, should a game come back to it.
+  // One that has gone keeps its place, empty, should an event come back to it.
   const { entries } = useLeaving(weeks, mondayOf)
   const last = weeks.at(-1)?.monday
   const theme = useTheme()
   const { height } = useWindowDimensions()
-  const [first, setFirst] = useState(() =>
-    turning.current && Platform.OS !== 'web'
-      ? weeksFilling(weeks, height, theme)
-      : undefined
+  const block = useRef<React.ComponentRef<typeof View>>(null)
+  const place = useBlockPlace(page, block)
+  const [brief] = useState(() => turning.current && Platform.OS !== 'web')
+  const [drawn] = useState(
+    () =>
+      new CalendarRows(
+        {
+          rowHeight: theme.rem(ROW_REM),
+          gap: theme.rem(COLUMN_GAP_REM),
+          weekGap: theme.rem(WEEK_GAP_REM),
+          place
+        },
+        brief
+      )
   )
+  drawn.show(weeks, height)
+  // The weeks this render did not draw again may have other rows near.
+  useLayoutEffect(() => {
+    drawn.tell()
+  }, [drawn, weeks, height])
+  // Before it is painted: a page scrolled down shows other rows than the first.
+  useLayoutEffect(() => {
+    drawn.refresh()
+    return place.watch(drawn.refresh)
+  }, [drawn, place])
   useEffect(() => {
     turning.current = false
   }, [turning])
   const moves = usePageMoves()
   const [due] = useState(() => Date.now() + PAGE_MS)
   useEffect(() => {
-    if (first == null || moves) return
+    if (!brief || moves) return
     const timer = setTimeout(
       () => {
-        startTransition(() => {
-          setFirst(undefined)
-        })
+        drawn.fill()
       },
       Math.max(0, due - Date.now())
     )
     return () => {
       clearTimeout(timer)
     }
-  }, [first, moves, due])
+  }, [brief, drawn, moves, due])
   return (
-    <View>
-      {entries.slice(0, first).map(({ key, item, shown, fresh }) => (
+    <View ref={block} testID="preview-calendar">
+      {entries.map(({ key, item, shown, fresh }) => (
         <PreviewWeek
           key={key}
           week={item}
@@ -630,6 +796,7 @@ const PreviewCalendar = memo(function PreviewCalendar({
           shown={shown}
           fresh={fresh}
           width={width}
+          drawn={drawn}
           together={together}
           headPin={headPin}
           onReject={onReject}
@@ -639,12 +806,56 @@ const PreviewCalendar = memo(function PreviewCalendar({
   )
 })
 
+/** All the practice shortfalls of an option, to read. */
+function ShortfallScene({
+  visible,
+  lines,
+  onClose
+}: {
+  /** Off once closed: it leaves as it came. */
+  visible: boolean
+  lines: ShortfallLine[]
+  onClose: () => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const [count, setCount] = useState(SHORTFALLS_MORE)
+  return (
+    <PickerScene
+      visible={visible}
+      title="Practice shortfalls"
+      testID="preview-shortfalls"
+      onClose={onClose}
+    >
+      <MotionListCard>
+        {lines.slice(0, count).map(({ key, text, why }) => (
+          <ListRow
+            key={key}
+            title={text}
+            titleNumberOfLines={0}
+            subtitle={why}
+            subtitleNumberOfLines={0}
+          />
+        ))}
+      </MotionListCard>
+      <Reveal shown={count < lines.length} gapBefore={theme.rem(0.75)}>
+        <Button
+          kind="text"
+          label="Show more"
+          onPress={() => {
+            setCount(shown => shown + SHORTFALLS_MORE)
+          }}
+        />
+      </Reveal>
+    </PickerScene>
+  )
+}
+
 /**
  * A preview of a league's schedule, or of one it shares with the leagues of
- * its run: up to three options, each with its
- * games week by week, filtered by division, team and field, its fairness by
- * division, what it couldn't meet and why it trails the recommended one.
- * Games can be rejected and added, the option recalculated, and published.
+ * its run: up to three options, each with its games and practices week by
+ * week, together or a kind alone, filtered by division, team and field, its
+ * fairness by division, what it couldn't meet and why it trails the
+ * recommended one. Games can be rejected and added, the option recalculated, and published.
  *
  * The title and Recalculate scroll away under the header, the title handing
  * up into it; the tabs and the filter rows stay pinned under it, with
@@ -654,37 +865,38 @@ export function SchedulePreviewScreen({
   client,
   leagueId,
   previewId,
-  onOpenPreview
+  onOpenPreview,
+  onNotice
 }: {
   client: TeamStationClient
   leagueId: string
   previewId: string
   /** Opens a recalculated preview in this one's place. */
   onOpenPreview: (previewId: string) => void
+  /** Says over the page, in the app's toast, what was just done. */
+  onNotice: (notice: string) => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const warning = warningCardStyles(theme)
   const [preview, setPreview] = useState<SchedulePreview>()
   const [error, setError] = useState('')
-  // What was just done, in place of the options that go with it (`publishes`),
-  // or once the calendar has faded.
-  const [{ notice, publishes = false }, setSaid] = useState<{
-    notice: string
-    publishes?: boolean
-  }>({ notice: '' })
+  // What publishing did, in place of the options that go with it, and what to
+  // do next.
+  const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const [option, setOption] = useState(0)
-  const [tab, setTab] = useState<Tab>('schedule')
+  const [tab, setTab] = useState<Tab>('all')
   // A tab chosen slides its page in, or with Reduce Motion on fades it in, as
   // the first page comes.
   const [turned, setTurned] = useState(false)
   const turning = useRef(false)
   const reduced = useMotionPreference(true)
-  const [chosen, setChosen] = useState<PreviewFilter>(ALL_GAMES)
+  const [chosen, setChosen] = useState<PreviewFilter>(ALL_EVENTS)
   const [fairnessDivision, setFairnessDivision] = useState<string>()
   const adding = useKeptDialog()
+  const reading = useKeptDialog()
   const [publishing, setPublishing] = useState(false)
   // The calendar's pane width. In a sideways scroller nothing caps a
   // column, so the calendar is given the pane's width, or the seven
@@ -731,6 +943,7 @@ export function SchedulePreviewScreen({
     tab,
     anchorOnRow: false
   })
+  const { page, ...followed } = useFollowedPage(pinned.screen)
   useEffect(() => {
     const current = begin()
     setError('')
@@ -745,7 +958,7 @@ export function SchedulePreviewScreen({
       }
     )
   }, [client, previewId, revision, begin])
-  // The option's games, the filter as it can be drawn with its rows, and
+  // The option's events, the filter as it can be drawn with its rows, and
   // the weeks: worked out again only when the preview, the option or the
   // chosen filter changes, not on every notice, sheet or layout.
   const games = useMemo<PlannedGame[]>(() => {
@@ -754,7 +967,25 @@ export function SchedulePreviewScreen({
       ? []
       : editedGames(shown, preview.edits, option)
   }, [preview, option])
-  // What each game's box says, whichever filter is chosen.
+  const practices = useMemo<PlannedPractice[]>(() => {
+    const shown = preview?.options[option]
+    return preview == null || shown == null
+      ? []
+      : editedPractices(shown, preview.edits, option)
+  }, [preview, option])
+  const events = useMemo(() => {
+    const played = games.map(gameEvent)
+    const practiced: PreviewEvent[] = practiceEvents(
+      practices,
+      preview?.options[option] ?? {}
+    )
+    return {
+      all: [...played, ...practiced],
+      games: played,
+      practices: practiced
+    }
+  }, [games, practices, preview, option])
+  // What each event's box says, whichever tab and filter are chosen.
   const boxes = useMemo(() => {
     if (preview == null) return undefined
     const away = awayDivisions(preview, games)
@@ -762,16 +993,22 @@ export function SchedulePreviewScreen({
     const states = new Map(
       preview.published.map(game => [game.gameKey, game.state])
     )
-    const fields = new Map(preview.fields.map(field => [field.id, field]))
-    const places = fieldLabels(preview.fields)
-    const names = new Map(preview.teams.map(team => [team.id, team.name]))
+    const known = previewPlaces(preview)
+    const fields = new Map(known.map(field => [field.id, field]))
+    const places = fieldLabels(known)
+    const names = new Map(
+      [...preview.teams, ...(preview.joinedTeams ?? [])].map(team => [
+        team.id,
+        team.name
+      ])
+    )
     /** Each division's name, in the order of the pills. */
     const divisions = divisionLabels(preview)
     const several = (preview.leagues?.length ?? 0) > 1
     // Whether a game still stands where it was placed, to be rejected.
     const stands = (state: PublishedState | undefined): boolean =>
       state === 'scheduled' || state === 'awaiting'
-    const write = (game: PlannedGame): GameWords => {
+    const writeGame = (game: PlannedGame): GameWords => {
       const field = fields.get(game.fieldId)
       const home = names.get(game.homeTeamId) ?? 'A team'
       const visitor = names.get(game.awayTeamId) ?? 'A team'
@@ -781,6 +1018,7 @@ export function SchedulePreviewScreen({
         preview.status === 'open' ||
         (preview.status === 'published' && stands(state))
       return {
+        kind: 'game',
         key: game.key,
         time: boxTimeLabel(game, field?.timezone, zone),
         place:
@@ -804,13 +1042,33 @@ export function SchedulePreviewScreen({
           : undefined
       }
     }
-    // Written as a game is first shown: a pill writes only what it adds.
-    const written = new Map<string, GameWords>()
-    const wordsOf = (game: PlannedGame): GameWords => {
-      const before = written.get(game.key)
+    const writePractice = (practice: PracticeEvent): PracticeWords => ({
+      kind: 'practice',
+      key: practice.key,
+      time: boxTimeLabel(
+        practice,
+        fields.get(practice.fieldId)?.timezone,
+        zone
+      ),
+      place: places.get(practice.fieldId) ?? '',
+      division: several ? divisions.get(practice.divisionId) : undefined,
+      teams: practice.teamIds
+        .map(id => names.get(id) ?? 'A team')
+        .sort(compareText),
+      bookedOver:
+        practice.bookedOver == null
+          ? undefined
+          : bookedOverWords(practice.bookedOver)
+    })
+    // Written as an event is first shown: a pill writes only what it adds.
+    const written = new Map<string, EventWords>()
+    const wordsOf = (event: PreviewEvent): EventWords => {
+      const key = event.kind === 'game' ? event.game.key : event.key
+      const before = written.get(key)
       if (before != null) return before
-      const words = write(game)
-      written.set(game.key, words)
+      const words =
+        event.kind === 'game' ? writeGame(event.game) : writePractice(event)
+      written.set(key, words)
       return words
     }
     const settled = ({ key }: PlannedGame): string => {
@@ -824,27 +1082,52 @@ export function SchedulePreviewScreen({
     const { away, zone, fields, names, divisions, wordsOf, settled } = boxes
     // What is drawn and applied: the filter put back to all of a row whose
     // choice the division, the option or a reject no longer offers.
-    const { filter, choices } = normalizeFilter(chosen, preview, games, away)
-    const shown = filteredGames(games, filter, away)
+    // Fairness has none of its own, and leaves it as it is.
+    const held = tab === 'fairness' ? [] : events[tab]
+    const { filter, choices } =
+      tab === 'fairness'
+        ? { filter: chosen, choices: { teams: [], fields: [] } }
+        : normalizeFilter(chosen, preview, held, away)
+    const shown = filteredEvents(held, filter, away)
     return {
       filter,
       choices,
       weeks: calendarWeeks(shown, {
-        firstDay: weekAnchor(preview, games, filter.divisionId, zone, away),
+        // From the first event of any kind: a week has one number on each tab.
+        firstDay: weekAnchor(
+          preview,
+          events.all,
+          filter.divisionId,
+          zone,
+          away
+        ),
         zone
       }).map(week => weekWords(week, wordsOf, settled)),
       fields,
       names,
       // What the boxes say of where their games stand.
       standing: shown
-        .flatMap(game => {
-          const { state } = wordsOf(game)
-          return state == null ? [] : [`${game.key},${state}`]
+        .flatMap(event => {
+          const words = wordsOf(event)
+          return words.kind === 'practice' || words.state == null
+            ? []
+            : [`${words.key},${words.state}`]
         })
         .join(' '),
       divisions
     }
-  }, [preview, games, boxes, chosen])
+  }, [preview, events, boxes, chosen, tab])
+  // Its practice shortfalls, a line for each team and reason.
+  const short = useMemo(
+    () =>
+      boxes == null
+        ? []
+        : shortfallLines(preview?.options[option]?.shortfalls ?? [], {
+            team: id => boxes.names.get(id) ?? 'A team',
+            division: id => boxes.divisions.get(id) ?? 'A division'
+          }),
+    [boxes, preview, option]
+  )
   // A choice put back to all stays put back: the field whose last game was
   // rejected does not come back chosen when a game returns to it.
   if (view != null && !sameFilter(view.filter, chosen)) setChosen(view.filter)
@@ -869,7 +1152,7 @@ export function SchedulePreviewScreen({
     try {
       await work()
     } catch (failure) {
-      setSaid({ notice: '' })
+      setNotice('')
       setError(
         failure instanceof Error && failure.message !== ''
           ? failure.message
@@ -909,7 +1192,7 @@ export function SchedulePreviewScreen({
   )
   if (preview == null || view == null)
     return (
-      <Screen {...pinned.screen} wide>
+      <Screen {...pinned.screen} {...followed} wide>
         {waiting}
       </Screen>
     )
@@ -917,20 +1200,35 @@ export function SchedulePreviewScreen({
   const teamName = (id: string): string => names.get(id) ?? 'A team'
   const open = preview.status === 'open'
   const shownOption = preview.options[option]
-  // The viewed option's rejected games, still to be placed again.
-  const rejectedHere =
-    open && preview.edits.option === option
-      ? preview.edits.rejectedGameKeys.length
-      : 0
-  const edited =
-    preview.edits.option === option &&
-    preview.edits.rejectedGameKeys.length + preview.edits.addedGames.length > 0
+  const {
+    rejectedGameKeys,
+    addedGames,
+    displacedPracticeKeys = []
+  } = preview.edits
+  // The viewed option's rejected games and the practices an added one took the
+  // place of, still to be placed again.
+  const editsHere = preview.edits.option === option
+  const leftOver =
+    open && editsHere
+      ? leftOverLine(rejectedGameKeys.length, displacedPracticeKeys.length)
+      : ''
+  const edits =
+    rejectedGameKeys.length + addedGames.length + displacedPracticeKeys.length
   // Only an open preview can be recalculated; a published one lists a
   // rejected game for rescheduling instead.
-  const canRecalculate = open && edited && !busy
-  const fairnessDivisionId = divisions.has(fairnessDivision ?? '')
+  const canRecalculate = open && editsHere && edits > 0 && !busy
+  // Those that play games: only they have a fairness, and games to add.
+  const playing = new Set(
+    preview.divisions.flatMap(({ id, playsGames }) =>
+      playsGames === false ? [] : [id]
+    )
+  )
+  const fairPills = [...divisions].flatMap(([id, label]) =>
+    playing.has(id) ? [{ id, label }] : []
+  )
+  const fairnessDivisionId = playing.has(fairnessDivision ?? '')
     ? fairnessDivision
-    : [...divisions.keys()][0]
+    : fairPills[0]?.id
   /** What it scheduled is read again by the Auto-Schedulers that show it. */
   const markChanged = (): void => {
     // A preview of one league names no others.
@@ -941,10 +1239,10 @@ export function SchedulePreviewScreen({
     selectTab(next)
     setTab(next)
     setTurned(true)
-    turning.current = next === 'schedule' && tab !== next
+    turning.current = next !== 'fairness' && tab !== next
   }
   const recalculate = (): void => {
-    setSaid({ notice: '' })
+    setNotice('')
     run(async () => {
       const next = await scheduleBuild.run({
         mode: 'partial',
@@ -976,11 +1274,11 @@ export function SchedulePreviewScreen({
         if (!current()) return
         setPreview(next)
         setError('')
-        setSaid({
-          notice: published
+        onNotice(
+          published
             ? 'Game rejected. It is listed for rescheduling.'
             : 'Game rejected.'
-        })
+        )
       }
     })
   }
@@ -988,17 +1286,12 @@ export function SchedulePreviewScreen({
     paneWidth ?? 0,
     theme.rem(7 * COLUMN_REM + 6 * COLUMN_GAP_REM)
   )
-  const divisionPills = (
-    all: boolean
-  ): Array<{ id: string; label: string }> => [
-    ...(all ? [{ id: ALL, label: 'All divisions' }] : []),
-    ...[...divisions].map(([id, label]) => ({ id, label }))
-  ]
   const named = (pills: ReadonlyArray<{ id: string }>): string =>
     pills.map(({ id }) => id).join('|')
-  // Another option's calendar, or another filter's, fades in whole; a game
+  // Another option's calendar, or another filter's, fades in whole; an event
   // that comes, goes or changes in it does so in its own week.
   const chart = [
+    tab,
     option,
     filter.divisionId ?? ALL,
     filter.teamId ?? ALL,
@@ -1007,22 +1300,27 @@ export function SchedulePreviewScreen({
   ].join('|')
   // All that can change its height: with Reduce Motion on the page's parts
   // fade as one for any of it.
-  const { rejectedGameKeys, addedGames } = preview.edits
-  const drawn = [
-    chart,
-    rejectedGameKeys.length + addedGames.length,
-    view.standing
-  ].join('|')
+  const drawn = [chart, edits, view.standing].join('|')
+  const filtered = !sameFilter(filter, ALL_EVENTS)
+  const failed =
+    shownOption?.practicesFailed === true
+      ? failedPracticesLine(open, preview.replacingPractices ?? 0)
+      : ''
+  // What of it is in the card, which another option's takes the place of.
+  const unmetSaid = [option, failed].join('|')
   const gap = theme.rem(1)
   const offers =
     !published && preview.blocking == null && preview.options.length > 1
   // The calendar has its size, and what is under it can come with it.
-  const measured = tab !== 'schedule' || paneWidth != null
+  const measured = tab === 'fairness' || paneWidth != null
+  const replaced = bothKinds(
+    preview.replacing,
+    preview.replacingPractices ?? 0,
+    'upcoming game'
+  )
   const about = [
     preview.mode === 'partial' ? 'Some teams placed again' : 'Every team',
-    ...(preview.replacing > 0
-      ? [`replaces ${plural(preview.replacing, 'upcoming game')}`]
-      : []),
+    ...(replaced === '' ? [] : [`replaces ${replaced}`]),
     ...(published && preview.publishedAt != null
       ? [
           `published ${new Date(preview.publishedAt).toLocaleDateString('en', { month: 'short', day: 'numeric' })}`
@@ -1030,7 +1328,7 @@ export function SchedulePreviewScreen({
       : [])
   ].join(' · ')
   return (
-    <Screen {...pinned.screen} wide>
+    <Screen {...pinned.screen} {...followed} wide>
       {waiting}
       <CardBand part={pinned.cardBand}>
         <Reveal still appear>
@@ -1042,13 +1340,15 @@ export function SchedulePreviewScreen({
                 </Text>
               </InPlaceFade>
             </Reveal>
-            <Button
-              label="Recalculate"
-              kind="secondary"
-              compact
-              disabled={!canRecalculate}
-              onPress={recalculate}
-            />
+            <EasedHolds>
+              <Button
+                label="Recalculate"
+                kind="secondary"
+                compact
+                disabled={!canRecalculate}
+                onPress={recalculate}
+              />
+            </EasedHolds>
           </View>
           <NameLine name={about} style={styles.meta} />
           <Reveal shown={preview.status === 'discarded'}>
@@ -1082,15 +1382,25 @@ export function SchedulePreviewScreen({
                 onSelect={choose}
                 size="compact"
               />
-              <InPlaceFade id={tab} glass>
+              {/* The calendar tabs share their rows, which stand still. */}
+              <InPlaceFade
+                id={tab === 'fairness' ? 'fairness' : 'calendar'}
+                glass
+              >
                 <View style={styles.filterStack}>
-                  {tab === 'schedule' ? (
+                  {tab !== 'fairness' ? (
                     <>
                       <PillTabs
                         accessibilityLabel="Divisions"
                         size="small"
                         stacked
-                        tabs={divisionPills(true)}
+                        tabs={[
+                          { id: ALL, label: 'All divisions' },
+                          ...[...divisions].map(([id, label]) => ({
+                            id,
+                            label
+                          }))
+                        ]}
                         selected={filter.divisionId ?? ALL}
                         onSelect={id => {
                           setChosen({
@@ -1139,14 +1449,16 @@ export function SchedulePreviewScreen({
                       </CardSwap>
                     </>
                   ) : (
-                    <PillTabs
-                      accessibilityLabel="Fairness divisions"
-                      size="small"
-                      stacked
-                      tabs={divisionPills(false)}
-                      selected={fairnessDivisionId ?? ''}
-                      onSelect={setFairnessDivision}
-                    />
+                    fairnessDivisionId != null && (
+                      <PillTabs
+                        accessibilityLabel="Fairness divisions"
+                        size="small"
+                        stacked
+                        tabs={fairPills}
+                        selected={fairnessDivisionId}
+                        onSelect={setFairnessDivision}
+                      />
+                    )
                   )}
                 </View>
               </InPlaceFade>
@@ -1170,12 +1482,9 @@ export function SchedulePreviewScreen({
             >
               <View style={styles.page}>
                 <Line text={error} role="alert" style={styles.error} />
-                <Line
-                  text={notice}
-                  waits={!publishes}
-                  paced={publishes}
-                  style={styles.notice}
-                />
+                {/* It comes as the options go: later, what is under both would
+                  go up, then back down. */}
+                <Line text={notice} paced style={styles.notice} />
                 {preview.blocking != null ? (
                   <View style={warning.card} testID="preview-blocking">
                     <Text style={warning.text}>
@@ -1209,9 +1518,7 @@ export function SchedulePreviewScreen({
                       />
                     </Reveal>
                     <CardSwap
-                      holds={[drawn, fairnessDivisionId, rejectedHere].join(
-                        '|'
-                      )}
+                      holds={[drawn, fairnessDivisionId, leftOver].join('|')}
                     >
                       <View style={styles.page}>
                         <Reveal
@@ -1237,11 +1544,14 @@ export function SchedulePreviewScreen({
                         <Reveal
                           resizes
                           shown={
-                            shownOption != null && shownOption.unmet.length > 0
+                            shownOption != null &&
+                            (shownOption.unmet.length > 0 ||
+                              failed !== '' ||
+                              short.length > 0)
                           }
                           gapAfter={gap}
                         >
-                          <InPlaceFade id={String(option)}>
+                          <InPlaceFade id={unmetSaid}>
                             <View style={styles.section}>
                               <SectionHeader title="What couldn’t be met" />
                               <View style={warning.card} testID="preview-unmet">
@@ -1261,11 +1571,34 @@ export function SchedulePreviewScreen({
                                     </Text>
                                   </View>
                                 ))}
+                                {failed !== '' && (
+                                  <Text style={warning.text}>{failed}</Text>
+                                )}
+                                {short
+                                  .slice(0, SHORTFALLS_SHOWN)
+                                  .map(({ key, text, why }) => (
+                                    <View
+                                      key={key}
+                                      style={styles.section}
+                                      testID="preview-shortfall"
+                                    >
+                                      <Text style={warning.text}>{text}</Text>
+                                      <Text style={warning.detail}>{why}</Text>
+                                    </View>
+                                  ))}
                               </View>
+                              {/* Under the card, for the theme's own colour. */}
+                              {short.length > SHORTFALLS_SHOWN && (
+                                <Button
+                                  kind="text"
+                                  label={`Show all ${short.length} shortfalls`}
+                                  onPress={reading.handleOpen}
+                                />
+                              )}
                             </View>
                           </InPlaceFade>
                         </Reveal>
-                        {tab === 'schedule' ? (
+                        {tab !== 'fairness' ? (
                           <View
                             ref={measurePane}
                             onLayout={event => {
@@ -1277,7 +1610,9 @@ export function SchedulePreviewScreen({
                                 <InPlaceFade id={chart}>
                                   {weeks.length === 0 ? (
                                     <Text style={styles.meta}>
-                                      No games match these filters.
+                                      {filtered
+                                        ? `No ${HOLDS[tab]} match these filters.`
+                                        : `No ${HOLDS[tab]} in this schedule.`}
                                     </Text>
                                   ) : (
                                     <Busy.Provider value={busy}>
@@ -1286,6 +1621,7 @@ export function SchedulePreviewScreen({
                                         width={calendarWidth}
                                         scrollX={scrollX}
                                         turning={turning}
+                                        page={page}
                                         headPin={weekHeadPin}
                                         onReject={handleReject}
                                       />
@@ -1295,11 +1631,15 @@ export function SchedulePreviewScreen({
                               </Reveal>
                             )}
                           </View>
+                        ) : fairnessDivisionId == null ? (
+                          <Text style={styles.meta}>
+                            No games in this schedule.
+                          </Text>
                         ) : (
                           shownOption != null && (
                             <Reveal resizes swaps>
                               <InPlaceFade
-                                id={`${option}|${fairnessDivisionId ?? ''}`}
+                                id={`${option}|${fairnessDivisionId}`}
                               >
                                 <ListCard>
                                   {shownOption.fairness
@@ -1327,26 +1667,18 @@ export function SchedulePreviewScreen({
                           )
                         )}
                         {measured && (
-                          <>
-                            {tab === 'schedule' && (open || published) && (
-                              <Button
-                                label="Add game"
-                                kind="secondary"
-                                disabled={busy}
-                                onPress={() => {
-                                  adding.handleOpen()
-                                }}
-                              />
-                            )}
-                            <Line
-                              below
-                              text={
-                                rejectedHere > 0
-                                  ? `${plural(rejectedHere, 'game')} rejected. Recalculate to place them again; everything else stays.`
-                                  : ''
-                              }
-                              style={styles.meta}
-                            />
+                          <EasedHolds>
+                            {(tab === 'all' || tab === 'games') &&
+                              playing.size > 0 &&
+                              (open || published) && (
+                                <Button
+                                  label="Add game"
+                                  kind="secondary"
+                                  disabled={busy}
+                                  onPress={adding.handleOpen}
+                                />
+                              )}
+                            <Line below text={leftOver} style={styles.meta} />
                             <Reveal
                               shown={open && shownOption != null}
                               holdsPage
@@ -1367,24 +1699,7 @@ export function SchedulePreviewScreen({
                                       )
                                     markChanged()
                                     setPreview(result.preview)
-                                    // It comes as the options go: later, what is
-                                    // under both would go up, then back down.
-                                    setSaid({
-                                      publishes: true,
-                                      notice:
-                                        [
-                                          `${plural(result.scheduled, 'game')} scheduled`,
-                                          result.awaiting > 0
-                                            ? `${plural(result.awaiting, 'game')} waiting for a team’s approval`
-                                            : '',
-                                          result.removed > 0
-                                            ? `${plural(result.removed, 'game')} replaced`
-                                            : ''
-                                        ]
-                                          .filter(part => part !== '')
-                                          .join(', ') +
-                                        '. Choose Send notifications in the Auto-Scheduler to notify teams and release approval requests.'
-                                    })
+                                    setNotice(publishedLine(result))
                                   })
                                     .catch(() => undefined)
                                     .finally(() => {
@@ -1393,7 +1708,7 @@ export function SchedulePreviewScreen({
                                 }}
                               />
                             </Reveal>
-                          </>
+                          </EasedHolds>
                         )}
                       </View>
                     </CardSwap>
@@ -1407,11 +1722,20 @@ export function SchedulePreviewScreen({
       <PinnedSpacer part={pinned.spacer} />
       {confirmation.sheet}
       {scheduleBuild.modal}
+      {reading.opening > 0 && (
+        <ShortfallScene
+          key={reading.opening}
+          visible={reading.visible}
+          lines={short}
+          onClose={reading.handleClose}
+        />
+      )}
       {adding.opening > 0 && (
         <AddGameSheet
           key={adding.opening}
           visible={adding.visible}
           preview={preview}
+          practices={open ? practices : NO_PRACTICES}
           busy={busy}
           onCancel={adding.handleClose}
           onAdd={game => {
@@ -1423,9 +1747,19 @@ export function SchedulePreviewScreen({
               if (published) markChanged()
               setPreview(next)
               adding.handleClose()
-              setSaid({
-                notice: published ? 'Game added and proposed.' : 'Game added.'
-              })
+              if (published) {
+                onNotice('Game added and proposed.')
+                return
+              }
+              const before = new Set(editsHere ? displacedPracticeKeys : [])
+              const left = (next.edits.displacedPracticeKeys ?? []).filter(
+                key => !before.has(key)
+              ).length
+              onNotice(
+                left === 0
+                  ? 'Game added.'
+                  : `Game added. ${plural(left, 'practice')} left the schedule to make room for it.`
+              )
             }).catch(() => undefined)
           }}
         />
@@ -1433,6 +1767,8 @@ export function SchedulePreviewScreen({
     </Screen>
   )
 }
+
+const NO_PRACTICES: PlannedPractice[] = []
 
 /** Add game's lists that open as a page over its form. */
 type Listing = 'division' | 'home' | 'away' | 'field'
@@ -1451,7 +1787,8 @@ const LIST_TITLES: Record<Listing, string> = {
  */
 function AddGameSheet({
   visible,
-  preview,
+  preview: whole,
+  practices,
   busy,
   onAdd,
   onCancel
@@ -1459,6 +1796,8 @@ function AddGameSheet({
   /** Off once closed: it leaves as it came. */
   visible: boolean
   preview: SchedulePreview
+  /** Those the game can take the place of; none once it is published. */
+  practices: PlannedPractice[]
   busy: boolean
   onAdd: (game: {
     divisionId: string
@@ -1472,7 +1811,18 @@ function AddGameSheet({
   }) => void
   onCancel: () => void
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  // Its divisions that play games: it offers no other, alone or in a group.
+  const preview = useMemo(
+    () => ({
+      ...whole,
+      divisions: whole.divisions.filter(
+        ({ playsGames }) => playsGames !== false
+      )
+    }),
+    [whole]
+  )
   const scopes = useMemo(() => gameScopes(preview), [preview])
   const [scopeId, setScopeId] = useState(scopes[0]?.id)
   const [home, setHome] = useState<GameTeam>()
@@ -1492,15 +1842,54 @@ function AddGameSheet({
     scope?.crosses === true ? home?.divisionId : scope?.divisionIds[0]
   const division = preview.divisions.find(item => item.id === filedIn)
   const field = preview.fields.find(item => item.id === fieldId)
-  const ready =
-    division != null &&
-    home != null &&
-    away != null &&
-    home.teamId !== away.teamId &&
-    field != null &&
-    size != null &&
-    date != null &&
-    time != null
+  const slot = useMemo(() => {
+    if (
+      division == null ||
+      home == null ||
+      away == null ||
+      home.teamId === away.teamId ||
+      field == null ||
+      date == null ||
+      time == null
+    )
+      return undefined
+    // The field's local time, as the engine places games.
+    const start = wallInstant(date, time, field.timezone)
+    return {
+      divisionId: division.id,
+      homeTeamId: home.teamId,
+      awayTeamId: away.teamId,
+      fieldId: field.id,
+      startAt: new Date(start).toISOString(),
+      endAt: new Date(start + division.gameMinutes * 60000).toISOString()
+    }
+  }, [division, home, away, field, date, time])
+  // The practices it would take off the schedule, as the server finds them.
+  const warnings = useMemo(() => {
+    if (slot == null || practices.length === 0) return []
+    const { sharedCoaches = [] } = whole
+    const zones = new Map(
+      previewPlaces(whole).map(({ id, timezone }) => [id, timezone])
+    )
+    const names = new Map(whole.teams.map(({ id, name }) => [id, name]))
+    return displacementLines(
+      displacedBy(slot, practices, {
+        buffers: Object.fromEntries(
+          whole.divisions.flatMap(({ id, bufferMinutes }) =>
+            bufferMinutes == null ? [] : [[id, bufferMinutes]]
+          )
+        ),
+        fieldZones: Object.fromEntries(zones),
+        sharedCoaches
+      }),
+      slot,
+      {
+        sharedCoaches,
+        team: id => names.get(id) ?? 'A team',
+        time: practice => boxTimeLabel(practice, zones.get(practice.fieldId))
+      }
+    )
+  }, [slot, practices, whole])
   /** Clears a field the game can no longer be on. */
   const keepField = (next: GameScope, nextHome: GameTeam | undefined): void => {
     if (fieldId == null || playsOn(preview, next, nextHome, fieldId)) return
@@ -1648,26 +2037,18 @@ function AddGameSheet({
             }}
           />
         </ListCard>
+        <WarningLines
+          testID="add-game-warnings"
+          gap={theme.rem(DIALOG_GAP_REM)}
+          lines={warnings}
+        />
         <EasedHolds>
           <Button
             label="Add this game"
-            disabled={!ready || busy}
+            disabled={slot == null || size == null || busy}
             onPress={() => {
-              if (!ready) return
-              // The field's local time, as the engine places games.
-              const start = wallInstant(date, time, field.timezone)
-              onAdd({
-                divisionId: division.id,
-                homeTeamId: home.teamId,
-                awayTeamId: away.teamId,
-                exhibition,
-                fieldId: field.id,
-                size,
-                startAt: new Date(start).toISOString(),
-                endAt: new Date(
-                  start + division.gameMinutes * 60000
-                ).toISOString()
-              })
+              if (slot != null && size != null)
+                onAdd({ ...slot, exhibition, size })
             }}
           />
         </EasedHolds>
@@ -1719,10 +2100,14 @@ function AddGameSheet({
 /** The narrowest a day's column gets before the weeks scroll sideways. */
 const COLUMN_REM = 6.75
 const COLUMN_GAP_REM = 0.375
-/** The least a row of games is tall. */
+/** The least a row of events is tall. */
 const ROW_REM = 5
-/** Between a game box's lines. */
+/** Under a week. */
+const WEEK_GAP_REM = 1.25
+/** Between a box's lines. */
 const BOX_GAP_REM = 0.125
+/** Between the parts of Add game's form. */
+const DIALOG_GAP_REM = 0.75
 
 const columnOf = (theme: Theme): ViewStyle => ({
   flexGrow: 1,
@@ -1803,7 +2188,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   // The weeks, one under another. Each week's columns share the pane's
   // width, or scroll sideways together on a phone.
-  weekGap: { paddingBottom: theme.rem(1.25) },
+  weekGap: { paddingBottom: theme.rem(WEEK_GAP_REM) },
   week: { gap: theme.rem(COLUMN_GAP_REM) },
   // The page shows through nowhere: rows scroll under a stuck header.
   weekHead: {
@@ -1824,7 +2209,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // A day's column. Each starts from the same width, past what its borders
   // take, so an empty one, which has some, is no wider than the rest.
   cell: columnOf(theme),
-  // A day with no game in a row, as tall as the row.
+  // A day with no event in a row, as tall as the row.
   emptyCell: {
     ...columnOf(theme),
     minHeight: theme.rem(ROW_REM),
@@ -1921,7 +2306,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // A long value wraps beside its label.
   formValue: { flexShrink: 1 },
   formWords: { textAlign: 'right' as const },
-  dialog: { gap: theme.rem(0.75), padding: theme.rem(1) },
+  dialog: { gap: theme.rem(DIALOG_GAP_REM), padding: theme.rem(1) },
   formNote: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.8125),
