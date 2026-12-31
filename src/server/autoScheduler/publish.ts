@@ -88,7 +88,7 @@ async function recheck(
   const stale: Stale[] = []
   const now = clock.now()
   const divisionIds = playingIds(snap)
-  const inRun = new Set(divisionIds)
+  const inRun = new Set(snap.divisions.map(({ id }) => id))
   const known = new Set(snap.knownGameIds)
   const fresh = (await runGames(trx, divisionIds)).filter(
     game => upcoming(game, now) && !known.has(game.id)
@@ -108,7 +108,8 @@ async function recheck(
           'A game was proposed in these divisions since this preview was built.'
       })
   // The games it replaces must still be there to replace, and still count in
-  // these divisions: Counts in may have moved one to the other team's.
+  // the run's divisions, one that plays none in this build included: Counts in
+  // may have moved one to the other team's.
   if (snap.replaceGameIds.length > 0) {
     const replaced = new Map(
       (
@@ -399,7 +400,7 @@ export async function publishPreview(
     // One that has started or changed since the build stays, and counts.
     const replaced = await lockReplaceable(
       trx,
-      practiceLeaguesOf(snap).flatMap(league => league.divisionIds),
+      snap.divisions.map(({ id }) => id),
       snap.replacePracticeIds ?? [],
       clock.now()
     )
