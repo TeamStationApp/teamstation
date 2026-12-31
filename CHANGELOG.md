@@ -94,6 +94,7 @@
 - fixed: Team, League and Division management in settings have a line between their rows
 - changed: A list of people that is read again eases to what changed: a row to its new badge, role or place, and people who joined or left
 - changed: A section of people that appears or empties grows in or collapses instead of jumping
+- changed: In the chat list, the label that says what kind of chat a row is stands at the row's upper right, and a long chat name is cut short beside it instead of pushing it to a second line
 - fixed: A long badge in a list of people, such as League admin, goes under a name it does not fit beside, instead of cutting the name short
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
 - changed: A field's text colour eases as the field turns read-only and back, on every platform
