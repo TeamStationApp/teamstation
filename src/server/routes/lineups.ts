@@ -36,7 +36,11 @@ import {
 } from '../../common/playerSettings'
 import type { Problem, ScoringAction } from '../../common/scoring/actions'
 import { rulesOf } from '../../common/scoring/gameRules'
-import { addPlayer, pitchThrown } from '../../common/scoring/lineup'
+import {
+  addPlayer,
+  carriesScore,
+  pitchThrown
+} from '../../common/scoring/lineup'
 import {
   firstBatterOf,
   type Lineup,
@@ -809,10 +813,11 @@ async function saveSide(
     clearTimer: () => undefined
   })
   // A game with no record of its lineups yet takes them as they stand: a
-  // coach accepts the lineup it opens on by saving it unchanged.
+  // coach accepts the lineup it opens on by saving it unchanged. The plays
+  // that carry the score it was reopened with hold none.
   const held =
     session.actions.length > 0 ||
-    session.state.liveData.plays.allPlays.length > 0
+    session.state.liveData.plays.allPlays.some(play => !carriesScore(play))
   const actions = sideActions(
     session.state,
     body,

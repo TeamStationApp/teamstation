@@ -19,7 +19,6 @@ import {
   baseIds,
   battersOf,
   battingSide,
-  begun,
   canSwitchBatter,
   emptySpotWaits,
   fieldingSide,
@@ -30,6 +29,7 @@ import {
   recordsOverrideReplacement,
   refOf,
   type RosterPlayer,
+  scoredOn,
   validateRoster
 } from './lineup'
 import { type HomeRunKind, homeRunKind, isFair, PARK } from './park'
@@ -141,7 +141,7 @@ export function currentSetupError(
  * run limit decides the game's rules, which lock at the first thing scored.
  */
 export function ruleChoicesError(state: GameState): string | undefined {
-  if (rulesOf(state).pending.length > 0 && !begun(state))
+  if (rulesOf(state).pending.length > 0 && !scoredOn(state))
     return 'Select game rule choices before scoring'
 }
 
