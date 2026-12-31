@@ -374,6 +374,52 @@ describe('Game Settings, forfeit', () => {
     expect(shown()).not.includes('Counts in can change only before')
   })
 
+  it('takes a reopen and its open question away with a forfeit, and offers it again on undo, for the plays as they then stand', async () => {
+    const w = world()
+    const scheduling = w.client.gameScheduling.bind(w.client)
+    let generation = 1
+    w.client.gameScheduling = async id => {
+      const read = await scheduling(id)
+      return {
+        ...read,
+        plays: { ...read.plays!, generation },
+        ...(w.now.read.result == null
+          ? { reopen: { effect: 'undo', atBats: 5, innings: 2 } }
+          : {})
+      }
+    }
+    const confirmed: unknown[] = []
+    w.client.reopenGame = async (_id, body) => {
+      confirmed.push(body)
+      return { status: 'inProgress', generation, reopened: true }
+    }
+    await open(w)
+    await press('Reopen game')
+    expect(shown()).includes('Reopen this game?')
+    await press(BY_HAWKS)
+    await confirm('Confirm forfeit by Demo Hawks')
+    await settle(600)
+    expect(find('Reopen game')).equals(undefined)
+    expect(shown()).not.includes('Reopen this game?')
+    generation = 2
+    await press('Undo forfeit')
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('[data-testid="confirm-forfeit-undo"]')!
+        .click()
+    })
+    await animationsEnd()
+    await settle(600)
+    // The offer is back; the question waits to be asked again.
+    expect(find('Reopen game')).not.equals(undefined)
+    expect(shown()).not.includes('Reopen this game?')
+    await press('Reopen game')
+    await press('Confirm reopen')
+    expect(confirmed).deep.equals([
+      { effect: 'undo', playsDigest: 'd'.repeat(64), generation: 2 }
+    ])
+  })
+
   it('says a swap is held only once the section has swapped its rows, however soon the game is read', async () => {
     const w = world()
     await open(w)
