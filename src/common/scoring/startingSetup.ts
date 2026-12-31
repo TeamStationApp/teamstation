@@ -5,7 +5,7 @@ import type { Unrostered } from '../unroster'
 import { asGumboId } from '../userId'
 import type { ScoringAction } from './actions'
 import { BASEBALL_GAME_RULES, rulesOf } from './gameRules'
-import { begun, newSetup, type RosterPlayer } from './lineup'
+import { newSetup, type RosterPlayer, scoredOn } from './lineup'
 import {
   type Lineup,
   lineupOf,
@@ -242,7 +242,7 @@ export function withVisibleDefaults(
   actions: readonly ScoringAction[],
   defaults: DefaultLineups
 ): GameState {
-  if (begun(state)) return state
+  if (scoredOn(state)) return state
   let next = state
   for (const side of ['away', 'home'] as const)
     next = shownWithDefault(next, actions, side, defaults[side] ?? null)

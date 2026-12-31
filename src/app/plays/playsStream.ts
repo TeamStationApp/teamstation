@@ -1252,11 +1252,30 @@ function summarize(halves: HalfInning[], input: PlaysStreamInput): void {
         keys.has(halfKey(play.about.inning, play.about.halfInning))
     )
   ).innings
+  // The runs, from the scores put right outside those halves too: a reopened
+  // game's carried score stands in halves that hold nothing else, and is no
+  // part of what the next half scored.
+  const playing = input.final ? undefined : halves.at(-1)?.key
+  const scored = lineScoreOfPlays(
+    input.plays.filter(({ about: { inning, halfInning }, result }) => {
+      if (inning == null || (halfInning !== 'top' && halfInning !== 'bottom'))
+        return false
+      const key = halfKey(inning, halfInning)
+      return (
+        keys.has(key) ||
+        (key !== playing && result.eventType === 'score_correction')
+      )
+    })
+  ).innings
   for (const half of ended) {
     const inning = innings.find(one => one.num === half.inning)
+    const inningScored = scored.find(one => one.num === half.inning)
     const batting = half.half === 'top' ? inning?.away : inning?.home
     const fielding = half.half === 'top' ? inning?.home : inning?.away
+    const scoring =
+      half.half === 'top' ? inningScored?.away : inningScored?.home
     const summary = figures(batting)
+    if (isNumber(scoring?.runs)) summary.runs = scoring.runs
     // Errors are charged to the side in the field.
     if (isNumber(fielding?.errors)) summary.errors = fielding.errors
     half.summary = summary

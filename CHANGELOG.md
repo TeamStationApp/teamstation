@@ -319,6 +319,7 @@
 - added: Password managers recognize the email on the sign-in screen as the username, so a saved password is offered for the right account
 - added: The Account password form shows the account email, so a password manager saves or updates the password for that account
 - added: The iOS and Android apps share saved passwords with the TeamStation website
+- added: The API can reopen a finished game for a scorekeeper of either team: a game scored in TeamStation goes back to where End Game left it, and any other keeps its score, its imported plays archived and deleted
 - changed: Scoring field: a runner who is put back or sent back travels to his base, players and name plates fade as they come and go, and Safe and Out fade from one base to the next as a runner is dragged, instead of jumping. A new touch still answers at once
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first

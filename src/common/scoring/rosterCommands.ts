@@ -17,7 +17,7 @@ import {
   shortName
 } from './actions'
 import { type GameRulesForGame, rulesOf } from './gameRules'
-import { addPlayer, baseIds, battingSide, begun, ordinal } from './lineup'
+import { addPlayer, baseIds, battingSide, ordinal, scoredOn } from './lineup'
 import {
   ALL_POSITIONS,
   asSessionId,
@@ -283,7 +283,7 @@ export interface RosterSituation {
 export function rosterSituation(state: GameState): RosterSituation {
   const bases = baseIds(state)
   return {
-    live: begun(state),
+    live: scoredOn(state),
     battingSide: battingSide(state),
     runnersOn: Object.fromEntries(BASES.map((base, i) => [base, bases[i]]))
   }
