@@ -300,6 +300,13 @@ describe('a division’s field priorities', () => {
     })
     expect(read.settings.fieldRanks).deep.equals({ north: 5 })
     expect(read.practices).deep.equals(practices)
+    // Whether any are set up to schedule, where the server says.
+    expect(
+      asSetupDivision({
+        ...division,
+        practices: { ...practices, scheduled: true }
+      }).practices
+    ).deep.equals({ ...practices, scheduled: true })
   })
 })
 

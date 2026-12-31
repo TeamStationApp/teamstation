@@ -19,6 +19,7 @@ import {
   lockGameClosures,
   lockLeaguesForWrite,
   optionsOf,
+  PREVIEW_COLUMNS,
   previewFor,
   type PreviewRow,
   previewView,
@@ -293,7 +294,7 @@ export async function publishPreview(
     const counts = async (): Promise<Publication> => {
       const current = await trx
         .selectFrom('schedule_previews')
-        .selectAll()
+        .select(PREVIEW_COLUMNS)
         .where('id', '=', row.id)
         .executeTakeFirstOrThrow()
       const preview = await previewView(trx, current, clock)

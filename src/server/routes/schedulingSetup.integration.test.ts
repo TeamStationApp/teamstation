@@ -350,11 +350,13 @@ describe('scheduling setup routes', function () {
     expect(ranked.settings.fieldRanks).deep.equals(games)
     expect(ranked.practices).deep.equals({
       fieldIds: [north],
-      fieldRanks: practices
+      fieldRanks: practices,
+      // It has a practice field, and no window to practice in.
+      scheduled: false
     })
     expect(
       setup.divisions.find(({ id }) => id !== f.divisionA)!.practices
-    ).deep.equals({ fieldIds: [], fieldRanks: {} })
+    ).deep.equals({ fieldIds: [], fieldRanks: {}, scheduled: false })
     for (const [path, body] of [
       [gamePath, older],
       [practicePath, olderPractices]

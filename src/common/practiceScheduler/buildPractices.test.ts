@@ -22,6 +22,7 @@ import {
   type PlannedPractice,
   type PracticeBuildSession,
   practiceConflicts,
+  practiceConflictSteps,
   type PracticeInput,
   runPracticeBuild
 } from './buildPractices'
@@ -1177,6 +1178,21 @@ describe('validating a practice preview on the current calendar', () => {
     ).deep.equals(['over-quota'])
     expect(practiceConflicts(input, [])).deep.equals([])
   })
+  it('is checked in short steps, so a server answers others between them', () => {
+    const input = setup({ until: addDays(monday, 90) }, ['A', 'B'])
+    const { practices } = buildPractices(input)
+    const steps = practiceConflictSteps(input, practices)
+    let turns = 0
+    let step = steps.next()
+    while (step.done !== true) {
+      turns++
+      step = steps.next()
+    }
+    // One for each week, at the least.
+    expect(turns).greaterThan(12)
+    expect(step.value).deep.equals(practiceConflicts(input, practices))
+  })
+
   it('identifies outdated choices or a team game on the same day', () => {
     const input = setup()
     const valid = buildPractices(input).practices[0]
@@ -1420,6 +1436,33 @@ describe('a practice build on its device', () => {
     expect(asked.map(request => request.limitMs)).deep.equals([
       9000, 8000, 7000
     ])
+  })
+
+  it('starts on what earlier runs left of the limit, and at none ends at once with every practice short for want of time', async () => {
+    const { solve, asked } = solver([])
+    const input = { ...threeWeeks(), solverLimitMs: 9000 }
+    await runPracticeBuild({ ...input, solverLeftMs: 2500 }, solve, {
+      now: ticking()
+    })
+    expect(asked.map(request => request.limitMs)).deep.equals([2500, 1500, 500])
+    const none = solver([])
+    let questions = 0
+    const built = await runPracticeBuild(
+      { ...input, solverLeftMs: 0 },
+      none.solve,
+      {
+        onLimit: async () => {
+          questions++
+          return 'continue'
+        },
+        now: ticking()
+      }
+    )
+    expect(none.asked).deep.equals([])
+    expect(questions).equals(0)
+    expect(built.practices).deep.equals([])
+    expect(built.shortfalls).length.greaterThan(0)
+    expect(built.shortfalls.every(line => line.timeLimit === true)).equals(true)
   })
 
   it('writes each team’s slots by themselves, not a whole week in one turn', async () => {

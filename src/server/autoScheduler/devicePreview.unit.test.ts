@@ -70,7 +70,9 @@ const pending = (id: string): PreviewRow => ({
   published_at: null,
   removed_games: null,
   result_hash: null,
-  proven_optimal: null
+  proven_optimal: null,
+  practices: null,
+  removed_practices: null
 })
 
 /** A storage-boundary stub; transactions and query generation still run through Kysely. */
@@ -102,7 +104,7 @@ async function stored(
           // JSON path reads them.
           expect(query.sql).not.include('"input"')
           expect(query.sql).include(
-            `jsonb_path_query_array(input, '$.engine.divisions[*].id')`
+            `jsonb_path_query_array(input, '$.divisions[*].id')`
           )
           return {
             id: row.id,

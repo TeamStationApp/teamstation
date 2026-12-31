@@ -28,13 +28,19 @@ import {
   leagueAvailability,
   type LeagueFieldWindows
 } from '../../common/leagueFieldWindows'
-import type { ExistingGames, PreviewRun } from '../../common/schedulePreviews'
+import { hasPracticeDates } from '../../common/practiceSettings'
+import {
+  type ExistingGames,
+  playingGroups,
+  type PreviewRun
+} from '../../common/schedulePreviews'
 import { asFieldSize, type FieldSize } from '../../common/venues'
 import { asWindowPeriods } from '../../common/windowPeriods'
 import type { Database } from '../db/database'
 import type { Clock } from '../groups/requests'
 import type { CrossoverFiling } from '../schedule/gameApprovals'
-import { scheduleSetup } from '../scheduler/setup'
+import { practiceSettingsOfAll } from '../scheduler/practiceSettings'
+import { divisionRows, scheduleSetup, settingsOf } from '../scheduler/setup'
 import { rowsOfPeople, survivors } from '../teams/teamStaff'
 import { fieldFacts } from '../venues/fieldWarnings'
 import {
@@ -71,6 +77,64 @@ export type FiledDivision = Omit<DivisionDays, 'blackouts'> & {
   blackouts?: string[]
 }
 
+/** What a build makes for a division: its games, its practices, or both. */
+export interface DivisionKind {
+  playsGames: boolean
+  practices: boolean
+  /** The first day of a division that plays no games. */
+  startsOn?: string
+}
+
+/** What a build that makes practices too stores of each of its divisions. */
+export interface RunDivision {
+  leagueId: string
+  playsGames: boolean
+  /** Whether the build makes its practices. */
+  practices: boolean
+  teams: string[]
+  startsOn: string
+  gameMinutes: number
+  bufferMinutes: number
+  fieldIds: string[]
+}
+
+/**
+ * What each division of a build has to schedule, by id. One with neither
+ * games nor practices blocks the build, as it does on the screen.
+ */
+export async function divisionKinds(
+  db: Db,
+  divisionIds: string[]
+): Promise<Map<string, DivisionKind>> {
+  const rows = await divisionRows(db, divisionIds)
+  const settings = await settingsOf(db, rows)
+  const practices = await practiceSettingsOfAll(db, divisionIds)
+  return new Map(
+    rows.map(({ id, name }): [string, DivisionKind] => {
+      const playsGames = settings.get(id)!.settings.regularGames > 0
+      const practice = practices.get(id)!
+      const practiced = hasPracticeDates(practice)
+      if (!playsGames && !practiced)
+        throw badRequest(`${name} has no games or practices to schedule.`)
+      return [
+        id,
+        {
+          playsGames,
+          practices: practiced,
+          ...(!playsGames && {
+            startsOn: practice.blocks
+              .filter(block =>
+                hasPracticeDates({ ...practice, blocks: [block] })
+              )
+              .map(block => block.from)
+              .sort()[0]
+          })
+        }
+      ]
+    })
+  )
+}
+
 /** What a preview stores beside the engine's input. */
 export interface Snapshot {
   preparation?: {
@@ -88,6 +152,10 @@ export interface Snapshot {
   teamIds: string[] | null
   /** The upcoming games publishing replaces. */
   replaceGameIds: string[]
+  /** It was built with practices, for the divisions that have them. */
+  practices?: true
+  /** The published practices publishing replaces, in a build with practices. */
+  replacePracticeIds?: string[]
   /**
    * The run's upcoming games when it was built, and the ids its pending
    * proposals reserved, to notice new ones.
@@ -106,7 +174,14 @@ export interface Snapshot {
    * the days each plays, which hold those games alone.
    */
   filedDivisions?: Record<string, FiledDivision>
-  divisions: Array<{ id: string; name: string; timezone: string }>
+  /**
+   * Every division of the run. A build with practices has the rest of each
+   * here, since the engine's input holds only those that play games; in any
+   * other the engine has them all.
+   */
+  divisions: Array<
+    { id: string; name: string; timezone: string } & Partial<RunDivision>
+  >
   fields: Array<{
     id: string
     name: string
@@ -437,6 +512,13 @@ export async function snapshot(
      * option's games that already replaced them, so it doesn't.
      */
     requireReplaced?: boolean
+    /**
+     * What each division has made for it, in a build that makes practices
+     * too: only those that play games go to the engine. Left out, all do.
+     */
+    kinds?: ReadonlyMap<string, DivisionKind>
+    /** The published practices the build replaces, which hold nothing. */
+    replacePracticeIds?: string[]
   },
   clock: Clock
 ): Promise<Snapshot> {
@@ -448,7 +530,7 @@ export async function snapshot(
     { leagueId: request.leagueId, seasonId: undefined }
   ])
     setups.push(await scheduleSetup(db, leagueId, { seasonId }, clock))
-  const divisions = setups.flatMap((setup, league) => {
+  const every = setups.flatMap((setup, league) => {
     const chosen = new Set(
       request.run?.leagues[league].divisionIds ?? setup.divisionIds
     )
@@ -467,16 +549,19 @@ export async function snapshot(
           // What the setups hold, whatever was asked for.
           leagues: request.run.leagues.map((league, index) => ({
             ...league,
-            divisionIds: divisions
+            divisionIds: every
               .filter(division => division.league === index)
               .map(division => division.id)
           }))
         }
   if (run != null) run.groups = runGroups(run)
-  const groups =
-    run?.groups.filter(group =>
-      Object.values(group.interleagueGames).some(games => games > 0)
-    ) ?? []
+  // A division built for practices alone is none of the engine's.
+  const playsGames = (id: string): boolean =>
+    request.kinds?.get(id)?.playsGames !== false
+  const divisions = every.filter(division => playsGames(division.id))
+  const groups = playingGroups(run?.groups ?? [], playsGames).filter(group =>
+    Object.values(group.interleagueGames).some(games => games > 0)
+  )
   // A build that places only its required games uses none of these numbers.
   for (const { name, divisionIds, interleagueGames } of request.required == null
     ? groups
@@ -530,7 +615,7 @@ export async function snapshot(
       (field): field is NonNullable<typeof field> =>
         field != null && !field.deleted
     )
-  if (divisions.length === 0 || fields.length === 0)
+  if (every.length === 0 || (divisions.length > 0 && fields.length === 0))
     throw conflict('Choose the divisions and fields to schedule first')
   // Who owns each field's venue: an owner's run passes over the bookings
   // of leagues that do not own it, and any other league's run may book
@@ -745,7 +830,12 @@ export async function snapshot(
     keepScheduledFor: Object.keys(headCoaches)
   }
   const liveBookings = await occupancy(db, query, clock)
-  const teamCalendar = await teamEventHolds(db, query)
+  const teamCalendar = await teamEventHolds(db, {
+    ...query,
+    ...(request.replacePracticeIds != null && {
+      leaveOut: request.replacePracticeIds
+    })
+  })
   const weeklyGames = [
     ...liveBookings
       .filter(
@@ -860,10 +950,17 @@ export async function snapshot(
     ...blackoutBookings(engineFields, engineDivisions),
     ...(request.avoid ?? [])
   )
+  const engineTeams = new Set(teamIds)
+  const named = [
+    ...new Set([
+      ...teamIds,
+      ...every.flatMap(division => division.teams.map(team => team.id))
+    ])
+  ]
   const teams = await db
     .selectFrom('teams')
     .select(['id', 'name'])
-    .where('id', 'in', teamIds.length === 0 ? [''] : teamIds)
+    .where('id', 'in', named.length === 0 ? [''] : named)
     .orderBy('name')
     .orderBy('id')
     .execute()
@@ -889,7 +986,11 @@ export async function snapshot(
       bookings,
       fixed,
       weeklyGames,
-      teamNames: Object.fromEntries(teams.map(team => [team.id, team.name])),
+      teamNames: Object.fromEntries(
+        teams
+          .filter(team => engineTeams.has(team.id))
+          .map(team => [team.id, team.name])
+      ),
       ...(request.teamIds == null ? {} : { teamIds: request.teamIds }),
       ...(required == null ? {} : { required }),
       notBefore: now.getTime(),
@@ -898,6 +999,10 @@ export async function snapshot(
     existing: request.existing,
     teamIds: request.teamIds,
     replaceGameIds,
+    ...(request.kinds != null && {
+      practices: true as const,
+      replacePracticeIds: request.replacePracticeIds ?? []
+    }),
     // A pending proposal's game takes the id it reserved once accepted.
     knownGameIds: [
       ...games.filter(game => upcoming(game, now)).map(game => game.id),
@@ -906,11 +1011,24 @@ export async function snapshot(
     reschedules: request.reschedules,
     ...(Object.keys(crossings).length > 0 && { crossings }),
     ...(outside.length > 0 && { filedDivisions }),
-    divisions: divisions.map(division => ({
-      id: division.id,
-      name: division.name,
-      timezone: division.timezone
-    })),
+    divisions: every.map(({ id, name, timezone, league, teams, settings }) => {
+      const kind = request.kinds?.get(id)
+      return {
+        id,
+        name,
+        timezone,
+        ...(request.kinds != null && {
+          leagueId: leagueIds[league],
+          playsGames: playsGames(id),
+          practices: kind?.practices === true,
+          teams: teams.map(team => team.id),
+          startsOn: kind?.startsOn ?? settings.startsOn,
+          gameMinutes: settings.gameMinutes,
+          bufferMinutes: settings.bufferMinutes,
+          fieldIds: settings.fieldIds ?? []
+        })
+      }
+    }),
     fields: engineFields.map(field => ({
       id: field.id,
       name: field.name,
