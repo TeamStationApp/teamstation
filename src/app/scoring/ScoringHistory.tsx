@@ -115,13 +115,15 @@ export function HistoryPopup({
     )
       onClose()
   }, [open, viewport.width, viewport.height, onClose])
-  const bottom = Math.max(12, frame.height - (bounds.y - frame.y) + GAP)
+  // The room for the panel: from the window's top down to 4 points above Undo.
+  // Measured from the top, a taller window moves nothing.
+  const room = Math.max(0, bounds.y - frame.y - GAP)
   // The scoring web route uses viewport-fit=cover, unlike other web routes.
   // CSS env values follow browser safe-area changes without another measurement.
   const maxHeight =
     Platform.OS === 'web'
-      ? (`max(0px, calc(${frame.height - bottom}px - max(12px, env(safe-area-inset-top, 0px))))` as ViewStyle['maxHeight'])
-      : Math.max(0, frame.height - bottom - Math.max(12, insets.top))
+      ? (`max(0px, calc(${room}px - max(12px, env(safe-area-inset-top, 0px))))` as ViewStyle['maxHeight'])
+      : Math.max(0, room - Math.max(12, insets.top))
   const left = Math.max(12, Math.max(12, insets.left) - frame.x)
   // The field's right edge. Beside the box score, it is clear of the inset.
   const right = Math.max(
@@ -175,7 +177,16 @@ export function HistoryPopup({
           })
         }}
       >
-        <FieldMotion open={open} style={{ position: 'absolute', inset: 0 }}>
+        <FieldMotion
+          open={open}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            // Android first lays the modal out less its bars, and may draw
+            // that: the scrim reaches the screen's foot in it all the same.
+            ...(Platform.OS === 'android' ? { minHeight: viewport.height } : {})
+          }}
+        >
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Dismiss scoring history"
@@ -188,11 +199,17 @@ export function HistoryPopup({
         </FieldMotion>
         <View
           testID="scoring-history-frame"
+          // Above the panel, a tap is the scrim's. Not in the style: a browser
+          // knows no `box-none`, and would drop it.
+          pointerEvents="box-none"
           style={{
             position: 'absolute',
             left,
             right,
-            bottom,
+            top: 0,
+            height: room,
+            // The panel stands at its foot.
+            justifyContent: 'flex-end',
             ...(Platform.OS === 'web'
               ? {
                   left: `max(12px, calc(max(12px, env(safe-area-inset-left, 0px)) - ${frame.x}px))`,

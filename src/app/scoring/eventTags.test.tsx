@@ -90,6 +90,30 @@ async function input(value: string): Promise<void> {
   })
 }
 
+/** The history's modal, laid out as the test says, and the panel's room. */
+function laidOut(): {
+  view: HTMLElement
+  room: HTMLElement
+  layout: (rectangle: DOMRect) => Promise<void>
+} {
+  const view = document.querySelector<HTMLElement>(
+    '[data-testid="scoring-history-viewport"]'
+  )! as HTMLElement & { __reactLayoutHandler: () => void }
+  return {
+    view,
+    room: document.querySelector<HTMLElement>(
+      '[data-testid="scoring-history-frame"]'
+    )!,
+    layout: async rectangle => {
+      view.getBoundingClientRect = () => rectangle
+      await act(async () => {
+        view.__reactLayoutHandler()
+        await new Promise(resolve => setTimeout(resolve, 5))
+      })
+    }
+  }
+}
+
 describe('event tag UI', function () {
   afterEach(async () => {
     await act(async () => {
@@ -220,38 +244,21 @@ describe('event tag UI', function () {
           }}
         />
       )
-      const view = document.querySelector<HTMLElement>(
-        '[data-testid="scoring-history-viewport"]'
-      )! as HTMLElement & { __reactLayoutHandler: () => void }
-      let rectangle = new window.DOMRect(62, 0, 874, 292)
-      view.getBoundingClientRect = () => rectangle
-      const layout = async (): Promise<void> => {
-        await act(async () => {
-          view.__reactLayoutHandler()
-          await new Promise(resolve => setTimeout(resolve, 5))
-        })
-      }
-      await layout()
-      const anchor = document.querySelector<HTMLElement>(
-        '[data-testid="scoring-history-frame"]'
-      )!
+      const { room: anchor, layout } = laidOut()
+      await layout(new window.DOMRect(62, 0, 874, 292))
       expect(anchor.style.left).equals('12px')
       expect(anchor.style.right).equals('136px')
-      expect(anchor.style.bottom).equals('152px')
+      // The panel's foot, 4 points above the button's top.
+      expect(anchor.style.top).equals('0px')
+      expect(anchor.style.height).equals('140px')
       // Both edges stay in the visible viewport even when the modal shifts.
       expect(62 + 874 - Number.parseFloat(anchor.style.right)).equals(800)
-      rectangle = new window.DOMRect(-62, 0, 874, 292)
-      await layout()
+      await layout(new window.DOMRect(-62, 0, 874, 292))
       expect(anchor.style.left).equals('74px')
       expect(anchor.style.right).equals('12px')
       expect(-62 + Number.parseFloat(anchor.style.left)).equals(12)
       expect(closed).equals(false)
-      Object.defineProperty(Platform, 'OS', {
-        configurable: true,
-        value: 'ios'
-      })
-      rectangle = new window.DOMRect(0, 0, 402, 874)
-      await layout()
+      await layout(new window.DOMRect(0, 0, 402, 874))
       expect(closed).equals(true)
     } finally {
       Object.defineProperty(Platform, 'OS', os)
@@ -264,42 +271,105 @@ describe('event tag UI', function () {
       configurable: true,
       value: 'android'
     })
-    let closed = false
+    let closed = 0
+    // Undo on a phone with Android 16.
+    const bounds = { x: 89.9, y: 600.4, width: 233.1, height: 56 }
     try {
       await mount(
         <HistoryPopup
-          viewport={{ width: 411, height: 914 }}
-          fieldWidth={411}
-          bounds={{ x: 90, y: 600, width: 233, height: 56 }}
+          viewport={{ width: 411.4, height: 914.3 }}
+          fieldWidth={411.4}
+          bounds={bounds}
           rows={targets}
           onSelect={() => undefined}
-          onClose={() => {
-            closed = true
-          }}
+          onClose={() => closed++}
         />
       )
-      const view = document.querySelector<HTMLElement>(
-        '[data-testid="scoring-history-viewport"]'
-      )! as HTMLElement & { __reactLayoutHandler: () => void }
-      let rectangle = new window.DOMRect(0, 0, 411, 914)
-      view.getBoundingClientRect = () => rectangle
-      const layout = async (): Promise<void> => {
-        await act(async () => {
-          view.__reactLayoutHandler()
-          await new Promise(resolve => setTimeout(resolve, 5))
-        })
-      }
-      await layout()
-      // The window less its status and navigation bars.
-      rectangle = new window.DOMRect(0, 24, 411, 866)
-      await layout()
-      expect(closed).equals(false)
-      rectangle = new window.DOMRect(0, 0, 914, 411)
-      await layout()
-      expect(closed).equals(true)
+      const { view, room, layout } = laidOut()
+      // Android may draw a frame of the short layout: the scrim is the whole
+      // window's height in it, so it does not stop above the screen's foot.
+      const scrim = document.querySelector<HTMLElement>(
+        '[aria-label="Dismiss scoring history"]'
+      )!.parentElement!
+      expect(scrim.style.top).equals('0px')
+      expect(scrim.style.minHeight).equals('914.3px')
+      const foot = (): number =>
+        view.getBoundingClientRect().y +
+        Number.parseFloat(room.style.top) +
+        Number.parseFloat(room.style.height)
+      // The window less its bars, then the whole of it.
+      await layout(new window.DOMRect(0, 0, 411.4, 840))
+      const first = foot()
+      await layout(new window.DOMRect(0, 0, 411.4, 914.3))
+      expect(closed, 'closed by the second layout').equals(0)
+      expect(first).closeTo(bounds.y - 4, 0.01)
+      expect(foot()).closeTo(bounds.y - 4, 0.01)
+      // A frame that starts lower and is narrower is taken too.
+      await layout(new window.DOMRect(10, 24, 391.4, 866.3))
+      expect(closed).equals(0)
+      expect(foot()).closeTo(bounds.y - 4, 0.01)
+      expect(room.style.right).equals('12px')
+      expect(room.style.left).equals('12px')
+      await layout(new window.DOMRect(0, 0, 914.3, 411.4))
+      expect(closed, 'closed by the rotation').equals(1)
     } finally {
       Object.defineProperty(Platform, 'OS', os)
     }
+  })
+
+  it('keeps a history taller than its room inside it on Android, scrolling', async () => {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', {
+      configurable: true,
+      value: 'android'
+    })
+    try {
+      await mount(
+        <HistoryPopup
+          viewport={{ width: 411.4, height: 914.3 }}
+          fieldWidth={411.4}
+          bounds={{ x: 89.9, y: 145, width: 233.1, height: 56 }}
+          rows={targets}
+          onSelect={() => undefined}
+          onClose={() => undefined}
+        />
+      )
+      const { room, layout } = laidOut()
+      await layout(new window.DOMRect(0, 0, 411.4, 914.3))
+      const panel = document.querySelector<HTMLElement>(
+        '[data-testid="scoring-tag-history"]'
+      )!
+      const older = document.querySelector<HTMLElement>(
+        '[data-testid="scoring-history-older-scroll"]'
+      )!
+      // Android gives no touch to what a view draws outside its parent.
+      expect(room.contains(panel)).equals(true)
+      expect(room.style.height).equals('141px')
+      expect(getComputedStyle(room).justifyContent).equals('flex-end')
+      // The room, less the top margin, the heading and the panel's border.
+      expect(older.style.maxHeight).equals(`${141 - 12 - 32 - 2}px`)
+      expect(['auto', 'scroll']).includes(getComputedStyle(older).overflowY)
+    } finally {
+      Object.defineProperty(Platform, 'OS', os)
+    }
+  })
+
+  it('leaves the room above the history to the scrim, so a tap there closes it', async () => {
+    await mount(
+      <HistoryPopup
+        viewport={{ width: 402, height: 874 }}
+        fieldWidth={402}
+        bounds={{ x: 20, y: 560, width: 220.5, height: 60 }}
+        rows={targets}
+        onSelect={() => undefined}
+        onClose={() => undefined}
+      />
+    )
+    const { room } = laidOut()
+    // What the browser makes of it: one drops a `box-none` given inline.
+    expect(getComputedStyle(room).pointerEvents, 'the room').equals('none')
+    const panel = room.querySelector('[data-testid="scoring-tag-history"]')!
+    expect(getComputedStyle(panel).pointerEvents, 'the history').equals('auto')
   })
 
   it('shows six chronological pencil rows, selects the specific event and dismisses outside', async () => {
