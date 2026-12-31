@@ -4,10 +4,11 @@ import React, { act } from 'react'
 import { Text } from 'react-native'
 
 import { click, mountAssessment } from '../../test/assessmentUiHarness'
-import { propsAbove } from '../../test/fiberProps'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import { mount, preferMotion, settle, unmount } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { HeldSheet } from '../scoring/useHeldSheet'
+import { InPlaceFade } from './InPlaceFade'
 import { type AppModalProps, Modal } from './Modal'
 import { createModalPresence, ModalPresenceProvider } from './modalPresence'
 import { EXIT_MS } from './stateMotion'
@@ -124,6 +125,45 @@ describe('a confirmed action', function () {
       await gone()
       expect(backdrop()).eq(null)
       expect(page()).not.contains('Remove Owls?')
+    })
+
+  for (const keepDrawn of [false, true])
+    it(`eases its button to the spinner and back, and Cancel to faint and back${keepDrawn ? ', sliding by itself' : ', slid by its modal'}`, async () => {
+      let refuse: (failure: Error) => void = () => undefined
+      close = await mountAssessment(
+        <ModalPresenceProvider presence={createModalPresence(1000)}>
+          <Confirming
+            keepDrawn={keepDrawn}
+            run={async () => {
+              await new Promise<void>((resolve, reject) => {
+                refuse = reject
+              })
+            }}
+          />
+        </ModalPresenceProvider>
+      )
+      await click('Ask')
+      await settle(300)
+      const button = (): unknown[] =>
+        propsOf<{ id: string }>(InPlaceFade).map(({ id }) => id)
+      const cancel = (): number =>
+        Number(
+          getComputedStyle(leaf('Cancel').closest('[role="button"]')!).opacity
+        )
+      expect(button()).deep.equals(['ready'])
+      expect(cancel()).equals(1)
+      await click('Remove')
+      expect(button()).deep.equals(['busy'])
+      await settle(50)
+      expect(cancel()).within(0.51, 0.99)
+      await settle(250)
+      expect(cancel()).closeTo(0.5, 0.001)
+      await act(async () => {
+        refuse(new Error('The draft changed.'))
+      })
+      expect(button()).deep.equals(['ready'])
+      await settle(250)
+      expect(cancel()).closeTo(1, 0.001)
     })
 })
 

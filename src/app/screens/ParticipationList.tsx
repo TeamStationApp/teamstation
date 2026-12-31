@@ -4,9 +4,9 @@ import { Text } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import type { PublicGroup } from '../../common/publicGroups'
 import { SectionHeader } from '../components'
-import { CardThemeScope } from '../components/ActionRow'
+import { EasedHolds } from '../components/EasedHolds'
+import { FieldRowsCard } from '../components/FieldRowsCard'
 import { InPlaceFade } from '../components/InPlaceFade'
-import { MotionListCard } from '../components/MotionListCard'
 import { Reveal } from '../components/Reveal'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -75,39 +75,39 @@ export function ParticipationList({
     shown.current.id === owner.id
   return (
     <>
-      <Reveal
-        shown={groups.length > 0}
-        gapBefore={gapBefore}
-        style={styles.section}
-        testID={
-          divisionSide ? 'participating-teams' : 'division-participations'
-        }
-      >
-        <SectionHeader
-          title={
-            divisionSide ? 'Participating teams' : 'Division Participations'
+      {/* A row's action goes faint and comes back by easing while a write is out. */}
+      <EasedHolds>
+        <Reveal
+          shown={groups.length > 0}
+          gapBefore={gapBefore}
+          style={styles.section}
+          testID={
+            divisionSide ? 'participating-teams' : 'division-participations'
           }
-        />
-        {hint != null && (
-          // The two hints may take another number of lines.
-          <Reveal resizes>
-            <InPlaceFade id={hint}>
-              <Text style={styles.hint}>{hint}</Text>
-            </InPlaceFade>
-          </Reveal>
-        )}
-        {/* Each side's collection is one shared card. */}
-        <CardThemeScope>
-          <MotionListCard
+        >
+          <SectionHeader
+            title={
+              divisionSide ? 'Participating teams' : 'Division Participations'
+            }
+          />
+          {hint != null && (
+            // The two hints may take another number of lines.
+            <Reveal resizes>
+              <InPlaceFade id={hint}>
+                <Text style={styles.hint}>{hint}</Text>
+              </InPlaceFade>
+            </Reveal>
+          )}
+          {/* Each side's collection is one shared card. */}
+          <FieldRowsCard
+            fields={groups}
             testID={
               divisionSide
                 ? 'participating-teams-list'
                 : 'division-participations-card'
             }
-          >
-            {groups.map(group => (
+            row={group => (
               <GroupRelationshipRow
-                key={group.id}
                 group={group}
                 action={divisionSide ? 'End' : 'Leave'}
                 label={
@@ -150,10 +150,10 @@ export function ParticipationList({
                   })
                 }}
               />
-            ))}
-          </MotionListCard>
-        </CardThemeScope>
-      </Reveal>
+            )}
+          />
+        </Reveal>
+      </EasedHolds>
       {confirmation.sheet}
     </>
   )

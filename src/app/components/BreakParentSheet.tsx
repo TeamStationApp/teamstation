@@ -1,10 +1,12 @@
-import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useEffect, useRef } from 'react'
+import { Platform, Pressable, Text, View } from 'react-native'
 
 import type { ParentPreview } from '../../common/groupLinks'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
+import { EasedHolds } from './EasedHolds'
 import { Expanding } from './Expanding'
+import { InPlaceFade } from './InPlaceFade'
 import { Modal } from './Modal'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -47,78 +49,107 @@ export function BreakParentSheet(
   const theme = useTheme()
   const styles = getStyles(theme)
   const reduced = useMotionPreference(true)
+  // The button now on show: one replaces the other as the write starts and ends.
+  const button = useRef<React.ComponentRef<typeof Pressable>>(null)
+  const hadFocus = useRef(false)
+  // In a browser the one pressed took the keyboard's focus with it. Once the
+  // write is refused, the one that asks again has it, if nothing else took it.
+  useEffect(() => {
+    if (busy || !hadFocus.current) return
+    hadFocus.current = false
+    const { activeElement, body } = document
+    if (activeElement == null || activeElement === body)
+      (button.current as unknown as HTMLElement).focus({ preventScroll: true })
+  }, [busy])
   const changes = preview.explanation.slice(0, preview.effects.length)
   const notes = preview.explanation.slice(preview.effects.length)
   return (
-    <Modal
-      transparent
-      animationType={reduced ? 'fade' : 'slide'}
-      visible
-      onRequestClose={() => {
-        if (!busy) onKeep()
-      }}
-    >
-      <View style={styles.scrim}>
-        <Pressable
-          accessibilityLabel="Keep relationship"
-          style={styles.behind}
-          disabled={busy}
-          onPress={onKeep}
-        />
-        <View
-          accessibilityRole="none"
-          accessibilityLabel="Review relationship changes"
-          style={styles.sheet}
-        >
-          <View style={styles.grip} />
-          {changes.map((line, index) => (
-            <Text key={`change:${index}`} style={styles.change}>
-              {line}
-            </Text>
-          ))}
-          <Text style={styles.title}>{title}</Text>
-          {warning != null && <Text style={styles.note}>{warning}</Text>}
-          {notes.map((line, index) => (
-            <Text key={`note:${index}`} style={styles.note}>
-              {line}
-            </Text>
-          ))}
-          <Expanding
-            testID="break-parent-error"
-            open={error != null && error !== ''}
-            gap={theme.rem(theme.spaceSmRem)}
-          >
-            <Text accessibilityRole="alert" style={styles.error}>
-              {error}
-            </Text>
-          </Expanding>
-          <Button
-            label={confirmLabel}
-            color={danger ? theme.dangerColor : undefined}
-            busy={busy}
-            onPress={onBreak}
+    // Its buttons go faint and come back by easing, as its write starts and ends.
+    <EasedHolds>
+      <Modal
+        transparent
+        animationType={reduced ? 'fade' : 'slide'}
+        visible
+        onRequestClose={() => {
+          if (!busy) onKeep()
+        }}
+      >
+        <View style={styles.scrim}>
+          <Pressable
+            accessibilityLabel="Keep relationship"
+            style={styles.behind}
+            disabled={busy}
+            onPress={onKeep}
           />
-          {cancelLabel == null ? (
-            <Button
-              label="Keep relationship"
-              kind="secondary"
-              disabled={busy}
-              onPress={onKeep}
-            />
-          ) : (
-            <Button
-              label={cancelLabel}
-              accessibilityLabel={cancelLabel}
-              kind="text"
-              textColor={theme.linkTextColor}
-              style={styles.cancel}
-              disabled={busy}
-              onPress={onKeep}
-            />
-          )}
+          <View
+            accessibilityRole="none"
+            accessibilityLabel="Review relationship changes"
+            style={styles.sheet}
+          >
+            <View style={styles.grip} />
+            {changes.map((line, index) => (
+              <Text key={`change:${index}`} style={styles.change}>
+                {line}
+              </Text>
+            ))}
+            <Text style={styles.title}>{title}</Text>
+            {warning != null && <Text style={styles.note}>{warning}</Text>}
+            {notes.map((line, index) => (
+              <Text key={`note:${index}`} style={styles.note}>
+                {line}
+              </Text>
+            ))}
+            <Expanding
+              testID="break-parent-error"
+              open={error != null && error !== ''}
+              gap={theme.rem(theme.spaceSmRem)}
+            >
+              <Text accessibilityRole="alert" style={styles.error}>
+                {error}
+              </Text>
+            </Expanding>
+            <InPlaceFade id={busy ? 'busy' : 'ready'}>
+              <Button
+                label={confirmLabel}
+                color={danger ? theme.dangerColor : undefined}
+                busy={busy}
+                pressRef={node => {
+                  // Null comes from the one that has faded out.
+                  if (node != null) button.current = node
+                }}
+                onPress={() => {
+                  if (
+                    Platform.OS === 'web' &&
+                    document.activeElement ===
+                      (button.current as unknown as Element)
+                  )
+                    hadFocus.current = true
+                  onBreak()
+                }}
+              />
+            </InPlaceFade>
+            {cancelLabel == null ? (
+              <Button
+                label="Keep relationship"
+                kind="secondary"
+                disabled={busy}
+                onPress={onKeep}
+              />
+            ) : (
+              <Button
+                label={cancelLabel}
+                accessibilityLabel={cancelLabel}
+                kind="text"
+                textColor={theme.linkTextColor}
+                style={styles.cancel}
+                disabled={busy}
+                onPress={onKeep}
+              />
+            )}
+          </View>
         </View>
-      </View>
-    </Modal>
+      </Modal>
+    </EasedHolds>
   )
 }
 

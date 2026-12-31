@@ -22,11 +22,14 @@ const CARD = 'card'
 export function FieldRowsCard<F extends { id: string }>({
   fields,
   sizeOf = () => '',
+  testID,
   row
 }: {
   /** Kept between renders: a new list is news to `useLeaving`. */
   fields: readonly F[]
   sizeOf?: (field: F) => string
+  /** The card's own. */
+  testID?: string
   row: (field: F) => React.ReactElement
 }): React.ReactElement {
   const reduced = useMotionPreference(true)
@@ -51,7 +54,7 @@ export function FieldRowsCard<F extends { id: string }>({
           }}
         >
           {card.shown && (
-            <ListCard>
+            <ListCard testID={testID}>
               {reduced
                 ? fields.map(field => (
                     <React.Fragment key={field.id}>{row(field)}</React.Fragment>

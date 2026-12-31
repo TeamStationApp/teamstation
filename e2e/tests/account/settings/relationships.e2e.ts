@@ -1,13 +1,26 @@
 /* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- Code that runs in the page is serialized without the test transform's helpers, so it spells out `??` as a ternary. */
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
+import { type Accepted, checkMotion } from '../../../core/motion'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
+import {
+  eased,
+  type EasedFrame,
+  easedFrames,
+  together,
+  watchEased
+} from '../../../rigs/app/easedRows'
+import { motionPage } from '../../../rigs/app/motionPage'
 import {
   api,
   CANCEL_BLUE,
   contains,
   evaluate,
+  fill,
   go,
   labelled,
   literal,
@@ -45,7 +58,10 @@ async function rows(
   ctx: HarnessContext,
   size?: { width: number; height: number }
 ): Promise<Rows> {
-  const opened = await openSettings(ctx, { size })
+  const opened = await openSettings(ctx, {
+    size,
+    emulation: { reducedMotion: false }
+  })
   const { web, ids, nonce } = opened
   await go(opened, web, '/account', 'EMAIL ADDRESSES')
   const long = `Willow Woods Westward Wanderers ${nonce}`
@@ -121,6 +137,133 @@ async function actionsOffMiddle(
   )
 }
 
+const CARD = '[data-testid="division-participations-card"]'
+const SECTION = '[data-testid="division-participations"]'
+const PARENTS = '[data-testid="parent-organizations"]'
+const PARENTS_CARD = '[data-testid="parent-organizations-card"]'
+const TEAMS = '[data-testid="participating-teams-list"]'
+const LINE = `${PARENTS} [role="alert"]`
+const SHEET = '[aria-modal="true"] [role="button"]'
+/** So tall that the whole page is in the window. */
+const TALL = { width: 402, height: 2000 }
+const REFUSED = 'The review is not available.'
+
+const pause = async (ms: number): Promise<void> => {
+  await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+/** One change of a list, judged frame by frame, its samples kept as lines. */
+async function easing(
+  ctx: HarnessContext,
+  web: Opened['web'],
+  label: string,
+  act: () => Promise<void>,
+  options: {
+    views: string[]
+    press?: string
+    /** Where only what is watched is judged: what else changes at once. */
+    besides?: Accepted[]
+  }
+): Promise<{ frames: EasedFrame[]; pressed: string | null }> {
+  await watchEased(web.web, options.views, options.press)
+  const report = await checkMotion(
+    motionPage(web.m),
+    label,
+    async () => {
+      await act()
+      await pause(1200)
+    },
+    {
+      dir: ctx.artifact('motion'),
+      strip: false,
+      // A sheet's empty box, as large as the window, is there at once while
+      // the sheet in it slides and its scrim fades.
+      ignore: ['[dialog]', ...(options.besides ?? [])]
+    }
+  )
+  const seen = await easedFrames(web.web)
+  writeFileSync(
+    ctx.artifact('leave-division-samples.log'),
+    [
+      `# ${label}: ms, then height/opacity/top of ${options.views.join(', ')}`,
+      ...seen.frames.map(({ at, views }) =>
+        [
+          Math.round(at - seen.frames[0].at),
+          ...views.map(({ height, opacity, top }) =>
+            [height.toFixed(1), opacity.toFixed(2), top.toFixed(1)].join('/')
+          )
+        ].join(' ')
+      ),
+      ''
+    ].join('\n'),
+    { flag: 'a' }
+  )
+  expect(report.changed, `${label} was sampled`).equals(true)
+  expect(
+    report.flags.map(flag => `${flag.kind}: ${flag.detail}`),
+    label
+  ).deep.equals([])
+  return seen
+}
+
+const heights = (frames: EasedFrame[], view: number): number[] =>
+  frames.map(({ views }) => views[view].height)
+const tops = (frames: EasedFrame[], view: number): number[] =>
+  frames.map(({ views }) => views[view].top)
+/** Of the frames in which it is drawn. */
+const opacities = (frames: EasedFrame[], view: number): number[] =>
+  frames.flatMap(({ views }) =>
+    views[view].height > 0 ? [views[view].opacity] : []
+  )
+
+/** It showed at part strength in more than one frame. */
+function faded(frames: EasedFrame[], view: number, what: string): void {
+  const part = opacities(frames, view).filter(
+    opacity => opacity > 0.02 && opacity < 0.98
+  )
+  expect(part.length, `${what} fades`).above(1)
+}
+
+const button = (label: string): string => `[aria-label="${label}"]`
+
+async function sheetGone(web: Opened['web']): Promise<void> {
+  await web.web.waitFor(
+    (css: string) => document.querySelector(css) === null,
+    { timeout: 15000 },
+    SHEET
+  )
+}
+
+/** Confirms the sheet, whose button has the row's own words. */
+async function leaveParent(web: Opened['web'], name: string): Promise<void> {
+  await evaluate(
+    web,
+    (css: string, label: string) => {
+      for (const node of document.querySelectorAll(css))
+        if (node.textContent === label)
+          node.setAttribute('data-e2e-confirm-leave', '')
+    },
+    SHEET,
+    `Leave ${name}`
+  )
+  await web.m.tapOn({ css: '[data-e2e-confirm-leave]', timeout: 15000 })
+}
+
+/** Puts a participation back, then has the page read its group again. */
+async function putBack(
+  ctx: HarnessContext,
+  web: Opened['web'],
+  division: string,
+  team: string
+): Promise<void> {
+  await sql(
+    ctx,
+    'update division_teams set active = true where division_id = $1 and team_id = $2',
+    [division, team]
+  )
+  await tap(web, 'Save name')
+}
+
 export default defineHarness({
   id: 'account/settings/relationships',
   title:
@@ -128,6 +271,9 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/components/ActionRow.tsx',
+    'src/app/components/BreakParentSheet.tsx',
+    'src/app/components/FieldRowsCard.tsx',
+    'src/app/components/useConfirmedAction.tsx',
     'src/app/screens/ParticipationList.tsx',
     'src/app/screens/DivisionParticipations.tsx',
     'src/app/screens/ParentOrganizations.tsx',
@@ -147,7 +293,7 @@ export default defineHarness({
   apps: [],
   secrets: [],
   costUsd: 0,
-  minutes: 12,
+  minutes: 16,
   guards: [],
   faults: [],
   manual: false,
@@ -459,6 +605,182 @@ export default defineHarness({
           await centred(3)
         }
       })
+    },
+    'left-row-eases': async ctx => {
+      const opened = await rows(ctx)
+      const { web, ids } = opened
+      const read = await api(web, 'GET', `/teams/${ids.teamA}`)
+      const names = (
+        read.body.participatingDivisions as Array<{ id: string; name: string }>
+      ).map(({ id, name }) => ({ id, name }))
+      expect(names).lengthOf(2)
+      expect(read.body.parents).lengthOf(2)
+      const settings = `/groups/team/${ids.teamA}/settings`
+      await go(opened, web, settings, 'PARENT ORGANIZATIONS')
+      // As the list has them: the row below the one left moves up.
+      const listed = await evaluate(
+        web,
+        (css: string) =>
+          [...document.querySelectorAll(css)].map(node =>
+            String(node.getAttribute('aria-label')).replace(
+              'Leave division ',
+              ''
+            )
+          ),
+        `${CARD} [role="button"]`
+      )
+      const confirm = '[data-testid="confirm-division-departure"]'
+      const video = await recordScreen(
+        web.m,
+        ctx.runDir,
+        'leave-division-branch',
+        async () => {
+          // First, for a participation that ends takes its division from the
+          // parents. The other parent, the league, stays: left first, it would
+          // take the division, which is in it, along.
+          const parent = opened.division
+          await near(web, `Leave ${parent}`)
+          await web.m.mockNetwork({
+            url: '*/api/v1/parent-previews',
+            response: {
+              status: 409,
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ code: 'conflict', message: REFUSED })
+            }
+          })
+          const refused = await easing(
+            ctx,
+            web,
+            'review-refused',
+            async () => {
+              await tap(web, `Leave ${parent}`)
+              await contains(web, REFUSED)
+            },
+            { views: [LINE] }
+          )
+          eased(heights(refused.frames, 0), 'the refused review’s line')
+          faded(refused.frames, 0, 'the refused review’s line')
+          await web.m.clearNetworkMocks()
+          const again = await easing(
+            ctx,
+            web,
+            'review-asked-again',
+            async () => {
+              await tap(web, `Leave ${parent}`)
+              await contains(web, `will no longer manage ${opened.team}`)
+            },
+            { views: [LINE] }
+          )
+          eased(heights(again.frames, 0), 'the line asked again')
+          const left = await easing(
+            ctx,
+            web,
+            'parent-left',
+            async () => {
+              await leaveParent(web, parent)
+            },
+            { views: [PARENTS_CARD, SHEET] }
+          )
+          eased(heights(left.frames, 0), 'the parents’ card')
+          // The sheet goes down, and out of the window.
+          const down = left.frames.flatMap(({ views }) =>
+            views[1].height > 0 ? [views[1].top] : []
+          )
+          expect(new Set(down).size, 'the sheet slides').above(4)
+          expect(Math.max(...down)).above(down[0] + 100)
+          await sheetGone(web)
+          for (const [index, name] of listed.entries()) {
+            const leave = `Leave division ${name}`
+            const last = index === listed.length - 1
+            await near(web, leave)
+            await tap(web, leave)
+            await contains(web, `Leave ${name}?`)
+            await web.m.waitForAnimationToEnd({ timeout: 3000 })
+            const { frames, pressed } = await easing(
+              ctx,
+              web,
+              last ? 'last-division-left' : 'division-left',
+              async () => {
+                await web.m.tapOn({ css: confirm, timeout: 15000 })
+              },
+              { views: [last ? SECTION : CARD, PARENTS], press: button(leave) }
+            )
+            eased(heights(frames, 0), `${leave}, its list`)
+            eased(tops(frames, 1), `${leave}, the parents below`)
+            if (!last)
+              together(
+                heights(frames, 0),
+                tops(frames, 1),
+                'the card and what is below it'
+              )
+            expect(pressed, 'a press on the leaving row').equals(
+              'what is behind or over it'
+            )
+            await sheetGone(web)
+          }
+        }
+      )
+      expect(video.file).not.equals('')
+      await ctx.checkpoint('all-left', {
+        readBack: async () => {
+          for (const { id } of names)
+            expect(await active(ctx, id, ids.teamA)).equals(false)
+          expect(await active(ctx, ids.divisionA, ids.standaloneTeam)).equals(
+            true
+          )
+          expect(await parents(opened, ids.teamA)).lengthOf(1)
+        }
+      })
+
+      await go(
+        opened,
+        web,
+        `/groups/division/${ids.divisionA}/settings`,
+        'PARTICIPATING TEAMS'
+      )
+      const end = `End participation for ${opened.long}`
+      await near(web, end)
+      await tap(web, end)
+      await contains(web, `End participation for ${opened.long} in`)
+      await web.m.waitForAnimationToEnd({ timeout: 3000 })
+      const ended = await easing(
+        ctx,
+        web,
+        'team-ended',
+        async () => {
+          await tap(web, 'Confirm end participation')
+        },
+        { views: [TEAMS], press: button(end) }
+      )
+      eased(heights(ended.frames, 0), 'the participating teams’ card')
+      expect(ended.pressed).equals('what is behind or over it')
+      await sheetGone(web)
+
+      // What comes: a page that reads its group again after a name is saved.
+      const second = await openAs(ctx, opened, 'admin', TALL)
+      await go(opened, second, settings, 'PARENT ORGANIZATIONS')
+      for (const [index, { id }] of names.entries()) {
+        await fill(
+          second,
+          'Name',
+          opened.team.replace('Wolves', index === 0 ? 'Wolven' : 'Wolver')
+        )
+        const came = await easing(
+          ctx,
+          second,
+          index === 0 ? 'first-division-comes' : 'division-comes',
+          async () => {
+            await putBack(ctx, second, id, ids.teamA)
+            await contains(second, 'DIVISION PARTICIPATIONS')
+          },
+          {
+            views: [index === 0 ? SECTION : CARD, PARENTS],
+            besides: [/^(?!Leave|Division|Parent)/i]
+          }
+        )
+        eased(heights(came.frames, 0), 'the list that grows')
+        eased(tops(came.frames, 1), 'the parents pushed down')
+      }
     },
     'parent-review-cancel': async ctx => {
       const opened = await openSettings(ctx, { size: PHONE })

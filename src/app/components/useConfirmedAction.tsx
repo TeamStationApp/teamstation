@@ -188,7 +188,9 @@ export function useConfirmedAction(
     },
     sheet:
       asked == null || (held && !visible) ? null : keepDrawn ? (
-        <RisingConfirmSheet {...shown} asked={asked} />
+        <EasedHolds>
+          <RisingConfirmSheet {...shown} asked={asked} />
+        </EasedHolds>
       ) : // Android takes a hidden modal away at once.
       !visible && Platform.OS === 'android' ? null : (
         <EasedHolds>
@@ -396,14 +398,16 @@ function RisingConfirmSheet(
               {drawn.error}
             </Text>
           </Expanding>
-          <Button
-            testID={action.testID}
-            label={action.label}
-            accessibilityLabel={action.accessibilityLabel}
-            color={theme.dangerColor}
-            busy={drawn.busy}
-            onPress={onConfirm}
-          />
+          <InPlaceFade id={drawn.busy ? 'busy' : 'ready'}>
+            <Button
+              testID={action.testID}
+              label={action.label}
+              accessibilityLabel={action.accessibilityLabel}
+              color={theme.dangerColor}
+              busy={drawn.busy}
+              onPress={onConfirm}
+            />
+          </InPlaceFade>
           <CancelAction
             destructivePrimary
             label="Cancel"
