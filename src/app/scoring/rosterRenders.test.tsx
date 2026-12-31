@@ -238,6 +238,35 @@ describe('what draws the roster editor again', function () {
     expect(listed).equals(0)
   })
 
+  it('is not a card picked up and put back with nothing waiting for it', async function () {
+    const session = scoringSession(gameFixture)
+    let drawn = 0
+    // Looked up each time the editor itself is drawn.
+    const rosters = Object.defineProperty({}, session.gameData.teams.away.id, {
+      enumerable: true,
+      get: () => {
+        drawn++
+        return undefined
+      }
+    })
+    await open({ state: initialScoringState(session), rosters })
+    await click('Lineup')
+    const card = document.querySelector('[aria-label^="Reorder "]')!
+    const press = async (key: string): Promise<void> => {
+      await act(async () => {
+        card.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key, bubbles: true })
+        )
+      })
+      await settle()
+    }
+    expect(drawn).greaterThan(0)
+    drawn = 0
+    await press('Enter')
+    await press('Escape')
+    expect(drawn).equals(0)
+  })
+
   it('tells one height from another only where it is laid out otherwise', function () {
     expect(sameRosterRoom(700, 520)).equals(true)
     expect(sameRosterRoom(440, 439)).equals(false)

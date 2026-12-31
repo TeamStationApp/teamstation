@@ -72,7 +72,13 @@ import { lstrings, plural, sprintf } from '../locales/strings'
 import type { Insets } from '../platform/insets'
 import { useInsets } from '../platform/safeArea'
 import { type Theme, useTheme } from '../theme/ThemeContext'
-import { shortPlayerNames, withRosterDetails } from './currentSetup'
+import {
+  followedSides,
+  heldSides,
+  shortPlayerNames,
+  withRosterDetails,
+  withScannedSide
+} from './currentSetup'
 import { EasedMessage } from './EasedMessage'
 import { EditRosterList } from './EditRosterList'
 import { ExistingPlayerSheet } from './ExistingPlayerSheet'
@@ -108,7 +114,7 @@ import { RosterConflictBanner } from './rosterLive'
 import { RosterSelector } from './RosterSelector'
 import { CONTROL_COLORS } from './scoringControlStyle'
 import { copyState } from './scoringMachine'
-import { ScoringPlayerCard } from './ScoringPlayerCard'
+import { ScoringPlayerCard, scoringPlayerCardText } from './ScoringPlayerCard'
 import { editRosterRows, lineupQrOffer } from './scoringRosterEdit'
 import { baseIds, battingSide } from './scoringSelectors'
 import {
@@ -116,6 +122,7 @@ import {
   ScoringNoticeBand,
   ScoringSheetHeight
 } from './ScoringSheet'
+import { useScoringSheetTheme } from './scoringSheetTheme'
 import {
   POSITIONS,
   type ScoringSessionState,
@@ -610,8 +617,11 @@ export function RosterEditor({
   // draft that has gone. It is a new object for each new draft.
   const drafts = useRef({ redraws, discards: 0 })
   const [drawn, setDrawn] = useState(redraws)
+  /** Unsaved changes have been made to what was last drawn. */
+  const strayed = useRef(false)
   if (drawn !== redraws) {
     setDrawn(redraws)
+    strayed.current = false
     drafts.current = { ...drafts.current, redraws }
     addedNote.current = undefined
     setDraft(copyState(initialDraft?.draft ?? state.session))
@@ -1032,14 +1042,17 @@ export function RosterEditor({
   useLayoutEffect(() => {
     onDirtyChange?.(dirty)
   }, [dirty, onDirtyChange])
-  const holding =
-    dirty ||
+  useEffect(() => {
+    if (dirty) strayed.current = true
+  }, [dirty, redraws])
+  const sheetOpen =
     adding ||
     searching ||
     chosen != null ||
     sharing ||
     editingLocal != null ||
     helping
+  const holding = dirty || sheetOpen
   useLayoutEffect(() => {
     onHeldChange?.(holding)
   }, [holding, onHeldChange])
@@ -1083,6 +1096,54 @@ export function RosterEditor({
       }
     }
   })
+  // While a scorekeeper has unsaved changes, each team he has not changed
+  // follows the game shown behind the editor, in the draft and in what it is
+  // compared with: another device's save for that team shows here, and an
+  // edit of it starts from there. Not while a sheet of the editor's or a
+  // sentence creating players works from the draft as it stood.
+  const waits = coach || sheetOpen || spoken.busy
+  const behind = useMemo(
+    () =>
+      // Clean, it is the screen that draws it over, but for a change just
+      // put back by hand: the screen has read the game by then.
+      waits || !(dirty || strayed.current)
+        ? undefined
+        : followedSides(
+            draft,
+            base,
+            state.session,
+            heldSides(base, draft, runners, nextBatter)
+          ),
+    [waits, dirty, draft, base, state.session, runners, nextBatter]
+  )
+  // Nor while a card is held, whose drop lands on the order he sees.
+  const cardHeld = useRef(false)
+  const [letGo, setLetGo] = useState(0)
+  const behindNow = useRef(behind)
+  behindNow.current = behind
+  const onCardHeld = useCallback((held: boolean): void => {
+    cardHeld.current = held
+    // With nothing waiting for the card, its release draws nothing again.
+    if (!held && behindNow.current != null) setLetGo(count => count + 1)
+  }, [])
+  // Asked for once what it follows is drawn, so a drop has settled in its
+  // place first, and made in the next render, over any edit made meanwhile.
+  const [following, setFollowing] = useState(false)
+  useEffect(() => {
+    if (behind != null && !cardHeld.current) setFollowing(true)
+  }, [behind, letGo])
+  if (following) {
+    setFollowing(false)
+    if (behind != null && drawn === redraws && !cardHeld.current) {
+      setDraft(behind.draft)
+      setBase(behind.base)
+      // What the footer says of the draft it still says of this one.
+      if (importNote?.draft === draft)
+        setImportNote({ ...importNote, draft: behind.draft })
+      if (refused?.draft === draft)
+        setRefused({ ...refused, draft: behind.draft })
+    }
+  }
   const shown =
     dictation ??
     (dictate == null || spoken.control == null ? undefined : spoken)
@@ -1110,12 +1171,15 @@ export function RosterEditor({
     [teamRoster, readable, side]
   )
   // A scan can answer after its sheet was closed, and the draft it was read
-  // into cancelled or drawn again.
+  // into cancelled or drawn again, or its other team have followed the game.
   const scannedInto = drafts.current
+  const draftNow = useRef(draft)
+  draftNow.current = draft
   const imported = (result: LineupQrResult): void => {
     if (scannedInto !== drafts.current) return
     const count = result.added.length + result.reused.length
-    setDraft(result.draft)
+    const scanned = withScannedSide(draftNow.current, result.draft, side)
+    setDraft(scanned)
     // As Cancel does: a chosen next batter or a staged runner may name a
     // player the import benched; the scorer chooses again on the new lineup.
     setNextBatter(undefined)
@@ -1123,7 +1187,7 @@ export function RosterEditor({
     setMode('lineup')
     setSharing(false)
     setImportNote({
-      draft: result.draft,
+      draft: scanned,
       side,
       text:
         plural(
@@ -1386,7 +1450,6 @@ export function RosterEditor({
                         onBase={baseIds(draft)}
                         names={names}
                         chosen={nextBatter}
-                        atOnce={dropped.has(draft)}
                         text={text}
                         onChoose={setNextBatter}
                       />
@@ -1545,6 +1608,7 @@ export function RosterEditor({
               onHelp={() => {
                 setHelping(true)
               }}
+              onBusyChange={onCardHeld}
             />
           )}
         </FadeLayers>
@@ -2086,7 +2150,6 @@ function NextBatter({
   onBase,
   names,
   chosen,
-  atOnce,
   text,
   onChoose
 }: {
@@ -2094,27 +2157,36 @@ function NextBatter({
   onBase: ReadonlyArray<number | null>
   names: ScoringSessionState['gameData']['players']
   chosen: number | undefined
-  /** The order as it stands came of a drop. */
-  atOnce: boolean
   text: TextStyle
   onChoose: (id: number) => void
 }): React.ReactElement {
+  const words = scoringPlayerCardText(useScoringSheetTheme())
   return (
     <View style={{ gap: 6 }}>
       <Text style={text}>Choose Next Batter</Text>
-      <LeavingCards ids={order} atOnce={atOnce} gap={6}>
-        {id => (
-          <ScoringPlayerCard
-            label={`Next batter ${names[id].fullName}`}
-            disabled={onBase.includes(id)}
-            selected={chosen === id}
-            name={names[id].fullName}
-            onPress={() => {
-              onChoose(id)
-            }}
-          />
-        )}
-      </LeavingCards>
+      {/* A drop eases here too: the card dropped is one of the Lineup tab's. */}
+      <SettledList>
+        <LeavingCards ids={order} atOnce={false} gap={6}>
+          {id => (
+            <SettledItem>
+              <ScoringPlayerCard
+                label={`Next batter ${names[id].fullName}`}
+                disabled={onBase.includes(id)}
+                selected={chosen === id}
+                onPress={() => {
+                  onChoose(id)
+                }}
+              >
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Swapped swapKey={names[id].fullName}>
+                    <Text style={words}>{names[id].fullName}</Text>
+                  </Swapped>
+                </View>
+              </ScoringPlayerCard>
+            </SettledItem>
+          )}
+        </LeavingCards>
+      </SettledList>
     </View>
   )
 }

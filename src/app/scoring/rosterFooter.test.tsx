@@ -866,7 +866,9 @@ describe('roster screen Share Lineup', function () {
       expect(getComputedStyle(box)[property], property).equals(
         getComputedStyle(jersey)[property]
       )
-    const mint = getComputedStyle(jersey.firstElementChild!).color
+    const number = jersey.querySelector<HTMLElement>('[dir="auto"]')!
+    expect(number.textContent).matches(/^#\d+$/)
+    const mint = getComputedStyle(number).color
     const glyph = box.querySelector<SVGElement>(
       '[data-testid="lineupQrGlyph-qr"]'
     )!
@@ -1062,6 +1064,60 @@ describe('roster screen Share Lineup', function () {
     await pass(400)
     expect(host.textContent).not.includes('Imported')
     expect(node('Save Rosters')!.getAttribute('aria-disabled')).equals('true')
+  })
+
+  it('keeps the other team as the game has it when a scan outlives its sheet', async function () {
+    let answer: () => void = () => undefined
+    const until = new Promise<void>(resolve => {
+      answer = resolve
+    })
+    let saved: ScoringSessionState | undefined
+    const editor = (state: ReturnType<typeof fresh>): React.ReactElement => (
+      <RosterEditor
+        state={state}
+        lineupScanner={scanner}
+        onCreateGuest={async (side, player) => {
+          await until
+          return await createGuest(side, player)
+        }}
+        onSave={draft => {
+          saved = draft
+        }}
+      />
+    )
+    const state = fresh()
+    await render(editor(state))
+    await click('Lineup')
+    await click(
+      host.querySelector('[aria-label^="Remove "]')!.getAttribute('aria-label')!
+    )
+    await openShare()
+    await tap('Scan QR code to import lineup')
+    await act(async () => {
+      camera.props!.onCode(lineupQrFixture4.text)
+    })
+    await tap('Cancel')
+    await pass(400)
+    // Another device saves the home team, and the editor follows it.
+    const session = copyState(state.session)
+    const theirs = session.liveData.boxscore.teams.home.battingOrder.reverse()
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>{editor({ ...state, session })}</ThemeProvider>
+      )
+    })
+    await pass(400)
+    await act(async () => {
+      answer()
+    })
+    await pass(400)
+    expect(host.textContent).includes('Imported')
+    await click('Save Rosters')
+    const { away, home } = saved!.liveData.boxscore.teams
+    expect(home.battingOrder).deep.equals(theirs)
+    expect(away.battingOrder).not.deep.equals(
+      state.session.liveData.boxscore.teams.away.battingOrder
+    )
   })
 
   it('puts a dense Defense tab’s problem on a line of its own above the footer bar', async function () {

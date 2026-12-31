@@ -89,6 +89,34 @@ export class RosterGesture {
 
   private setHeld(held: boolean): void {
     for (const listener of this.heldListeners) listener(held)
+    this.tellBusy()
+  }
+
+  /** Told as `busy` changes. */
+  readonly busyListeners = new Set<(busy: boolean) => void>()
+  /** The cards grabbed from the keyboard, by their sources. */
+  private readonly grabs = new Set<string>()
+  private wasBusy = false
+  /** Whether a card is held: by a drag, or by the keyboard's grab. */
+  get busy(): boolean {
+    return this.active != null || this.grabs.size > 0
+  }
+
+  private tellBusy(): void {
+    const { busy } = this
+    if (busy === this.wasBusy) return
+    this.wasBusy = busy
+    for (const listener of this.busyListeners) listener(busy)
+  }
+
+  /** A card is grabbed from the keyboard, until the function answered. */
+  grab(source: string): () => void {
+    this.grabs.add(source)
+    this.tellBusy()
+    return () => {
+      this.grabs.delete(source)
+      this.tellBusy()
+    }
   }
 
   begin(id: number, label: string, point: RosterPoint, source?: string): void {
