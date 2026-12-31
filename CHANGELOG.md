@@ -95,6 +95,7 @@
 - fixed: On Android, a screen reader starts on the device approval dialog's heading and reads each of its lines in turn
 - fixed: Notifications says a list is empty below the reason its last request could not be answered
 - fixed: Notifications and a single notice draw all their text in the app's font, and so does the line a long list shows when its next page cannot load
+- fixed: In a browser, the cards below one that leaves Notifications move up with it on every frame, instead of on every second one
 - fixed: In a dialog that picks a value, such as Player Name Privacy, the shadow of the button under it is drawn whole, instead of being cut off at both ends, and a dialog taller than its window scrolls to its own edges
 - fixed: The dialogs that pick Player Name Privacy, and an event's date and time, fade out when closed instead of vanishing
 - fixed: An event's time zone list slides back down when closed, or fades with Reduce Motion on, instead of vanishing

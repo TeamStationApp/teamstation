@@ -278,6 +278,7 @@ export function MovingCardList<T>(
           renderItem={drawRow}
           extraData={redraw}
           estimatedItemSize={props.estimatedItemSize}
+          rowsCollapse
           separator={Separator}
           footer={
             <View

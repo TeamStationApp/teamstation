@@ -27,6 +27,13 @@ export interface PagedListProps<T> {
   separator?: React.ComponentType<{ leadingItem: T }>
   /** A row's height before it has been measured. */
   estimatedItemSize: number
+  /**
+   * Rows collapse where they stand as they leave. Legend List's browser build
+   * holds a shrink back a frame, so the rows below one would move on every
+   * second frame of it; given this, they move on each. The phones' list holds
+   * nothing back, and does not read it.
+   */
+  rowsCollapse?: boolean
   /** Rows kept drawn wherever the page is. */
   alwaysRenderKeys?: string[]
   /** The row whose place in the page `onAnchorPosition` reports. */
