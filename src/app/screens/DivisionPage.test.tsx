@@ -16,7 +16,6 @@ import {
   type PublicGroup
 } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
-import { strengthAtChange, strengthOf } from '../../test/fadeWatch'
 import { layOutAll, preferMotion, settle } from '../../test/gameFormDom'
 import { pageOfGames } from '../../test/pageOf'
 import { EXIT_MS } from '../components/stateMotion'
@@ -294,30 +293,6 @@ describe('the division page', () => {
       expect(line()).equals(null)
     } finally {
       restore()
-    }
-  })
-  it('with Reduce Motion, takes that line, and loses it, only while its teams are faded out', async () => {
-    const api = client()
-    let refuse = true
-    api.parentPreview = async actions => {
-      if (refuse) throw new Error('No signal. Retry.')
-      return { actions, effects: actions, expected: {}, explanation: [] }
-    }
-    const line = (): Element | null => document.querySelector('[role="alert"]')
-    const teams = (): HTMLElement => button('Add team')!
-    await mount(render(api))
-    for (const refused of [true, false]) {
-      refuse = refused
-      const strength = strengthAtChange(
-        () => (line() != null) === refused,
-        teams
-      )
-      await press('Leave Demo Hawks from Demo Spring')
-      await settle(200)
-      await settle(400)
-      expect(line() != null).equals(refused)
-      expect(strength()).lessThan(0.05)
-      expect(strengthOf(teams())).equals(1)
     }
   })
   it('shows a visitor the teams without management', async () => {

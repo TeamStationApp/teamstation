@@ -16,11 +16,10 @@ import { NARROW, signedIn } from '../umpires/session'
 import { api, element, until } from '../umpires/web'
 import { seedAgeRoom } from './leagueAgeDraft'
 
-/** One mode's run of a motion scenario: its browser and the shared log. */
+/** A motion scenario's run: its browser and its log. */
 export interface MotionRun {
   ctx: HarnessContext
   web: WebSession
-  reduced: boolean
   /** Lines of the scenario's proving log, written after every check. */
   log: string[]
   /** The log's file in the run's artifacts. */
@@ -36,26 +35,22 @@ const SWEEP = '[data-testid="draft-your-turn-sweep"]'
 const HIDE_SWEEP = `${SWEEP} { display: none !important; }`
 
 /**
- * Runs `scenario` once with motion on and once in a browser that asks for
- * Reduce Motion, each checking its changes with `eased`, and keeps one log,
+ * Runs `scenario`, which checks its changes with `eased`, and keeps its log,
  * `<name>-motion.log`, under the e2e-run command's `$` line.
  */
-export async function bothModes(
+export async function logged(
   ctx: HarnessContext,
   spec: string,
   scenario: string,
   logName: string,
-  run: (reduced: boolean, log: string[], file: string) => Promise<void>
+  run: (log: string[], file: string) => Promise<void>
 ): Promise<void> {
   const file = ctx.artifact(logName + '-motion.log')
   const log = [
     `$ npm run -s e2e -- run ${spec} --scenario ${scenario} --surface web-chromium`
   ]
   writeFileSync(file, log.join('\n') + '\n')
-  for (const reduced of [false, true]) {
-    log.push(reduced ? '# Reduce Motion' : '# motion on')
-    await run(reduced, log, file)
-  }
+  await run(log, file)
 }
 
 /**
@@ -70,13 +65,6 @@ export interface EaseOptions {
    * field's Clear button): their flags are dropped (`ignore`).
    */
   ignore?: Array<string | RegExp>
-  /**
-   * Under Reduce Motion, the `Expanding`s (CSS) whose app-wide 120 ms height
-   * ease moves what sits below them: a sibling's `reduced-slide` by as far as
-   * their height changed (with the column's gap) is that inherited ease
-   * (tracked in #686), and is dropped. Every other flag stands.
-   */
-  pushedBy?: string[]
   /**
    * A scroller (its label in the samples) that the check's own eased push
    * moves while what it holds stays where it is on the page: its edge
@@ -106,39 +94,6 @@ async function scrollbarHeight(run: MotionRun, id: string): Promise<number> {
     )
     return node === null ? 0 : node.offsetHeight - node.clientHeight
   }, id)
-}
-
-/** The height of each element `css` names now, 0 when none is drawn. */
-async function heightsOf(run: MotionRun, css: string[]): Promise<number[]> {
-  return await run.web.web.evaluate(
-    (selectors: string[]) =>
-      selectors.map(selector => {
-        const node = document.querySelector(selector)
-        return node === null ? 0 : node.getBoundingClientRect().height
-      }),
-    css
-  )
-}
-
-/**
- * The heights `heightsOf` reads once two reads 50 ms apart agree: a step
- * just before the check (a tap that swaps a button's label for its
- * spinner, say) may have left one of them easing, and a height read
- * part-way would understate how far the check's own change moves it.
- * Gives the last read after 2 s.
- */
-async function steadyHeightsOf(
-  run: MotionRun,
-  css: string[]
-): Promise<number[]> {
-  let last = await heightsOf(run, css)
-  for (let waited = 0; waited < 2000; waited += 50) {
-    await new Promise(resolve => setTimeout(resolve, 50))
-    const now = await heightsOf(run, css)
-    if (now.every((h, i) => Math.abs(h - last[i]) < 0.5)) return now
-    last = now
-  }
-  return last
 }
 
 /**
@@ -201,31 +156,15 @@ export async function eased(
   act: () => Promise<unknown>,
   options: EaseOptions = {}
 ): Promise<MotionReport> {
-  const name = label + (run.reduced ? ' (reduced motion)' : '')
-  const pushers = run.reduced ? (options.pushedBy ?? []) : []
-  const before = await steadyHeightsOf(run, pushers)
   const { clippedBy, scrollbarOf } = options
   const bar = async (): Promise<number> =>
     scrollbarOf === undefined ? 0 : await scrollbarHeight(run, scrollbarOf)
   const barBefore = await bar()
-  const report = await checkMotion(run.web.page, name, act, {
+  const report = await checkMotion(run.web.page, label, act, {
     dir: join(run.ctx.runDir, 'motion'),
-    reducedMotion: run.reduced,
     ignore: options.ignore
   })
-  const after = await steadyHeightsOf(run, pushers)
   const barGrew = (await bar()) - barBefore
-  const deltas = after.map((h, i) => Math.abs(h - before[i]))
-  if (deltas.length > 1)
-    deltas.push(Math.abs(after.reduce((a, h, i) => a + h - before[i], 0)))
-  // A sibling moved by the inherited ease goes at most as far as the height
-  // changed and a column gap further; less when it is tracked only part of
-  // the way, crossing the viewport's edge or as a scrolled page clamps.
-  const pushed = (px: number | undefined): boolean =>
-    px !== undefined && deltas.some(d => d > 0 && px > 0 && px <= d + 20)
-  const accepted = report.flags.filter(
-    f => f.kind === 'reduced-slide' && pushed(f.px)
-  )
   const barred = report.flags.find(
     f =>
       barGrew !== 0 &&
@@ -243,23 +182,14 @@ export async function eased(
       : report.flags.filter(
           f =>
             (f.kind === 'pop-out' || f.kind === 'pop-in') &&
-            !accepted.includes(f) &&
             sweptByEdge(samplesOf(report), f, clippedBy)
         )
-  const flags = report.flags.filter(
-    f => !accepted.includes(f) && !swept.includes(f) && f !== barred
-  )
+  const flags = report.flags.filter(f => !swept.includes(f) && f !== barred)
   run.log.push(
-    `${name}: changed ${String(report.changed)}, frames ${report.frames}, ` +
+    `${label}: changed ${String(report.changed)}, frames ${report.frames}, ` +
       `frame ms median ${report.frameMs.median} max ${report.frameMs.max}, ` +
       `settled ${String(report.settled.before)}/${String(report.settled.after)}, ` +
       `flags ${flags.length}${flags.map(f => `\n  ${f.kind}: ${f.detail}`).join('')}` +
-      (pushers.length === 0
-        ? ''
-        : `\n  pushers' heights: ${before.map(h => h.toFixed(1)).join(', ')} → ${after.map(h => h.toFixed(1)).join(', ')}`) +
-      (accepted.length === 0
-        ? ''
-        : `\n  accepted, the inherited Expanding ease (${pushers.join(', ')}): ${accepted.length}`) +
       (swept.length === 0
         ? ''
         : `\n  accepted, rows clipped in place by ${clippedBy}'s moving edge: ${swept.map(f => f.elements.join(', ')).join('; ')}`) +
@@ -272,10 +202,10 @@ export async function eased(
       `\n  report ${report.report}`
   )
   writeFileSync(run.file, run.log.join('\n') + '\n')
-  expect(report.changed, `${name}: the change was sampled`).eq(true)
+  expect(report.changed, `${label}: the change was sampled`).eq(true)
   expect(
     flags.map(f => `${f.kind}: ${f.detail}`),
-    `${name}: flags (${report.report})`
+    `${label}: flags (${report.report})`
   ).deep.eq([])
   return report
 }
@@ -388,8 +318,7 @@ export async function holdSweep(run: MotionRun): Promise<void> {
 }
 
 /**
- * With the card shown: the sweep moves with motion on, and is not drawn
- * under Reduce Motion. It is hidden again after.
+ * With the card shown, the sweep moves. It is hidden again after.
  */
 export async function sweepRuns(run: MotionRun): Promise<void> {
   await element(run.web, '[data-testid="draft-your-turn"]')
@@ -401,26 +330,15 @@ export async function sweepRuns(run: MotionRun): Promise<void> {
     }, HIDE_SWEEP)
     run.sweep = null
   }
-  if (run.reduced) {
-    await new Promise(resolve => setTimeout(resolve, 400))
-    expect(
-      await run.web.web.evaluate(
-        (css: string) => document.querySelector(css) === null,
-        SWEEP
-      ),
-      'no sweep under Reduce Motion'
-    ).eq(true)
-  } else {
-    const at = async (): Promise<string> =>
-      await run.web.web.evaluate((css: string) => {
-        const sweep = document.querySelector<HTMLElement>(css)
-        return sweep === null ? '' : sweep.style.transform
-      }, SWEEP)
-    await element(run.web, SWEEP)
-    const first = await at()
-    await new Promise(resolve => setTimeout(resolve, 400))
-    expect(await at(), 'the sweep moves').not.eq(first)
-  }
+  const at = async (): Promise<string> =>
+    await run.web.web.evaluate((css: string) => {
+      const sweep = document.querySelector<HTMLElement>(css)
+      return sweep === null ? '' : sweep.style.transform
+    }, SWEEP)
+  await element(run.web, SWEEP)
+  const first = await at()
+  await new Promise(resolve => setTimeout(resolve, 400))
+  expect(await at(), 'the sweep moves').not.eq(first)
   await holdSweep(run)
 }
 
@@ -428,7 +346,6 @@ export async function sweepRuns(run: MotionRun): Promise<void> {
 export async function adminRoom(
   ctx: HarnessContext,
   world: FixtureManifest,
-  reduced: boolean,
   log: string[],
   file: string
 ): Promise<{
@@ -439,11 +356,10 @@ export async function adminRoom(
   const room = await seedAgeRoom(ctx, world)
   const web = await signedIn(ctx, world, 'ada', NARROW, {
     clock: false,
-    path: room.path,
-    reducedMotion: reduced
+    path: room.path
   })
   await web.m.assertVisible({ text: '^Age draft$', timeout: 20000 })
-  const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
+  const run: MotionRun = { ctx, web, log, file, sweep: null }
   await holdSweep(run)
   return {
     run,

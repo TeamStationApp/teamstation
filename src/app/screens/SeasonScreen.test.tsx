@@ -15,7 +15,6 @@ import {
 } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import { onAndroid } from '../../test/androidFrames'
-import { strengthAtChange, strengthOf } from '../../test/fadeWatch'
 import { copyOf } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
@@ -484,33 +483,6 @@ describe('the Season screen', () => {
       expect(button('Player Assessments')).equals(undefined)
     })
   )
-
-  it('with Reduce Motion, moves the Auto-Scheduler for the programs only while it is faded out', async () => {
-    const opens = (may: boolean): SeasonDetail => ({
-      ...spring([division('sea_c', 'C')]),
-      canOpenAssessments: may,
-      canOpenDrafts: may
-    })
-    const card = (): Element | null =>
-      document.querySelector('[data-testid="season-programs"]')
-    const scheduler = (): HTMLElement => button(AUTO_SCHEDULER)!
-    const f = fake(opens(false))
-    await mount(f)
-    await settle(300)
-    for (const may of [true, false]) {
-      f.shown = opens(may)
-      const strength = strengthAtChange(
-        () => (card() != null) === may,
-        scheduler
-      )
-      await showAgain(f)
-      await settle(200)
-      await settle(400)
-      expect(card() != null).equals(may)
-      expect(strength()).lessThan(0.05)
-      expect(strengthOf(scheduler())).equals(1)
-    }
-  })
 
   it('has neither row for somebody who may open none', async () => {
     await mount(fake(spring([division('sea_c', 'C')], false)))

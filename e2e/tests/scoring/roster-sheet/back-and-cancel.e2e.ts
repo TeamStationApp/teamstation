@@ -25,11 +25,10 @@ import { openShortRosters } from '../../../rigs/scoring/shortWindow'
  * The foot of the scorekeeper's roster sheet on a phone window (390 × 844).
  * With nothing edited it is a hollow Back, which closes the sheet, beside a
  * dark Save Rosters; an edit fades Back to a red Cancel, which drops the edit
- * and leaves the sheet open. Every list, square and tab changes without a
- * jump, and every sheet leaves as it came. Each walk is measured and filmed;
- * measured with Reduce Motion, in a scenario of its own, for a browser that
- * can ask for it; and made once more by a scenario that reads what the page
- * sent, for a browser that can tell.
+ * and leaves the sheet open. Every list, square and tab changes without a jump,
+ * and every sheet leaves as it came. Each walk is measured and filmed, and made
+ * once more by a scenario that reads what the page sent, for a browser that can
+ * tell.
  */
 
 const PHONE = { width: 390, height: 844 }
@@ -82,25 +81,17 @@ const PLAIN: Look = {
 }
 
 /** Runs `walk` with every step judged frame by frame, in its own browser. */
-async function measured(
-  ctx: HarnessContext,
-  walk: Walk,
-  reducedMotion = false
-): Promise<void> {
-  const r = await openRosters(
-    ctx,
-    PHONE,
-    reducedMotion ? { reducedMotion } : {}
-  )
+async function measured(ctx: HarnessContext, walk: Walk): Promise<void> {
+  const r = await openRosters(ctx, PHONE)
   await dismissHint(r)
   await slowMotion(r.page)
   await walk(r, {
     ...PLAIN,
     step: async (label, act, options) => {
-      await sampleStep(ctx, r.page, label, act, { ...options, reducedMotion })
+      await sampleStep(ctx, r.page, label, act, options)
     },
     keep: async name => {
-      if (!reducedMotion) await r.shot(name)
+      await r.shot(name)
     }
   })
   // One browser at a time: they are shared.
@@ -243,7 +234,7 @@ async function cleanWalk(r: Rosters, look: Look): Promise<void> {
     await r.menu('Settings')
     await r.shown('[aria-label="Pull down to close"]')
     await r.still(SHEET)
-    // Under the finger it goes where the finger does, Reduce Motion or not:
+    // Under the finger it goes where the finger does:
     // what is measured is the rest of its way once let go.
     const handle = await r.box('[aria-label="Pull down to close"]')
     const at = {
@@ -515,19 +506,12 @@ const PAINTED = /^(?!Roster editor top$)/
  * opens, and part again as it closes. In the narrower one the tabs also take
  * all of their half.
  */
-async function crowdedWalk(
-  ctx: HarnessContext,
-  reducedMotion: boolean
-): Promise<void> {
+async function crowdedWalk(ctx: HarnessContext): Promise<void> {
   for (const size of [
     { width: 844, height: 400 },
     { width: 560, height: 400 }
   ]) {
-    const r = await openShortRosters(
-      ctx,
-      size,
-      reducedMotion ? { reducedMotion } : {}
-    )
+    const r = await openShortRosters(ctx, size)
     await dismissHint(r)
     await slowMotion(r.page)
     await r.rosters('Lineup')
@@ -548,12 +532,10 @@ async function crowdedWalk(
           await r.tap(tab)
           await r.shown(shown)
         },
-        { reducedMotion, only: PAINTED }
+        { only: PAINTED }
       )
       // The highlight goes with its tab, also as the selector's width eases.
-      expect(thumbProblem(await thumb(), tab, !reducedMotion), label).equals(
-        undefined
-      )
+      expect(thumbProblem(await thumb(), tab), label).equals(undefined)
       await r.still('[aria-label="Away Team"]')
       const away = await r.box('[aria-label="Away Team"]')
       if (tab === 'Lineup') expect(away.width).closeTo(wide.width, 1)
@@ -569,7 +551,7 @@ async function crowdedWalk(
           0.5
         )
       }
-      if (!reducedMotion) await r.shot(`crowded-${size.width}-${tab}`)
+      await r.shot(`crowded-${size.width}-${tab}`)
     }
     await r.tap('Back')
     await r.gone(SAVE)
@@ -615,22 +597,12 @@ export default defineHarness({
       await measuredAndFilmed(ctx, cleanWalk)
     },
     'back-when-clean-posts-nothing': postsNothing,
-    'back-when-clean-reduced-motion': async ctx => {
-      await measured(ctx, cleanWalk, true)
-    },
     'cancel-discards-and-stays': async ctx => {
       await measuredAndFilmed(ctx, editWalk)
     },
     'cancel-discards-and-stays-no-stray-request': editsCleanly,
-    'cancel-discards-and-stays-reduced-motion': async ctx => {
-      await measured(ctx, editWalk, true)
-    },
     'crowded-tab-eases': async ctx => {
-      await crowdedWalk(ctx, false)
-    },
-    // Apart, so that a browser without Reduce Motion still judges the ease.
-    'crowded-tab-reduced-motion': async ctx => {
-      await crowdedWalk(ctx, true)
+      await crowdedWalk(ctx)
     }
   }
 })

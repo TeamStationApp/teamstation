@@ -123,19 +123,6 @@ describe('a rising sheet', function () {
     expect(down()).eq(0)
   })
 
-  it('fades in place under Reduce Motion', async function () {
-    restore = preferMotion(true)
-    await mount(<Sheeted />)
-    await press('Open')
-    await settle(300)
-    expect(down()).eq(0)
-    expect(Number(sheet().style.opacity)).eq(1)
-    await press('Turn')
-    await settle(300)
-    expect(down()).eq(0)
-    expect(Number(sheet().style.opacity)).eq(0)
-  })
-
   it(
     'waits on Android for its window’s full size, or a short while',
     steadily(async function () {

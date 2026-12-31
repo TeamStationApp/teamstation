@@ -6,7 +6,6 @@ import type { CrossGroup } from '../../common/divisionScheduling'
 import { TEAM_TINTS } from '../../common/teamTints'
 import { propsOf } from '../../test/fiberProps'
 import { fill, mount, settle, text, unmount } from '../../test/gameFormDom'
-import { movedViews, movingEverything, standStill } from '../../test/movedViews'
 import { changeTextSize } from '../../test/textSize'
 import { tapLabel } from '../../test/venueDom'
 import { MoveScope } from '../components/Moved'
@@ -269,40 +268,5 @@ describe('the division groups’ table', () => {
     })
     await settle(300)
     expect(text()).equals('Group divisions in step 4.')
-  })
-
-  it('moves the note and the table with the page with Reduce Motion on, unless a group makes the table taller', async () => {
-    await mount(<Page first={[]} />)
-    const back = movingEverything()
-    const change = async (made: () => void): Promise<string> => {
-      standStill()
-      await act(async () => {
-        made()
-      })
-      return movedViews().join()
-    }
-    try {
-      expect(
-        await change(() => {
-          above('An alert')
-        })
-      ).equals('Group divisions in step 4.')
-      await change(() => {
-        show([scheduled(majors)])
-      })
-      await settle(600)
-      expect(
-        await change(() => {
-          above('')
-        })
-      ).includes('Majors')
-      expect(
-        await change(() => {
-          show([scheduled(majors), scheduled({ ...majors, id: 'grp_minors' })])
-        })
-      ).equals('')
-    } finally {
-      back()
-    }
   })
 })

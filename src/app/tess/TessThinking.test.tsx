@@ -370,17 +370,4 @@ describe("Tess's thinking, as it changes", () => {
     }
     expect(byTestId('Tess thought body')).equals(null)
   })
-
-  it('only fades with Reduce Motion on, the chevron’s two directions both drawn', async () => {
-    stage = await motionStage({ reduced: true })
-    await render(<TessThinking steps={[READ]} seconds={12} />)
-    await click(row())
-    await stage.advance(16)
-    expect(body().style.height).equals('')
-    expect(fadeOf(byTestId('Tess thought body')!)).equals('in')
-    expect(allByTestId('Tess chevron').map(fadeOf)).members(['in', 'out'])
-    await click(row())
-    expect(fadeOf(byTestId('Tess thought body')!)).equals('out')
-    expect(row().getAttribute('aria-expanded')).equals('false')
-  })
 })

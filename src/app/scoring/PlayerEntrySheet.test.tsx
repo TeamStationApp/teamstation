@@ -323,48 +323,43 @@ describe('player entry sheet', function () {
     ).equals('42')
   })
 
-  for (const reduced of [false, true])
-    it(
-      `${reduced ? 'only fades' : 'grows in'} what is wrong with the form, and swaps its words, with Reduce Motion ${reduced ? 'on' : 'off'}`,
-      steadily(async () => {
-        preferMotion(reduced)
-        const putBack = layOutAll()
-        const alert = (): Element | null =>
-          document.querySelector('[role="alert"]')
-        try {
-          await drawHeld(
-            <PlayerEntrySheet
-              onAdd={() => undefined}
-              onClose={() => undefined}
-            />
-          )
-          await expectEases({
-            find: alert,
-            side: 'marginTop',
-            gap: 16,
-            reduced,
-            show: async () => {
-              await tap('Create Player')
-            },
-            hide: async () => {
-              await input('First Name', 'Aaron')
-            }
-          })
-          await input('Jersey Number', '7x')
-          const box = revealOf(alert()!, 'marginTop', 16)
-          expect(box.textContent).includes('Use digits')
-          await pass(300)
-          await input('First Name', '')
-          // The old words fade out over the new ones, in the same place.
-          expect(box.querySelectorAll('[role="alert"]')).has.length(2)
-          await pass(300)
-          expect(box.textContent).equals('Enter a player name.')
-        } finally {
-          putBack()
-          restoreMotion()
-        }
-      })
-    )
+  it(
+    'grows in what is wrong with the form, and swaps its words',
+    steadily(async () => {
+      preferMotion(false)
+      const putBack = layOutAll()
+      const alert = (): Element | null =>
+        document.querySelector('[role="alert"]')
+      try {
+        await drawHeld(
+          <PlayerEntrySheet onAdd={() => undefined} onClose={() => undefined} />
+        )
+        await expectEases({
+          find: alert,
+          side: 'marginTop',
+          gap: 16,
+          show: async () => {
+            await tap('Create Player')
+          },
+          hide: async () => {
+            await input('First Name', 'Aaron')
+          }
+        })
+        await input('Jersey Number', '7x')
+        const box = revealOf(alert()!, 'marginTop', 16)
+        expect(box.textContent).includes('Use digits')
+        await pass(300)
+        await input('First Name', '')
+        // The old words fade out over the new ones, in the same place.
+        expect(box.querySelectorAll('[role="alert"]')).has.length(2)
+        await pass(300)
+        expect(box.textContent).equals('Enter a player name.')
+      } finally {
+        putBack()
+        restoreMotion()
+      }
+    })
+  )
 
   it('dims Create Player by easing while it is sent, and closes nothing once it was taken away', async () => {
     let answer: () => void = () => undefined

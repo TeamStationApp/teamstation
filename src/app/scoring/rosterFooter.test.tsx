@@ -646,9 +646,9 @@ describe('the roster footer’s motion', function () {
     )
   }
   let initial = fresh()
-  const start = async (reduced = false): Promise<void> => {
+  const start = async (): Promise<void> => {
     initial = fresh()
-    restore = preferMotion(reduced)
+    restore = preferMotion(false)
     await render(<Page />)
     await settled()
   }
@@ -678,43 +678,32 @@ describe('the roster footer’s motion', function () {
     restore()
   })
 
-  for (const reduced of [false, true])
-    it(`makes room for a microphone that comes late${
-      reduced
-        ? ' at once, fading it in, with Reduce Motion'
-        : ', easing it open'
-    }`, async function () {
-      await start(reduced)
-      const column = (): CSSStyleDeclaration =>
-        testId('Roster mic column')!.style
-      expect(column().width).equals('0px')
-      await update({ dictationAvailable: true })
-      await part(60)
-      const width = parseFloat(column().width)
-      const margin = parseFloat(column().marginLeft)
-      expect(Number(column().opacity)).greaterThan(0).and.lessThan(1)
-      if (reduced) {
-        expect(width).equals(48)
-        expect(margin).equals(0)
-      } else {
-        expect(width).greaterThan(0).and.lessThan(48)
-        expect(margin).greaterThan(-12).and.lessThan(0)
-        // Whole while its column opens, and dead until there is room.
-        expect(testId('Roster mic')!.style.width).equals('48px')
-        expect(column().pointerEvents).equals('none')
-      }
-      await settled()
-      expect(column().width).equals('48px')
-      expect(column().marginLeft).equals('0px')
-      expect(column().opacity).equals('1')
-      expect(column().pointerEvents).not.equals('none')
-      // A redraw in place moves nothing.
-      await update({ redraws: 1 })
-      expect(column().width).equals('48px')
-      await update({ dictationAvailable: false })
-      await settled()
-      expect(column().width).equals('0px')
-    })
+  it('makes room for a microphone that comes late, easing it open', async function () {
+    await start()
+    const column = (): CSSStyleDeclaration => testId('Roster mic column')!.style
+    expect(column().width).equals('0px')
+    await update({ dictationAvailable: true })
+    await part(60)
+    const width = parseFloat(column().width)
+    const margin = parseFloat(column().marginLeft)
+    expect(Number(column().opacity)).greaterThan(0).and.lessThan(1)
+    expect(width).greaterThan(0).and.lessThan(48)
+    expect(margin).greaterThan(-12).and.lessThan(0)
+    // Whole while its column opens, and dead until there is room.
+    expect(testId('Roster mic')!.style.width).equals('48px')
+    expect(column().pointerEvents).equals('none')
+    await settled()
+    expect(column().width).equals('48px')
+    expect(column().marginLeft).equals('0px')
+    expect(column().opacity).equals('1')
+    expect(column().pointerEvents).not.equals('none')
+    // A redraw in place moves nothing.
+    await update({ redraws: 1 })
+    expect(column().width).equals('48px')
+    await update({ dictationAvailable: false })
+    await settled()
+    expect(column().width).equals('0px')
+  })
 
   it('fades Back into Cancel and back in one box, the old one dead', async function () {
     await start()

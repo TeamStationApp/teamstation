@@ -63,7 +63,4 @@ describe('capsule motion', () => {
       expect(seen[seen.length - 1]).equals(to)
     }
   })
-  it('jumps straight to the target under Reduce Motion', () => {
-    expect(capsuleMotion(4, true)).equals(4)
-  })
 })

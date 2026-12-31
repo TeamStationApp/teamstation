@@ -1167,68 +1167,63 @@ describe('TV game playback entry', () => {
     expect(parseFloat(getComputedStyle(mask()).left)).equals(96.5)
   })
 
-  for (const reduced of [false, true]) {
-    it(`schedules TV layout transitions only when motion is allowed (reduce motion ${reduced})`, async () => {
-      const tvFlag = Object.getOwnPropertyDescriptor(Platform, 'isTV')
-      const preference =
-        AccessibilityInfo.isReduceMotionEnabled.bind(AccessibilityInfo)
-      const configure = LayoutAnimation.configureNext
-      const animations: Array<Parameters<typeof configure>[0]> = []
-      try {
-        Object.defineProperty(Platform, 'isTV', {
-          configurable: true,
-          value: true
-        })
-        AccessibilityInfo.isReduceMotionEnabled = async () => reduced
-        LayoutAnimation.configureNext = config => {
-          animations.push(config)
-        }
-        boardSteps = [boardStep(0)]
-        viewport = await windowSize(1920, 1080)
-        await render()
-        await act(async () => {
-          for (const video of document.querySelectorAll('video')) {
-            Object.defineProperty(video, 'duration', {
-              configurable: true,
-              value: 60
-            })
-            video.dispatchEvent(new window.Event('durationchange'))
-          }
-          document
-            .querySelector('video')!
-            .dispatchEvent(new window.Event('timeupdate'))
-          await pause()
-        })
-        await press('Close panel')
-        const board = (): HTMLElement =>
-          document.querySelector<HTMLElement>('[data-testid="tv-scoreboard"]')!
-        const fourWidth = getComputedStyle(board()).width
-        await press('Camera Angle 1')
-        expect(animations).length(reduced ? 0 : 1)
-        await press('Back to cameras')
-        expect(animations).length(reduced ? 0 : 2)
-        await press('Cameras')
-        await press('Toggle Angle 0')
-        expect(animations).length(reduced ? 0 : 3)
-        expect(getComputedStyle(board()).width)
-          .equals('960px')
-          .and.not.equals(fourWidth)
-        await press('Toggle Angle 0')
-        expect(getComputedStyle(board()).width).equals(fourWidth)
-        expect(animations).deep.equals(
-          Array(reduced ? 0 : 4).fill(
-            LayoutAnimation.create(240, 'easeInEaseOut', 'scaleXY')
-          )
-        )
-      } finally {
-        if (tvFlag !== undefined)
-          Object.defineProperty(Platform, 'isTV', tvFlag)
-        else Reflect.deleteProperty(Platform, 'isTV')
-        AccessibilityInfo.isReduceMotionEnabled = preference
-        LayoutAnimation.configureNext = configure
+  it('schedules TV layout transitions', async () => {
+    const tvFlag = Object.getOwnPropertyDescriptor(Platform, 'isTV')
+    const preference =
+      AccessibilityInfo.isReduceMotionEnabled.bind(AccessibilityInfo)
+    const configure = LayoutAnimation.configureNext
+    const animations: Array<Parameters<typeof configure>[0]> = []
+    try {
+      Object.defineProperty(Platform, 'isTV', {
+        configurable: true,
+        value: true
+      })
+      AccessibilityInfo.isReduceMotionEnabled = async () => false
+      LayoutAnimation.configureNext = config => {
+        animations.push(config)
       }
-    })
-  }
+      boardSteps = [boardStep(0)]
+      viewport = await windowSize(1920, 1080)
+      await render()
+      await act(async () => {
+        for (const video of document.querySelectorAll('video')) {
+          Object.defineProperty(video, 'duration', {
+            configurable: true,
+            value: 60
+          })
+          video.dispatchEvent(new window.Event('durationchange'))
+        }
+        document
+          .querySelector('video')!
+          .dispatchEvent(new window.Event('timeupdate'))
+        await pause()
+      })
+      await press('Close panel')
+      const board = (): HTMLElement =>
+        document.querySelector<HTMLElement>('[data-testid="tv-scoreboard"]')!
+      const fourWidth = getComputedStyle(board()).width
+      await press('Camera Angle 1')
+      expect(animations).length(1)
+      await press('Back to cameras')
+      expect(animations).length(2)
+      await press('Cameras')
+      await press('Toggle Angle 0')
+      expect(animations).length(3)
+      expect(getComputedStyle(board()).width)
+        .equals('960px')
+        .and.not.equals(fourWidth)
+      await press('Toggle Angle 0')
+      expect(getComputedStyle(board()).width).equals(fourWidth)
+      expect(animations).deep.equals(
+        Array(4).fill(LayoutAnimation.create(240, 'easeInEaseOut', 'scaleXY'))
+      )
+    } finally {
+      if (tvFlag !== undefined) Object.defineProperty(Platform, 'isTV', tvFlag)
+      else Reflect.deleteProperty(Platform, 'isTV')
+      AccessibilityInfo.isReduceMotionEnabled = preference
+      LayoutAnimation.configureNext = configure
+    }
+  })
   it('opens four authorized single-camera sources and enlarges the same player without remounting', async () => {
     await render()
     const videos = [...document.querySelectorAll('video')]

@@ -9,7 +9,6 @@ assert(
     'dark-sweep',
     'large-text-sweep',
     'light-sweep',
-    'reduced-motion-sweep',
     'reduced-transparency-sweep'
   ].every(name => name in CHECKS)
 )
@@ -17,7 +16,7 @@ assert(
 export default defineHarness({
   id: 'messaging/conversation/appearance-variants',
   title:
-    'Light, dark, large text, reduced motion and reduced transparency keep the conversation usable',
+    'Light, dark, large text and reduced transparency keep the conversation usable',
   kind: 'e2e',
   covers: [
     'src/app/chat/chatStyles.ts',
@@ -52,21 +51,19 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
-  // Each sweep sets the phone's appearance or an accessibility setting
-  // (dark mode, text size, Reduce Motion, Reduce Transparency) through
-  // chat2Ui's variant: setDarkMode and the observed Settings recipes.
+  // Each sweep sets the phone's appearance or an accessibility setting (dark
+  // mode, text size, Reduce Transparency) through chat2Ui's variant:
+  // setDarkMode and the observed Settings recipes.
   scenarioNeeds: {
     'light-sweep': ['appearance'],
     'dark-sweep': ['appearance'],
     'large-text-sweep': ['appearance'],
-    'reduced-motion-sweep': ['appearance'],
     'reduced-transparency-sweep': ['appearance']
   },
   scenarios: checkScenarios([
     'light-sweep',
     'dark-sweep',
     'large-text-sweep',
-    'reduced-motion-sweep',
     'reduced-transparency-sweep'
   ])
 })

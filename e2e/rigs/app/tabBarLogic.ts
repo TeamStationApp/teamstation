@@ -8,8 +8,7 @@ import { tsBallpark } from '../../../src/app/theme/tsBallpark'
  * The tab-bar rigs' pixel, geometry and frame logic, as values in and
  * values out: screenshots, boxes and decoded frames are handed in, and
  * nothing here reaches a device, a page or maestro-d. The drivers that
- * gather those values stay in `tabBar.ts`, `tabBarLayout.ts` and
- * `tabBarMotion.ts`.
+ * gather those values stay in `tabBar.ts` and `tabBarLayout.ts`.
  */
 
 /** A frame in window points, as a hierarchy reports it. */
@@ -213,112 +212,4 @@ export function chatTabPixelCount(
     }
   }
   return { red: red / (scale * scale), lightFraction: light / count }
-}
-
-/**
- * Where the selected Home glyph is read in a recording: the band through the
- * icon from the expanded slot's left to the compact slot's right, in the
- * recording's pixels, turned a quarter clockwise so that `video.frames`'
- * strip down the turned crop's middle is a row band across the bar.
- */
-export interface GlyphCrop {
-  x: number
-  y: number
-  width: number
-  height: number
-  turn: 'cw'
-}
-
-export function compactSnapCrop(
-  window: Box,
-  full: Box,
-  compact: Box,
-  videoWidth: number
-): { crop: GlyphCrop; scale: number } {
-  const scale = videoWidth / window.width
-  const left = full.x + full.width / 8 - window.x
-  const top = full.y + full.height / 8 - window.y
-  const right = compact.x + compact.width - window.x
-  return {
-    scale,
-    crop: {
-      x: Math.round(left * scale),
-      y: Math.round(top * scale),
-      width: Math.round((right - left) * scale),
-      height: Math.round((full.height / 2) * scale),
-      turn: 'cw'
-    }
-  }
-}
-
-/** One decoded frame of the turned crop: `video.frames`' grayscale strip. */
-export interface GrayStrip {
-  width: number
-  height: number
-  data: Uint8Array
-}
-
-/**
- * The app theme's green Home glyph (#2B4221) in grayscale, and how far video
- * compression may move it. A grayscale frame cannot tell the green from
- * another mid-dark gray, so the band is the glyph's own row through the bar.
- */
-export const HOME_GLYPH_GRAY = 55
-const GLYPH_TOLERANCE = 23
-
-/**
- * The Home glyph's horizontal centre, in window points, in each frame. Each
- * row of a turned strip is one column of the crop, left to right.
- */
-export function homeGlyphCenters(
-  frames: GrayStrip[],
-  crop: GlyphCrop,
-  scale: number,
-  window: Box
-): number[] {
-  return frames.map((frame, index) => {
-    let sum = 0
-    let count = 0
-    for (let row = 0; row < frame.height; row++)
-      for (let column = 0; column < frame.width; column++) {
-        const value = frame.data[row * frame.width + column]
-        if (Math.abs(value - HOME_GLYPH_GRAY) < GLYPH_TOLERANCE) {
-          sum += row
-          count++
-        }
-      }
-    assert(count >= 8, `Home glyph faded in frame ${index + 1}`)
-    return window.x + (crop.x + sum / count) / scale
-  })
-}
-
-/**
- * Track the selected Home glyph across the recording's frames. A fade or a
- * position between the expanded and compact endpoints is an animated frame.
- */
-export function assertCompactSnap(
-  centers: number[],
-  full: Box,
-  compact: Box
-): void {
-  assert(centers.length >= 6, 'captured full frames around the transition')
-  const first = centers[0]
-  const final = centers[centers.length - 1]
-  assert(
-    Math.abs(first - (full.x + full.width / 2)) < 9 &&
-      Math.abs(final - (compact.x + compact.width / 2)) < 9 &&
-      final - first > 12,
-    'captured expanded and compact Home positions'
-  )
-  const changed = centers.findIndex(center => Math.abs(center - first) > 2)
-  assert(
-    changed >= 1 && centers.length - changed >= 3,
-    'captured the change and resting compact frames'
-  )
-  for (const [index, center] of centers.entries()) {
-    assert(
-      Math.abs(center - (index < changed ? first : final)) <= 2,
-      `Home passed through an intermediate position in frame ${index + 1}`
-    )
-  }
 }

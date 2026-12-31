@@ -22,7 +22,6 @@ function filming(lost: boolean): { s: Session; dir: string } {
         artifact: async () => Buffer.from('movie')
       }
     },
-    reduced: false,
     reports: []
   } as unknown as Session
   return { s, dir }

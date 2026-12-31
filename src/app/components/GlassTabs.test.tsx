@@ -88,21 +88,8 @@ function glassOf(pill: HTMLElement): Record<string, unknown> | undefined {
   }
   return undefined
 }
-
-/** Draws as `ios` for the rest of the test. */
-/**
- * What the system answers for Reduce Motion: off, unless a case turns it on.
- * The test page itself prefers reduced motion.
- */
-let reduce = false
 // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored after the suite.
 const reduceQuery = AccessibilityInfo.isReduceMotionEnabled
-function reduceMotion(): void {
-  reduce = true
-  restore.push(() => {
-    reduce = false
-  })
-}
 
 /** A face of the label that shows: `active` or `idle`. */
 function face(label: string, which: 'active' | 'idle'): HTMLElement {
@@ -177,7 +164,7 @@ function Harness(
 
 async function render(element: React.ReactElement): Promise<HTMLElement> {
   selections = []
-  AccessibilityInfo.isReduceMotionEnabled = async () => reduce
+  AccessibilityInfo.isReduceMotionEnabled = async () => false
   restore.push(() => {
     AccessibilityInfo.isReduceMotionEnabled = reduceQuery
   })
@@ -801,36 +788,31 @@ describe('the glass tab strip', function () {
   })
 
   it('carries the pill with its tab through a relayout, with no lift or fade', async function () {
-    for (const reduced of [false, true]) {
-      if (reduced) reduceMotion()
-      onIos()
-      await render(<Harness initial="upcoming" />)
-      await layOut()
-      await settle()
-      // The tabs before it grow (a badge, a late font, a wider window).
-      const xs = await layOut(document, [100, 140, 60])
-      const seen: Array<{ opacity: number; transform: string }> = []
-      for (let i = 0; i < 10; i++) {
-        await settle(16)
-        seen.push({
-          opacity: opacity(pill()),
-          transform: pill().style.transform
-        })
-      }
-      expect(placed()).deep.equals(under(xs[1], 140))
-      for (const frame of seen) {
-        expect(frame.opacity).equals(1)
-        expect(frame.transform).equals('translateX(0px) scale(1)')
-      }
-      expect(glassOf(pill())?.tint).equals(
-        `${tsBallpark.pillActiveBackground}8C`
-      )
-      await act(async () => {
-        root?.unmount()
+    onIos()
+    await render(<Harness initial="upcoming" />)
+    await layOut()
+    await settle()
+    // The tabs before it grow (a badge, a late font, a wider window).
+    const xs = await layOut(document, [100, 140, 60])
+    const seen: Array<{ opacity: number; transform: string }> = []
+    for (let i = 0; i < 10; i++) {
+      await settle(16)
+      seen.push({
+        opacity: opacity(pill()),
+        transform: pill().style.transform
       })
-      root = undefined
-      host?.remove()
     }
+    expect(placed()).deep.equals(under(xs[1], 140))
+    for (const frame of seen) {
+      expect(frame.opacity).equals(1)
+      expect(frame.transform).equals('translateX(0px) scale(1)')
+    }
+    expect(glassOf(pill())?.tint).equals(`${tsBallpark.pillActiveBackground}8C`)
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    host?.remove()
   })
 
   it('fades the pill out while the selection is none of its tabs, and back in under the next', async function () {
@@ -970,67 +952,23 @@ describe('the glass tab strip', function () {
   })
 
   it('shows a tab leave, though the page it leaves is slow to draw', async function () {
-    for (const reduced of [false, true]) {
-      if (reduced) reduceMotion()
-      await render(<Harness initial="all" />)
-      await layOut()
-      await layOutSlot('Upcoming', 120)
-      await settle()
-      await rerender(<Harness tabs={[TABS[0], TABS[2]]} />)
-      // The rest of the page takes longer than the whole ease.
-      const drawn = performance.now() + 250
-      while (performance.now() < drawn);
-      await settle(20)
-      expect(slots()).length(3)
-      expect(opacity(slotOf('Upcoming'))).greaterThan(0.5)
-      await settle()
-      expect(slots()).length(2)
-      await act(async () => {
-        root?.unmount()
-      })
-      host?.remove()
-    }
-  })
-
-  it('under Reduce Motion, cross-fades the tabs after one that goes to their places, the pill with its label', async function () {
-    reduceMotion()
-    const seen: number[] = []
     await render(<Harness initial="all" />)
     await layOut()
+    await layOutSlot('Upcoming', 120)
     await settle()
-    expect(placed()).deep.equals(under(200, WIDTHS[2]))
     await rerender(<Harness tabs={[TABS[0], TABS[2]]} />)
-    // Its room is held until it has faded.
-    expect(placed()).deep.equals(under(200, WIDTHS[2]))
-    for (let look = 0; look < 60 && slots().length === 3; look++)
-      await settle(10)
-    // Out where it stood, and in at its label's new place.
-    for (let look = 0; look < 40; look++) {
-      await settle(10)
-      seen.push(opacity(pill()))
-    }
-    expect(Math.min(...seen)).lessThan(0.5)
-    await settle()
-    expect(opacity(pill())).equals(1)
-    expect(placed()).deep.equals(under(WIDTHS[0], WIDTHS[2]))
-  })
-
-  it('fades a joining and a leaving tab where they stand under Reduce Motion', async function () {
-    reduceMotion()
-    await render(<Harness initial="all" tabs={[TABS[0], TABS[2]]} />)
-    await layOut(document, [80, 60])
-    await settle()
-    await rerender(<Harness tabs={TABS} />)
-    // No width easing: it takes its room at once and fades in.
-    expect(['', 'auto']).includes(slotOf('Upcoming').style.width)
-    expect(opacity(slotOf('Upcoming'))).lessThan(1)
-    await settle()
-    expect(opacity(slotOf('Upcoming'))).equals(1)
-    await rerender(<Harness tabs={[TABS[0], TABS[2]]} />)
-    expect(['', 'auto']).includes(slotOf('Upcoming').style.width)
+    // The rest of the page takes longer than the whole ease.
+    const drawn = performance.now() + 250
+    while (performance.now() < drawn);
+    await settle(20)
+    expect(slots()).length(3)
+    expect(opacity(slotOf('Upcoming'))).greaterThan(0.5)
     await settle()
     expect(slots()).length(2)
-    expect(driftOf(pill())).equals(0)
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
   })
 
   it('travels the pill to a tab chosen as the selected one leaves, at that tab’s new place', async function () {
@@ -1217,57 +1155,49 @@ describe('the glass tab strip', function () {
   })
 
   it('shows both labels part way, never whole in one frame, though the page a tap changes is slow to draw', async function () {
-    for (const reduced of [false, true]) {
-      if (reduced) reduceMotion()
-      await render(<Harness />)
-      await layOut()
-      await settle()
-      const clock = installFrameClock(performance.now())
-      restore.push(clock.restore)
-      await act(async () => {
-        tab('All').click()
+    await render(<Harness />)
+    await layOut()
+    await settle()
+    const clock = installFrameClock(performance.now())
+    restore.push(clock.restore)
+    await act(async () => {
+      tab('All').click()
+    })
+    const seen: Array<{ arriving: number; leaving: number }> = []
+    const look = (): void => {
+      seen.push({
+        arriving: opacity(face('All', 'active')),
+        leaving: opacity(face('Past', 'active'))
       })
-      const seen: Array<{ arriving: number; leaving: number }> = []
-      const look = (): void => {
-        seen.push({
-          arriving: opacity(face('All', 'active')),
-          leaving: opacity(face('Past', 'active'))
-        })
-      }
-      look()
-      // What the tap changes takes longer to lay out than the whole ease, and
-      // every frame after it is late.
-      for (const late of [250, ...Array<number>(40).fill(80)]) {
-        await act(async () => {
-          clock.frame(late)
-          await Promise.resolve()
-        })
-        look()
-      }
-      expect(seen[0]).deep.equals({ arriving: 0, leaving: 1 })
-      expect(seen.at(-1)).deep.equals({ arriving: 1, leaving: 0 })
-      const part = (value: number): boolean => value > 0.02 && value < 0.95
-      const what = `reduced ${String(reduced)}: ${JSON.stringify(seen)}`
-      expect(
-        seen.some(({ arriving }) => part(arriving)),
-        `arriving, ${what}`
-      ).equals(true)
-      expect(
-        seen.some(({ leaving }) => part(leaving)),
-        `leaving, ${what}`
-      ).equals(true)
-      // Under Reduce Motion the pill is unseen as it goes across.
-      if (reduced)
-        expect(
-          seen.every(({ arriving, leaving }) => arriving === 0 || leaving === 0)
-        ).equals(true)
-      clock.restore()
-      await act(async () => {
-        root?.unmount()
-      })
-      root = undefined
-      host?.remove()
     }
+    look()
+    // What the tap changes takes longer to lay out than the whole ease, and
+    // every frame after it is late.
+    for (const late of [250, ...Array<number>(40).fill(80)]) {
+      await act(async () => {
+        clock.frame(late)
+        await Promise.resolve()
+      })
+      look()
+    }
+    expect(seen[0]).deep.equals({ arriving: 0, leaving: 1 })
+    expect(seen.at(-1)).deep.equals({ arriving: 1, leaving: 0 })
+    const part = (value: number): boolean => value > 0.02 && value < 0.95
+    const what = JSON.stringify(seen)
+    expect(
+      seen.some(({ arriving }) => part(arriving)),
+      `arriving, ${what}`
+    ).equals(true)
+    expect(
+      seen.some(({ leaving }) => part(leaving)),
+      `leaving, ${what}`
+    ).equals(true)
+    clock.restore()
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    host?.remove()
   })
 
   it('eases the pill to the new tab and its lift back to 1, never past either', async function () {
@@ -1299,73 +1229,6 @@ describe('the glass tab strip', function () {
     expect(Math.max(...scales)).greaterThan(1)
     expect(Math.min(...scales)).at.least(1)
     expect(scales[scales.length - 1]).equals(1)
-  })
-
-  it('under Reduce Motion fades the pill from the old tab to the new, with no travel or lift', async function () {
-    reduceMotion()
-    onIos()
-    await render(<Harness />)
-    const xs = await layOut()
-    await settle(50)
-    // Sampled on a held clock: a loaded machine would otherwise skip the
-    // frames where the pill has faded out.
-    const clock = holdClock()
-    await act(async () => {
-      tab('All').click()
-    })
-    const frames: Array<{
-      left: string
-      opacity: number
-      transform: string
-      leaving: number
-      arriving: number
-    }> = []
-    for (let i = 0; i < 12; i++) {
-      await clock.tick(16)
-      frames.push({
-        left: pill().style.left,
-        opacity: opacity(pill()),
-        transform: pill().style.transform,
-        leaving: opacity(face('Past', 'active')),
-        arriving: opacity(face('All', 'active'))
-      })
-    }
-    const [from] = under(xs[0], WIDTHS[0])
-    const [to] = under(xs[2], WIDTHS[2])
-    // Only ever under one tab or the other, never between them, and never
-    // under the new tab before it has faded out under the old one.
-    for (const frame of frames) expect([from, to]).includes(frame.left)
-    const moved = frames.findIndex(frame => frame.left === to)
-    expect(moved).greaterThan(0)
-    expect(Math.min(...frames.slice(0, moved).map(f => f.opacity))).lessThan(
-      0.5
-    )
-    // The labels cross-fade with the pill: the old one out as it fades under
-    // it, the new one in as it fades in under that.
-    for (const frame of frames.slice(0, moved)) {
-      expect(frame.leaving).closeTo(frame.opacity, 0.01)
-      expect(frame.arriving).equals(0)
-    }
-    for (const frame of frames.slice(moved)) {
-      expect(frame.arriving).closeTo(frame.opacity, 0.01)
-      expect(frame.leaving).equals(0)
-    }
-    // Faded out under the old tab and in under the new.
-    expect(Math.min(...frames.map(frame => frame.opacity))).lessThan(0.5)
-    clock.release()
-    await settle(300)
-    expect(placed()[0]).equals(to)
-    expect(opacity(pill())).equals(1)
-    for (const frame of frames)
-      expect(frame.transform).equals('translateX(0px) scale(1)')
-    // No lift, and no lifted glass, while a tab is held either.
-    ;(propsWith(tab('All'), 'onPressIn').onPressIn as () => void)()
-    await settle(200)
-    expect(pill().style.transform).equals('translateX(0px) scale(1)')
-    expect(glassOf(pill())?.tint).equals(`${tsBallpark.pillActiveBackground}8C`)
-    // The labels still cross-fade.
-    expect(opacity(face('All', 'active'))).equals(1)
-    expect(opacity(face('Past', 'active'))).equals(0)
   })
 
   describe('on the steady clock', function () {

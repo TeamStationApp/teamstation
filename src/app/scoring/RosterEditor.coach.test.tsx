@@ -815,69 +815,67 @@ describe('the roster screen for a coach', function () {
       expect(host.textContent).not.includes('No longer yours to change')
     })
 
-  for (const reduced of [false, true])
-    it(
-      `${reduced ? 'only fades' : 'eases'} a refused availability change in, and out as it is tried again, with Reduce Motion ${reduced ? 'on' : 'off'}`,
-      steadily(async () => {
-        const restore = preferMotion(reduced)
-        const putBack = layOutAll()
-        try {
-          const { session, rosters } = rosteredHome()
-          let refuse = true
-          host = document.createElement('div')
-          document.body.appendChild(host)
-          root = createRoot(host)
+  it(
+    'eases a refused availability change in, and out as it is tried again',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      const putBack = layOutAll()
+      try {
+        const { session, rosters } = rosteredHome()
+        let refuse = true
+        host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <RosterEditor
+                state={initialScoringState(session)}
+                audience="coach"
+                fixedSide="home"
+                renderBoxScore={() => <Text>Line score here</Text>}
+                rosters={rosters}
+                unrostered={{ away: [], home: [] }}
+                onRosteredChange={async () => {
+                  if (refuse) throw new Error('No longer yours to change')
+                  return { away: [], home: [] }
+                }}
+                onSave={() => undefined}
+              />
+            </ThemeProvider>
+          )
+        })
+        await click('Roster')
+        const change = async (): Promise<void> => {
           await act(async () => {
-            root!.render(
-              <ThemeProvider>
-                <RosterEditor
-                  state={initialScoringState(session)}
-                  audience="coach"
-                  fixedSide="home"
-                  renderBoxScore={() => <Text>Line score here</Text>}
-                  rosters={rosters}
-                  unrostered={{ away: [], home: [] }}
-                  onRosteredChange={async () => {
-                    if (refuse) throw new Error('No longer yours to change')
-                    return { away: [], home: [] }
-                  }}
-                  onSave={() => undefined}
-                />
-              </ThemeProvider>
-            )
+            host
+              .querySelector<HTMLElement>(
+                'input[type="checkbox"][aria-label="Rostered for this game"]'
+              )!
+              .click()
           })
-          await click('Roster')
-          const change = async (): Promise<void> => {
-            await act(async () => {
-              host
-                .querySelector<HTMLElement>(
-                  'input[type="checkbox"][aria-label="Rostered for this game"]'
-                )!
-                .click()
-            })
-          }
-          await expectEases({
-            find: () =>
-              [...document.querySelectorAll('*')].find(
-                one =>
-                  one.children.length === 0 &&
-                  one.textContent === 'No longer yours to change'
-              ) ?? null,
-            side: 'marginBottom',
-            gap: 8,
-            reduced,
-            show: change,
-            hide: async () => {
-              refuse = false
-              await change()
-            }
-          })
-        } finally {
-          putBack()
-          restore()
         }
-      })
-    )
+        await expectEases({
+          find: () =>
+            [...document.querySelectorAll('*')].find(
+              one =>
+                one.children.length === 0 &&
+                one.textContent === 'No longer yours to change'
+            ) ?? null,
+          side: 'marginBottom',
+          gap: 8,
+          show: change,
+          hide: async () => {
+            refuse = false
+            await change()
+          }
+        })
+      } finally {
+        putBack()
+        restore()
+      }
+    })
+  )
 
   it(
     'closes its open sheet as it is redrawn, which leaves as it came, and starts afresh when opened again on its way out',

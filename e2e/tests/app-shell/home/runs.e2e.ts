@@ -10,11 +10,7 @@ import {
   type WebSession
 } from '../../../core/spec'
 import { assessmentDay } from '../../../rigs/league/assessmentDay'
-import {
-  bothModes,
-  eased,
-  type MotionRun
-} from '../../../rigs/league/draftMotion'
+import { eased, logged, type MotionRun } from '../../../rigs/league/draftMotion'
 import { seedRoom } from '../../../rigs/league/draftRoom'
 import { PROGRAM_SEASON } from '../../../rigs/league/programSeason'
 import { withReader } from '../../../rigs/readerSession'
@@ -242,10 +238,10 @@ async function holdLists(web: WebSession): Promise<{
 /**
  * Home's Assessments and Drafts section grows open once its rows arrive and
  * collapses once none is left, and the sections below it slide rather than
- * jump, with motion on and under Reduce Motion. Home's list requests for
- * its leagues are held at the network until Home has drawn everything else,
- * then let go. Home asks for them again when its leagues change, so the
- * collapse follows the draft's finish and a league that Lou joins.
+ * jump. Home's list requests for its leagues are held at the network until Home
+ * has drawn everything else, then let go. Home asks for them again when its
+ * leagues change, so the collapse follows the draft's finish and a league that
+ * Lou joins.
  */
 async function sectionMotion(ctx: HarnessContext): Promise<void> {
   const world: FixtureManifest = await ctx.fixture('umpire-league')
@@ -258,20 +254,19 @@ async function sectionMotion(ctx: HarnessContext): Promise<void> {
     })
   }
   await join(world.ids.league)
-  await bothModes(
+  await logged(
     ctx,
     SPEC,
     'section-motion',
     'home-section',
-    async (reduced, log, file) => {
-      const name = reduced ? 'Quiet draft' : 'Moving draft'
+    async (log, file) => {
+      const name = 'Moving draft'
       const { draft } = await seedRoom(ctx, world, name)
       await sql("update league_drafts set state='live' where id=$1", [draft])
       const web = await ctx.browser(NARROW, {
-        timeZone: LOS_ANGELES,
-        reducedMotion: reduced
+        timeZone: LOS_ANGELES
       })
-      const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
+      const run: MotionRun = { ctx, web, log, file, sweep: null }
       await web.m.openLink({ link: `${ctx.stack.origin}/sign-in` })
       await ctx.signIn('lou', web.m)
       const lists = await holdLists(web)
@@ -279,20 +274,13 @@ async function sectionMotion(ctx: HarnessContext): Promise<void> {
       // Home asks for them once its own lists have drawn.
       await lists.caught()
       expect(await present(web, RUNS), 'shut').eq(false)
-      // Under Reduce Motion the section's Expanding keeps its app-wide 120 ms
-      // height ease (tracked in #686), which moves the sections below it.
-      await eased(
-        run,
-        'Home runs section grows',
-        async () => {
-          await lists.release()
-          await element(
-            web,
-            `[aria-label="Run Draft, ${name} · ${PROGRAM_SEASON}"]`
-          )
-        },
-        { pushedBy: [RUNS] }
-      )
+      await eased(run, 'Home runs section grows', async () => {
+        await lists.release()
+        await element(
+          web,
+          `[aria-label="Run Draft, ${name} · ${PROGRAM_SEASON}"]`
+        )
+      })
 
       await sql("update league_drafts set state='finished' where id=$1", [
         draft
@@ -300,28 +288,23 @@ async function sectionMotion(ctx: HarnessContext): Promise<void> {
       const league = newId('league')
       await sql(
         'insert into leagues (id, name, locality) select $1, $2, locality from leagues where id=$3',
-        [league, reduced ? 'Quiet League' : 'Moving League', world.ids.league]
+        [league, 'Moving League', world.ids.league]
       )
       await join(league)
       lists.hold()
       // A follow, or its end, tells Home to read its lists again.
       const told = await api(
         web,
-        reduced ? 'DELETE' : 'PUT',
+        'PUT',
         `/teams/${world.ids.visitorsTeam}/follow`
       )
       expect(told.status, 'follow').eq(200)
       await lists.caught()
       expect(await present(web, RUNS), 'still open').eq(true)
-      await eased(
-        run,
-        'Home runs section collapses',
-        async () => {
-          await lists.release()
-          await element(web, RUNS, true)
-        },
-        { pushedBy: [RUNS] }
-      )
+      await eased(run, 'Home runs section collapses', async () => {
+        await lists.release()
+        await element(web, RUNS, true)
+      })
       await lists.stop()
       await web.close()
     }

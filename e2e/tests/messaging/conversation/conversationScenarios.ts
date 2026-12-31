@@ -9748,7 +9748,6 @@ export class Scenarios {
       'light',
       'dark',
       'large-text',
-      'reduced-motion',
       'reduced-transparency'
     ]) {
       await this.check('E12 ' + variant + ' changed-state sweep', async () => {
@@ -9778,18 +9777,13 @@ export class Scenarios {
             // A phone's screen has no host-side recorder on iOS.
             const recordable =
               ui.native && !(ui.surface === 'ios' && ui.physical)
-            if (
-              ui.native &&
-              !recordable &&
-              (variant === 'light' || variant === 'reduced-motion')
-            )
+            if (ui.native && !recordable && variant === 'light')
               this.observations.push({
                 variant,
                 transitionCapture: 'unavailable on a physical iPhone'
               })
             const recording =
-              recordable &&
-              (variant === 'light' || variant === 'reduced-motion')
+              recordable && variant === 'light'
                 ? join(ui.runDir, variant + '-spotlight.mp4')
                 : undefined
             const transition = async (): Promise<void> => {
@@ -9834,7 +9828,7 @@ export class Scenarios {
                 sha256: digest(recording),
                 entranceAndDismissalObserved: true,
                 claim:
-                  'Composition and reduced-motion transition comparison only; no pacing, smoothness or physical-haptic claim'
+                  'Composition and transition only; no pacing, smoothness or physical-haptic claim'
               })
             }
             await this.openInfo()

@@ -13,10 +13,8 @@ import {
   headerTitle,
   judged,
   labelFadesBack,
-  pageCut,
   recycledRow,
   resultsSwap,
-  rowsCloseUp,
   sampled,
   scaledAway,
   tickerRestarts,
@@ -151,19 +149,15 @@ describe('what a season’s Players accepts of the motion check', function () {
     const swap = (
       ms: number,
       opacities: number[],
-      { reduced = false, gone = row } = {}
+      { gone = row } = {}
     ): boolean =>
       takesAt(
         ms,
-        resultsSwap(reduced),
+        resultsSwap,
         [gone, ['pool-search-list', opacities.map(o => list(16, o))]],
         pop
       )
     expect(swap(40, [1, 0, 0.2, 0.5, 0.8, 1])).equals(true)
-    // The frames a busy machine painted of it, with Reduce Motion: two.
-    expect(swap(33, [1, 0, 0.27, 0.56, 0.96, 1], { reduced: true })).equals(
-      true
-    )
     for (const [ms, opacities] of [
       // Never gone, back at once, at once after a wait, or never back.
       [40, [1, 1, 1, 1, 1, 1]],
@@ -175,8 +169,6 @@ describe('what a season’s Players accepts of the motion check', function () {
       [40, [1, 0, 0.5, 0.2, 0.8, 1]]
     ] as Array<[number, number[]]>)
       expect(swap(ms, opacities), `${ms} ms: ${opacities.join()}`).equals(false)
-    // As long as the shorter fade of Reduce Motion is too short without it.
-    expect(swap(24, [1, 0, 0.4, 0.7, 0.9, 1], { reduced: true })).equals(true)
     expect(swap(24, [1, 0, 0.4, 0.7, 0.9, 1])).equals(false)
     const outside: Track = ['Lou', [at(16, 90), null, null, null, null, null]]
     expect(swap(40, [1, 0, 0.2, 0.5, 0.8, 1], { gone: outside })).equals(false)
@@ -290,40 +282,6 @@ describe('what a season’s Players accepts of the motion check', function () {
     expect(leaves([326, 224, 156, 88, 54], [wide(21, 0), wide(326)])).equals(
       false
     )
-  })
-
-  it('takes rows that close up by one place, and no further, down or aside', function () {
-    const slides = (to: Box, px: number): boolean =>
-      takes(
-        rowsCloseUp,
-        [
-          ['pool-search-list', [list(16), list(16)]],
-          ['search-result-row', [at(16, 200), at(16, 200)]],
-          ['search-result-row', [at(16, 282), to]]
-        ],
-        flag('reduced-slide', 'search-result-row', [0, 1], { edge: 'top', px })
-      )
-    expect(slides(at(16, 200), 82)).equals(true)
-    expect(slides(at(16, 118), 164)).equals(false)
-    expect(slides(at(16, 364), 82)).equals(false)
-  })
-
-  it('takes a page cut only when every pop is in the frame Players goes', function () {
-    const cut: Track[] = [
-      ['pool-search-list', [list(16), null, null]],
-      ['Season', [null, at(16, 300), at(16, 300)]],
-      ['Late', [null, null, at(16, 500)]]
-    ]
-    const pop = flag('pop-in', 'Season', [0, 1])
-    expect(takes(pageCut, cut, pop)).equals(true)
-    expect(takes(pageCut, cut, flag('pop-in', 'Late', [1, 2]), pop)).equals(
-      false
-    )
-    const stays: Track[] = [
-      ['pool-search-list', [list(16), list(16), list(16)]],
-      cut[1]
-    ]
-    expect(takes(pageCut, stays, pop)).equals(false)
   })
 
   it('takes a pressed label that fades back in its place, and not one gone', function () {

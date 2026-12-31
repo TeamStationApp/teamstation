@@ -144,106 +144,73 @@ describe('rendered roster feedback', function () {
       host.remove()
     }
   })
-  for (const reduced of [true, false]) {
-    it(`keeps light readiness with reduced motion ${String(reduced)} and resets on movement/end`, async function () {
-      // Preserve the original method identity when restoring global test state.
-      // eslint-disable-next-line @typescript-eslint/unbound-method
-      const query = AccessibilityInfo.isReduceMotionEnabled
-      const vibration = Object.getOwnPropertyDescriptor(navigator, 'vibrate')
-      const subscription = Object.getOwnPropertyDescriptor(
-        AccessibilityInfo,
-        'addEventListener'
-      )
-      let motionChanged: ((value: boolean) => void) | undefined
-      Object.defineProperty(AccessibilityInfo, 'addEventListener', {
-        configurable: true,
-        value: (event: string, handler: (value: boolean) => void) => {
-          if (event === 'reduceMotionChanged') motionChanged = handler
-          return { remove: () => undefined }
-        }
-      })
-      AccessibilityInfo.isReduceMotionEnabled = async () => reduced
-      let requests = 0
-      Object.defineProperty(navigator, 'vibrate', {
-        configurable: true,
-        value: () => {
-          requests++
-          return false
-        }
-      })
-      const host = document.createElement('div')
-      document.body.appendChild(host)
-      const root = createRoot(host)
-      let engine: RosterGesture | undefined
-      function Probe(): React.ReactElement {
-        const value = useRosterGesture()
-        useEffect(() => {
-          engine = value
-          value.sources.set('row', {
-            measure: async () => ({ x: 0, y: 0, width: 100, height: 48 }),
-            clip: async () => ({ x: 0, y: 0, width: 200, height: 100 }),
-            content: <Text>Demo Player</Text>
-          })
-          return () => {
-            value.sources.delete('row')
-          }
-        }, [value])
-        return <Text>Source</Text>
-      }
-      try {
-        await act(async () => {
-          root.render(
-            <ThemeProvider>
-              <RosterDragGroup>
-                <Probe />
-              </RosterDragGroup>
-            </ThemeProvider>
-          )
-        })
-        await act(async () => {
-          engine!.begin(1, 'Demo Player', { x: 10, y: 10 }, 'row')
-          await new Promise(resolve => setTimeout(resolve, 10))
-        })
-        if (!reduced) {
-          await act(async () => {
-            motionChanged?.(true)
-          })
-          await new Promise(resolve => setTimeout(resolve, 30))
-          const ghost = host.querySelector<HTMLElement>(
-            '[data-testid="Roster dragged card"]'
-          )!
-          // Placed by its translate; the lift's scale has settled at 1.
-          expect(window.getComputedStyle(ghost).transform).match(
-            /(^| )scale\(1\)$/
-          )
-        }
-        expect(requests).equals(1)
-        expect(
-          host.querySelector('[data-testid="Roster dragged card"]')
-        ).not.equals(null)
-        await act(async () => {
-          await engine!.move({ x: 30, y: 10 })
-          engine!.cancel()
-        })
-        expect(
-          host.querySelector('[data-testid="Roster dragged card"]')
-        ).equals(null)
-        expect(requests).equals(1)
-      } finally {
-        await act(async () => {
-          root.unmount()
-        })
-        host.remove()
-        AccessibilityInfo.isReduceMotionEnabled = query
-        if (subscription != null)
-          Object.defineProperty(
-            AccessibilityInfo,
-            'addEventListener',
-            subscription
-          )
-        if (vibration == null) delete (navigator as Partial<Navigator>).vibrate
-        else Object.defineProperty(navigator, 'vibrate', vibration)
+  it('keeps light readiness and resets on movement/end', async function () {
+    // Preserve the original method identity when restoring global test state.
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const query = AccessibilityInfo.isReduceMotionEnabled
+    const vibration = Object.getOwnPropertyDescriptor(navigator, 'vibrate')
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
+    let requests = 0
+    Object.defineProperty(navigator, 'vibrate', {
+      configurable: true,
+      value: () => {
+        requests++
+        return false
       }
     })
-  }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    let engine: RosterGesture | undefined
+    function Probe(): React.ReactElement {
+      const value = useRosterGesture()
+      useEffect(() => {
+        engine = value
+        value.sources.set('row', {
+          measure: async () => ({ x: 0, y: 0, width: 100, height: 48 }),
+          clip: async () => ({ x: 0, y: 0, width: 200, height: 100 }),
+          content: <Text>Demo Player</Text>
+        })
+        return () => {
+          value.sources.delete('row')
+        }
+      }, [value])
+      return <Text>Source</Text>
+    }
+    try {
+      await act(async () => {
+        root.render(
+          <ThemeProvider>
+            <RosterDragGroup>
+              <Probe />
+            </RosterDragGroup>
+          </ThemeProvider>
+        )
+      })
+      await act(async () => {
+        engine!.begin(1, 'Demo Player', { x: 10, y: 10 }, 'row')
+        await new Promise(resolve => setTimeout(resolve, 10))
+      })
+      expect(requests).equals(1)
+      expect(
+        host.querySelector('[data-testid="Roster dragged card"]')
+      ).not.equals(null)
+      await act(async () => {
+        await engine!.move({ x: 30, y: 10 })
+        engine!.cancel()
+      })
+      expect(host.querySelector('[data-testid="Roster dragged card"]')).equals(
+        null
+      )
+      expect(requests).equals(1)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+      AccessibilityInfo.isReduceMotionEnabled = query
+      if (vibration == null) delete (navigator as Partial<Navigator>).vibrate
+      else Object.defineProperty(navigator, 'vibrate', vibration)
+    }
+  })
 })

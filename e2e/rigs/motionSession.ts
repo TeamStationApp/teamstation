@@ -7,23 +7,21 @@ import {
   type Accepted,
   checkMotion,
   type MotionReport,
-  type MotionSamples,
-  seriesOf
+  type MotionSamples
 } from '../core/motion'
 import type { HarnessContext, WebSession } from '../core/spec'
 import { recordPage } from '../core/video'
 import { opposedEases } from './opposedEases'
 
 /**
- * A signed-in browser whose state changes are wrapped in `checkMotion`, with
- * motion on or with Reduce Motion, for the scenarios that prove them.
+ * A signed-in browser whose state changes are wrapped in `checkMotion`, for the
+ * scenarios that prove them.
  */
 
 /** A signed-in browser and the motion checks run in it. */
 export interface Session {
   ctx: HarnessContext
   web: WebSession
-  reduced: boolean
   reports: MotionReport[]
   /** Whether each change is checked, or only made; checked when not given. */
   checked?: boolean
@@ -32,26 +30,24 @@ export interface Session {
 }
 
 /**
- * A browser of `size`, Reduce Motion on with `reduced`, taking touches with
- * `touch`, signed in as `role`. With `observeNetwork` the scenario can answer
- * the page's requests itself. The checks need the puppeteer page, so a mesh
- * browser's row is Blocked here, naming the gap, before any step is taken.
+ * A browser of `size`, taking touches with `touch`, signed in as `role`. With
+ * `observeNetwork` the scenario can answer the page's requests itself. The
+ * checks need the puppeteer page, so a mesh browser's row is Blocked here,
+ * naming the gap, before any step is taken.
  */
 export async function session(
   ctx: HarnessContext,
   role: string,
   size: { width: number; height: number },
-  reduced = false,
   /** A phone's screen: touches, and a mobile page. */
   touch = false,
   observeNetwork = false
 ): Promise<Session> {
   const web = await ctx.browser(size, {
-    ...(reduced ? { reducedMotion: true } : {}),
     ...(touch ? { touch: size } : {}),
     ...(observeNetwork ? { observeNetwork } : {})
   })
-  const s = sessionOf(ctx, web, reduced)
+  const s = sessionOf(ctx, web)
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn(role, web.m)
   return s
@@ -61,29 +57,18 @@ export async function session(
  * The motion session of a browser a scenario opened itself. A mesh browser's
  * row is Blocked here, before its changes are made, as `session` does.
  */
-export function sessionOf(
-  ctx: HarnessContext,
-  web: WebSession,
-  reduced = false
-): Session {
+export function sessionOf(ctx: HarnessContext, web: WebSession): Session {
   pageFor(web, MOTION_FRAMES_GAP)
-  return { ctx, web, reduced, reports: [] }
+  return { ctx, web, reports: [] }
 }
 
 export interface MotionOptions {
   settledOk?: boolean
   settleMs?: number
   /**
-   * With Reduce Motion on, the blocks (by test id) that open and close as they
-   * do for everyone, and push what is below them: a `reduced-slide` of no more
-   * than their heights changed by, with the column's gap, is that push, and is
-   * dropped. Every other flag stands.
-   */
-  pushedBy?: string[]
-  /**
    * A block (by test id) whose own height eases against that of a row above
    * it: a small jump of its bottom that only the two together make
-   * (`opposedEases`) is dropped, with motion on too. Every other flag stands.
+   * (`opposedEases`) is dropped. Every other flag stands.
    */
   opposed?: string
 }
@@ -183,11 +168,10 @@ async function checked(
 ): Promise<MotionReport> {
   const found = await checkMotion(
     pageFor(s.web, MOTION_FRAMES_GAP),
-    s.reduced ? `${label} (reduced)` : label,
+    label,
     act,
     {
       dir: s.ctx.artifact('motion'),
-      reducedMotion: s.reduced,
       stripAlways: true,
       ...(options.settleMs === undefined ? {} : { maxMs: options.settleMs }),
       // A sheet's modal is a transparent frame the size of the window, there
@@ -196,68 +180,11 @@ async function checked(
       ignore: ['[dialog]', ...ignore]
     }
   )
-  const report = withoutOpposed(
-    s,
-    withoutPushes(s, found, options.pushedBy ?? []),
-    options.opposed
-  )
+  const report = withoutOpposed(s, found, options.opposed)
   s.reports.push(
     options.settledOk === true ? { ...report, changed: true } : report
   )
   return report
-}
-
-/** The gap of the page's column, which a block that comes or goes takes along. */
-const COLUMN_GAP = 16
-
-/**
- * The report without what `blocks` pushed (`MotionOptions.pushedBy`), each
- * flag it leaves out written to the run's `motion-pushed.log` with its size
- * and the most it could be. The heights are of the check's own first and last
- * frames: a cell open at its end is closed by the strip drawn after it.
- */
-function withoutPushes(
-  s: Session,
-  report: MotionReport,
-  blocks: string[]
-): MotionReport {
-  if (!s.reduced || blocks.length === 0) return report
-  const { samples }: { samples: MotionSamples } = JSON.parse(
-    readFileSync(report.report, 'utf8')
-  )
-  const series = seriesOf(samples)
-  const heightAt = (block: string, frame: number): number =>
-    Math.max(
-      0,
-      ...Object.entries(samples.tracks)
-        .filter(([, { label }]) => label === block)
-        .map(([id]) => series.get(id)?.[frame]?.[3] ?? 0)
-    )
-  const grown = blocks.map(
-    block => heightAt(block, samples.frames.length - 1) - heightAt(block, 0)
-  )
-  const most = Math.max(
-    ...grown.map(Math.abs),
-    Math.abs(grown.reduce((sum, height) => sum + height, 0))
-  )
-  const pushed = report.flags.filter(
-    ({ kind, px }) =>
-      kind === 'reduced-slide' &&
-      px !== undefined &&
-      most > 0 &&
-      // A flag's size is given to a tenth of a pixel.
-      px <= most + COLUMN_GAP + 0.05
-  )
-  if (pushed.length === 0) return report
-  appendFileSync(
-    s.ctx.artifact('motion-pushed.log'),
-    `${report.label}: ${blocks.map((block, i) => `${block} ${grown[i].toFixed(1)} px`).join(', ')}; at most ${(most + COLUMN_GAP).toFixed(1)} px\n` +
-      pushed.map(({ detail }) => `  ${detail}\n`).join('')
-  )
-  return {
-    ...report,
-    flags: report.flags.filter(flag => !pushed.includes(flag))
-  }
 }
 
 /**

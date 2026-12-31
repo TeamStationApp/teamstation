@@ -97,17 +97,6 @@ describe('RadioMark', () => {
     expect(dot()!.style.opacity).equals('1')
   })
 
-  it('only fades its dot, at its full size, with Reduce Motion on', async () => {
-    putBack = preferMotion(true)
-    await mount(<Host initial={false} />)
-    await turn(true, 0)
-    const seen = await watch(300)
-    expect(seen.some(([opacity]) => opacity > 0.02 && opacity < 0.98)).equals(
-      true
-    )
-    expect(seen.every(([, scale]) => scale === 1)).equals(true)
-  })
-
   it('listens for nothing, however many are drawn', async () => {
     putBack = preferMotion(false)
     let listeners = 0

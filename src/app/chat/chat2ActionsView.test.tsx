@@ -1,7 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
-import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
@@ -223,14 +222,12 @@ function laidOutAsDrawn(heights: Record<string, number>): () => void {
     Object.defineProperty(proto, 'offsetHeight', height)
   }
 }
-let reduced = false
 
 describe('chat message presentation', function () {
   // Its tests read fades, eases and exits part-way, and wait them out.
   onSteadyClock()
 
   beforeEach(function () {
-    reduced = false
     Object.defineProperty(globalThis, 'matchMedia', {
       configurable: true,
       value: () => ({ matches: false })
@@ -244,7 +241,7 @@ describe('chat message presentation', function () {
       value: 844
     })
     window.dispatchEvent(new window.Event('resize'))
-    AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
     AccessibilityInfo.isReduceTransparencyEnabled = async () => false
     AccessibilityInfo.addEventListener = () => ({ remove: () => {} })
   })
@@ -1248,247 +1245,6 @@ describe('chat message presentation', function () {
         expect(arrived).within(100, 320)
       })
 
-      /**
-       * Each box's place on screen (its frame's top and its own), height and
-       * fade as drawn now, or none while it is not.
-       */
-      function drawnBoxes(
-        node: HTMLElement
-      ): Record<
-        string,
-        { top: number; height: number; opacity: number } | undefined
-      > {
-        const controls = box(node, 'controls')!
-        const out: Record<
-          string,
-          { top: number; height: number; opacity: number } | undefined
-        > = {}
-        for (const id of ['reactions', 'preview', 'panel']) {
-          const part = box(node, id)
-          const own = part == null ? NaN : px(part, 'top')
-          out[id] =
-            part == null
-              ? undefined
-              : {
-                  top: px(controls, 'top') + (Number.isNaN(own) ? 0 : own),
-                  height: px(part, 'height'),
-                  opacity: opacityOf(layerOf(part))
-                }
-        }
-        return out
-      }
-      /**
-       * Makes a change and samples the boxes while they settle: each fades
-       * out where it stands before it is drawn anywhere else, is drawn in its
-       * new place faint and fades in there, and a box that does not change
-       * stays at full opacity.
-       */
-      async function crossFades(
-        node: HTMLElement,
-        change: () => void,
-        label: string
-      ): Promise<Record<string, boolean>> {
-        const before = drawnBoxes(node)
-        const start = performance.now()
-        flushSync(change)
-        const frames = [
-          drawnBoxes(node),
-          ...(await sample(() => drawnBoxes(node), 480, start)).map(
-            ({ value }) => value
-          )
-        ]
-        const changed: Record<string, boolean> = {}
-        const same = (
-          x: { top: number; height: number } | undefined,
-          y: { top: number; height: number } | undefined
-        ): boolean =>
-          x != null &&
-          y != null &&
-          Math.abs(x.top - y.top) < 0.5 &&
-          Math.abs(x.height - y.height) < 0.5
-        const partWay = (now: { opacity: number } | undefined): boolean =>
-          now != null && now.opacity > 0.01 && now.opacity < 0.99
-        for (const id of ['reactions', 'preview', 'panel']) {
-          const from = before[id]
-          const seen = frames.map(frame => frame[id])
-          const at = seen.findIndex(now => !same(now, from))
-          changed[id] = at >= 0
-          if (at < 0) {
-            for (const [index, now] of seen.entries())
-              expect(now!.opacity, `${label} ${id} still ${index}`).at.least(
-                0.99
-              )
-            continue
-          }
-          if (from != null && at > 0)
-            expect(
-              seen[at - 1]!.opacity,
-              `${label} ${id} faded out where it stood`
-            ).at.most(0.3)
-          else if (from != null)
-            expect.fail(`${label} ${id} left its place in the change's render`)
-          if (from != null)
-            expect(
-              seen.slice(0, at).some(partWay),
-              `${label} ${id} seen fading out`
-            ).equals(true)
-          const arrived = seen[at]
-          if (arrived != null)
-            expect(
-              arrived.opacity,
-              `${label} ${id} drawn in its new place ${JSON.stringify({ from, arrived })}`
-            ).at.most(0.6)
-          for (const now of seen.slice(at))
-            expect(
-              now == null ? undefined : { top: now.top, height: now.height },
-              `${label} ${id} drawn in one new place`
-            ).deep.equals(
-              arrived == null
-                ? undefined
-                : { top: arrived.top, height: arrived.height }
-            )
-          if (arrived != null) {
-            expect(
-              seen.slice(at).some(partWay),
-              `${label} ${id} seen fading in`
-            ).equals(true)
-            expect(seen.at(-1)!.opacity, `${label} ${id} faded in`).equals(1)
-          }
-        }
-        return changed
-      }
-
-      it('V6 under Reduce Motion fades a box out where it stands and in where it goes, and no box has a layout transition', async function () {
-        reduced = true
-        const callbacks = keyboardListeners()
-        Keyboard.metrics = () => ({
-          screenX: 0,
-          screenY: 417,
-          width: 390,
-          height: 844 - 417
-        })
-        const fourRows = 4 * 48 + 3 * rem(0.25)
-        const noLayout = (node: HTMLElement, when: string): void => {
-          for (const id of ['controls', 'reactions', 'preview', 'panel'])
-            expect(
-              propsWith(box(node, id)!, 'layout')?.layout,
-              `${when} ${id}`
-            ).equals(undefined)
-        }
-        // On a phone no box has a layout transition, whose cross-fade would
-        // fade it out and back: a measure that arrives after the 80 ms fade,
-        // while a full entrance would still be measuring, is drawn in place.
-        for (const os of ['ios', 'android']) {
-          Object.defineProperty(Platform, 'OS', {
-            configurable: true,
-            value: os
-          })
-          const phone = await render(
-            <MessageActionOverlay {...overlay({ children: rows })} />
-          )
-          noLayout(phone, `${os} open`)
-          await measurePanel(phone, fiveRows)
-          await wait(110)
-          const late = performance.now()
-          await measurePanel(phone, fourRows)
-          expect(px(panelBox(phone), 'height'), `${os} late measure`).equals(
-            fourRows + rem(1) + 2
-          )
-          noLayout(phone, `${os} late measure`)
-          for (const { value } of await sample(
-            () => drawnBoxes(phone),
-            60,
-            late
-          ))
-            for (const id of ['reactions', 'preview', 'panel'])
-              expect(value[id]!.opacity, `${os} late ${id}`).at.least(0.99)
-          await finish()
-          noLayout(phone, `${os} after`)
-          await act(async () => {
-            root?.unmount()
-          })
-          root = undefined
-        }
-        Object.defineProperty(Platform, 'OS', {
-          configurable: true,
-          value: 'web'
-        })
-        const node = await render(
-          <MessageActionOverlay {...overlay({ children: rows })} />
-        )
-        // Before the entrance has finished, a measure is drawn in its render.
-        await measurePanel(node, fiveRows)
-        expect(px(panelBox(node), 'height')).equals(fiveRows + rem(1) + 2)
-        // The 80 ms fade has ended, but a full entrance's measuring has not:
-        // a late measure is drawn in place, and no box fades out and back.
-        await wait(110)
-        const late = performance.now()
-        await measurePanel(node, fourRows)
-        expect(px(panelBox(node), 'height'), 'late measure').equals(
-          fourRows + rem(1) + 2
-        )
-        for (const { value } of await sample(() => drawnBoxes(node), 60, late))
-          for (const id of ['reactions', 'preview', 'panel'])
-            expect(value[id]!.opacity, `late measure ${id}`).at.least(0.99)
-        await finish()
-        for (const id of ['reactions', 'preview'])
-          expect(propsWith(box(node, id)!, 'exiting')?.exiting, id).equals(
-            undefined
-          )
-        // The Delete swap: the strip leaves, and the preview and the actions
-        // move up to where it was.
-        const swap = await crossFades(
-          node,
-          () => {
-            root!.render(
-              <ThemeProvider>
-                <MessageActionOverlay
-                  {...overlay({ children: rows, reactions: undefined })}
-                />
-              </ThemeProvider>
-            )
-          },
-          'strip'
-        )
-        expect(swap.reactions, 'the strip left').equals(true)
-        expect(box(node, 'reactions')).equals(null)
-        // The confirmation's shorter rows: the panel shrinks.
-        const confirmation = await crossFades(
-          node,
-          () => {
-            const measured = node.querySelector<HTMLElement>(
-              '[aria-label="Reply"]'
-            )!.parentElement as HTMLElement & {
-              __reactLayoutHandler?: (event: unknown) => void
-            }
-            measured.__reactLayoutHandler?.({
-              nativeEvent: {
-                layout: {
-                  x: 0,
-                  y: 0,
-                  width: 200,
-                  height: 3 * 48 + 2 * rem(0.25)
-                }
-              }
-            })
-          },
-          'confirmation'
-        )
-        expect(confirmation.panel, 'the panel shrank').equals(true)
-        // The keyboard closes: the band grows, and the boxes go down.
-        const closed = await crossFades(
-          node,
-          () => {
-            callbacks.get('keyboardDidHide')!(keyboardEvent(844))
-          },
-          'keyboard'
-        )
-        expect(
-          closed.preview || closed.panel,
-          'the keyboard moved a box'
-        ).equals(true)
-      })
-
       it('V7 opens in 200 ms and leaves in 160 ms on Reanimated, with no React Native Animated view', async function () {
         let closed = 0
         const props = overlay({
@@ -1882,54 +1638,6 @@ describe('chat message presentation', function () {
         type Laid = HTMLElement & {
           __reactLayoutHandler?: (event: unknown) => void
         }
-        // Under Reduce Motion the panel fades out to move into the
-        // confirmation: it takes no touches meanwhile, but stays exposed to
-        // assistive technology around Cancel, which has the focus.
-        reduced = true
-        node = await render(<MessageMenu {...menu()} />)
-        await finish()
-        await press('Delete')
-        const cancel = within(panelBox(node), 'Cancel')
-        expect(document.activeElement, 'Cancel has the focus').equals(cancel)
-        // The confirmation's shorter column is measured: the panel shrinks.
-        let confirmColumn: Laid | null = cancel.parentElement
-        while (
-          confirmColumn != null &&
-          confirmColumn.__reactLayoutHandler == null
-        )
-          confirmColumn = confirmColumn.parentElement
-        expect(confirmColumn, 'the measured column').not.equals(null)
-        await act(async () => {
-          confirmColumn!.__reactLayoutHandler?.({
-            nativeEvent: {
-              layout: { x: 0, y: 0, width: 200, height: 3 * 48 + 2 * rem(0.25) }
-            }
-          })
-          await Promise.resolve()
-        })
-        expect(
-          getComputedStyle(panelBox(node)).pointerEvents,
-          'the panel fades to move'
-        ).equals('none')
-        expect(
-          cancel.closest('[aria-hidden="true"]'),
-          'nothing hides the focused Cancel'
-        ).equals(null)
-        // The strip, gone or still fading, is hidden.
-        const goingStrip = box(node, 'reactions')
-        expect(
-          goingStrip == null ? 'true' : goingStrip.getAttribute('aria-hidden'),
-          'the leaving strip is hidden'
-        ).equals('true')
-        await settle()
-        expect(document.activeElement, 'Cancel keeps the focus').equals(cancel)
-        expect(cancel.closest('[aria-hidden="true"]')).equals(null)
-        await act(async () => {
-          root?.unmount()
-        })
-        root = undefined
-        reduced = false
-
         // Cancel while the panel shrinks into the confirmation: the exit
         // fades it from the height it is drawn at, never its end height.
         /** The column the panel measures, above a control in it. */
@@ -2085,55 +1793,6 @@ describe('chat message presentation', function () {
             element => element.textContent === 'Could not copy this message.'
           )!
         expect(revealProps(line)).equals(undefined)
-      })
-
-      it('V9 under Reduce Motion, a close during the fade into the Delete confirmation keeps the panel as drawn and never brings it back', async function () {
-        type Laid = HTMLElement & {
-          __reactLayoutHandler?: (event: unknown) => void
-        }
-        reduced = true
-        const node = await render(<MessageMenu {...menu()} />)
-        await finish()
-        await press('Delete')
-        const cancel = within(panelBox(node), 'Cancel')
-        let column: Laid | null = cancel.parentElement
-        while (column != null && column.__reactLayoutHandler == null)
-          column = column.parentElement
-        expect(column, 'the measured column').not.equals(null)
-        // The confirmation's shorter column: the panel fades out to move.
-        await act(async () => {
-          column!.__reactLayoutHandler?.({
-            nativeEvent: {
-              layout: { x: 0, y: 0, width: 200, height: 3 * 48 + 2 * rem(0.25) }
-            }
-          })
-          await Promise.resolve()
-        })
-        await wait(40)
-        const read = (): { height: number; fade: number } => ({
-          height: px(panelBox(node), 'height'),
-          fade: opacityOf(layerOf(panelBox(node)))
-        })
-        const before = read()
-        expect(before.fade, 'the panel is part-way through its fade').within(
-          0.01,
-          0.99
-        )
-        // Tap the backdrop.
-        const start = performance.now()
-        await act(async () => {
-          ;(
-            node.querySelector('[data-testid="chat-message-spotlight"]')!
-              .children[1] as HTMLElement
-          ).click()
-        })
-        const frames = await sample(read, 120, start)
-        let last = before.fade
-        for (const { at, value } of frames) {
-          expect(value.height, `height at ${at}`).closeTo(before.height, 0.5)
-          expect(value.fade, `opacity at ${at}`).at.most(last + 0.01)
-          last = value.fade
-        }
       })
 
       it('V9 removed without its own exit, the spotlight leaves no action fading over the chat', async function () {
@@ -2434,53 +2093,7 @@ describe('chat message presentation', function () {
       expect(history.scrollTop).equals(137)
     })
 
-    it('uses a short fade for reduced motion and fades safely when the original is gone', async function () {
-      reduced = true
-      let closed = 0
-      const props = overlay({
-        onClosed: () => {
-          closed += 1
-        }
-      })
-      const opened = performance.now()
-      let node = await render(<MessageActionOverlay {...props} />)
-      const layer = (): number =>
-        opacityOf(
-          layerOf(
-            node.querySelector<HTMLElement>(
-              '[data-testid="chat-message-spotlight-preview"]'
-            )!
-          )
-        )
-      const entrance = await sample(layer, 240, opened)
-      // An 80 ms fade, with no move and no lift: done well before a 200 ms
-      // one could be, and not at once.
-      expect(entrance.find(({ value }) => value === 1)!.at).within(80, 144)
-      for (const id of ['preview', 'panel'])
-        expect(
-          moved(
-            node.querySelector<HTMLElement>(
-              `[data-testid="chat-message-spotlight-${id}"]`
-            )!
-          ),
-          id
-        ).equals(false)
-      expect(
-        node.querySelector<HTMLElement>(
-          '[data-testid="chat-message-spotlight-preview"]'
-        )!.style.transform
-      ).equals('')
-      const closing = performance.now()
-      await render(<MessageActionOverlay {...props} closing />)
-      const exit = await sample(layer, 200, closing)
-      // A 60 ms fade back, done before a 160 ms one could be.
-      expect(exit.find(({ value }) => value === 0)!.at).within(60, 108)
-      expect(closed).equals(1)
-      reduced = false
-      await act(async () => {
-        root?.unmount()
-      })
-      root = undefined
+    it('fades safely when the original is gone', async function () {
       const missing: MessageSource = {
         bounds,
         measure: accept => {
@@ -2488,7 +2101,7 @@ describe('chat message presentation', function () {
           return () => {}
         }
       }
-      node = await render(
+      const node = await render(
         <MessageActionOverlay
           {...overlay({ closing: true, source: missing })}
         />

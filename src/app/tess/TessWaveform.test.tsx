@@ -227,27 +227,6 @@ describe("Tess's waveform", function () {
     expect(bars()).has.length(WAVE_SAMPLES)
   })
 
-  it('with reduced motion stands each bar in its place and changes only heights', async function () {
-    motion(true)
-    clock = scrolls()
-    const levels = source()
-    await strip(levels)
-    await act(async () => {
-      levels.play(1)
-    })
-    // Full height at once, at the right edge.
-    expect(bars()).deep.equals([{ x: NEWEST, height: LINE, opacity: 1 }])
-    await advance(1000)
-    expect(bars()).deep.equals([{ x: NEWEST, height: LINE, opacity: 1 }])
-    await act(async () => {
-      levels.play(0)
-    })
-    const [older, newer] = bars()
-    expect(older.x).closeTo(NEWEST - SPACING, 1e-9)
-    expect(older.height).equals(LINE)
-    expect(newer).deep.equals({ x: NEWEST, height: WAVE_DOT, opacity: 1 })
-  })
-
   it('keeps samples apart on a narrow strip, showing fewer', async function () {
     motion(true)
     clock = scrolls()

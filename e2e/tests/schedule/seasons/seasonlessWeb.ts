@@ -61,26 +61,25 @@ export async function seasonlessOf(
 }
 
 /**
- * A browser of `size` signed in as `role`, Reduce Motion on with `reduced`,
- * taking touches with `touch` (a phone's screen, and a mobile page). When the
- * scenario checks motion it needs the puppeteer page, so a mesh browser's row
- * is Blocked here, naming the gap, before any step is taken.
+ * A browser of `size` signed in as `role`, taking touches with `touch` (a
+ * phone's screen, and a mobile page). When the scenario checks motion it needs
+ * the puppeteer page, so a mesh browser's row is Blocked here, naming the gap,
+ * before any step is taken.
  */
 export async function session(
   w: Seasonless,
   role: string,
   size: { width: number; height: number },
-  { reduced = false, touch = false } = {}
+  { touch = false } = {}
 ): Promise<Session> {
   const { ctx } = w
   const web = await ctx.browser(size, {
-    ...(reduced ? { reducedMotion: true } : {}),
     ...(touch ? { touch: size } : {})
   })
   if (w.motion) pageFor(web, MOTION_FRAMES_GAP)
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn(role, web.m)
-  return { ctx, web, checked: w.motion, reduced, reports: [] }
+  return { ctx, web, checked: w.motion, reports: [] }
 }
 
 /**

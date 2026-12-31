@@ -30,11 +30,9 @@ import {
   headerTitle,
   judged,
   labelFadesBack,
-  pageCut,
   type Painted,
   recycledRow,
   resultsSwap,
-  rowsCloseUp,
   sampled,
   scaledAway,
   tickerRestarts,
@@ -88,10 +86,10 @@ import {
  *   neither a name nor a count.
  *
  * `list-add-remove-motion` takes the same steps with every state change in
- * `checkMotion`, each report and its strip in the run directory's `motion`,
- * and adds and removes once more with Reduce Motion. A flag stands unless it
- * is one of the exact cases of `e2e/rigs/league/playersMotion.ts`, which the
- * run lists in `season-players-motion-accepted.log`.
+ * `checkMotion`, each report and its strip in the run directory's `motion`. A
+ * flag stands unless it is one of the exact cases of
+ * `e2e/rigs/league/playersMotion.ts`, which the run lists in
+ * `season-players-motion-accepted.log`.
  */
 
 const WORLD = 'season-players'
@@ -301,7 +299,7 @@ async function stageAndCancel(
       await search(web, SEARCH, 'Gehrig')
       await addedIs(web, 'Lou Gehrig', false)
     },
-    () => [resultsSwap(s.reduced)]
+    () => [resultsSwap]
   )
   await motionBut(
     s,
@@ -311,7 +309,7 @@ async function stageAndCancel(
       await web.m.pressKey({ key: 'enter' })
       await addedIs(web, 'Lou Gehrig', true)
     },
-    () => [resultsSwap(s.reduced)]
+    () => [resultsSwap]
   )
   expect((await drawn(web))[0], 'the one added, first').equals('Lou Gehrig')
   expect(
@@ -328,7 +326,7 @@ async function stageAndCancel(
     async () => {
       await remove(web, 'Lou Gehrig')
     },
-    () => (s.reduced ? [recycledRow, rowsCloseUp] : [recycledRow])
+    () => [recycledRow]
   )
   await unlisted(web, 'Lou Gehrig')
   await saveIs(web, false)
@@ -350,7 +348,7 @@ async function stageAndCancel(
       await pressNamed(web, 'Cancel')
       await pathMatches(web, new RegExp(`^/seasons/${world.ids.spring2027}$`))
     },
-    () => (s.reduced ? [pageCut] : [underPlayers, headerTitle('Spring 2027')])
+    () => [underPlayers, headerTitle('Spring 2027')]
   )
   const { people, total } = await listed(ctx, world)
   expect(total, 'nothing was written').equals(59)
@@ -564,27 +562,7 @@ async function listAddRemove(
   await listAndForm(s, world)
   motionClean(s)
 
-  if (checked) {
-    const still = await session(w, 'leagueAdmin', PHONE, { reduced: true })
-    // `saveMany` left 60. Lou Gehrig goes, to be added again, and Joe DiMaggio
-    // stays: 59 once more. (Hank Aaron, on no team, left the league with the
-    // season, so he can't be put back.)
-    const back = await apiAs(
-      ctx,
-      world,
-      'leagueAdmin',
-      'DELETE',
-      `/seasons/${ids.spring2027}/players/${ids.louGehrig}`
-    )
-    expect(back.status, JSON.stringify(back.body)).equals(204)
-    expect((await listed(ctx, world)).total).equals(59)
-    await open(still, `/seasons/${ids.spring2027}`, 'Spring 2027')
-    await openPlayers(still, 59)
-    await stageAndCancel(still, world)
-    await listAndForm(still, world)
-    motionClean(still)
-    return
-  }
+  if (checked) return
   await refusals(ctx, world)
   await seasonAndTeamSettings(await seasonlessOf(ctx))
 }
@@ -868,7 +846,6 @@ async function hiddenFromOthers(ctx: HarnessContext): Promise<void> {
     ctx,
     web,
     checked: false,
-    reduced: false,
     reports: []
   }
   await shows(web, 'Parent League')

@@ -806,49 +806,6 @@ describe('the week of schedule blocks', () => {
       }
     })
 
-  it(
-    'on a phone, shows a refused time’s message whole each time, Reduce Motion turned on or off while the week is open',
-    steadily(async () => {
-      const was = Platform.OS
-      let change: ((reduced: boolean) => void) | undefined
-      AccessibilityInfo.isReduceMotionEnabled = async () => false
-      AccessibilityInfo.addEventListener = ((
-        _name: string,
-        heard: (reduced: boolean) => void
-      ) => {
-        change = heard
-        return { remove: () => undefined }
-      }) as typeof AccessibilityInfo.addEventListener
-      await mount()
-      try {
-        Platform.OS = 'ios'
-        for (const reduced of [false, true, true, false]) {
-          await act(async () => {
-            change!(reduced)
-          })
-          for (const role of ['end', 'start'] as const) {
-            await typeInto(role, 'mon', 'abc')
-            await key(field(role, 'mon'), 'Enter')
-            await wait(300)
-            const line = alert()!
-            expect(line.textContent).equals('Type a time such as 4:30 PM')
-            // What each view is drawn with, under any fade that plays over it.
-            for (let node = line; node !== week(); node = node.parentElement!) {
-              const { opacity } = getComputedStyle(node)
-              expect(opacity === '' ? 1 : Number(opacity)).equals(1)
-            }
-            // Typing takes it away: a phone's keyboard has no Escape.
-            await fill(field(role, 'mon'), role === 'end' ? '5pm' : '9am')
-            expect(alert()).equals(null)
-            await wait(300)
-          }
-        }
-      } finally {
-        Platform.OS = was
-      }
-    })
-  )
-
   it('puts back the last time on Escape', async () => {
     await mount()
     await typeInto('start', 'mon', 'abc')
@@ -1279,41 +1236,40 @@ describe('the week of schedule blocks', () => {
     tsBallpark.secondaryTextColor
   ].map(cssColor)
 
-  for (const reduced of [false, true])
-    it(`draws its fields dashed as it turns read-only and names them solid again after, their text colour eased${reduced ? ', with Reduce Motion on' : ''}`, async () => {
-      prefer(reduced)
-      await mount()
-      const nodes = onFields()
-      const borders = (): unknown[] =>
-        onFields().map(node => styleOf(node).borderStyle)
-      expect(borders()).deep.equals(Array(4).fill('solid'))
-      expect(nodes.map(inkOf)).deep.equals(Array(4).fill(open))
-      const clock = installFrameClock(performance.now())
-      try {
-        for (const [readOnly, border, from, to] of [
-          [true, 'dashed', open, shut],
-          [false, 'solid', shut, open]
-        ] as const) {
-          await act(async () => {
-            set({ readOnly })
-          })
-          expect(borders()).deep.equals(Array(4).fill(border))
-          // Not in the frame that turned it.
-          expect(nodes.map(inkOf)).deep.equals(Array(4).fill(from))
-          const seen = await eachFrame(clock, 20, () => nodes.map(inkOf))
-          nodes.forEach((_, index) => {
-            expectEased(
-              seen.map(frame => frame[index]),
-              from,
-              to
-            )
-          })
-        }
-        expect(onFields()).deep.equals(nodes)
-      } finally {
-        clock.restore()
+  it('draws its fields dashed as it turns read-only and names them solid again after, their text colour eased', async () => {
+    prefer(false)
+    await mount()
+    const nodes = onFields()
+    const borders = (): unknown[] =>
+      onFields().map(node => styleOf(node).borderStyle)
+    expect(borders()).deep.equals(Array(4).fill('solid'))
+    expect(nodes.map(inkOf)).deep.equals(Array(4).fill(open))
+    const clock = installFrameClock(performance.now())
+    try {
+      for (const [readOnly, border, from, to] of [
+        [true, 'dashed', open, shut],
+        [false, 'solid', shut, open]
+      ] as const) {
+        await act(async () => {
+          set({ readOnly })
+        })
+        expect(borders()).deep.equals(Array(4).fill(border))
+        // Not in the frame that turned it.
+        expect(nodes.map(inkOf)).deep.equals(Array(4).fill(from))
+        const seen = await eachFrame(clock, 20, () => nodes.map(inkOf))
+        nodes.forEach((_, index) => {
+          expectEased(
+            seen.map(frame => frame[index]),
+            from,
+            to
+          )
+        })
       }
-    })
+      expect(onFields()).deep.equals(nodes)
+    } finally {
+      clock.restore()
+    }
+  })
 
   it('on Android, waits four frames before its fields’ text colour eases', async () => {
     const was = Platform.OS

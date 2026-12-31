@@ -1,4 +1,3 @@
-import { masonCommand } from '../../core/masonGap'
 import { eachGrayFrame, frameTimes, videoSize } from '../../core/video'
 import { screenBox } from '../app-shell/screenBox'
 import { type Box, boxOf, flatten, type Node } from './keyboardDock'
@@ -188,39 +187,6 @@ export function named(nodes: Node[], text: string): Box | undefined {
   )
 }
 
-/** The phone as `withoutMotion` asks it: a Mason command by its name. */
-export interface MotionDevice {
-  command: (name: string, args: object) => Promise<unknown>
-}
-
-/**
- * Runs `action` with Android's Remove animations on, as Mason sets it on the
- * phone this session has leased (`setDeviceEmulation`), and puts it back
- * after, whatever came of it. Mason puts it back as the lease ends too. No
- * phone lists `appearance` for it, so a Mason that cannot blocks the row here.
- */
-export async function withoutMotion(
-  m: MotionDevice,
-  action: () => Promise<void>
-): Promise<void> {
-  const commands = ['setDeviceEmulation', 'resetDeviceEmulation']
-  const send = async (name: string, args: object): Promise<void> => {
-    await masonCommand(
-      'appearance',
-      { commands },
-      async () => await m.command(name, args)
-    )
-  }
-  try {
-    await send(commands[0], {
-      mediaFeatures: { 'prefers-reduced-motion': 'reduce' }
-    })
-    await action()
-  } finally {
-    await send(commands[1], {})
-  }
-}
-
 /** A stretch of the picture's rows. */
 export interface Rows {
   top: number
@@ -366,87 +332,6 @@ export function wentBack(path: number[], direction: 1 | -1): number {
     back = Math.max(back, furthest - now)
   }
   return back
-}
-
-/** How much `rows` of a frame vary: near 0 with the page faded out. */
-export function contrastOf(picture: Picture, rows: Rows): number {
-  let sum = 0
-  for (const column of picture.columns) {
-    let mean = 0
-    for (let y = rows.top; y < rows.bottom; y++) mean += column[y]
-    mean /= rows.bottom - rows.top
-    for (let y = rows.top; y < rows.bottom; y++)
-      sum += Math.abs(column[y] - mean)
-  }
-  return sum / ((rows.bottom - rows.top) * picture.columns.length)
-}
-
-/** What a page that fades between two places showed, frame by frame. */
-export interface FadeRead {
-  /** Frames with the page out, or part of the way. */
-  faded: number
-  /** What is left of the page where it is least there: 0 out, 1 whole. */
-  least: number
-  /** Frames that show the page, whole or part of the way, out of its place. */
-  astray: number[]
-}
-
-/** `picture` as it looks at `share` of its opacity over what `out` shows. */
-function dimmed(picture: Picture, out: Picture, share: number): Picture {
-  return {
-    at: picture.at,
-    columns: picture.columns.map((column, i) =>
-      column.map((v, y) => {
-        const under = out.columns[i][y]
-        return Math.round(under + (v - under) * share)
-      })
-    )
-  }
-}
-
-/**
- * Reads a cross-fade. Up to the frame that shows least of the page, every
- * frame must show it as the first does; from there on, as the last does. A
- * frame part of the way is held against its place at its own opacity, down
- * to a fifth of it, under which the picture has too little in it to say.
- */
-export function fadeRead(pictures: Picture[], rows: Rows, slack = 4): FadeRead {
-  const full = pictures.map(picture => contrastOf(picture, rows))
-  const first = full[0]
-  const last = full[full.length - 1]
-  const lowest = Math.min(...full)
-  // Rows can show nothing at one place, as labels that stand between the
-  // columns read. The frames there then tell nothing, nor which is out.
-  const blank = Math.max(first, last) / 10
-  const turn =
-    first < blank
-      ? full.findLastIndex(one => one < blank)
-      : full.indexOf(lowest)
-  const out = pictures[turn]
-  const read: FadeRead = {
-    faded: 0,
-    // Against a place that shows something: a blank one's little is noise.
-    least:
-      lowest /
-      Math.max(Math.min(...[first, last].filter(one => one >= blank)), 1e-6),
-    astray: []
-  }
-  pictures.forEach((picture, n) => {
-    const before = n < turn
-    if ((before ? first : last) < blank) return
-    const place = before ? pictures[0] : pictures[pictures.length - 1]
-    const share = full[n] / Math.max(before ? first : last, 1e-6)
-    if (share < 0.9) read.faded++
-    if (n === turn || share < 0.2) return
-    if (unlike(place, picture, rows) <= slack) return
-    if (
-      share < 0.9 &&
-      unlike(dimmed(place, out, share), picture, rows) <= slack
-    )
-      return
-    read.astray.push(n)
-  })
-  return read
 }
 
 /** The pictures drawn between two times of a recording, in seconds. */

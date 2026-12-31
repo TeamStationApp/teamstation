@@ -35,9 +35,9 @@ import {
   unlisted
 } from '../../../rigs/league/assessmentPeople'
 import {
-  bothModes,
   dialogClosing,
   eased,
+  logged,
   type MotionRun
 } from '../../../rigs/league/draftMotion'
 import { stackSql } from '../../../rigs/umpires/seed'
@@ -786,158 +786,123 @@ async function keyboardFastEntry(ctx: HarnessContext): Promise<void> {
 async function listMotion(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
   const spec = 'e2e/tests/league/assessments/people.e2e.ts'
-  await bothModes(
-    ctx,
-    spec,
-    'list-motion',
-    'people-lists',
-    async (reduced, log, file) => {
-      const roster = await motionRoster(
-        ctx,
-        world,
-        reduced ? 'Quiet people' : 'Moving people',
-        6,
-        false
+  await logged(ctx, spec, 'list-motion', 'people-lists', async (log, file) => {
+    const roster = await motionRoster(ctx, world, 'Moving people', 6, false)
+    const sql = stackSql(ctx)
+    // Two players without a number, for the numbering row.
+    await sql(
+      'update assessment_players set number=null where assessment_id=$1 and number>4',
+      [roster.id]
+    )
+    const web = await signedIn(ctx, world, 'ada', NARROW, {
+      clock: false,
+      path: roster.path
+    })
+    const run: MotionRun = { ctx, web, log, file, sweep: null }
+    const card = '[data-testid="assessment-people"]'
+    const none = '[data-testid="assessment-people-none"]'
+    const error = '[data-testid="assessment-error"]'
+    const gone = async (text: string): Promise<void> => {
+      await until(
+        web,
+        (wanted: string) => !document.body.innerText.includes(wanted),
+        text
       )
-      const sql = stackSql(ctx)
-      // Two players without a number, for the numbering row.
-      await sql(
-        'update assessment_players set number=null where assessment_id=$1 and number>4',
-        [roster.id]
-      )
-      const web = await signedIn(ctx, world, 'ada', NARROW, {
-        clock: false,
-        path: roster.path,
-        reducedMotion: reduced
+    }
+    const settle = async (): Promise<void> => {
+      await new Promise(resolve => setTimeout(resolve, 700))
+    }
+
+    // The pictures and lines, held back until the names are drawn.
+    const people = await holdRequests(web, '*/people?*')
+    try {
+      await web.m.tapOn({ text: '^Players · 6$', timeout: 20000 })
+      await contains(web, 'Number unnumbered players')
+      await people.caught()
+      // Slow to come: the names are drawn alone after a second.
+      await contains(web, roster.players[0].name.split(' ')[0])
+      await settle()
+      await eased(run, 'the players’ pictures and lines come', async () => {
+        await people.release()
+        await settle()
       })
-      const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
-      const card = '[data-testid="assessment-people"]'
-      const none = '[data-testid="assessment-people-none"]'
-      const error = '[data-testid="assessment-error"]'
-      const gone = async (text: string): Promise<void> => {
+    } finally {
+      await people.stop()
+    }
+    await eased(run, 'the players are numbered', async () => {
+      await web.m.tapOn({ text: '^Number unnumbered players.*' })
+      await contains(web, 'Numbered 2 players')
+    })
+    const [first] = roster.players
+    await web.m.tapOn({ text: `^${first.name.split(' ')[0]} .*#1$` })
+    await web.m.tapOn({ text: '^Remove player$', timeout: 15000 })
+    await web.m.assertVisible({ text: '^Remove$', timeout: 15000 })
+    await settle()
+    await eased(
+      run,
+      'a removed player’s row collapses',
+      async () => {
+        await web.m.tapOn({ text: '^Remove$' })
         await until(
           web,
-          (wanted: string) => !document.body.innerText.includes(wanted),
-          text
-        )
-      }
-      const settle = async (): Promise<void> => {
-        await new Promise(resolve => setTimeout(resolve, 700))
-      }
-
-      // The pictures and lines, held back until the names are drawn.
-      const people = await holdRequests(web, '*/people?*')
-      try {
-        await web.m.tapOn({ text: '^Players · 6$', timeout: 20000 })
-        await contains(web, 'Number unnumbered players')
-        await people.caught()
-        // Slow to come: the names are drawn alone after a second.
-        await contains(web, roster.players[0].name.split(' ')[0])
-        await settle()
-        await eased(
-          run,
-          'the players’ pictures and lines come',
-          async () => {
-            await people.release()
-            await settle()
+          (name: string) => {
+            const rows = document.querySelector<HTMLElement>(
+              '[data-testid="assessment-people-rows"]'
+            )
+            return rows !== null && !rows.innerText.includes(name)
           },
-          { pushedBy: [card] }
+          first.name.split(' ')[0]
         )
-      } finally {
-        await people.stop()
-      }
-      await eased(
-        run,
-        'the players are numbered',
-        async () => {
-          await web.m.tapOn({ text: '^Number unnumbered players.*' })
-          await contains(web, 'Numbered 2 players')
-        },
-        { pushedBy: [card] }
-      )
-      const [first] = roster.players
-      await web.m.tapOn({ text: `^${first.name.split(' ')[0]} .*#1$` })
-      await web.m.tapOn({ text: '^Remove player$', timeout: 15000 })
+      },
+      { ignore: dialogClosing('Remove') }
+    )
+
+    // The assessors, down to none.
+    await openPath(ctx, web, roster.path + '/assessors')
+    await contains(web, 'Uma Lee')
+    await settle()
+    for (const [at, name] of ['Uma Lee', 'Ada'].entries()) {
+      await web.m.tapOn({ text: `^${name}.*`, timeout: 15000 })
       await web.m.assertVisible({ text: '^Remove$', timeout: 15000 })
       await settle()
       await eased(
         run,
-        'a removed player’s row collapses',
+        at === 0
+          ? 'a removed assessor’s row collapses'
+          : 'the last assessor’s card collapses for the line',
         async () => {
           await web.m.tapOn({ text: '^Remove$' })
-          await until(
-            web,
-            (name: string) => {
-              const rows = document.querySelector<HTMLElement>(
-                '[data-testid="assessment-people-rows"]'
-              )
-              return rows !== null && !rows.innerText.includes(name)
-            },
-            first.name.split(' ')[0]
-          )
+          if (at === 0) await gone('Uma Lee')
+          else {
+            await element(web, none)
+            await element(web, card, true)
+          }
         },
-        { ignore: dialogClosing('Remove'), pushedBy: [card] }
+        { ignore: dialogClosing('Remove') }
       )
-
-      // The assessors, down to none.
-      await openPath(ctx, web, roster.path + '/assessors')
-      await contains(web, 'Uma Lee')
-      await settle()
-      for (const [at, name] of ['Uma Lee', 'Ada'].entries()) {
-        await web.m.tapOn({ text: `^${name}.*`, timeout: 15000 })
-        await web.m.assertVisible({ text: '^Remove$', timeout: 15000 })
-        await settle()
-        await eased(
-          run,
-          at === 0
-            ? 'a removed assessor’s row collapses'
-            : 'the last assessor’s card collapses for the line',
-          async () => {
-            await web.m.tapOn({ text: '^Remove$' })
-            if (at === 0) await gone('Uma Lee')
-            else {
-              await element(web, none)
-              await element(web, card, true)
-            }
-          },
-          { ignore: dialogClosing('Remove'), pushedBy: [card, none] }
-        )
-      }
-
-      // The page's error line: a numbering that fails.
-      await openPath(ctx, web, roster.path + '/players')
-      await contains(web, 'Number unnumbered players')
-      await settle()
-      const writes = await holdRequests(web, '*' + roster.id + '*', 'POST')
-      try {
-        await web.m.tapOn({ text: '^Number unnumbered players.*' })
-        await writes.caught()
-        await eased(
-          run,
-          'the page’s error grows in',
-          async () => {
-            await writes.fail('The players were not numbered.')
-            await element(web, error)
-          },
-          { pushedBy: [error] }
-        )
-      } finally {
-        await writes.stop()
-      }
-      await eased(
-        run,
-        'Refresh collapses it',
-        async () => {
-          await web.m.tapOn({ text: '^Refresh$' })
-          await element(web, error, true)
-        },
-        // As the draft's: `Expanding`'s height ease under Reduce Motion can
-        // clip Refresh out in one slow frame (tracked in #686).
-        { pushedBy: [error], ignore: reduced ? ['Refresh'] : [] }
-      )
-      await web.close()
     }
-  )
+
+    // The page's error line: a numbering that fails.
+    await openPath(ctx, web, roster.path + '/players')
+    await contains(web, 'Number unnumbered players')
+    await settle()
+    const writes = await holdRequests(web, '*' + roster.id + '*', 'POST')
+    try {
+      await web.m.tapOn({ text: '^Number unnumbered players.*' })
+      await writes.caught()
+      await eased(run, 'the page’s error grows in', async () => {
+        await writes.fail('The players were not numbered.')
+        await element(web, error)
+      })
+    } finally {
+      await writes.stop()
+    }
+    await eased(run, 'Refresh collapses it', async () => {
+      await web.m.tapOn({ text: '^Refresh$' })
+      await element(web, error, true)
+    })
+    await web.close()
+  })
 }
 
 /**
@@ -949,31 +914,19 @@ async function listMotion(ctx: HarnessContext): Promise<void> {
  */
 async function dialogErrors(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
+  await logged(
     ctx,
     'e2e/tests/league/assessments/people.e2e.ts',
     'dialog-errors',
     'assessment-dialog-errors',
-    async (reduced, log, file) => {
-      const roster = await motionRoster(
-        ctx,
-        world,
-        reduced ? 'Quiet dialogs' : 'Moving dialogs',
-        6
-      )
+    async (log, file) => {
+      const roster = await motionRoster(ctx, world, 'Moving dialogs', 6)
       const web = await signedIn(ctx, world, 'ada', NARROW, {
         clock: false,
-        path: roster.path + '/players/add',
-        reducedMotion: reduced
+        path: roster.path + '/players/add'
       })
-      const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
+      const run: MotionRun = { ctx, web, log, file, sweep: null }
       const error = '[data-testid="assessment-dialog-error"]'
-      // The page behind the dialog shows the same error over its list.
-      const lines = [
-        error,
-        '[data-testid="assessment-error"]',
-        '[data-testid="pool-search-error"]'
-      ]
       const settle = async (): Promise<void> => {
         await new Promise(resolve => setTimeout(resolve, 700))
       }
@@ -999,7 +952,7 @@ async function dialogErrors(ctx: HarnessContext): Promise<void> {
               await held.fail('The change was not saved.')
               await element(web, error)
             },
-            { ignore, pushedBy: lines }
+            { ignore }
           )
           await eased(
             run,
@@ -1010,8 +963,7 @@ async function dialogErrors(ctx: HarnessContext): Promise<void> {
               await element(web, error, true)
             },
             {
-              ignore: [...ignore, ...(reduced ? ['Refresh'] : [])],
-              pushedBy: lines
+              ignore
             }
           )
           await held.release()
@@ -1086,30 +1038,17 @@ async function dialogErrors(ctx: HarnessContext): Promise<void> {
       )
       const august = '[aria-label="August"]'
       const day = '[aria-label$="-08-16"]'
-      // The months are shorter than the days: under Reduce Motion the page's
-      // short height ease moves the rest of the centred dialog.
-      const pushedBy = [page('calendar')]
-      await eased(
-        run,
-        'the months open',
-        async () => {
-          await web.m.tapOn({ css: month })
-          await element(web, august)
-          await element(web, '[aria-label^="Choose 2"]', true)
-        },
-        { pushedBy }
-      )
+      await eased(run, 'the months open', async () => {
+        await web.m.tapOn({ css: month })
+        await element(web, august)
+        await element(web, '[aria-label^="Choose 2"]', true)
+      })
       await settle()
-      await eased(
-        run,
-        'a month is chosen',
-        async () => {
-          await web.m.tapOn({ css: august })
-          await element(web, day)
-          await element(web, august, true)
-        },
-        { pushedBy }
-      )
+      await eased(run, 'a month is chosen', async () => {
+        await web.m.tapOn({ css: august })
+        await element(web, day)
+        await element(web, august, true)
+      })
       await settle()
       await fill(web, 'Year', '2014')
       await settle()

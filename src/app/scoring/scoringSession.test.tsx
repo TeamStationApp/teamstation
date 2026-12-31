@@ -1460,7 +1460,6 @@ describe('swapping from the scoring menu', function () {
           find: reason,
           side: 'marginTop',
           gap: 12,
-          reduced: false,
           show: async () => {
             await act(async () => {
               refuse()

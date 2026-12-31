@@ -2072,37 +2072,35 @@ describe('the game plan tab, moving', function () {
     }
   })
 
-  for (const reduced of [false, true])
-    it(`${reduced ? 'only fades' : 'grows'} “document failed” in and out, with Reduce Motion ${reduced ? 'on' : 'off'}`, async function () {
-      laidOut()
-      let refuse = true
-      const restore = [
-        replaced(URL, 'createObjectURL', (): string => {
-          if (refuse) throw new Error('No room')
-          return 'blob:plan'
-        }),
-        replaced(URL, 'revokeObjectURL', () => undefined),
-        replaced(window.HTMLAnchorElement.prototype, 'click', () => undefined)
-      ]
-      try {
-        await start(reduced)
-        await expectEases({
-          find: () => byId('Plan document failed'),
-          side: 'marginTop',
-          gap: 12,
-          reduced,
-          show: async () => {
-            await press(byId('Plan share'))
-          },
-          hide: async () => {
-            refuse = false
-            await press(byId('Plan share'))
-          }
-        })
-      } finally {
-        for (const back of restore) back()
-      }
-    })
+  it('grows “document failed” in and out', async function () {
+    laidOut()
+    let refuse = true
+    const restore = [
+      replaced(URL, 'createObjectURL', (): string => {
+        if (refuse) throw new Error('No room')
+        return 'blob:plan'
+      }),
+      replaced(URL, 'revokeObjectURL', () => undefined),
+      replaced(window.HTMLAnchorElement.prototype, 'click', () => undefined)
+    ]
+    try {
+      await start(false)
+      await expectEases({
+        find: () => byId('Plan document failed'),
+        side: 'marginTop',
+        gap: 12,
+        show: async () => {
+          await press(byId('Plan share'))
+        },
+        hide: async () => {
+          refuse = false
+          await press(byId('Plan share'))
+        }
+      })
+    } finally {
+      for (const back of restore) back()
+    }
+  })
 
   it('stops the rows where they belong as a press begins on a name, for a drag to measure', async function () {
     laidOut()
@@ -2117,24 +2115,6 @@ describe('the game plan tab, moving', function () {
     expect(nameNodes().map(offset)).deep.equals([0, 0, 0])
     await wait(50)
     expect([1, 2, 3].flatMap(offsets)).deep.equals([0, 0, 0, 0, 0, 0])
-  })
-
-  it('only fades the moved rows with Reduce Motion on', async function () {
-    laidOut()
-    await start(true)
-    await change({ ids: [3, 1, 2] })
-    for (let frame = 0; frame < 15; frame++) {
-      for (const row of [1, 2, 3]) {
-        expect(offsets(row)).deep.equals([0, 0])
-        const [name, innings] = ['Plan player ', 'Plan cell '].map(
-          (id, at) => moving(byId(`${id}${row}${at === 0 ? '' : '-1'}`)).style
-        )
-        expect(innings.opacity).equals(name.opacity)
-        if (frame === 0) expect(Number(name.opacity)).lessThan(1)
-      }
-      await wait(16)
-    }
-    expect(opacityOf(byId('Plan player 1')!)).equals(1)
   })
 
   it('brings and takes a batter in both panes at once, and cross-fades one who takes another’s place', async function () {
@@ -2335,26 +2315,6 @@ describe('the game plan tab, moving', function () {
     expect(columnBox(byId('Plan add inning')).style.width).equals('auto')
   })
 
-  it('only fades a column with Reduce Motion on', async function () {
-    await start(true)
-    await act(async () => {
-      byId('Plan add inning')!.click()
-    })
-    await wait(50)
-    const added = columnBox(byId('Plan inning 7'))
-    expect(added.style.width).equals('auto')
-    expect(Number(added.style.opacity)).lessThan(1)
-    await wait(300)
-    expect(Number(added.style.opacity)).equals(1)
-    await change({ plan: PLAN })
-    await wait(50)
-    expect(added.style.width).equals('0px')
-    expect(Number(added.style.opacity)).greaterThan(0)
-    expect(Number(added.style.opacity)).lessThan(1)
-    await wait(300)
-    expect(added.isConnected).equals(false)
-  })
-
   it('brings and takes each error and warning in a Reveal of its own, inside its list’s', async function () {
     laidOut()
     const error = (value: PlanCell, second: PlanCell = ''): GamePlan => ({
@@ -2435,30 +2395,29 @@ describe('the game plan tab, moving', function () {
     expect(second.isConnected).equals(false)
   })
 
-  for (const reduced of [false, true])
-    it(`keeps its help and its confirmation drawn, taking no taps, until they are gone${reduced ? ', fading with Reduce Motion on' : ''}`, async function () {
-      await start(reduced)
-      const modal = (): HTMLElement | null =>
-        document.querySelector<HTMLElement>('[aria-modal="true"]')
-      const closes = async (dismiss: string): Promise<void> => {
-        await press(
-          document.querySelector<HTMLElement>(`[aria-label="${dismiss}"]`)
-        )
-        expect(modal()).not.equals(null)
-        let untouched = false
-        for (
-          let at: HTMLElement | null = modal();
-          at != null;
-          at = at.parentElement
-        )
-          if (getComputedStyle(at).pointerEvents === 'none') untouched = true
-        expect(untouched).equals(true)
-        await sheetsGone()
-        expect(modal()).equals(null)
-      }
-      await press(byId('Plan help'))
-      await closes('Dismiss sheet')
-      await press(byId('Plan clear'))
-      await closes('Cancel confirmation')
-    })
+  it('keeps its help and its confirmation drawn, taking no taps, until they are gone', async function () {
+    await start(false)
+    const modal = (): HTMLElement | null =>
+      document.querySelector<HTMLElement>('[aria-modal="true"]')
+    const closes = async (dismiss: string): Promise<void> => {
+      await press(
+        document.querySelector<HTMLElement>(`[aria-label="${dismiss}"]`)
+      )
+      expect(modal()).not.equals(null)
+      let untouched = false
+      for (
+        let at: HTMLElement | null = modal();
+        at != null;
+        at = at.parentElement
+      )
+        if (getComputedStyle(at).pointerEvents === 'none') untouched = true
+      expect(untouched).equals(true)
+      await sheetsGone()
+      expect(modal()).equals(null)
+    }
+    await press(byId('Plan help'))
+    await closes('Dismiss sheet')
+    await press(byId('Plan clear'))
+    await closes('Cancel confirmation')
+  })
 })

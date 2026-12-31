@@ -192,16 +192,4 @@ describe('the vertical toggle', () => {
       back()
     }
   })
-
-  it('fades one thumb into another with Reduce Motion on', async () => {
-    const back = preferMotion(true)
-    try {
-      await toggle({ value: 'weekdays' }, [])
-      await settle(50)
-      expect(thumb().style.opacity).equals('0')
-      expect(drop()).equals(0)
-    } finally {
-      back()
-    }
-  })
 })

@@ -351,61 +351,60 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
       document.body.replaceChildren()
     }
   })
-  for (const reduced of [false, true])
-    it(`draws again only the divisions a choice changes, however many there are${reduced ? ', with Reduce Motion on' : ''}`, async () => {
-      const putBack = preferMotion(reduced)
-      try {
-        const drawn: string[] = []
-        const divisions = ['a', 'b'].flatMap(league =>
-          Array.from({ length: 20 }, (_, index) => {
-            const id = `${league}${index}`
-            const division = group('division', id, id, `league_${league}`)
-            // Read once each time its row is drawn.
-            return Object.defineProperty(division, 'imageUrl', {
-              get: () => {
-                drawn.push(id)
-                return null
-              }
-            })
+  it('draws again only the divisions a choice changes, however many there are', async () => {
+    const putBack = preferMotion(false)
+    try {
+      const drawn: string[] = []
+      const divisions = ['a', 'b'].flatMap(league =>
+        Array.from({ length: 20 }, (_, index) => {
+          const id = `${league}${index}`
+          const division = group('division', id, id, `league_${league}`)
+          // Read once each time its row is drawn.
+          return Object.defineProperty(division, 'imageUrl', {
+            get: () => {
+              drawn.push(id)
+              return null
+            }
           })
-        )
-        let choice: ParentChoice = { divisionIds: [] }
-        const draw = (): React.ReactElement => (
-          <ThemeProvider>
-            <ParentChooser
-              kind="team"
-              leagues={[]}
-              divisions={divisions}
-              choice={choice}
-              onChange={next => {
-                choice = next
-                root!.render(draw())
-              }}
-            />
-          </ThemeProvider>
-        )
-        await mount(<></>)
-        await act(async () => {
-          root!.render(draw())
         })
-        await settle()
-        drawn.length = 0
-        // The first choice rules out the other league's twenty.
-        await press('a0')
-        expect(new Set(drawn).size).equals(21)
-        expect(drawn.filter(id => id.startsWith('a'))).deep.equals(['a0'])
-        drawn.length = 0
-        await press('a1')
-        expect(drawn).deep.equals(['a1'])
-        expect(choice.divisionIds).deep.equals(['a0', 'a1'])
-        drawn.length = 0
-        await press('a0')
-        expect(drawn).deep.equals(['a0'])
-        expect(choice.divisionIds).deep.equals(['a1'])
-      } finally {
-        putBack()
-      }
-    })
+      )
+      let choice: ParentChoice = { divisionIds: [] }
+      const draw = (): React.ReactElement => (
+        <ThemeProvider>
+          <ParentChooser
+            kind="team"
+            leagues={[]}
+            divisions={divisions}
+            choice={choice}
+            onChange={next => {
+              choice = next
+              root!.render(draw())
+            }}
+          />
+        </ThemeProvider>
+      )
+      await mount(<></>)
+      await act(async () => {
+        root!.render(draw())
+      })
+      await settle()
+      drawn.length = 0
+      // The first choice rules out the other league's twenty.
+      await press('a0')
+      expect(new Set(drawn).size).equals(21)
+      expect(drawn.filter(id => id.startsWith('a'))).deep.equals(['a0'])
+      drawn.length = 0
+      await press('a1')
+      expect(drawn).deep.equals(['a1'])
+      expect(choice.divisionIds).deep.equals(['a0', 'a1'])
+      drawn.length = 0
+      await press('a0')
+      expect(drawn).deep.equals(['a0'])
+      expect(choice.divisionIds).deep.equals(['a1'])
+    } finally {
+      putBack()
+    }
+  })
   it('ends team creation by choosing administered leagues and divisions', async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
     api.ownGroups = async role => {

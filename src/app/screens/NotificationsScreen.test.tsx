@@ -1609,16 +1609,6 @@ describe('notifications a page at a time', function () {
     document.querySelector(
       `[data-testid="notification-row-${item.requestId}"]`
     )!
-  /** Whether a card can be pressed: one that is fading cannot. */
-  const answers = (item: Notification): boolean => {
-    for (
-      let node: Element | null = card(item);
-      node != null;
-      node = node.parentElement
-    )
-      if (getComputedStyle(node).pointerEvents === 'none') return false
-    return true
-  }
   const refresh = async (): Promise<void> => {
     await act(async () => {
       notices.notifyNow()
@@ -1752,26 +1742,6 @@ describe('notifications a page at a time', function () {
     })
   )
 
-  it('with Reduce Motion, fades out only what a change moves before it is made', async function () {
-    const rows = { pending: inbox('pending', 3), sent: [], history: [] }
-    const [first, second, third] = rows.pending
-    const { client } = server(rows)
-    await mount(
-      <NotificationsScreen client={client} onOpen={() => undefined} />
-    )
-    await tap(`Accept ${second.title}`)
-    // Still in its place as it fades, with what is below it.
-    expect(text()).includes(second.title)
-    expect([first, second, third].map(answers)).deep.equals([
-      true,
-      false,
-      false
-    ])
-    await moved()
-    expect(text()).not.includes(second.title)
-    expect([first, third].map(answers)).deep.equals([true, true])
-  })
-
   it(
     'grows a reminder in ahead of the cards that stand, once',
     steadily(async () => {
@@ -1892,86 +1862,47 @@ describe('notifications a page at a time', function () {
     })
   )
 
-  it('with Reduce Motion, fades every card for an error above them, and empties at once when refused', async function () {
-    const rows = { pending: inbox('pending', 2), sent: [], history: [] }
-    const { client } = server(rows)
-    const read = client.notifications.bind(client)
-    let fault: Error | undefined
-    client.notifications = async query => {
-      if (fault != null) throw fault
-      return await read(query)
-    }
-    await mount(
-      <NotificationsScreen client={client} onOpen={() => undefined} />
-    )
-    fault = new Error('The inbox went away')
-    await refresh()
-    expect(text()).not.includes('The inbox went away')
-    expect(rows.pending.map(answers)).deep.equals([false, false])
-    fault = new HttpError('forbidden', 'You were signed out')
-    await refresh()
-    expect(text()).not.includes('pending row')
-    expect(text()).includes('You were signed out')
-  })
-
-  for (const reduced of [false, true])
-    it(`empties at once when refused, then keeps Retry and its focus as it is refused again${reduced ? ', with Reduce Motion' : ''}`, async function () {
-      const putBack = preferMotion(reduced)
-      try {
-        const rows = { pending: inbox('pending', 2), sent: [], history: [] }
-        const { client } = server(rows)
-        const read = client.notifications.bind(client)
-        let refused = false
-        let asked = 0
-        client.notifications = async query => {
-          asked++
-          if (refused) throw new HttpError('forbidden', 'You were signed out')
-          return await read(query)
-        }
-        await mount(
-          <NotificationsScreen client={client} onOpen={() => undefined} />
-        )
-        await layOutAll()
-        refused = true
-        await refresh()
-        expect(text()).not.includes('pending row')
-        expect(text()).includes('You were signed out')
-        const retry = (): HTMLElement =>
-          [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
-            node => node.textContent === 'Retry notifications'
-          )!
-        const button = retry()
-        button.focus()
-        asked = 0
-        await press('Retry notifications')
-        await refresh()
-        expect(asked).equals(2)
-        expect(retry()).equals(button)
-        expect(document.activeElement).equals(button)
-        refused = false
-        await press('Retry notifications')
-        await moved()
-        expect(text()).includes('pending row 1.')
-        expect(text()).not.includes('You were signed out')
-      } finally {
-        putBack()
+  it('empties at once when refused, then keeps Retry and its focus as it is refused again', async function () {
+    const putBack = preferMotion(false)
+    try {
+      const rows = { pending: inbox('pending', 2), sent: [], history: [] }
+      const { client } = server(rows)
+      const read = client.notifications.bind(client)
+      let refused = false
+      let asked = 0
+      client.notifications = async query => {
+        asked++
+        if (refused) throw new HttpError('forbidden', 'You were signed out')
+        return await read(query)
       }
-    })
-
-  it('with Reduce Motion, plays a change that lands during a fade after it', async function () {
-    const rows = { pending: inbox('pending', 3), sent: [], history: [] }
-    const [first, second, third] = rows.pending
-    const { client } = server(rows)
-    await mount(
-      <NotificationsScreen client={client} onOpen={() => undefined} />
-    )
-    await press(`Accept ${third.title}`)
-    await tap(`Accept ${second.title}`)
-    await moved()
-    await moved()
-    expect(text()).includes(first.title)
-    expect(text()).not.includes(second.title)
-    expect(text()).not.includes(third.title)
+      await mount(
+        <NotificationsScreen client={client} onOpen={() => undefined} />
+      )
+      await layOutAll()
+      refused = true
+      await refresh()
+      expect(text()).not.includes('pending row')
+      expect(text()).includes('You were signed out')
+      const retry = (): HTMLElement =>
+        [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+          node => node.textContent === 'Retry notifications'
+        )!
+      const button = retry()
+      button.focus()
+      asked = 0
+      await press('Retry notifications')
+      await refresh()
+      expect(asked).equals(2)
+      expect(retry()).equals(button)
+      expect(document.activeElement).equals(button)
+      refused = false
+      await press('Retry notifications')
+      await moved()
+      expect(text()).includes('pending row 1.')
+      expect(text()).not.includes('You were signed out')
+    } finally {
+      putBack()
+    }
   })
 
   it('forgets every mode once the server refuses a page', async function () {

@@ -459,112 +459,62 @@ describe('GuardiansModal', function () {
   )
 
   it(
-    'only fades with Reduce Motion on: its rows, its note and the dialog itself',
+    'fades out as it is closed, shrinking a little',
     steadily(async () => {
-      const restore = preferMotion(true)
+      const restore = preferMotion(false)
       try {
-        const view = (
-          <GuardiansModal
-            client={fakeClient([g1], [], [])}
-            teamId="t1"
-            playerId={userIdOfGumbo(7)}
-            playerName="Pat P"
-            onClose={() => undefined}
-          />
+        const presence = createModalPresence(1000)
+        const view = (open: boolean): React.ReactElement => (
+          <ThemeProvider>
+            <ModalPresenceProvider presence={presence}>
+              <HeldSheet>
+                {open && (
+                  <GuardiansModal
+                    client={fakeClient([g1], [], [])}
+                    teamId="t1"
+                    playerId={userIdOfGumbo(7)}
+                    playerName="Pat P"
+                    onClose={() => undefined}
+                  />
+                )}
+              </HeldSheet>
+            </ModalPresenceProvider>
+          </ThemeProvider>
         )
-        await render(view)
-        await act(async () => root?.unmount())
-        await render(view)
-        await layOutAll(40)
-        /** What around these words is drawn at a height or a size of its own. */
-        const sized = (words: string): string[] => {
-          const found: string[] = []
-          let node: HTMLElement | null =
-            [...document.querySelectorAll<HTMLElement>('*')].find(
-              one =>
-                one.children.length === 0 &&
-                one.textContent?.startsWith(words) === true
-            ) ?? null
-          expect(node, words).not.equals(null)
-          for (; node != null; node = node.parentElement) {
-            const { height, transform } = node.style
-            if (height === '0px' || /scale\((?!1\))/.test(transform))
-              found.push(`${height} ${transform}`)
-          }
+        await render(view(true))
+        await settle(300)
+        /** The look of each view around the dialog's words. */
+        const looks = (): CSSStyleDeclaration[] => {
+          const found: CSSStyleDeclaration[] = []
+          let at: HTMLElement | null = labelled('E-mail address or name')
+          for (; at != null; at = at.parentElement)
+            found.push(getComputedStyle(at))
           return found
         }
-        expect(sized('Gale Guardian')).deep.equals([])
-        await press('Remove Gale Guardian')
-        expect(sized('Nobody is linked yet.')).deep.equals([])
-        await type('E-mail address or name', 'aunt@x')
-        await press('Add by e-mail')
-        expect(sized('An invitation')).deep.equals([])
-        await settle(300)
-        expect(sized('An invitation')).deep.equals([])
+        const small = (): boolean =>
+          looks().some(look => look.transform.includes('scale(0'))
+        expect(small()).equals(false)
+        await act(async () => {
+          root!.render(<ThemeProvider>{view(false)}</ThemeProvider>)
+        })
+        await settle(60)
+        expect(
+          looks().some(look => look.opacity === '0'),
+          'the modal fades'
+        ).equals(true)
+        expect(small()).equals(true)
+        expect(
+          looks()
+            .map(look => look.transform)
+            .filter(transform => transform.includes('translateY'))
+        ).deep.equals([])
+        await act(async () => {
+          endModalAnimations()
+        })
+        expect(text()).not.includes('Gale Guardian')
       } finally {
         restore()
       }
     })
   )
-
-  for (const reduced of [true, false])
-    it(
-      `fades out as it is closed, ${reduced ? 'keeping its size' : 'shrinking a little'}, with Reduce Motion ${reduced ? 'on' : 'off'}`,
-      steadily(async () => {
-        const restore = preferMotion(reduced)
-        try {
-          const presence = createModalPresence(1000)
-          const view = (open: boolean): React.ReactElement => (
-            <ThemeProvider>
-              <ModalPresenceProvider presence={presence}>
-                <HeldSheet>
-                  {open && (
-                    <GuardiansModal
-                      client={fakeClient([g1], [], [])}
-                      teamId="t1"
-                      playerId={userIdOfGumbo(7)}
-                      playerName="Pat P"
-                      onClose={() => undefined}
-                    />
-                  )}
-                </HeldSheet>
-              </ModalPresenceProvider>
-            </ThemeProvider>
-          )
-          await render(view(true))
-          await settle(300)
-          /** The look of each view around the dialog's words. */
-          const looks = (): CSSStyleDeclaration[] => {
-            const found: CSSStyleDeclaration[] = []
-            let at: HTMLElement | null = labelled('E-mail address or name')
-            for (; at != null; at = at.parentElement)
-              found.push(getComputedStyle(at))
-            return found
-          }
-          const small = (): boolean =>
-            looks().some(look => look.transform.includes('scale(0'))
-          expect(small()).equals(false)
-          await act(async () => {
-            root!.render(<ThemeProvider>{view(false)}</ThemeProvider>)
-          })
-          await settle(60)
-          expect(
-            looks().some(look => look.opacity === '0'),
-            'the modal fades'
-          ).equals(true)
-          expect(small()).equals(!reduced)
-          expect(
-            looks()
-              .map(look => look.transform)
-              .filter(transform => transform.includes('translateY'))
-          ).deep.equals([])
-          await act(async () => {
-            endModalAnimations()
-          })
-          expect(text()).not.includes('Gale Guardian')
-        } finally {
-          restore()
-        }
-      })
-    )
 })

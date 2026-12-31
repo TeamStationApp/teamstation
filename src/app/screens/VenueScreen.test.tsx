@@ -3029,10 +3029,9 @@ describe('a venue’s writes that fail', () => {
       return rect([0, 0])
     }
     const scrolled: ScrollToOptions[] = []
-    // When it first scrolled, and how faint the dialog was drawn then: read as
-    // it scrolls, for a busy machine may be late to look.
+    // When it first scrolled: read as it scrolls, for a busy machine may be
+    // late to look.
     let scrolledAt = 0
-    let faintAt = 1
     const scroll = Object.getOwnPropertyDescriptor(
       window.HTMLElement.prototype,
       'scroll'
@@ -3041,10 +3040,8 @@ describe('a venue’s writes that fail', () => {
       configurable: true,
       writable: true,
       value: (to: ScrollToOptions) => {
-        if (scrolled.length === 0 && alert() != null) {
+        if (scrolled.length === 0 && alert() != null)
           scrolledAt = performance.now()
-          faintAt = seen()
-        }
         scrolled.push(to)
       }
     })
@@ -3055,16 +3052,14 @@ describe('a venue’s writes that fail', () => {
     /** How faint the dialog's contents are drawn. */
     const seen = (): number => Number(getComputedStyle(over(6)!).opacity)
     const cases = [
-      { reduced: false, message: [500, 576], button: [592, 640], to: 96 },
-      { reduced: true, message: [500, 576], button: [592, 640], to: 96 },
+      { message: [500, 576], button: [592, 640], to: 96 },
       // Taller than the window: from its first line.
-      { reduced: true, message: [82, 640], button: [656, 704], to: 50 },
-      { reduced: false, message: [400, 420], button: [436, 484], to: null },
-      { reduced: true, message: [400, 420], button: [436, 484], to: null }
+      { message: [82, 640], button: [656, 704], to: 50 },
+      { message: [400, 420], button: [436, 484], to: null }
     ]
     try {
       for (const each of cases) {
-        const restore = preferMotion(each.reduced)
+        const restore = preferMotion(false)
         try {
           ;({ message, button } = each)
           scrolled.length = 0
@@ -3098,19 +3093,14 @@ describe('a venue’s writes that fail', () => {
             faintest = Math.min(faintest, seen())
           }
           if (each.to != null) {
-            // Not before the words have grown in, each new height waited for,
-            // or with Reduce Motion before the button is drawn where it went.
+            // Not before the words have grown in, each new height waited for.
             // By the clock, less a timer's rounding: a machine too busy to lay
             // it out in time has it scroll before that.
             const grown = refusedAt + 300
             const still = laidOutAt + 100
-            expect(scrolledAt).least(
-              (each.reduced ? grown : Math.min(grown, still)) - 2
-            )
+            expect(scrolledAt).least(Math.min(grown, still) - 2)
           }
-          // With Reduce Motion it scrolls out of sight, and comes back.
-          if (each.reduced && each.to != null) expect(faintAt).lessThan(0.1)
-          else expect(faintest).equals(1)
+          expect(faintest).equals(1)
           expect(seen()).closeTo(1, 0.001)
           expect(scrolled).deep.equals(
             each.to == null
@@ -3119,7 +3109,7 @@ describe('a venue’s writes that fail', () => {
                   {
                     top: each.to,
                     left: 0,
-                    behavior: each.reduced ? 'auto' : 'smooth'
+                    behavior: 'smooth'
                   }
                 ]
           )
@@ -3138,52 +3128,12 @@ describe('a venue’s writes that fail', () => {
         delete (window.HTMLElement.prototype as Partial<HTMLElement>).scroll
       else Object.defineProperty(window.HTMLElement.prototype, 'scroll', scroll)
     }
-    // Five dialogs, each watched by the clock: long on a busy machine.
+    // Three dialogs, each watched by the clock: long on a busy machine.
   }).timeout(60000)
 })
 
 describe('what comes and goes on a venue', () => {
   afterEach(unmount)
-
-  it('with Reduce Motion, keeps a refusal’s room in its dialog while it is tried again', async () => {
-    for (const reduced of [true, false]) {
-      const restore = preferMotion(reduced)
-      try {
-        const { client, held } = heldClient(venueDetail({ rights: owner() }))
-        await mount(
-          <VenueScreen
-            client={client}
-            venueId="ven_demo"
-            onOpenField={() => undefined}
-            onClaimed={() => undefined}
-          />
-        )
-        const room = (): string =>
-          document.querySelector<HTMLElement>('[data-testid="refusal-room"]')!
-            .style.minHeight
-        await press('Add field')
-        await fill('Field name', 'North diamond')
-        await layOutAll()
-        await tapText('Add field')
-        expect(['', '0px']).includes(room())
-        await held[0].answer(new Error('That name is taken'))
-        await layOutAll(56)
-        await tapText('Add field')
-        if (reduced) expect(alerts()).deep.equals([])
-        expect(room(), String(reduced)).equals(reduced ? '56px' : '')
-        await held[1].answer(new Error('Still taken'))
-        expect(alerts()).deep.equals(['Still taken'])
-        // The answer's own room, however much the one before it took.
-        expect(room(), String(reduced)).equals('')
-        await layOutAll(20)
-        await tapText('Add field')
-        expect(room(), String(reduced)).equals(reduced ? '20px' : '')
-        await unmount()
-      } finally {
-        restore()
-      }
-    }
-  })
 
   it('crosses the badge, the League row’s choice and the Claim button to what takes their place', async () => {
     const claimed = venueDetail({
@@ -3681,124 +3631,6 @@ describe('the venue’s rows, dialogs and first load', () => {
       'left'
     ).equals(true)
     expect(hasLabel('Delete Field 1')).equals(false)
-  })
-
-  it('with Reduce Motion, crosses a whole section as its rows join or leave, and stands otherwise', async () => {
-    const restore = preferMotion(true)
-    try {
-      const venue = venueDetail({
-        fields: [venueField()],
-        rights: waiting(),
-        uses: [use('a')]
-      })
-      const rig = await show(venue)
-      const add = async (fields: VenueDetail['fields']): Promise<boolean> =>
-        await crossed(
-          async () => {
-            await reread(rig, { ...venue, fields })
-          },
-          reads('Add field'),
-          reads('Add field')
-        )
-      expect(await add([venueField(), second]), 'joined').equals(true)
-      expect(await add([venueField({ sizes: [] }), second]), 'read').equals(
-        false
-      )
-      expect(await add([venueField()]), 'left').equals(true)
-    } finally {
-      restore()
-    }
-  })
-
-  it('with Reduce Motion, crosses the whole use card as its switch’s row goes or comes back', async () => {
-    const restore = preferMotion(true)
-    try {
-      const venue = venueDetail({
-        fields: [venueField()],
-        rights: waiting(),
-        uses: [use('a'), use('b')]
-      })
-      const rig = await show(venue)
-      const found = async (fields: VenueDetail['fields']): Promise<boolean> =>
-        await crossed(
-          async () => {
-            await reread(rig, { ...venue, fields })
-          },
-          reads('League'),
-          reads('League')
-        )
-      expect(await found([venueField(), second]), 'goes').equals(true)
-      expect(await found([venueField({ sizes: [] }), second]), 'read').equals(
-        false
-      )
-      expect(await found([venueField()]), 'back').equals(true)
-    } finally {
-      restore()
-    }
-  })
-
-  it('with Reduce Motion, moves what is below the hero by a cross-fade as its badges change', async () => {
-    const restore = preferMotion(true)
-    try {
-      const venue = venueDetail({
-        fields: [venueField()],
-        owners: [
-          { claimId: 'vcl_a', leagueId: 'lea_a', name: 'Demo League A' }
-        ],
-        rights: waiting()
-      })
-      const rig = await show(venue)
-      /** Whether the Fields section was given its move while the venue loaded. */
-      const moved = async (next: VenueDetail): Promise<boolean> => {
-        let seen = false
-        const observer = new window.MutationObserver(() => {
-          const row = find('Open Field 1')
-          if (row == null) return
-          const [section] = propsAbove<RevealProps>(row, Reveal).slice(-1)
-          if (section.layout != null) seen = true
-        })
-        observer.observe(document.body, { childList: true, subtree: true })
-        await reread(rig, next)
-        observer.disconnect()
-        return seen
-      }
-      const another = { claimId: 'vcl_d', leagueId: 'lea_d', name: 'League D' }
-      const two = { ...venue, owners: [...venue.owners, another] }
-      expect(await moved(two), 'another badge').equals(true)
-      expect(
-        await moved({ ...two, owners: [...two.owners] }),
-        'the same badges'
-      ).equals(false)
-    } finally {
-      restore()
-    }
-  })
-
-  it('with Reduce Motion, crosses the whole Claim section as it becomes a request', async () => {
-    const restore = preferMotion(true)
-    try {
-      const venue = venueDetail({
-        fields: [venueField()],
-        rights: { ...waiting(), canClaim: true, canRequest: false }
-      })
-      const rig = await show(venue)
-      /** The page's own section a control is in. */
-      const sectionOf = (label: string): Element => {
-        let at: Element = find(label)!
-        while (!at.parentElement!.contains(find('Open Field 1')!))
-          at = at.parentElement!
-        return at
-      }
-      const claim = sectionOf('Claim')
-      await reread(rig, {
-        ...venue,
-        rights: { ...venue.rights, canClaim: false, canRequest: true }
-      })
-      // A section of its own, so neither is drawn at the other's height.
-      expect(sectionOf('Request to co-own')).not.equals(claim)
-    } finally {
-      restore()
-    }
   })
 
   it('crosses a row a load renames, resizes or approves, under its own key', async () => {

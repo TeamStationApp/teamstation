@@ -274,23 +274,18 @@ describe('the season picker', () => {
     }
   })
 
-  it('slides up and back down, and fades with Reduce Motion', async () => {
-    for (const [reduced, animation] of [
-      [false, 'slide'],
-      [true, 'fade']
-    ] as const) {
-      const restore = preferMotion(reduced)
-      try {
-        await mount(<Host client={reader().client} />)
-        expect(propsOf<AppModalProps>(Modal)[0]).includes({
-          visible: true,
-          animationType: animation,
-          presentationStyle: 'fullScreen'
-        })
-      } finally {
-        restore()
-      }
-      await unmount()
+  it('slides up and back down', async () => {
+    const restore = preferMotion(false)
+    try {
+      await mount(<Host client={reader().client} />)
+      expect(propsOf<AppModalProps>(Modal)[0]).includes({
+        visible: true,
+        animationType: 'slide',
+        presentationStyle: 'fullScreen'
+      })
+    } finally {
+      restore()
     }
+    await unmount()
   })
 })

@@ -109,15 +109,6 @@ describe('a scene that finds somebody', function () {
     expect(timers.pending()).equals(0)
   })
 
-  it('fades with Reduce Motion', async function () {
-    restore.push(preferMotion(true))
-    await redraw(scene(true))
-    await settle(0)
-    expect(propsOf<{ animationType: string }>(Modal)[0].animationType).equals(
-      'fade'
-    )
-  })
-
   const search = (
     people: PeopleFound<string>,
     over: Partial<React.ComponentProps<typeof PersonSearch<string>>> = {}

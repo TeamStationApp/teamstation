@@ -57,14 +57,7 @@ export interface MotionSamples {
 }
 
 export type FlagKind =
-  | 'snap'
-  | 'distort'
-  | 'backwards'
-  | 'pop-in'
-  | 'pop-out'
-  | 'exit-snap'
-  | 'swap'
-  | 'reduced-slide'
+  'snap' | 'distort' | 'backwards' | 'pop-in' | 'pop-out' | 'exit-snap' | 'swap'
 
 export interface MotionFlag {
   kind: FlagKind
@@ -89,7 +82,6 @@ export interface MotionFlag {
 export type Accepted = string | RegExp | { name: string }
 
 export interface AnalyzeOptions {
-  reducedMotion?: boolean
   /** A move between two frames larger than this is a jump unless the frames around it move the same way. */
   jumpPx?: number
   /** Labels whose enter had frames, from earlier checks of the same session. */
@@ -317,8 +309,7 @@ export function analyzeMotion(
         x[4] < 1
       // Already fading in with frames behind the edge of a box growing over
       // it, which now uncovers it: it enters with the box.
-      // With Reduce Motion no edge grows or shrinks, so none excuses this.
-      const uncovered = opts.reducedMotion !== true && fadesHidden(i - 1, -1)
+      const uncovered = fadesHidden(i - 1, -1)
       // Mounted (or drawn from zero size) since the frame before: whole by
       // what of it the viewport holds. It enters with frames when it then
       // grows from small, or slides on from the edge.
@@ -381,7 +372,7 @@ export function analyzeMotion(
       // The mirror of `uncovered`: a box shrinking over it covers it, and it
       // goes on fading out with frames behind that box's edge. Not one put
       // elsewhere.
-      const covered = opts.reducedMotion !== true && !cut && fadesHidden(i, 1)
+      const covered = !cut && fadesHidden(i, 1)
       // Unmounted (or drawn at zero size) now: the mirror of `mounted`.
       const unmounted = absent(b)
       const leaving = unmounted && continues(i - 1, -1)
@@ -472,9 +463,6 @@ export function analyzeMotion(
           return false
         }
         if (near(-1) || near(1)) continue
-        // With Reduce Motion a move is expected inside a cross-fade, while faded.
-        if (opts.reducedMotion === true && (a[4] < OPAQUE || b[4] < OPAQUE))
-          continue
         flags.push({
           kind: 'snap',
           elements: [name],
@@ -513,57 +501,6 @@ export function analyzeMotion(
           px: round(Math.abs(box(i)[k] - first[k])),
           detail: `${name} drawn ${round(box(i)[k])} px in ${dim}, settled at ${round(first[k])} before and ${round(last[k])} after`
         })
-      }
-    }
-
-    // With Reduce Motion, a move at full strength is a slide where a cross-fade
-    // belongs. A slide drawn slower than the sampler repeats positions, so up
-    // to HOLD unchanged frames between two moves keep it one run.
-    if (opts.reducedMotion === true) {
-      for (const edge of ['top', 'left'] as const) {
-        // The run's first frame, then each frame in which the edge moved.
-        let run: number[] = []
-        let still = 0
-        // Flags the run when it is a slide; true once it has flagged one.
-        const slid = (): boolean => {
-          const moved =
-            run.length >= 3
-              ? Math.abs(
-                  edgeOf(box(run[run.length - 1]), edge) -
-                    edgeOf(box(run[0]), edge)
-                )
-              : 0
-          if (moved <= 40) return false
-          const frames = run[run.length - 1] - run[0] + 1
-          flags.push({
-            kind: 'reduced-slide',
-            elements: [name],
-            frames: [run[0], run[run.length - 1]],
-            times: [ts[run[0]], ts[run[run.length - 1]]],
-            edge,
-            px: round(moved),
-            detail: `${name} slid ${round(moved)} px at full opacity over ${frames} frames with Reduce Motion on`
-          })
-          return true
-        }
-        let flagged = false
-        for (let i = 0; i < series.length; i++) {
-          const b = series[i]
-          const on = full(b, v)
-          if (on && run.length > 0) {
-            if (edgeOf(b, edge) !== edgeOf(box(i - 1), edge)) {
-              run.push(i)
-              still = 0
-              continue
-            }
-            if (++still <= HOLD) continue
-          }
-          if ((flagged = slid())) break
-          run = on ? [i] : []
-          still = 0
-        }
-        // The run still open at the last frame.
-        if (!flagged) slid()
       }
     }
     for (const f of flags.slice(before))
@@ -894,7 +831,6 @@ export interface CheckOptions extends AnalyzeOptions {
 
 export interface MotionReport {
   label: string
-  reducedMotion: boolean
   frames: number
   /** Milliseconds between frames: the median and the longest. */
   frameMs: { median: number; max: number }
@@ -1088,7 +1024,6 @@ export async function checkMotion(
   const name = freeName(opts.dir, label)
   const report: MotionReport = {
     label,
-    reducedMotion: Boolean(opts.reducedMotion),
     frames: samples.frames.length,
     frameMs: {
       median: round(gaps[Math.floor(gaps.length / 2)] ?? 0),

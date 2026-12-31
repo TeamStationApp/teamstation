@@ -23,7 +23,6 @@ import { recordScreen } from '../../../core/video'
 import { exists } from '../../../core/webReads'
 import { motionPage } from '../../../rigs/app/motionPage'
 import { type AnswerRule, setAnswers } from '../../../rigs/app/pageAnswers'
-import { openReduced } from '../../../rigs/app/reducedPage'
 import { clearSignInLimits, PHONE_WINDOW } from '../../../rigs/coach/coachApp'
 
 /**
@@ -825,14 +824,12 @@ async function readerRefused(
 }
 
 /**
- * An open error whose words change for longer ones and for shorter ones, on
- * the list and on one notice: what is below moves with their height, and an
- * answer refused again leaves it open, as does a read the bell asks for. An
- * answer that is taken closes the list's. The
- * last card gone, the list says that none is left once Retry closes the
- * reason. As the notice's saved line opens above its buttons, none of them is cut off.
- * Then `readerRefused`. The list's closing, its last card and `readerRefused`
- * run under Reduce Motion too.
+ * An open error whose words change for longer ones and for shorter ones, on the
+ * list and on one notice: what is below moves with their height, and an answer
+ * refused again leaves it open, as does a read the bell asks for. An answer
+ * that is taken closes the list's. The last card gone, the list says that none
+ * is left once Retry closes the reason. As the notice's saved line opens above
+ * its buttons, none of them is cut off. Then `readerRefused`.
  */
 async function errorWords(ctx: HarnessContext): Promise<void> {
   const person = await reader(ctx, 'paged')
@@ -1059,26 +1056,12 @@ async function errorWords(ctx: HarnessContext): Promise<void> {
     })
     await m.clearNetworkMocks()
 
-    // 3. The reader refused, with motion and with less of it.
+    // 3. The reader refused.
     await m.openLink({ link: `${ctx.stack.origin}/notifications` })
     await until(row(asked.requestId))
     await hideScrollbar(session)
     await readerRefused(inbox, 'notice', asked.requestId, async () => {
       await person.decline(fifth.requestId)
-    })
-    await openReduced(m, web, ctx.stack.origin, '/notifications')
-    await until(row(asked.requestId))
-    await hideScrollbar(session)
-    await refuseAccept('Not now.')
-    await m.tapOn({ css: accept })
-    await says('Not now.')
-    await m.waitForAnimationToEnd()
-    await listErrorCloses('reduced-list-error-ends')
-    await readerRefused(inbox, 'reduced-notice', asked.requestId, async () => {
-      await person.decline(fourth.requestId)
-    })
-    await lastCardGoes('reduced-last-card', async () => {
-      await openReduced(m, web, ctx.stack.origin, '/notifications')
     })
   }
   await recordScreen(m, ctx.runDir, 'error-words-motion', steps)
@@ -1180,24 +1163,16 @@ function stayed(frames: PlaceFrame[], at: number, what: string): void {
 }
 
 /** The page eased from `from` to its top, and never said its title twice. */
-function easedToTop(
-  frames: PlaceFrame[],
-  from: number,
-  reduced: boolean,
-  what: string
-): void {
+function easedToTop(frames: PlaceFrame[], from: number, what: string): void {
   atRest(frames, 0, what)
   expect(frames[0].at, `${what}: its place before`).closeTo(from, 1)
   const moves = frames.slice(1).map(({ at }, index) => frames[index].at - at)
   expect(Math.min(...moves), `${what}: it never goes back down`).least(-0.5)
-  // Under Reduce Motion it takes 120 ms rather than 220: fewer, longer steps.
-  expect(Math.max(...moves), `${what}: its longest step`).most(
-    from * (reduced ? 0.75 : 0.5)
-  )
+  expect(Math.max(...moves), `${what}: its longest step`).most(from * 0.5)
   expect(
     moves.filter(move => move > 0).length,
     `${what}: the frames it moved in`
-  ).least(reduced ? 3 : 4)
+  ).least(4)
   // The copy is drawn a frame after the scroll it follows, and no later.
   const twice = frames.map(({ below, copy }) => below > 20 && copy > 0.5)
   expect(
@@ -1210,11 +1185,8 @@ function easedToTop(
  * A list changed on a page that is scrolled a little: one title, and no jump,
  * with the lists long, empty, refused, and pressed one straight after another.
  */
-async function changesWhileScrolled(
-  ctx: HarnessContext,
-  reduced: boolean
-): Promise<void> {
-  const name = reduced ? 'reduced-motion' : 'motion'
+async function changesWhileScrolled(ctx: HarnessContext): Promise<void> {
+  const name = 'motion'
   const session = await ctx.browser(PHONE_WINDOW)
   const { m, web } = session
   const { says, until, answers } = inboxOf(ctx, session)
@@ -1235,8 +1207,7 @@ async function changesWhileScrolled(
   }
   /** Notifications opened anew, with no list read before but Pending. */
   const open = async (): Promise<void> => {
-    if (reduced) await openReduced(m, web, ctx.stack.origin, '/notifications')
-    else await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+    await m.openLink({ link: `${ctx.stack.origin}/notifications` })
     await until(rows)
     await hideScrollbar(session)
     await m.waitForAnimationToEnd()
@@ -1302,7 +1273,6 @@ async function changesWhileScrolled(
         await says(nothingSent)
       }),
       down,
-      reduced,
       'Sent'
     )
     await ctx.checkpoint(
@@ -1321,7 +1291,6 @@ async function changesWhileScrolled(
         await until(error)
       }),
       down,
-      reduced,
       'Sent, refused'
     )
     await answers([])
@@ -1365,7 +1334,6 @@ async function changesWhileScrolled(
         await says(nothingSent)
       }),
       down,
-      reduced,
       'three lists, fast, to Sent'
     )
   }
@@ -1381,8 +1349,7 @@ async function changesWhileScrolled(
 async function changeWhileScrolled(ctx: HarnessContext): Promise<void> {
   await ctx.fixture('pending-history')
   await clearSignInLimits(ctx)
-  await changesWhileScrolled(ctx, false)
-  await changesWhileScrolled(ctx, true)
+  await changesWhileScrolled(ctx)
 }
 
 export default defineHarness({

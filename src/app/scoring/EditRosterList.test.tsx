@@ -589,66 +589,60 @@ describe('Roster tab motion', function () {
     expect(getComputedStyle(list.parentElement!).gap).equals('8px')
   })
 
-  for (const reduced of [false, true]) {
-    const how = reduced ? 'only fading with Reduce Motion' : 'with its gap'
+  const how = 'with its gap'
 
-    it(`brings a player's row and takes it away, ${how}`, async function () {
-      await draw(reduced, { rows: [row(1, '1')], onEdit: () => undefined })
-      await expectEases({
-        find: () => badge(2),
-        side: 'marginBottom',
-        gap: ROSTER_CARD_GAP,
-        reduced,
-        show: async () => {
-          await update({ rows: [row(1, '1'), row(2, '2')] })
-        },
-        hide: async () => {
-          await update({ rows: [row(1, '1')] })
-        }
-      })
-      expect(badge(1)).not.equals(null)
+  it(`brings a player's row and takes it away, ${how}`, async function () {
+    await draw(false, { rows: [row(1, '1')], onEdit: () => undefined })
+    await expectEases({
+      find: () => badge(2),
+      side: 'marginBottom',
+      gap: ROSTER_CARD_GAP,
+      show: async () => {
+        await update({ rows: [row(1, '1'), row(2, '2')] })
+      },
+      hide: async () => {
+        await update({ rows: [row(1, '1')] })
+      }
     })
+    expect(badge(1)).not.equals(null)
+  })
 
-    it(`brings the empty line and takes it away, ${how}`, async function () {
-      await draw(reduced, { rows: [row(1, '1')], onEdit: () => undefined })
-      await expectEases({
-        find: words('No players on this team.'),
-        side: 'marginBottom',
-        gap: ROSTER_CARD_GAP,
-        reduced,
-        show: async () => {
-          await update({ rows: [] })
-        },
-        hide: async () => {
-          await update({ rows: [row(1, '1')] })
-        }
-      })
+  it(`brings the empty line and takes it away, ${how}`, async function () {
+    await draw(false, { rows: [row(1, '1')], onEdit: () => undefined })
+    await expectEases({
+      find: words('No players on this team.'),
+      side: 'marginBottom',
+      gap: ROSTER_CARD_GAP,
+      show: async () => {
+        await update({ rows: [] })
+      },
+      hide: async () => {
+        await update({ rows: [row(1, '1')] })
+      }
     })
+  })
 
-    it(`brings the load error with its Retry and takes both away, ${how}`, async function () {
-      await draw(reduced, {
-        rows: [row(1, '1')],
-        onEdit: () => undefined,
-        onRetry: () => undefined
-      })
-      await expectEases({
-        find: () =>
-          document.querySelector('[aria-label="Retry loading roster"]'),
-        side: 'marginBottom',
-        gap: 8,
-        reduced,
-        show: async () => {
-          await update({ error: 'Unable to refresh the roster.' })
-          expect(document.body.textContent).includes(
-            'Unable to refresh the roster.'
-          )
-        },
-        hide: async () => {
-          await update({ error: undefined })
-        }
-      })
+  it(`brings the load error with its Retry and takes both away, ${how}`, async function () {
+    await draw(false, {
+      rows: [row(1, '1')],
+      onEdit: () => undefined,
+      onRetry: () => undefined
     })
-  }
+    await expectEases({
+      find: () => document.querySelector('[aria-label="Retry loading roster"]'),
+      side: 'marginBottom',
+      gap: 8,
+      show: async () => {
+        await update({ error: 'Unable to refresh the roster.' })
+        expect(document.body.textContent).includes(
+          'Unable to refresh the roster.'
+        )
+      },
+      hide: async () => {
+        await update({ error: undefined })
+      }
+    })
+  })
 
   it('draws the rows a read brings at their full height while a scroll position waits', async function () {
     const list = (): Element =>

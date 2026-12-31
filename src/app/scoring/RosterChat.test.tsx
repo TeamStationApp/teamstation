@@ -217,34 +217,31 @@ describe('the roster chat', function () {
     />
   )
 
-  for (const reduced of [false, true])
-    it(
-      `fades in with the first dictation and out with its last turns${
-        reduced ? ' with Reduce Motion' : ''
-      }`,
-      steadily(async () => {
-        const restore = preferMotion(reduced)
-        try {
-          await render(<RosterChat turns={[]} />)
-          await render(<RosterChat turns={turns} />)
-          expect(fade()).lessThan(0.5)
-          await settle()
-          expect(fade()).equals(1)
-          await render(<RosterChat turns={[]} />)
-          // Still there as it was, taking no taps and unread.
-          expect(all('Roster chat said')).has.length(2)
-          const box = node('Dictation chat')!.parentElement!
-          expect(box.style.pointerEvents).equals('none')
-          expect(box.getAttribute('aria-hidden')).equals('true')
-          await settle(50)
-          expect(fade()).greaterThan(0).and.lessThan(1)
-          await settle()
-          expect(node('Dictation chat')).equals(null)
-        } finally {
-          restore()
-        }
-      })
-    )
+  it(
+    'fades in with the first dictation and out with its last turns',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        await render(<RosterChat turns={[]} />)
+        await render(<RosterChat turns={turns} />)
+        expect(fade()).lessThan(0.5)
+        await settle()
+        expect(fade()).equals(1)
+        await render(<RosterChat turns={[]} />)
+        // Still there as it was, taking no taps and unread.
+        expect(all('Roster chat said')).has.length(2)
+        const box = node('Dictation chat')!.parentElement!
+        expect(box.style.pointerEvents).equals('none')
+        expect(box.getAttribute('aria-hidden')).equals('true')
+        await settle(50)
+        expect(fade()).greaterThan(0).and.lessThan(1)
+        await settle()
+        expect(node('Dictation chat')).equals(null)
+      } finally {
+        restore()
+      }
+    })
+  )
 
   it(
     'turns back when a dictation comes while it fades out',

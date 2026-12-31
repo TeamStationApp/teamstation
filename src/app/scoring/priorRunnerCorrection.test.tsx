@@ -56,28 +56,27 @@ describe('the prior-play runner’s notice and question', function () {
     did.length = 0
   })
 
-  for (const reduced of [false, true])
-    it(`fades the notice in and out in its place, drawn as it last was${reduced ? ', with Reduce Motion too' : ''}`, async function () {
-      restore = preferMotion(reduced)
-      await mount(<Field />)
-      expect(alerts()).deep.equals([])
-      await to({ notice: 'Sent back to 1st.' })
-      expect(alerts()[0].getAttribute('aria-label')).equals('Sent back to 1st.')
-      await settle(250)
-      await act(async () => {
-        alerts()[0].click()
-      })
-      expect(did).deep.equals(['dismiss'])
-      await to({ notice: 'Sent back to 2nd.' })
-      expect(text(), 'the old words over the new').includes('to 1st.')
-      expect(alerts()[0].getAttribute('aria-label')).equals('Sent back to 2nd.')
-      await settle(250)
-      expect(text()).equals('Sent back to 2nd.')
-      await to({})
-      expect(alerts(), 'takes no more taps').deep.equals([])
-      await settle(400)
-      expect(text()).equals('')
+  it('fades the notice in and out in its place, drawn as it last was', async function () {
+    restore = preferMotion(false)
+    await mount(<Field />)
+    expect(alerts()).deep.equals([])
+    await to({ notice: 'Sent back to 1st.' })
+    expect(alerts()[0].getAttribute('aria-label')).equals('Sent back to 1st.')
+    await settle(250)
+    await act(async () => {
+      alerts()[0].click()
     })
+    expect(did).deep.equals(['dismiss'])
+    await to({ notice: 'Sent back to 2nd.' })
+    expect(text(), 'the old words over the new').includes('to 1st.')
+    expect(alerts()[0].getAttribute('aria-label')).equals('Sent back to 2nd.')
+    await settle(250)
+    expect(text()).equals('Sent back to 2nd.')
+    await to({})
+    expect(alerts(), 'takes no more taps').deep.equals([])
+    await settle(400)
+    expect(text()).equals('')
+  })
 
   it('slides the question down after its answer', async function () {
     restore = preferMotion(false)

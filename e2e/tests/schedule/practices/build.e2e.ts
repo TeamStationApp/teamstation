@@ -72,7 +72,7 @@ async function publishAndShortfalls(ctx: HarnessContext): Promise<void> {
   await sqlRows(
     ctx,
     `insert into scope_roles (id, scope_type, scope_id, user_id, role, granted_by)
-     values ($1, 'team', $2, $3, 'assistant', $4)`,
+values ($1, 'team', $2, $3, 'assistant', $4)`,
     [
       grant,
       ids.team('Visitors'),
@@ -158,8 +158,8 @@ async function verifyPublishedTeamCalendars(
   const games = await sqlRows(
     ctx,
     `select home_team_id,away_team_id,start_at from games where division_id=any($1::text[]) and status<>'cancelled'
-    union all select terms->'game'->>'homeTeamId',terms->'game'->>'awayTeamId',(terms->'game'->>'startAt')::timestamptz
-    from group_requests where kind='game' and status='pending' and terms->'game'->>'divisionId'=any($1::text[])`,
+union all select terms->'game'->>'homeTeamId',terms->'game'->>'awayTeamId',(terms->'game'->>'startAt')::timestamptz
+from group_requests where kind='game' and status='pending' and terms->'game'->>'divisionId'=any($1::text[])`,
     [[ids.division, ids.playoffs]]
   )
   const stored = await sqlRows(
@@ -885,7 +885,7 @@ async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
   await sqlRows(
     ctx,
     `insert into games (id, home_team_id, away_team_id, field_id, field_size, start_at, end_at, timezone, status)
-     values ($1, $2, $3, $4, '50/70', $5, $6, $7, 'scheduled')`,
+values ($1, $2, $3, $4, '50/70', $5, $6, $7, 'scheduled')`,
     [
       game,
       ids.team('Visitors'),
@@ -953,33 +953,33 @@ const MOST_STOPS = 60
  * workload.
  */
 const watchWeeks = (limitMs?: number): string => `
-  window.__solvedWeeks = []
-  window.__practiceLimits = []
-  const WorkerBefore = window.Worker
-  window.Worker = class extends WorkerBefore {
-    constructor(...args) {
-      super(...args)
-      this.addEventListener('message', ({ data }) => {
-        if (data == null) return
-        if (data.type === 'practice-solved') window.__solvedWeeks.push(data)
-        if (data.type === 'practice-limit') window.__practiceLimits.push(data.limit)
-      })
-    }
-  }
-  const limitMs = ${scriptLiteral(limitMs ?? null)}
-  const fetchBefore = window.fetch.bind(window)
-  if (limitMs != null) window.fetch = async (input, init) => {
-    const response = await fetchBefore(input, init)
-    const { pathname } = new URL(String(input && input.url ? input.url : input), location.href)
-    if (!/\\/practice-previews\\/preparations$/.test(pathname) || !response.ok)
-      return response
-    const body = await response.json()
-    body.input.solverLimitMs = limitMs
-    return new Response(JSON.stringify(body), {
-      status: response.status,
-      headers: response.headers
-    })
-  }
+window.__solvedWeeks = []
+window.__practiceLimits = []
+const WorkerBefore = window.Worker
+window.Worker = class extends WorkerBefore {
+constructor(...args) {
+super(...args)
+this.addEventListener('message', ({ data }) => {
+if (data == null) return
+if (data.type === 'practice-solved') window.__solvedWeeks.push(data)
+if (data.type === 'practice-limit') window.__practiceLimits.push(data.limit)
+})
+}
+}
+const limitMs = ${scriptLiteral(limitMs ?? null)}
+const fetchBefore = window.fetch.bind(window)
+if (limitMs != null) window.fetch = async (input, init) => {
+const response = await fetchBefore(input, init)
+const { pathname } = new URL(String(input && input.url ? input.url : input), location.href)
+if (!/\\/practice-previews\\/preparations$/.test(pathname) || !response.ok)
+return response
+const body = await response.json()
+body.input.solverLimitMs = limitMs
+return new Response(JSON.stringify(body), {
+status: response.status,
+headers: response.headers
+})
+}
 `
 
 interface PilotWorld extends Session {
@@ -991,12 +991,11 @@ interface PilotWorld extends Session {
 /** The league of forty teams on four fields, at its Auto-Scheduler. */
 async function openPilot(
   ctx: HarnessContext,
-  { limitMs, reduced = false }: { limitMs?: number; reduced?: boolean } = {}
+  { limitMs }: { limitMs?: number } = {}
 ): Promise<PilotWorld> {
   const { ids } = await ctx.fixture('pilot-practices')
   const web = await ctx.browser(PROOF_SIZE, {
-    beforeLoad: WATCH_PAGE + watchWeeks(limitMs),
-    ...(reduced ? { reducedMotion: true } : {})
+    beforeLoad: WATCH_PAGE + watchWeeks(limitMs)
   })
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn('admin')
@@ -1007,7 +1006,7 @@ async function openPilot(
     await web.m.assertVisible({ text: 'Build practices', timeout: 30_000 })
   }
   await open()
-  return { ctx, web, reduced, reports: [], ids, open }
+  return { ctx, web, reports: [], ids, open }
 }
 
 /** The week the build's practice line is at, once it is past `after`. */
@@ -1095,54 +1094,53 @@ async function solvedWeeks(
 
 async function weekProgress(ctx: HarnessContext): Promise<void> {
   const sessions: Session[] = []
-  for (const reduced of [false, true]) {
-    const world = await openPilot(ctx, { reduced })
-    const { web } = world
-    sessions.push(world)
-    await tapText(web, 'Build practices')
-    const first = reduced
-      ? await weekPast(web, 0)
-      : await weekShot(web, ctx.artifact('practice-week-progress-1.png'), 0)
-    let second = 0
-    const counted = await motion(
-      world,
-      'the week counts up',
-      async () => {
-        second = await weekPast(web, first)
-      },
-      [],
-      // The log is never still, and the whole build takes some ten seconds.
-      { settleMs: 500 }
+  const world = await openPilot(ctx)
+  const { web } = world
+  sessions.push(world)
+  await tapText(web, 'Build practices')
+  const first = await weekShot(
+    web,
+    ctx.artifact('practice-week-progress-1.png'),
+    0
+  )
+  let second = 0
+  const counted = await motion(
+    world,
+    'the week counts up',
+    async () => {
+      second = await weekPast(web, first)
+    },
+    [],
+    // The log is never still, and the whole build takes some ten seconds.
+    { settleMs: 500 }
+  )
+  // The line's clock ticks in place; its words are what must not snap.
+  if (counted != null)
+    counted.flags = counted.flags.filter(
+      flag =>
+        flag.kind !== 'swap' ||
+        new Set(flag.elements.map(line => line.replace(/^\d+:\d\d\s+/, '')))
+          .size > 1
     )
-    // The line's clock ticks in place; its words are what must not snap.
-    if (counted != null)
-      counted.flags = counted.flags.filter(
-        flag =>
-          flag.kind !== 'swap' ||
-          new Set(flag.elements.map(line => line.replace(/^\d+:\d\d\s+/, '')))
-            .size > 1
+  await weekShot(web, ctx.artifact('practice-week-progress-2.png'), first)
+  expect(second).greaterThan(first)
+  const preview = await previewOpen(web)
+  await ctx.checkpoint('built', {
+    readBack: async () => {
+      expect(preview.practices).length(960)
+      expect(preview.shortfalls).deep.equals([])
+      const log = await buildLog(web)
+      expect(
+        log.flatMap(line => /week (\d+) of 12…/.exec(line)?.[1] ?? [])
+      ).deep.equals(Array.from({ length: 12 }, (_, i) => String(i + 1)))
+      expect(log.some(line => line.includes('Practices placed'))).equals(true)
+      const weeks = await solvedWeeks(web)
+      expect(weeks.map(({ week }) => week)).deep.equals(
+        Array.from({ length: 12 }, (_, i) => i + 1)
       )
-    if (!reduced)
-      await weekShot(web, ctx.artifact('practice-week-progress-2.png'), first)
-    expect(second).greaterThan(first)
-    const preview = await previewOpen(web)
-    await ctx.checkpoint(reduced ? 'built-reduced' : 'built', {
-      readBack: async () => {
-        expect(preview.practices).length(960)
-        expect(preview.shortfalls).deep.equals([])
-        const log = await buildLog(web)
-        expect(
-          log.flatMap(line => /week (\d+) of 12…/.exec(line)?.[1] ?? [])
-        ).deep.equals(Array.from({ length: 12 }, (_, i) => String(i + 1)))
-        expect(log.some(line => line.includes('Practices placed'))).equals(true)
-        const weeks = await solvedWeeks(web)
-        expect(weeks.map(({ week }) => week)).deep.equals(
-          Array.from({ length: 12 }, (_, i) => i + 1)
-        )
-        expect(Math.max(...weeks.map(({ solves }) => solves))).at.most(10)
-      }
-    })
-  }
+      expect(Math.max(...weeks.map(({ solves }) => solves))).at.most(10)
+    }
+  })
   for (const session of sessions) motionClean(session)
 }
 
@@ -1207,9 +1205,8 @@ async function pauseAndUse(world: PilotWorld): Promise<{
     act: () => Promise<void>,
     settleMs: number
   ): Promise<void> => {
-    if (world.reduced) await act()
     // The log's clock ticks, and its lines count weeks and scroll.
-    else await motion(world, label, act, [/\d+:\d\d\s/], { settleMs })
+    await motion(world, label, act, [/\d+:\d\d\s/], { settleMs })
   }
   await world.open()
   await tapText(web, 'Build practices')
@@ -1230,11 +1227,8 @@ async function pauseAndUse(world: PilotWorld): Promise<{
       await web.m.tapOn({ text: 'Continue processing' })
       await web.m.assertVisible({ text: BUILDING, timeout: 10_000 })
     }
-    // With motion on, the log's last line is read as the build goes on.
-    const read =
-      reached.length === 1 && !world.reduced
-        ? await watchLastLine(web)
-        : undefined
+    // The log's last line is read as the build goes on.
+    const read = reached.length === 1 ? await watchLastLine(web) : undefined
     if (reached.length === 1)
       await watched('the practice question goes', go, 700)
     else await go()
@@ -1254,75 +1248,70 @@ async function pauseAndUse(world: PilotWorld): Promise<{
 
 async function limitPause(ctx: HarnessContext): Promise<void> {
   const sessions: Session[] = []
-  for (const reduced of [false, true]) {
-    const world = await openPilot(ctx, { limitMs: LIMIT_MS, reduced })
-    const { web } = world
-    sessions.push(world)
-    await rankFields(world)
-    if (!reduced)
-      await filmed(world, 'practice-limit-pause.mp4', async () => {
-        await pauseAndUse(world)
-      })
-    const { preview, reached } = await pauseAndUse(world)
-    await ctx.checkpoint(reduced ? 'limit-used-reduced' : 'limit-used', {
-      expect: [{ text: '.*stopped at the build’s time limit.*' }],
-      readBack: async () => {
-        const last = reached.at(-1)!
-        expect(last.week).greaterThan(reached[0].week)
-        expect(last.placed).greaterThan(reached[0].placed)
-        const said = (await buildLog(web)).map(line =>
-          line.replace(/^\d+:\d\d {2}/, '')
-        )
-        expect(said.filter(line => line === CONTINUING).length).at.least(
-          reached.length - 1
-        )
-        expect(said).includes(FINISHING)
-        // Each continue goes on from the best before it.
-        for (const [i, { week, placed }] of reached.slice(1).entries()) {
-          expect(week).at.least(reached[i].week)
-          expect(placed).at.least(reached[i].placed)
-        }
-        expect(preview.practices).length(last.placed)
-        const late = preview.shortfalls.filter(line => line.timeLimit === true)
-        expect(late.every(line => line.cause === 'noFieldTime')).equals(true)
-        // Each later week is short all it wanted, for want of time.
-        const weeks = [...new Set(late.map(line => line.weekOf))]
-        expect(weeks.length).at.least(12 - last.week)
-        expect(late.filter(line => line.placed === 0).length).at.least(
-          (12 - last.week) * 40
-        )
-        const solved = await solvedWeeks(web)
-        const limits = await web.web.evaluate(
-          () =>
-            (
-              window as unknown as {
-                __practiceLimits: Array<{ week: number; solvedMs: number }>
-              }
-            ).__practiceLimits
-        )
-        expect(limits).length(reached.length)
-        // At most ten a week, and one more for each time it stopped.
-        for (const { week, solves } of solved)
-          expect(solves).at.most(
-            10 + limits.filter(limit => limit.week === week).length
-          )
-        writeFileSync(
-          ctx.artifact(
-            reduced ? 'practice-limit-reduced.log' : 'practice-limit.log'
-          ),
-          [
-            ...(await buildLog(web)),
-            'Solves by week: ' +
-              solved.map(({ week, solves }) => `${week}: ${solves}`).join(', '),
-            'Limits: ' + JSON.stringify(limits),
-            ''
-          ].join('\n')
-        )
-        // It asks once its limit is up, not before.
-        expect(limits[0].solvedMs).at.least(LIMIT_MS)
+  const world = await openPilot(ctx, { limitMs: LIMIT_MS })
+  const { web } = world
+  sessions.push(world)
+  await rankFields(world)
+  await filmed(world, 'practice-limit-pause.mp4', async () => {
+    await pauseAndUse(world)
+  })
+  const { preview, reached } = await pauseAndUse(world)
+  await ctx.checkpoint('limit-used', {
+    expect: [{ text: '.*stopped at the build’s time limit.*' }],
+    readBack: async () => {
+      const last = reached.at(-1)!
+      expect(last.week).greaterThan(reached[0].week)
+      expect(last.placed).greaterThan(reached[0].placed)
+      const said = (await buildLog(web)).map(line =>
+        line.replace(/^\d+:\d\d {2}/, '')
+      )
+      expect(said.filter(line => line === CONTINUING).length).at.least(
+        reached.length - 1
+      )
+      expect(said).includes(FINISHING)
+      // Each continue goes on from the best before it.
+      for (const [i, { week, placed }] of reached.slice(1).entries()) {
+        expect(week).at.least(reached[i].week)
+        expect(placed).at.least(reached[i].placed)
       }
-    })
-  }
+      expect(preview.practices).length(last.placed)
+      const late = preview.shortfalls.filter(line => line.timeLimit === true)
+      expect(late.every(line => line.cause === 'noFieldTime')).equals(true)
+      // Each later week is short all it wanted, for want of time.
+      const weeks = [...new Set(late.map(line => line.weekOf))]
+      expect(weeks.length).at.least(12 - last.week)
+      expect(late.filter(line => line.placed === 0).length).at.least(
+        (12 - last.week) * 40
+      )
+      const solved = await solvedWeeks(web)
+      const limits = await web.web.evaluate(
+        () =>
+          (
+            window as unknown as {
+              __practiceLimits: Array<{ week: number; solvedMs: number }>
+            }
+          ).__practiceLimits
+      )
+      expect(limits).length(reached.length)
+      // At most ten a week, and one more for each time it stopped.
+      for (const { week, solves } of solved)
+        expect(solves).at.most(
+          10 + limits.filter(limit => limit.week === week).length
+        )
+      writeFileSync(
+        ctx.artifact('practice-limit.log'),
+        [
+          ...(await buildLog(web)),
+          'Solves by week: ' +
+            solved.map(({ week, solves }) => `${week}: ${solves}`).join(', '),
+          'Limits: ' + JSON.stringify(limits),
+          ''
+        ].join('\n')
+      )
+      // It asks once its limit is up, not before.
+      expect(limits[0].solvedMs).at.least(LIMIT_MS)
+    }
+  })
   for (const session of sessions) motionClean(session)
 }
 

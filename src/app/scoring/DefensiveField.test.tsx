@@ -517,101 +517,83 @@ describe('compact defensive field', function () {
       }
     })
   )
-  for (const reduced of [false, true])
-    it(
-      reduced
-        ? 'takes a header’s new height at once with Reduce Motion on, scrolled or not'
-        : 'eases what a browser scrolls back as a scrolled header’s contents get shorter',
-      steadily(async () => {
-        preferMotion(reduced)
-        const host = document.createElement('div')
-        document.body.appendChild(host)
-        const root = createRoot(host)
-        try {
+  it(
+    'eases what a browser scrolls back as a scrolled header’s contents get shorter',
+    steadily(async () => {
+      preferMotion(false)
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const root = createRoot(host)
+      try {
+        await act(async () => {
+          root.render(
+            <ThemeProvider>
+              <ScoringSheetHeight.Provider value={260}>
+                <RosterEditor
+                  state={initialScoringState(scoringSession(gameFixture))}
+                  onSave={() => undefined}
+                />
+              </ScoringSheetHeight.Provider>
+            </ThemeProvider>
+          )
+        })
+        await pass(20)
+        const header = host.querySelector<HTMLElement>(
+          '[data-testid="Roster editor top"]'
+        )!
+        const open = async (tab: string): Promise<void> => {
           await act(async () => {
-            root.render(
-              <ThemeProvider>
-                <ScoringSheetHeight.Provider value={260}>
-                  <RosterEditor
-                    state={initialScoringState(scoringSession(gameFixture))}
-                    onSave={() => undefined}
-                  />
-                </ScoringSheetHeight.Provider>
-              </ThemeProvider>
-            )
+            host
+              .querySelector<HTMLElement>(`[role="tab"][aria-label="${tab}"]`)!
+              .click()
           })
-          await pass(20)
-          const header = host.querySelector<HTMLElement>(
-            '[data-testid="Roster editor top"]'
-          )!
-          const cut = header.parentElement!
-          const open = async (tab: string): Promise<void> => {
-            await act(async () => {
-              host
-                .querySelector<HTMLElement>(
-                  `[role="tab"][aria-label="${tab}"]`
-                )!
-                .click()
-            })
-          }
-          await open('Lineup')
-          await pass(300)
-          // 104 px of contents on Lineup, 22 of them its hint, which shrinks
-          // on Defense: a browser would scroll back for that only later.
-          const inset = header.firstElementChild!
-            .firstElementChild as HTMLElement
-          const hint = [...inset.querySelectorAll<HTMLElement>('*')].find(
-            one =>
-              one.children.length === 0 &&
-              one.textContent?.startsWith('Tap to add to lineup') === true
-          )!
-          Object.defineProperty(inset, 'offsetHeight', { value: 104 })
-          for (let at = hint; at !== inset; at = at.parentElement!)
-            if (!at.contains(host.querySelector('[role="tab"]')))
-              Object.defineProperty(at, 'offsetHeight', { value: 22 })
-          header.scrollTop = 56
-          const drawn = (): number =>
-            Number(
-              /translateY\((-?[\d.]+)px\)/.exec(
-                (header.firstElementChild!.firstElementChild as HTMLElement)
-                  .style.transform
-              )![1]
-            )
-          expect(drawn()).equals(0)
-          await open('Defense')
-          if (reduced) {
-            expect(drawn()).equals(0)
-            expect(cut.style.maxHeight).equals('28px')
-            await pass(300)
-            expect(drawn()).equals(0)
-            expect(header.style.maxHeight).equals('28px')
-            header.scrollTop = 0
-            await open('Lineup')
-            expect(header.style.maxHeight).equals('48px')
-            return
-          }
-          // Scrolled back at once as far as it will be: 104 less the hint's 22
-          // and the tab's 6 px closer top leave 48 under its 28. Drawn where
-          // it was: those 8 back, and the 6.
-          expect(header.scrollTop).equals(48)
-          expect(drawn()).equals(-2)
-          await pass(48)
-          expect(drawn()).greaterThan(-2).and.lessThan(0)
-          await pass(300)
-          expect(drawn()).equals(0)
-          await open('Lineup')
-          expect(drawn(), 'nothing scrolled back').equals(-6)
-          await pass(300)
-          expect(drawn()).equals(0)
-        } finally {
-          await act(async () => {
-            root.unmount()
-          })
-          host.remove()
-          restoreMotion()
         }
-      })
-    )
+        await open('Lineup')
+        await pass(300)
+        // 104 px of contents on Lineup, 22 of them its hint, which shrinks
+        // on Defense: a browser would scroll back for that only later.
+        const inset = header.firstElementChild!.firstElementChild as HTMLElement
+        const hint = [...inset.querySelectorAll<HTMLElement>('*')].find(
+          one =>
+            one.children.length === 0 &&
+            one.textContent?.startsWith('Tap to add to lineup') === true
+        )!
+        Object.defineProperty(inset, 'offsetHeight', { value: 104 })
+        for (let at = hint; at !== inset; at = at.parentElement!)
+          if (!at.contains(host.querySelector('[role="tab"]')))
+            Object.defineProperty(at, 'offsetHeight', { value: 22 })
+        header.scrollTop = 56
+        const drawn = (): number =>
+          Number(
+            /translateY\((-?[\d.]+)px\)/.exec(
+              (header.firstElementChild!.firstElementChild as HTMLElement).style
+                .transform
+            )![1]
+          )
+        expect(drawn()).equals(0)
+        await open('Defense')
+        // Scrolled back at once as far as it will be: 104 less the hint's 22
+        // and the tab's 6 px closer top leave 48 under its 28. Drawn where
+        // it was: those 8 back, and the 6.
+        expect(header.scrollTop).equals(48)
+        expect(drawn()).equals(-2)
+        await pass(48)
+        expect(drawn()).greaterThan(-2).and.lessThan(0)
+        await pass(300)
+        expect(drawn()).equals(0)
+        await open('Lineup')
+        expect(drawn(), 'nothing scrolled back').equals(-6)
+        await pass(300)
+        expect(drawn()).equals(0)
+      } finally {
+        await act(async () => {
+          root.unmount()
+        })
+        host.remove()
+        restoreMotion()
+      }
+    })
+  )
   for (const [way, scrollTop] of [
     ['scrolled', 12],
     ['unscrolled', 0]

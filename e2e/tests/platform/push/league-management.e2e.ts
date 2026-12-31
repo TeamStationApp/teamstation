@@ -307,10 +307,9 @@ function moved(report: MotionReport): string[] {
 }
 
 /**
- * What the umpire notifications screen refuses, under the motion check, with
- * motion on and with Reduce Motion: a save's line under the card, and the
- * words in the Days row, each come and gone. Days itself opens and shuts in
- * its place, moving nothing, at each size.
+ * What the umpire notifications screen refuses, under the motion check: a
+ * save's line under the card, and the words in the Days row, each come and
+ * gone. Days itself opens and shuts in its place, moving nothing, at each size.
  */
 async function refusalMotion(
   ctx: HarnessContext,
@@ -319,13 +318,9 @@ async function refusalMotion(
 ): Promise<void> {
   const reports: MotionReport[] = []
   const shifted: string[] = []
-  const settings = DAYS_SIZES.flatMap(each =>
-    [false, true].map(reduced => ({ ...each, reduced }))
-  )
-  for (const { size, at, reduced } of settings) {
+  for (const { size, at } of DAYS_SIZES) {
     await ready()
     const web = await ctx.browser(size, {
-      reducedMotion: reduced,
       // Without it none of the page's requests are the spec's to answer.
       observeNetwork: true
     })
@@ -339,25 +334,16 @@ async function refusalMotion(
       act: () => Promise<void>,
       still = false
     ): Promise<void> => {
-      const report = await checkMotion(
-        web.page,
-        `${name}${at}${reduced ? '-reduced' : ''}`,
-        act,
-        {
-          dir: ctx.artifact('motion'),
-          reducedMotion: reduced,
-          ignore: [
-            // The shell's mark, for a notification that comes meanwhile.
-            'notification-pending-dot',
-            'Notifications',
-            /^Account, /,
-            /notifications waiting$/i,
-            // With Reduce Motion the row's own box, which draws nothing, is
-            // at its new height at once; what is in it fades.
-            ...(reduced && !still ? ['umpire-notifications-days'] : [])
-          ]
-        }
-      )
+      const report = await checkMotion(web.page, `${name}${at}`, act, {
+        dir: ctx.artifact('motion'),
+        ignore: [
+          // The shell's mark, for a notification that comes meanwhile.
+          'notification-pending-dot',
+          'Notifications',
+          /^Account, /,
+          /notifications waiting$/i
+        ]
+      })
       reports.push(report)
       if (still) shifted.push(...moved(report))
     }
@@ -420,9 +406,7 @@ async function refusalMotion(
       }, DAYS_NAME),
       `the name of Days${at}`
     ).greaterThanOrEqual(120)
-    await web.m.takeScreenshot(
-      ctx.artifact(`umpire-days-refused${at}${reduced ? '-reduced' : ''}.png`)
-    )
+    await web.m.takeScreenshot(ctx.artifact(`umpire-days-refused${at}.png`))
     await change('umpire-days-refusal-gone', async () => {
       await web.m.inputText({ text: '3' })
       await alerts(web, RANGE, false)

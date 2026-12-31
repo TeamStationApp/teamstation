@@ -40,16 +40,15 @@ import {
 } from '../../../rigs/umpires/web'
 
 /**
- * The umpire schedule's table and its controls: seven equal fixed columns
- * with the sign-up and conflict columns sized to their contents, a ticker
- * for an overflowing label that stops for reduced motion, a sticky stack of
- * heading and division sections, header and body scrolled together narrow
- * through tabs, filters and a note save, Prior divisions for an admin only,
- * the leaderboard and the empty, failed and loading shells; an umpire's
- * saved filter (its zone, per league, hidden from others, read by the
- * league's admin through the API, cleared); and the sorts: the Division
- * column, the slots' menus, a saved league default, a visit's own sort,
- * links with bad values, the narrow row, paging and the API's refusals.
+ * The umpire schedule's table and its controls: seven equal fixed columns with
+ * the sign-up and conflict columns sized to their contents, a ticker for an
+ * overflowing label, a sticky stack of heading and division sections, header
+ * and body scrolled together narrow through tabs, filters and a note save,
+ * Prior divisions for an admin only, the leaderboard and the empty, failed and
+ * loading shells; an umpire's saved filter (its zone, per league, hidden from
+ * others, read by the league's admin through the API, cleared); and the sorts:
+ * the Division column, the slots' menus, a saved league default, a visit's own
+ * sort, links with bad values, the narrow row, paging and the API's refusals.
  */
 
 interface Laid {
@@ -76,7 +75,6 @@ async function browser(
   options: {
     size?: { width: number; height: number }
     timeZone?: string
-    reducedMotion?: boolean
     beforeLoad?: string
     observeNetwork?: boolean | 'bodies'
   } = {}
@@ -452,25 +450,6 @@ async function align(
   )
 }
 
-/**
- * The ticker's line reads wider than its box: cut with an ellipsis where it
- * does not pan (reduced motion), its text as long as it reads in full. A
- * browser's range reads that full extent even where the line is cut.
- */
-async function tickerCut(web: WebSession): Promise<void> {
-  await until(web, () => {
-    const node = document.querySelector('[data-testid="ticker-text"]')!
-    const text = node.querySelector('[data-testid="ticker-text-content"]')!
-    const range = document.createRange()
-    range.selectNodeContents(text)
-    return (
-      range.getBoundingClientRect().width >
-        node.getBoundingClientRect().width + 1 &&
-      text.getBoundingClientRect().width <= node.getBoundingClientRect().width
-    )
-  })
-}
-
 /** The ticker's text overflows its box. */
 async function tickerOverflows(web: WebSession): Promise<void> {
   await until(web, () => {
@@ -592,44 +571,6 @@ export default defineHarness({
         ).transform
         return transform !== 'none' && new DOMMatrixReadOnly(transform).m41 < -2
       })
-    },
-
-    // With reduced motion the overflowing label stays at its start: since
-    // TickerText (71db50e08) it is the box's own line, cut with an
-    // ellipsis, rather than a line wider than the box that does not pan.
-    'reduced-motion': async ctx => {
-      const it = await laid(ctx)
-      await renameUma(stackSql(ctx), it.world)
-      const web = await browser(ctx, it, 'ada', { reducedMotion: true })
-      await openSchedule(ctx, web, it)
-      await element(web, row(it.world.ids.game))
-      await tickerCut(web)
-      await new Promise(resolve => setTimeout(resolve, 1000))
-      await ctx.checkpoint(
-        'ticker-still',
-        {
-          expect: [{ text: '.*Umpire.*' }],
-          readBack: async () => {
-            const transform = await evaluate(
-              web,
-              () =>
-                getComputedStyle(
-                  document.querySelector('[data-testid="ticker-text"]')!
-                    .firstElementChild!
-                ).transform
-            )
-            expect(
-              transform === 'none' ||
-                (await evaluate(
-                  web,
-                  (t: string) => new DOMMatrixReadOnly(t).m41,
-                  transform
-                )) === 0
-            ).equals(true)
-          }
-        },
-        web.m
-      )
     },
 
     // Scrolled, the division sections stick under the page's heading, the

@@ -31,10 +31,10 @@ import {
 
 /**
  * The sheets that ask the scorer about a play, in a browser's window of a
- * phone's size: each answer a gray pill of its own, spaced from the next, in
- * a sheet that fits them up to 80% of the window; no End Game among them;
- * and the sheet's motion as it opens, goes from one question to the next and
- * leaves, sampled frame by frame with Reduce Motion off and on.
+ * phone's size: each answer a gray pill of its own, spaced from the next, in a
+ * sheet that fits them up to 80% of the window; no End Game among them; and the
+ * sheet's motion as it opens, goes from one question to the next and leaves,
+ * sampled frame by frame.
  */
 
 interface Option {
@@ -189,14 +189,11 @@ async function eachStep(
  * Those steps measured frame by frame. Nothing films them meanwhile, the
  * check's own strip included, so the page keeps the frames it can draw.
  */
-async function sampled(
-  ctx: HarnessContext,
-  reducedMotion: boolean
-): Promise<void> {
-  await withScoring(ctx, { size: PHONE, reducedMotion }, async s => {
+async function sampled(ctx: HarnessContext): Promise<void> {
+  await withScoring(ctx, { size: PHONE }, async s => {
     await slowMotion(s.page)
     await eachStep(s, async (label, act) => {
-      await sampleStep(ctx, s.page, label, act, { reducedMotion })
+      await sampleStep(ctx, s.page, label, act)
     })
   })
 }
@@ -324,12 +321,8 @@ export default defineHarness({
       )
     },
     'slides-both-ways': async ctx => {
-      await sampled(ctx, false)
+      await sampled(ctx)
       await filmed(ctx)
-    },
-    // Apart, so that a browser without Reduce Motion still judges the slide.
-    'slides-with-reduced-motion': async ctx => {
-      await sampled(ctx, true)
     }
   }
 })

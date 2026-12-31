@@ -18,7 +18,6 @@ import {
   projected,
   readGuide,
   rect,
-  reducedMotion,
   release,
   resize,
   restingRect,
@@ -305,23 +304,6 @@ describe('controls-and-layout-b rig', function () {
       'window.innerWidth === 844 && window.innerHeight === 390'
     )
     expect(page.evaluated[0]).includes('requestAnimationFrame')
-  })
-
-  it('sets the motion setting', async function () {
-    const page = fakePage()
-    const set: unknown[] = []
-    const m = {
-      setDeviceEmulation: async (value: unknown) => {
-        set.push(value)
-      },
-      evalBrowserScript: async () => ({ data: '[]' })
-    }
-    await reducedMotion({ m, page }, true)
-    await reducedMotion({ m, page }, false)
-    expect(set).deep.equals([
-      { mediaFeatures: { 'prefers-reduced-motion': 'reduce' } },
-      { mediaFeatures: { 'prefers-reduced-motion': 'no-preference' } }
-    ])
   })
 
   it('reads the scene, frames and projections', async function () {

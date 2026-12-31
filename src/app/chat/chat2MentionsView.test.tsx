@@ -753,90 +753,82 @@ describe('current-member mention picker', function () {
       expect(closed).equals(1)
     })
 
-  for (const reduced of [false, true])
-    it(`enters the shared full-height scene from below with a reduced-motion fade (${reduced})`, async function () {
-      const saved = Object.getOwnPropertyDescriptor(
-        AccessibilityInfo,
-        'isReduceMotionEnabled'
-      )!
-      Object.defineProperty(AccessibilityInfo, 'isReduceMotionEnabled', {
-        configurable: true,
-        value: async () => reduced
-      })
-      restoreMotion = () =>
-        Object.defineProperty(AccessibilityInfo, 'isReduceMotionEnabled', saved)
-      const originalTiming = Object.getOwnPropertyDescriptor(
-        Animated,
-        'timing'
-      )!
-      const runs: Array<{
-        value: Animated.Value
-        duration: number | undefined
-        stopped: boolean
-      }> = []
-      const timing: typeof Animated.timing = (value, options) => {
-        const run = {
-          value: value as Animated.Value,
-          duration: options.duration,
-          stopped: false
-        }
-        runs.push(run)
-        return {
-          start: () => {},
-          stop: () => {
-            run.stopped = true
-          },
-          reset: () => {}
-        }
-      }
-      Object.defineProperty(Animated, 'timing', {
-        configurable: true,
-        writable: true,
-        value: timing
-      })
-      restoreAnimation = () =>
-        Object.defineProperty(Animated, 'timing', originalTiming)
-      const node = await render(
-        <MentionPicker
-          members={[member(userIdOfGumbo(2), 'Aaron Judge')]}
-          onSelect={() => {}}
-          onClose={() => {}}
-        />
-      )
-      const scene = node.querySelector<HTMLElement>(
-        '[data-testid="chat-picker-scene"]'
-      )!
-      const transition = node.querySelector<HTMLElement>(
-        '[data-testid="chat-picker-transition"]'
-      )!
-      expect(getComputedStyle(scene).position).equals('absolute')
-      expect(
-        node.querySelector('[data-testid="chat-picker-content"]')
-      ).not.equals(null)
-      const row = node.querySelector<HTMLElement>(
-        `[data-testid="chat-mention-member-${userIdOfGumbo(2)}"]`
-      )!
-      expect(parseFloat(getComputedStyle(row).minHeight)).at.least(48)
-      expect(node.textContent)
-        .contains('Mention a member')
-        .and.contains('Cancel')
-      if (reduced) expect(transition.style.transform).equals('')
-      else
-        expect(transition.style.transform)
-          .contains('translateY(')
-          .and.not.equals('translateY(0px)')
-      expect(runs.at(-1)!.duration).equals(reduced ? 80 : 200)
-      await act(async () => {
-        runs.at(-1)!.value.setValue(1)
-      })
-      expect(getComputedStyle(transition).opacity).equals('1')
-      if (!reduced) expect(transition.style.transform).equals('translateY(0px)')
-      await render(<div />)
-      expect(
-        runs.every(run => run.stopped),
-        'Scene teardown stops its animations'
-      ).equals(true)
+  it('enters the shared full-height scene from below', async function () {
+    const saved = Object.getOwnPropertyDescriptor(
+      AccessibilityInfo,
+      'isReduceMotionEnabled'
+    )!
+    Object.defineProperty(AccessibilityInfo, 'isReduceMotionEnabled', {
+      configurable: true,
+      value: async () => false
     })
+    restoreMotion = () =>
+      Object.defineProperty(AccessibilityInfo, 'isReduceMotionEnabled', saved)
+    const originalTiming = Object.getOwnPropertyDescriptor(Animated, 'timing')!
+    const runs: Array<{
+      value: Animated.Value
+      duration: number | undefined
+      stopped: boolean
+    }> = []
+    const timing: typeof Animated.timing = (value, options) => {
+      const run = {
+        value: value as Animated.Value,
+        duration: options.duration,
+        stopped: false
+      }
+      runs.push(run)
+      return {
+        start: () => {},
+        stop: () => {
+          run.stopped = true
+        },
+        reset: () => {}
+      }
+    }
+    Object.defineProperty(Animated, 'timing', {
+      configurable: true,
+      writable: true,
+      value: timing
+    })
+    restoreAnimation = () =>
+      Object.defineProperty(Animated, 'timing', originalTiming)
+    const node = await render(
+      <MentionPicker
+        members={[member(userIdOfGumbo(2), 'Aaron Judge')]}
+        onSelect={() => {}}
+        onClose={() => {}}
+      />
+    )
+    const scene = node.querySelector<HTMLElement>(
+      '[data-testid="chat-picker-scene"]'
+    )!
+    const transition = node.querySelector<HTMLElement>(
+      '[data-testid="chat-picker-transition"]'
+    )!
+    expect(getComputedStyle(scene).position).equals('absolute')
+    expect(
+      node.querySelector('[data-testid="chat-picker-content"]')
+    ).not.equals(null)
+    const row = node.querySelector<HTMLElement>(
+      `[data-testid="chat-mention-member-${userIdOfGumbo(2)}"]`
+    )!
+    expect(parseFloat(getComputedStyle(row).minHeight)).at.least(48)
+    expect(node.textContent).contains('Mention a member').and.contains('Cancel')
+    expect(transition.style.transform)
+      .contains('translateY(')
+      .and.not.equals('translateY(0px)')
+    expect(runs.at(-1)!.duration).equals(200)
+    await act(async () => {
+      runs.at(-1)!.value.setValue(1)
+    })
+    expect(getComputedStyle(transition).opacity).equals('1')
+    expect(transition.style.transform).equals('translateY(0px)')
+    await render(<div />)
+    expect(
+      runs.every(run => run.stopped),
+      'Scene teardown stops its animations'
+    ).equals(true)
+  })
 
   it('shows searchable rows with avatars and role detail; keyboard arrows skip the search clear control', async function () {
     const picked: string[] = []

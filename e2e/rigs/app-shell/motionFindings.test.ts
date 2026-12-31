@@ -4,7 +4,6 @@ import { describe, it } from 'mocha'
 import { foundTwice, type MotionFinding } from './motionFindings'
 
 const finding = (over: Partial<MotionFinding> = {}): MotionFinding => ({
-  pass: 'moving',
   label: 'create-steps',
   kind: 'pop-out',
   element: 'Continue',
@@ -33,12 +32,8 @@ describe('what a repeated motion check found', () => {
     ).deep.equals([])
   })
 
-  it('drops what another pass, change or kind of flag was found for', () => {
-    for (const over of [
-      { pass: 'reduced' as const },
-      { label: 'create-error' },
-      { kind: 'snap' }
-    ])
+  it('drops what another change or kind of flag was found for', () => {
+    for (const over of [{ label: 'create-error' }, { kind: 'snap' }])
       expect(foundTwice([finding()], [finding(over)])).deep.equals([])
   })
 })

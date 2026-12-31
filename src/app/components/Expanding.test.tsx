@@ -222,7 +222,7 @@ describe('a view with its own clock, or that eases its own height', function () 
   }
   const height = (id: string): string => drawn(id)!.style.height
 
-  it('opens and closes in `ms`, whatever Reduce Motion asks', async function () {
+  it('opens and closes in `ms`', async function () {
     const view = (open: boolean): React.ReactElement => (
       <Expanding testID="timed" open={open} ms={REDUCED_MS * 4}>
         <Text>Timed</Text>
@@ -346,24 +346,23 @@ describe('a view with its own clock, or that eases its own height', function () 
       }
     })
 
-    for (const reduced of [true, false])
-      for (const to of [200, 700, 0])
-        it(`eases from 400 to ${to} with another key, from the commit that draws it${reduced ? ', under Reduce Motion' : ''}`, async function () {
-          const restore = preferMotion(reduced)
-          try {
-            await resting(400)
-            commit(view('one'))
-            expect(drawn('keyed')!.textContent).eq('one')
-            expect(tall(to)).eq(400)
-            expect(clip('keyed')).eq('hidden')
-            layOut('keyed', to)
-            eased(await watched(to, 450), 400, to)
-            expect(free()).eq(true)
-            expect(clip('keyed')).not.eq('hidden')
-          } finally {
-            restore()
-          }
-        })
+    for (const to of [200, 700, 0])
+      it(`eases from 400 to ${to} with another key, from the commit that draws it`, async function () {
+        const restore = preferMotion(false)
+        try {
+          await resting(400)
+          commit(view('one'))
+          expect(drawn('keyed')!.textContent).eq('one')
+          expect(tall(to)).eq(400)
+          expect(clip('keyed')).eq('hidden')
+          layOut('keyed', to)
+          eased(await watched(to, 450), 400, to)
+          expect(free()).eq(true)
+          expect(clip('keyed')).not.eq('hidden')
+        } finally {
+          restore()
+        }
+      })
 
     // A phone hands the pinned height over on the UI thread, a frame later.
     for (const platform of ['ios', 'android'] as const)

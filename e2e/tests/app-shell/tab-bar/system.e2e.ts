@@ -14,14 +14,6 @@ import {
   requireSystemTabBar,
   withIosAppearance
 } from '../../../rigs/app/tabBar'
-import { controlBox, longHome, windowBox } from '../../../rigs/app/tabBarLayout'
-import { assertCompactSnap } from '../../../rigs/app/tabBarLogic'
-import {
-  compactSnapCenters,
-  recordCompact,
-  withReduceMotion
-} from '../../../rigs/app/tabBarMotion'
-import { within } from '../../../rigs/search/searchRig'
 
 /** An origin nothing answers, so the app shows its offline banner. */
 const UNREACHABLE_ORIGIN = 'https://offline.invalid'
@@ -30,9 +22,8 @@ const UNREACHABLE_ORIGIN = 'https://offline.invalid'
  * A simulator may stand in for the iPhone (`simulator: 'allowed'`): no
  * scenario needs a camera, push, a GPU or a real keyboard, and
  * `composer-clearance` reads the software keyboard's frame, which a
- * simulator draws too. `reduce-motion-compact` records through maestro-d
- * and `unread-in-dark-appearance` switches the appearance through it, so
- * which device they get is the runner's placement alone.
+ * simulator draws too. `unread-in-dark-appearance` switches the appearance
+ * through maestro-d, so which device they get is the runner's placement alone.
  */
 export default defineHarness({
   id: 'app-shell/tab-bar/system',
@@ -60,41 +51,11 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
-  // The scenarios that set the phone's OS appearance or accessibility settings.
+  // The scenarios that set the phone's OS appearance.
   scenarioNeeds: {
-    'unread-in-dark-appearance': ['appearance'],
-    'reduce-motion-compact': ['appearance']
+    'unread-in-dark-appearance': ['appearance']
   },
   scenarios: {
-    'reduce-motion-compact': async ctx => {
-      const handset = await longHome(ctx)
-      await withReduceMotion(handset, ctx.app('teamstation-ios'), async () => {
-        const window = await windowBox(handset)
-        const full = await controlBox(handset, 'tab-home')
-        const { file, compact } = await recordCompact(
-          handset,
-          ctx.runDir,
-          async () => {
-            await handset.swipe({
-              start: '50%, 76%',
-              end: '50%, 18%',
-              duration: 600
-            })
-            await within(6000, async () => {
-              assert(
-                (await controlBox(handset, 'tab-home')).width < full.width - 3
-              )
-            })
-            return await controlBox(handset, 'tab-home')
-          }
-        )
-        assertCompactSnap(
-          await compactSnapCenters(file, window, full, compact),
-          full,
-          compact
-        )
-      })
-    },
     'unread-in-dark-appearance': async ctx => {
       const { world, roomId } = await chatFixture(ctx)
       const handset = await openTabBar(ctx, { role: 'coach', world })

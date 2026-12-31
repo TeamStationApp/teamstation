@@ -225,10 +225,6 @@ export const CHECKS: Record<string, Check> = {
     method: 'variants',
     check: 'E12 large-text changed-state sweep'
   },
-  'reduced-motion-sweep': {
-    method: 'variants',
-    check: 'E12 reduced-motion changed-state sweep'
-  },
   'reduced-transparency-sweep': {
     method: 'variants',
     check: 'E12 reduced-transparency changed-state sweep'

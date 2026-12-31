@@ -33,9 +33,8 @@ import {
   BlackoutRangeList
 } from './BlackoutDatesEditor'
 import { Modal } from './Modal'
-import { CarriedFade, MoveScope } from './Moved'
+import { MoveScope } from './Moved'
 import { PickerDialog } from './PickerDialog'
-import { PHONE_CROSS_FADE } from './presenceMotion'
 import { RadioMark } from './RadioMark'
 import { Reveal } from './Reveal'
 
@@ -683,28 +682,6 @@ describe('the blackout dates editor, as its blackouts come and go', () => {
     expect(boxOf('Apr 10')).not.equals(first)
   })
 
-  it('cross-fades a card’s words with Reduce Motion on, with no exit of their own', async () => {
-    undo.push(preferMotion(true))
-    await mount(<Page dates={['2027-04-02']} />)
-    const row = (): Element =>
-      document.querySelector('[data-testid="relationship-action-row"]')!
-    const words = (): Array<{ id: string }> =>
-      [row().querySelector('[dir="auto"]')!].flatMap(node =>
-        propsAbove<{ id: string }>(node, CarriedFade)
-      )
-    const before = boxOf('Apr 2')
-    expect(words()[0].id).equals('Apr 2\n2027')
-    await act(async () => {
-      set(['2027-04-02', '2027-04-03', '2027-04-04'])
-    })
-    expect(boxOf('Apr 2 – Apr 4')).equals(before)
-    expect(words()[0].id).includes('Apr 2 – Apr 4')
-    // Only the card's own reveal may fade out: none is drawn inside it.
-    expect(propsAbove(row().querySelector('[dir="auto"]')!, Reveal)).length(
-      propsAbove(row(), Reveal).length
-    )
-  })
-
   it('never swaps a timed blackout’s card and a range’s, and keeps both as they change places', async () => {
     const later = { ...span, start: '16:00', end: '17:00' }
     await mount(<Page dates={['2027-04-07']} spans={[span, later]} />)
@@ -739,42 +716,6 @@ describe('the blackout dates editor, as its blackouts come and go', () => {
     expect(rows()).length(2)
   })
 
-  it('moves the cards below a removed one with Reduce Motion on, until a phone’s next frame', async () => {
-    undo.push(preferMotion(true), onPhone())
-    const ask = globalThis.requestAnimationFrame
-    let asked: FrameRequestCallback[] = []
-    globalThis.requestAnimationFrame = callback => asked.push(callback)
-    undo.push(() => {
-      globalThis.requestAnimationFrame = ask
-    })
-    await mount(<Page dates={['2027-04-02', '2027-04-10']} />)
-    const move = (): unknown =>
-      propsAbove<{ layout?: unknown }>(
-        find('Remove blackout Saturday, April 10, 2027')!.closest(
-          '[data-testid="relationship-action-row"]'
-        )!,
-        Reveal
-      )[0].layout
-    expect(move()).equals(undefined)
-    await press('Remove blackout Friday, April 2, 2027')
-    expect(rows()).length(1)
-    expect(move()).equals(PHONE_CROSS_FADE)
-    const due = asked
-    asked = []
-    for (const callback of due) callback(performance.now())
-    await press('Add blackout dates')
-    await act(async () => {
-      set(['2027-04-10', '2027-04-20'])
-    })
-    const again = asked
-    asked = []
-    for (const callback of again) callback(performance.now())
-    await act(async () => {
-      set(['2027-04-10', '2027-04-20'].slice())
-    })
-    expect(move()).equals(PHONE_CROSS_FADE)
-  })
-
   it('takes the slide back from cards that changed places once it is over, on the phones', async () => {
     undo.push(preferMotion(false), onPhone())
     await mount(<Page dates={['2027-04-07']} spans={[span]} />)
@@ -793,53 +734,6 @@ describe('the blackout dates editor, as its blackouts come and go', () => {
     expect(slides()).includes(true)
     await settle(260)
     expect(slides()).deep.equals([false, false])
-  })
-
-  it('moves the parts of a card whose words change, not the card, with Reduce Motion on', async () => {
-    undo.push(preferMotion(true), onPhone())
-    const ask = globalThis.requestAnimationFrame
-    let asked: FrameRequestCallback[] = []
-    globalThis.requestAnimationFrame = callback => asked.push(callback)
-    undo.push(() => {
-      globalThis.requestAnimationFrame = ask
-    })
-    const nextFrame = (): void => {
-      const due = asked
-      asked = []
-      for (const callback of due) callback(performance.now())
-    }
-    await mount(<Page dates={['2027-04-02', '2027-04-10']} />)
-    // Each card's own move, then its Remove's.
-    const moves = (): unknown[][] =>
-      cardProps().map((props, index) => [
-        propsAbove<{ layout?: unknown }>(
-          document.querySelectorAll('[data-testid="relationship-action-row"]')[
-            index
-          ],
-          Reveal
-        )[0].layout,
-        props.layout
-      ])
-    await act(async () => {
-      set(['2027-04-02', '2027-04-03', '2027-04-10'])
-    })
-    expect(moves()).deep.equals([
-      [undefined, PHONE_CROSS_FADE],
-      [PHONE_CROSS_FADE, undefined]
-    ])
-    nextFrame()
-    // A range that passes another in the list moves whole all the same.
-    await act(async () => {
-      set(['2027-04-10'], [{ ...span, date: '2027-04-08' }])
-    })
-    nextFrame()
-    await act(async () => {
-      set(rangeDates('2027-04-06', '2027-04-10'))
-    })
-    expect(moves()).deep.equals([
-      [PHONE_CROSS_FADE, undefined],
-      [PHONE_CROSS_FADE, undefined]
-    ])
   })
 
   it('keeps its dialog drawn as it closes, and opens it afresh', async () => {
@@ -885,64 +779,6 @@ describe('the blackout dates editor, as its blackouts come and go', () => {
     await press('Add blackout dates')
     expect(hasLabel('Blackout start time')).equals(false)
     expect(text()).includes('Both the first and last day')
-  })
-
-  it('lays the dialog out anew only once its panel has faded out, with Reduce Motion on', async () => {
-    undo.push(preferMotion(true))
-    const spans: TimedBlackout[][] = []
-    await mount(
-      <BlackoutDatesEditor
-        value={[]}
-        today="2027-04-01"
-        onChange={() => undefined}
-        onTimedChange={next => {
-          spans.push(next)
-        }}
-      />
-    )
-    await press('Add blackout dates')
-    await tapLabel('Next month')
-    await tapLabel('2027-05-10')
-    const all = (): boolean =>
-      document.querySelector<HTMLInputElement>('[aria-label="All day"]')!
-        .checked
-    const panel = (): number =>
-      Number(
-        document.querySelector<HTMLElement>(
-          '[aria-modal="true"] [style*="max-width"]'
-        )?.style.opacity ?? 1
-      )
-    await tapLabel('All day')
-    // The switch at once; the rows and the line not yet.
-    expect(all()).equals(false)
-    expect(hasLabel('Blackout start time')).equals(false)
-    expect(text()).includes('Both the first and last day')
-    await settle(60)
-    expect(panel()).lessThan(1)
-    // Pressed again, it comes back as it was.
-    await tapLabel('All day')
-    await settle(320)
-    expect(all()).equals(true)
-    expect(hasLabel('Blackout start time')).equals(false)
-    await tapLabel('All day')
-    await settle(320)
-    expect(hasLabel('Blackout start time')).equals(true)
-    expect(text()).not.includes('Both the first and last day')
-    // The month and the day chosen stay.
-    expect(
-      find('2027-05-10')!.getAttribute('aria-selected') ??
-        find('2027-05-10')!.getAttribute('aria-label')
-    ).not.equals(null)
-    await tapText('Use this range')
-    expect(spans).deep.equals([
-      [{ date: '2027-05-10', start: '09:00', end: '17:00' }]
-    ])
-    // A choice during the fade goes by the switch.
-    await press('Add blackout dates')
-    await tapLabel('2027-04-10')
-    await tapLabel('All day')
-    await tapText('Use this range')
-    expect(spans).length(2)
   })
 
   it('keeps a time list’s mark on the time it opened with until it has gone', async () => {

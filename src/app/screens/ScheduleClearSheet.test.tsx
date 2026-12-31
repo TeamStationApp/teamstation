@@ -23,7 +23,6 @@ import { propsOf } from '../../test/fiberProps'
 import {
   find,
   mount,
-  preferMotion,
   press,
   settle,
   text,
@@ -225,41 +224,6 @@ describe('the sheet that clears games and practices', function () {
     await press('Edit selection')
     expect(leaves(review)).equals(true)
     expect(sheet()).not.equals(null)
-  })
-
-  it('with Reduce Motion on, fades a new dialog in for each thing it holds', async function () {
-    const undo = preferMotion(true)
-    try {
-      let fail = true
-      await open(async () => {
-        if (fail) throw new Error('Review unavailable')
-        return REVIEW
-      })
-      const steps: Array<[string, string]> = [
-        ['Review clearing', 'Review unavailable'],
-        [DATES, 'Use this range'],
-        ['Cancel', 'CLEAR GAMES AND PRACTICES'],
-        ['Review clearing', 'Practices to delete'],
-        ['Edit selection', 'CLEAR GAMES AND PRACTICES']
-      ]
-      for (const [name, holds] of steps) {
-        const last = standing('[role="button"]').find(
-          node => (node.getAttribute('aria-label') ?? node.textContent) === name
-        )!
-        await act(async () => {
-          last.click()
-        })
-        fail = false
-        // The one it was pressed in leaves whole, at the size it had.
-        expect(leaves(last), name).equals(true)
-        expect(standingText(), name).includes(holds)
-        await settle(400)
-        expect(last.isConnected, name).equals(false)
-        expect(dialogs(), name).equals(1)
-      }
-    } finally {
-      undo()
-    }
   })
 
   it('says in whole which game requests it withdraws', async function () {

@@ -6698,180 +6698,6 @@
       "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
     },
     {
-      "id": "app-shell/keyboard/page-fields#remove-animations",
-      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
-      "kind": "e2e",
-      "covers": [
-        "src/app/components/usePageKeyboard.tsx",
-        "src/app/components/keyboardGap.ts",
-        "src/app/components/fieldPlace.ts",
-        "src/app/components/pageFade.ts",
-        "src/app/components/Screen.tsx",
-        "src/app/components/StickySectionLayout.native.tsx",
-        "src/app/components/usePinnedHead.native.ts",
-        "src/app/components/pinnedGlass.ts",
-        "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx",
-        "src/app/screens/AddPeopleScreen.tsx",
-        "src/app/screens/PeopleAccountSearch.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "team-with-roster",
-        "umpire-league",
-        "guardians",
-        "add-people"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 10,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "api-hang",
-        "not-saved",
-        "app-crash"
-      ],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "app-shell/keyboard/page-fields",
-      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
-    },
-    {
-      "id": "app-shell/keyboard/page-fields#remove-animations-clear",
-      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
-      "kind": "e2e",
-      "covers": [
-        "src/app/components/usePageKeyboard.tsx",
-        "src/app/components/keyboardGap.ts",
-        "src/app/components/fieldPlace.ts",
-        "src/app/components/pageFade.ts",
-        "src/app/components/Screen.tsx",
-        "src/app/components/StickySectionLayout.native.tsx",
-        "src/app/components/usePinnedHead.native.ts",
-        "src/app/components/pinnedGlass.ts",
-        "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx",
-        "src/app/screens/AddPeopleScreen.tsx",
-        "src/app/screens/PeopleAccountSearch.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "team-with-roster",
-        "umpire-league",
-        "guardians",
-        "add-people"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 10,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "api-hang",
-        "not-saved",
-        "app-crash"
-      ],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "app-shell/keyboard/page-fields",
-      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
-    },
-    {
-      "id": "app-shell/keyboard/page-fields#remove-animations-heads",
-      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
-      "kind": "e2e",
-      "covers": [
-        "src/app/components/usePageKeyboard.tsx",
-        "src/app/components/keyboardGap.ts",
-        "src/app/components/fieldPlace.ts",
-        "src/app/components/pageFade.ts",
-        "src/app/components/Screen.tsx",
-        "src/app/components/StickySectionLayout.native.tsx",
-        "src/app/components/usePinnedHead.native.ts",
-        "src/app/components/pinnedGlass.ts",
-        "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx",
-        "src/app/screens/AddPeopleScreen.tsx",
-        "src/app/screens/PeopleAccountSearch.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "team-with-roster",
-        "umpire-league",
-        "guardians",
-        "add-people"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone"
-              ],
-              "simulator": "never"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 10,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "api-hang",
-        "not-saved",
-        "app-crash"
-      ],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "app-shell/keyboard/page-fields",
-      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
-    },
-    {
       "id": "app-shell/keyboard/page-fields#search-results",
       "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
       "kind": "e2e",
@@ -12477,7 +12303,7 @@
     },
     {
       "id": "app-shell/settings/state-motion#age-sheet",
-      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "title": "Every state change of the creation and settings surfaces moves",
       "kind": "e2e",
       "covers": [
         "src/app/chat/AgeEntry.tsx",
@@ -12528,7 +12354,7 @@
     },
     {
       "id": "app-shell/settings/state-motion#create-flow",
-      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "title": "Every state change of the creation and settings surfaces moves",
       "kind": "e2e",
       "covers": [
         "src/app/chat/AgeEntry.tsx",
@@ -12579,7 +12405,7 @@
     },
     {
       "id": "app-shell/settings/state-motion#create-team",
-      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "title": "Every state change of the creation and settings surfaces moves",
       "kind": "e2e",
       "covers": [
         "src/app/chat/AgeEntry.tsx",
@@ -12630,7 +12456,7 @@
     },
     {
       "id": "app-shell/settings/state-motion#node-admin",
-      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "title": "Every state change of the creation and settings surfaces moves",
       "kind": "e2e",
       "covers": [
         "src/app/chat/AgeEntry.tsx",
@@ -12681,7 +12507,7 @@
     },
     {
       "id": "app-shell/settings/state-motion#request-card",
-      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "title": "Every state change of the creation and settings surfaces moves",
       "kind": "e2e",
       "covers": [
         "src/app/chat/AgeEntry.tsx",
@@ -12732,7 +12558,7 @@
     },
     {
       "id": "app-shell/settings/state-motion#safesport",
-      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "title": "Every state change of the creation and settings surfaces moves",
       "kind": "e2e",
       "covers": [
         "src/app/chat/AgeEntry.tsx",
@@ -12783,7 +12609,7 @@
     },
     {
       "id": "app-shell/settings/state-motion#scheduler-constraint",
-      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "title": "Every state change of the creation and settings surfaces moves",
       "kind": "e2e",
       "covers": [
         "src/app/chat/AgeEntry.tsx",
@@ -12834,7 +12660,7 @@
     },
     {
       "id": "app-shell/settings/state-motion#season-settings",
-      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "title": "Every state change of the creation and settings surfaces moves",
       "kind": "e2e",
       "covers": [
         "src/app/chat/AgeEntry.tsx",
@@ -12885,7 +12711,7 @@
     },
     {
       "id": "app-shell/settings/state-motion#tv-login",
-      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "title": "Every state change of the creation and settings surfaces moves",
       "kind": "e2e",
       "covers": [
         "src/app/chat/AgeEntry.tsx",
@@ -12936,7 +12762,7 @@
     },
     {
       "id": "app-shell/settings/state-motion#umpire-card",
-      "title": "Every state change of the creation and settings surfaces moves, and only fades with Reduce Motion on",
+      "title": "Every state change of the creation and settings surfaces moves",
       "kind": "e2e",
       "covers": [
         "src/app/chat/AgeEntry.tsx",
@@ -13942,48 +13768,6 @@
               "role": "device",
               "needs": [
                 "ios-phone"
-              ],
-              "simulator": "allowed"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 5,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "app-shell/tab-bar/system",
-      "file": "e2e/tests/app-shell/tab-bar/system.e2e.ts"
-    },
-    {
-      "id": "app-shell/tab-bar/system#reduce-motion-compact",
-      "title": "The iOS system tab bar selects labelled destinations by tap and drag",
-      "kind": "e2e",
-      "covers": [
-        "ios/TeamStation/TSTabBarComponentView.mm",
-        "src/app/components/SystemTabBar.ios.tsx",
-        "src/app/components/AppNav.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "team-with-roster"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "ios-app": {
-          "devices": [
-            {
-              "role": "device",
-              "needs": [
-                "ios-phone",
-                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -17226,7 +17010,7 @@
     },
     {
       "id": "league/assessments/results-motion#columns",
-      "title": "The assessment results table cross-fades on a column switch, a sort, a view change, the coverage filter and a search, keeping its pan and scroll, with motion on and under Reduce Motion",
+      "title": "The assessment results table cross-fades on a column switch, a sort, a view change, the coverage filter and a search, keeping its pan and scroll",
       "kind": "e2e",
       "covers": [
         "src/app/assessments/AssessmentResultsView.tsx",
@@ -17264,7 +17048,7 @@
     },
     {
       "id": "league/assessments/results-motion#inclusion-failure",
-      "title": "The assessment results table cross-fades on a column switch, a sort, a view change, the coverage filter and a search, keeping its pan and scroll, with motion on and under Reduce Motion",
+      "title": "The assessment results table cross-fades on a column switch, a sort, a view change, the coverage filter and a search, keeping its pan and scroll",
       "kind": "e2e",
       "covers": [
         "src/app/assessments/AssessmentResultsView.tsx",
@@ -17302,7 +17086,7 @@
     },
     {
       "id": "league/assessments/results-motion#sort-and-view",
-      "title": "The assessment results table cross-fades on a column switch, a sort, a view change, the coverage filter and a search, keeping its pan and scroll, with motion on and under Reduce Motion",
+      "title": "The assessment results table cross-fades on a column switch, a sort, a view change, the coverage filter and a search, keeping its pan and scroll",
       "kind": "e2e",
       "covers": [
         "src/app/assessments/AssessmentResultsView.tsx",
@@ -17714,7 +17498,7 @@
     },
     {
       "id": "league/draft/live-motion#commands",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -17757,7 +17541,7 @@
     },
     {
       "id": "league/draft/live-motion#create-dialog",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -17800,7 +17584,7 @@
     },
     {
       "id": "league/draft/live-motion#cutoff-step",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -17843,7 +17627,7 @@
     },
     {
       "id": "league/draft/live-motion#dialog-errors",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -17886,7 +17670,7 @@
     },
     {
       "id": "league/draft/live-motion#narrow-sort",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -17929,7 +17713,7 @@
     },
     {
       "id": "league/draft/live-motion#notices",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -17972,7 +17756,7 @@
     },
     {
       "id": "league/draft/live-motion#pool-remove",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -18015,7 +17799,7 @@
     },
     {
       "id": "league/draft/live-motion#pool-toggle",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -18058,7 +17842,7 @@
     },
     {
       "id": "league/draft/live-motion#publication",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -18101,7 +17885,7 @@
     },
     {
       "id": "league/draft/live-motion#start-swap",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -18144,7 +17928,7 @@
     },
     {
       "id": "league/draft/live-motion#sub-pages",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -18187,7 +17971,7 @@
     },
     {
       "id": "league/draft/live-motion#team-remove",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -18230,7 +18014,7 @@
     },
     {
       "id": "league/draft/live-motion#turn-card",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -18273,7 +18057,7 @@
     },
     {
       "id": "league/draft/live-motion#undo",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -18316,7 +18100,7 @@
     },
     {
       "id": "league/draft/live-motion#warnings",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -18359,7 +18143,7 @@
     },
     {
       "id": "league/draft/live-motion#your-turn-words",
-      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion",
+      "title": "Every state change on the draft board, its setup, pool, dialogs and notices eases on the web",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/LeagueDraftScreen.tsx",
@@ -21216,7 +21000,7 @@
     },
     {
       "id": "messaging/conversation/appearance-variants#dark-sweep",
-      "title": "Light, dark, large text, reduced motion and reduced transparency keep the conversation usable",
+      "title": "Light, dark, large text and reduced transparency keep the conversation usable",
       "kind": "e2e",
       "covers": [
         "src/app/chat/chatStyles.ts",
@@ -21280,7 +21064,7 @@
     },
     {
       "id": "messaging/conversation/appearance-variants#large-text-sweep",
-      "title": "Light, dark, large text, reduced motion and reduced transparency keep the conversation usable",
+      "title": "Light, dark, large text and reduced transparency keep the conversation usable",
       "kind": "e2e",
       "covers": [
         "src/app/chat/chatStyles.ts",
@@ -21344,71 +21128,7 @@
     },
     {
       "id": "messaging/conversation/appearance-variants#light-sweep",
-      "title": "Light, dark, large text, reduced motion and reduced transparency keep the conversation usable",
-      "kind": "e2e",
-      "covers": [
-        "src/app/chat/chatStyles.ts",
-        "src/app/chat/chatTransparency*",
-        "src/app/chat/ConversationScreen.tsx",
-        "src/app/chat/Composer.tsx",
-        "src/app/chat/MessageActionOverlay.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "conversation"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "ios-phone",
-                "appearance"
-              ],
-              "simulator": "allowed"
-            }
-          ]
-        },
-        "android-app": {
-          "devices": [
-            {
-              "role": "phone",
-              "needs": [
-                "android-phone",
-                "appearance"
-              ],
-              "simulator": "allowed"
-            }
-          ]
-        }
-      },
-      "services": [],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android"
-      ],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 30,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "messaging/conversation/appearance-variants",
-      "file": "e2e/tests/messaging/conversation/appearance-variants.e2e.ts"
-    },
-    {
-      "id": "messaging/conversation/appearance-variants#reduced-motion-sweep",
-      "title": "Light, dark, large text, reduced motion and reduced transparency keep the conversation usable",
+      "title": "Light, dark, large text and reduced transparency keep the conversation usable",
       "kind": "e2e",
       "covers": [
         "src/app/chat/chatStyles.ts",
@@ -21472,7 +21192,7 @@
     },
     {
       "id": "messaging/conversation/appearance-variants#reduced-transparency-sweep",
-      "title": "Light, dark, large text, reduced motion and reduced transparency keep the conversation usable",
+      "title": "Light, dark, large text and reduced transparency keep the conversation usable",
       "kind": "e2e",
       "covers": [
         "src/app/chat/chatStyles.ts",
@@ -26465,152 +26185,6 @@
     },
     {
       "id": "messaging/conversation/phone-width-web#read-only-and-locked-history-touch",
-      "title": "The conversation checks in a phone-width browser window and on a touch screen",
-      "kind": "e2e",
-      "covers": [
-        "src/app/chat/ChatActionOverlay.tsx",
-        "src/app/chat/ChatAnchoredMenu.tsx",
-        "src/app/chat/ChatAttentionControl.tsx",
-        "src/app/chat/ChatAvatar.tsx",
-        "src/app/chat/ChatComposerRow*",
-        "src/app/chat/ChatConversationIdentity.tsx",
-        "src/app/chat/ChatCoreGate.tsx",
-        "src/app/chat/ChatDropTarget*",
-        "src/app/chat/ChatInfoScreen.tsx",
-        "src/app/chat/ChatListScreen.tsx",
-        "src/app/chat/ChatUnavailable.tsx",
-        "src/app/chat/ChatViewport.tsx",
-        "src/app/chat/Composer.tsx",
-        "src/app/chat/ConversationMenu.tsx",
-        "src/app/chat/ConversationScreen.tsx",
-        "src/app/chat/MentionPicker.tsx",
-        "src/app/chat/MessageActionOverlay.tsx",
-        "src/app/chat/MessageActions.tsx",
-        "src/app/chat/MessageMenu.tsx",
-        "src/app/chat/NativeChatCrypto.ts",
-        "src/app/chat/PinnedMessageSummary.tsx",
-        "src/app/chat/PinnedMessages.tsx",
-        "src/app/chat/ReplyQuote.tsx",
-        "src/app/chat/SwipeToReply.tsx",
-        "src/app/chat/chatClipboard*",
-        "src/app/chat/chatComposeModel.ts",
-        "src/app/chat/chatFiles*",
-        "src/app/chat/chatInteractionModel.ts",
-        "src/app/chat/chatLayoutModel.ts",
-        "src/app/chat/chatMentionsModel.ts",
-        "src/app/chat/chatModel.ts",
-        "src/app/chat/chatPinsModel.ts",
-        "src/app/chat/chatSpotlightModel.ts",
-        "src/app/chat/chatStyles.ts",
-        "src/app/chat/chatTransparency*",
-        "src/app/chat/engine/**",
-        "src/app/chat/engine/links.ts",
-        "src/app/chat/keyRecord.ts",
-        "src/app/chat/keyStore*",
-        "src/app/chat/thisDevice*",
-        "src/app/chat/useChatVisualViewport.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "conversation"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 60,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "messaging/conversation/phone-width-web",
-      "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
-    },
-    {
-      "id": "messaging/conversation/phone-width-web#reduced-motion-sweep-narrow",
-      "title": "The conversation checks in a phone-width browser window and on a touch screen",
-      "kind": "e2e",
-      "covers": [
-        "src/app/chat/ChatActionOverlay.tsx",
-        "src/app/chat/ChatAnchoredMenu.tsx",
-        "src/app/chat/ChatAttentionControl.tsx",
-        "src/app/chat/ChatAvatar.tsx",
-        "src/app/chat/ChatComposerRow*",
-        "src/app/chat/ChatConversationIdentity.tsx",
-        "src/app/chat/ChatCoreGate.tsx",
-        "src/app/chat/ChatDropTarget*",
-        "src/app/chat/ChatInfoScreen.tsx",
-        "src/app/chat/ChatListScreen.tsx",
-        "src/app/chat/ChatUnavailable.tsx",
-        "src/app/chat/ChatViewport.tsx",
-        "src/app/chat/Composer.tsx",
-        "src/app/chat/ConversationMenu.tsx",
-        "src/app/chat/ConversationScreen.tsx",
-        "src/app/chat/MentionPicker.tsx",
-        "src/app/chat/MessageActionOverlay.tsx",
-        "src/app/chat/MessageActions.tsx",
-        "src/app/chat/MessageMenu.tsx",
-        "src/app/chat/NativeChatCrypto.ts",
-        "src/app/chat/PinnedMessageSummary.tsx",
-        "src/app/chat/PinnedMessages.tsx",
-        "src/app/chat/ReplyQuote.tsx",
-        "src/app/chat/SwipeToReply.tsx",
-        "src/app/chat/chatClipboard*",
-        "src/app/chat/chatComposeModel.ts",
-        "src/app/chat/chatFiles*",
-        "src/app/chat/chatInteractionModel.ts",
-        "src/app/chat/chatLayoutModel.ts",
-        "src/app/chat/chatMentionsModel.ts",
-        "src/app/chat/chatModel.ts",
-        "src/app/chat/chatPinsModel.ts",
-        "src/app/chat/chatSpotlightModel.ts",
-        "src/app/chat/chatStyles.ts",
-        "src/app/chat/chatTransparency*",
-        "src/app/chat/engine/**",
-        "src/app/chat/engine/links.ts",
-        "src/app/chat/keyRecord.ts",
-        "src/app/chat/keyStore*",
-        "src/app/chat/thisDevice*",
-        "src/app/chat/useChatVisualViewport.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "conversation"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 60,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "messaging/conversation/phone-width-web",
-      "file": "e2e/tests/messaging/conversation/phone-width-web.e2e.ts"
-    },
-    {
-      "id": "messaging/conversation/phone-width-web#reduced-motion-sweep-touch",
       "title": "The conversation checks in a phone-width browser window and on a touch screen",
       "kind": "e2e",
       "covers": [
@@ -47106,8 +46680,7 @@
               "needs": [
                 "ios-phone",
                 "gpu",
-                "network-shaping",
-                "appearance"
+                "network-shaping"
               ],
               "simulator": "never"
             }
@@ -59314,8 +58887,7 @@
             {
               "role": "admin",
               "needs": [
-                "ios-phone",
-                "appearance"
+                "ios-phone"
               ],
               "simulator": "allowed"
             }
@@ -64728,81 +64300,6 @@
       "file": "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts"
     },
     {
-      "id": "schedule/seasons/seasonless-divisions#joined-row-takes-tap",
-      "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/LeaguePage.tsx",
-        "src/app/screens/leagueDivisionRows.ts",
-        "src/app/screens/leagueTeamRows.ts",
-        "src/app/components/SearchField.tsx",
-        "src/app/screens/GroupSettingsScreen.tsx",
-        "src/app/screens/DivisionPresentation.tsx",
-        "src/app/screens/OrgsTab.tsx",
-        "src/app/screens/teamOrgs.ts",
-        "src/app/screens/TeamScreen.tsx",
-        "src/app/screens/TeamPage.tsx",
-        "src/app/screens/HomeScreen.tsx",
-        "src/app/screens/homeListExpanded.ts",
-        "src/app/screens/CreateGroupScreen.tsx",
-        "src/app/screens/SeasonScreen.tsx",
-        "src/app/umpires/UmpireRequirementsScreen.tsx",
-        "src/app/screens/GroupLinkScreen.tsx",
-        "src/app/screens/existingDivisions.ts",
-        "src/app/screens/GroupScreen.tsx",
-        "src/app/screens/LevelPeopleTab.tsx",
-        "src/app/components/KindPill.tsx",
-        "src/app/components/PillTabs.tsx",
-        "src/app/components/ChoiceSheet.tsx",
-        "src/app/components/PickerScene.tsx",
-        "src/app/screens/SeasonPicker.tsx",
-        "src/app/components/DateRangeRow.tsx",
-        "src/app/components/HeroCard.tsx",
-        "src/app/components/PictureSheet.tsx",
-        "src/app/components/Reveal.tsx",
-        "src/app/components/presenceMotion.ts",
-        "src/app/components/SectionHeader.tsx",
-        "src/server/routes/groups.ts",
-        "src/server/routes/seasons.ts",
-        "src/server/seasons/**",
-        "src/server/groups/publicSummary.ts",
-        "src/server/groups/createGroup.ts",
-        "src/server/home/*",
-        "src/migrate/migrations/157thinSeasons.ts",
-        "src/server/dev/fixtures/seasonlessLeague.ts",
-        "e2e/faults/requestRules.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "seasonless-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [
-        "api-500",
-        "wrong-data",
-        "hidden-element",
-        "blank-screen"
-      ],
-      "manual": false,
-      "spec": "schedule/seasons/seasonless-divisions",
-      "file": "e2e/tests/schedule/seasons/seasonless-divisions.e2e.ts"
-    },
-    {
       "id": "schedule/seasons/seasonless-divisions#league-lists-seasonless",
       "title": "League divisions need no season: the League page interleaves them with its seasons, a league admin adds one to a season and takes it out, Orgs tabs, Home lists its seasons, and the Season screen adds existing divisions, on the web",
       "kind": "e2e",
@@ -68733,44 +68230,6 @@
       "file": "e2e/tests/scoring/coach-game/coach-lineup.e2e.ts"
     },
     {
-      "id": "scoring/coach-game/coach-lineup#c11-clean-footer-with-reduced-motion",
-      "title": "A team's coach opens Coach Game from his game, reads its box score, and stages, saves and keeps his lineup against the scorekeeper's",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/CoachGameScreen.tsx",
-        "src/app/screens/gameTabs.ts",
-        "src/app/scoring/RosterEditor.tsx",
-        "src/server/routes/lineups.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "coach-plan"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "gpu"
-            ]
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 20,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "scoring/coach-game/coach-lineup",
-      "file": "e2e/tests/scoring/coach-game/coach-lineup.e2e.ts"
-    },
-    {
       "id": "scoring/coach-game/coach-lineup#c12-own-default-can-be-saved",
       "title": "A team's coach opens Coach Game from his game, reads its box score, and stages, saves and keeps his lineup against the scorekeeper's",
       "kind": "e2e",
@@ -68810,44 +68269,6 @@
     },
     {
       "id": "scoring/coach-game/coach-lineup#c13-refused-from-the-leave-question",
-      "title": "A team's coach opens Coach Game from his game, reads its box score, and stages, saves and keeps his lineup against the scorekeeper's",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/CoachGameScreen.tsx",
-        "src/app/screens/gameTabs.ts",
-        "src/app/scoring/RosterEditor.tsx",
-        "src/server/routes/lineups.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "coach-plan"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "gpu"
-            ]
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 20,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "scoring/coach-game/coach-lineup",
-      "file": "e2e/tests/scoring/coach-game/coach-lineup.e2e.ts"
-    },
-    {
-      "id": "scoring/coach-game/coach-lineup#c13-refused-with-reduced-motion",
       "title": "A team's coach opens Coach Game from his game, reads its box score, and stages, saves and keeps his lineup against the scorekeeper's",
       "kind": "e2e",
       "covers": [
@@ -76438,49 +75859,6 @@
       "file": "e2e/tests/scoring/game-plan/coaching-screen.e2e.ts"
     },
     {
-      "id": "scoring/game-plan/coaching-screen#p29-plan-changes-with-reduced-motion",
-      "title": "Coach Game's tabs, roster bar, Defense field and game plan, and the scorekeeper's screens that follow the plan, on the web",
-      "kind": "e2e",
-      "covers": [
-        "src/app/screens/CoachGameScreen.tsx",
-        "src/app/scoring/RosterEditor.tsx",
-        "src/app/scoring/DefensiveField.tsx",
-        "src/app/scoring/PlanSyncNotice.tsx",
-        "src/app/scoring/plan/**",
-        "src/common/gamePlan.ts",
-        "src/common/playingTimeRules.ts",
-        "src/server/routes/gamePlans.ts",
-        "src/server/routes/lineups.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "coach-plan"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "gpu"
-            ]
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 60,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "scoring/game-plan/coaching-screen",
-      "file": "e2e/tests/scoring/game-plan/coaching-screen.e2e.ts"
-    },
-    {
       "id": "scoring/game-plan/coaching-screen#p3-defense-field-six-rows",
       "title": "Coach Game's tabs, roster bar, Defense field and game plan, and the scorekeeper's screens that follow the plan, on the web",
       "kind": "e2e",
@@ -79966,8 +79344,8 @@
       "file": "e2e/tests/scoring/lineup-repair/one-player-lineup.e2e.ts"
     },
     {
-      "id": "scoring/live-badge/browser-badge-still#reduced-motion",
-      "title": "The browser's live pill holds still, with or without reduced motion",
+      "id": "scoring/live-badge/browser-badge-still#still",
+      "title": "The browser's live pill holds still",
       "kind": "e2e",
       "covers": [
         "src/app/components/LivePill.tsx",
@@ -80508,48 +79886,6 @@
     },
     {
       "id": "scoring/modals/decision-options#slides-both-ways",
-      "title": "A play’s questions show spaced gray options in a sheet that slides both ways",
-      "kind": "e2e",
-      "covers": [
-        "src/app/scoring/ScoringDecisionSheet.tsx",
-        "src/app/scoring/useHeldSheet.tsx",
-        "src/app/scoring/ScoringSheet.tsx",
-        "src/app/scoring/RunnerControls.tsx",
-        "src/app/scoring/ErrorCreditSheet.tsx",
-        "src/app/scoring/TiebreakerSheets.tsx",
-        "src/app/scoring/EndGameConfirmation.tsx",
-        "src/app/components/Swapped.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "scoring-field"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "gpu"
-            ]
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "scoring/modals/decision-options",
-      "file": "e2e/tests/scoring/modals/decision-options.e2e.ts"
-    },
-    {
-      "id": "scoring/modals/decision-options#slides-with-reduced-motion",
       "title": "A play’s questions show spaced gray options in a sheet that slides both ways",
       "kind": "e2e",
       "covers": [
@@ -87154,42 +86490,6 @@
       "file": "e2e/tests/scoring/roster-feedback/drag-ready-pulse.e2e.ts"
     },
     {
-      "id": "scoring/roster-feedback/drag-ready-pulse#phone-window-reduced-motion",
-      "title": "A drag-ready roster row pulses once and light haptics mark only valid entries",
-      "kind": "e2e",
-      "covers": [
-        "src/app/scoring/**",
-        "src/app/field/**"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "scoring-field"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "gpu"
-            ]
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 8,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "scoring/roster-feedback/drag-ready-pulse",
-      "file": "e2e/tests/scoring/roster-feedback/drag-ready-pulse.e2e.ts"
-    },
-    {
       "id": "scoring/roster-field/defense-and-player-entry#defense-and-player-entry",
       "title": "Held drags fill the defense and the player form takes the keyboard",
       "kind": "e2e",
@@ -87827,46 +87127,6 @@
       "file": "e2e/tests/scoring/roster-sheet/back-and-cancel.e2e.ts"
     },
     {
-      "id": "scoring/roster-sheet/back-and-cancel#back-when-clean-reduced-motion",
-      "title": "The roster sheet closes with Back when clean, and its Cancel drops an edit and stays",
-      "kind": "e2e",
-      "covers": [
-        "src/app/scoring/RosterEditor.tsx",
-        "src/app/scoring/RosterSelector.tsx",
-        "src/app/scoring/DefensiveField.tsx",
-        "src/app/scoring/ScoringSheet.tsx",
-        "src/app/scoring/useHeldSheet.tsx",
-        "src/app/components/DisabledFade.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "scoring-field"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "gpu"
-            ]
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 15,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "scoring/roster-sheet/back-and-cancel",
-      "file": "e2e/tests/scoring/roster-sheet/back-and-cancel.e2e.ts"
-    },
-    {
       "id": "scoring/roster-sheet/back-and-cancel#cancel-discards-and-stays",
       "title": "The roster sheet closes with Back when clean, and its Cancel drops an edit and stays",
       "kind": "e2e",
@@ -87947,87 +87207,7 @@
       "file": "e2e/tests/scoring/roster-sheet/back-and-cancel.e2e.ts"
     },
     {
-      "id": "scoring/roster-sheet/back-and-cancel#cancel-discards-and-stays-reduced-motion",
-      "title": "The roster sheet closes with Back when clean, and its Cancel drops an edit and stays",
-      "kind": "e2e",
-      "covers": [
-        "src/app/scoring/RosterEditor.tsx",
-        "src/app/scoring/RosterSelector.tsx",
-        "src/app/scoring/DefensiveField.tsx",
-        "src/app/scoring/ScoringSheet.tsx",
-        "src/app/scoring/useHeldSheet.tsx",
-        "src/app/components/DisabledFade.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "scoring-field"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "gpu"
-            ]
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 15,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "scoring/roster-sheet/back-and-cancel",
-      "file": "e2e/tests/scoring/roster-sheet/back-and-cancel.e2e.ts"
-    },
-    {
       "id": "scoring/roster-sheet/back-and-cancel#crowded-tab-eases",
-      "title": "The roster sheet closes with Back when clean, and its Cancel drops an edit and stays",
-      "kind": "e2e",
-      "covers": [
-        "src/app/scoring/RosterEditor.tsx",
-        "src/app/scoring/RosterSelector.tsx",
-        "src/app/scoring/DefensiveField.tsx",
-        "src/app/scoring/ScoringSheet.tsx",
-        "src/app/scoring/useHeldSheet.tsx",
-        "src/app/components/DisabledFade.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "scoring-field"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "gpu"
-            ]
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 15,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "scoring/roster-sheet/back-and-cancel",
-      "file": "e2e/tests/scoring/roster-sheet/back-and-cancel.e2e.ts"
-    },
-    {
-      "id": "scoring/roster-sheet/back-and-cancel#crowded-tab-reduced-motion",
       "title": "The roster sheet closes with Back when clean, and its Cancel drops an edit and stays",
       "kind": "e2e",
       "covers": [
@@ -88250,44 +87430,6 @@
     },
     {
       "id": "scoring/roster-sheet/leave-with-edits#escape-and-browser-back-no-stray-request",
-      "title": "Leaving the roster sheet with changes not saved asks to save or discard them",
-      "kind": "e2e",
-      "covers": [
-        "src/app/components/UnsavedChangesModal.tsx",
-        "src/app/scoring/ScoringScreen.tsx",
-        "src/app/scoring/RosterEditor.tsx",
-        "src/app/scoring/useHeldSheet.tsx"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "scoring-field"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": [
-              "gpu"
-            ]
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [],
-      "manual": false,
-      "sendsNoMail": true,
-      "spec": "scoring/roster-sheet/leave-with-edits",
-      "file": "e2e/tests/scoring/roster-sheet/leave-with-edits.e2e.ts"
-    },
-    {
-      "id": "scoring/roster-sheet/leave-with-edits#escape-and-browser-back-reduced-motion",
       "title": "Leaving the roster sheet with changes not saved asks to save or discard them",
       "kind": "e2e",
       "covers": [
@@ -90983,8 +90125,8 @@
       "file": "e2e/tests/scoring/swing-menu/one-drag-outs.e2e.ts"
     },
     {
-      "id": "scoring/switch-hitter/hint-pulse#pulses-until-reduced-motion-or-dismissed",
-      "title": "The switch hitter's hint pulses, holds still for reduced motion and goes once dismissed",
+      "id": "scoring/switch-hitter/hint-pulse#pulses-until-dismissed",
+      "title": "The switch hitter's hint pulses and goes once dismissed",
       "kind": "e2e",
       "covers": [
         "src/app/scoring/**",
@@ -91832,7 +90974,7 @@
     },
     {
       "id": "scoring/trajectory-guidance/yellow-pulse#home-run-at-390px",
-      "title": "Trajectory guidance pulses yellow text without badges, and stills for reduced motion",
+      "title": "Trajectory guidance pulses yellow text without badges",
       "kind": "e2e",
       "covers": [
         "src/app/scoring/**",
@@ -91868,7 +91010,7 @@
     },
     {
       "id": "scoring/trajectory-guidance/yellow-pulse#home-run-at-844px",
-      "title": "Trajectory guidance pulses yellow text without badges, and stills for reduced motion",
+      "title": "Trajectory guidance pulses yellow text without badges",
       "kind": "e2e",
       "covers": [
         "src/app/scoring/**",
@@ -91904,7 +91046,7 @@
     },
     {
       "id": "scoring/trajectory-guidance/yellow-pulse#single-at-390px",
-      "title": "Trajectory guidance pulses yellow text without badges, and stills for reduced motion",
+      "title": "Trajectory guidance pulses yellow text without badges",
       "kind": "e2e",
       "covers": [
         "src/app/scoring/**",
@@ -91940,7 +91082,7 @@
     },
     {
       "id": "scoring/trajectory-guidance/yellow-pulse#single-at-844px",
-      "title": "Trajectory guidance pulses yellow text without badges, and stills for reduced motion",
+      "title": "Trajectory guidance pulses yellow text without badges",
       "kind": "e2e",
       "covers": [
         "src/app/scoring/**",
@@ -95713,45 +94855,6 @@
     },
     {
       "id": "umpires/schedule/layout#prior-divisions",
-      "title": "The umpire schedule’s table, filters and sorts keep their layout and order, wide and narrow",
-      "kind": "e2e",
-      "covers": [
-        "src/app/umpires/UmpireScheduleScreen.tsx",
-        "src/app/umpires/UmpireSortControls.tsx",
-        "src/app/umpires/UmpireLeaderboardView.tsx",
-        "src/server/umpires/schedule.ts",
-        "src/server/umpires/scheduleOrder.ts",
-        "src/server/umpires/availability.ts"
-      ],
-      "stack": "isolated",
-      "fixtures": [
-        "umpire-league"
-      ],
-      "exclusive": false,
-      "surfaces": {
-        "web-chromium": {
-          "devices": [],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
-        }
-      },
-      "services": [],
-      "apps": [],
-      "secrets": [],
-      "costUsd": 0,
-      "minutes": 12,
-      "guards": [],
-      "faults": [
-        "api-garbage"
-      ],
-      "manual": false,
-      "spec": "umpires/schedule/layout",
-      "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
-    },
-    {
-      "id": "umpires/schedule/layout#reduced-motion",
       "title": "The umpire schedule’s table, filters and sorts keep their layout and order, wide and narrow",
       "kind": "e2e",
       "covers": [

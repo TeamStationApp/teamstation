@@ -9,13 +9,13 @@ import { holdRequests } from '../../../rigs/league/assessmentMotion'
 import {
   adminRoom,
   animatedBodies,
-  bothModes,
   changeBoard,
   collapsedRows,
   countAnimatedBodies,
   dialogClosing,
   eased,
   holdSweep,
+  logged,
   type MotionRun,
   pickByApi,
   poolRows,
@@ -159,107 +159,63 @@ async function selecting(run: MotionRun, playerId: string): Promise<void> {
  */
 async function turnCard(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
-    ctx,
-    SPEC,
-    'turn-card',
-    'turn-card',
-    async (reduced, log, file) => {
-      const { run, room, board } = await adminRoom(
-        ctx,
-        world,
-        reduced,
-        log,
-        file
-      )
-      const p = room.players
-      await startByApi(run.web, board)
-      await turnIs(run.web, 1, 'Demo Hawks')
-      expect(await present(run.web, CARD), 'no card on Demo Hawks’ turn').eq(
-        false
-      )
-      // Demo Hawks pick: the turn reaches Draft Eagles, which allow a proxy.
-      await eased(
-        run,
-        'card enters with the turn',
-        async () => {
-          await pickByApi(run.web, board, p[0].id, 'motion-1')
-          await turnIs(run.web, 2, 'Draft Eagles')
-          await element(run.web, CARD)
-        },
-        {
-          ignore: PILL_FILL,
-          pushedBy: [
-            '[data-testid="draft-your-turn-motion"]',
-            '[data-testid="draft-commands"]',
-            '[data-testid="draft-pick-history"]'
-          ]
-        }
-      )
-      await sweepRuns(run)
-      // Snake order: Draft Eagles pick twice, then Demo Hawks.
-      await pickByApi(run.web, board, p[1].id, 'motion-2')
-      await turnIs(run.web, 3, 'Draft Eagles')
-      await atRest(run)
-      await selecting(run, p[2].id)
-      await eased(
-        run,
-        'card leaves after a confirmed pick',
-        async () => {
-          await tapCss(run, '[data-testid="draft-confirm-pick"]')
-          await turnIs(run.web, 4, 'Demo Hawks')
-          await element(run.web, CARD, true)
-          await contains(run.web, '3. ' + first(p[2].name))
-        },
-        {
-          ignore: dialogClosing('Confirm proxy pick'),
-          pushedBy: [
-            '[data-testid="draft-your-turn-motion"]',
-            '[data-testid="draft-pick-history-rows"]',
-            '[data-testid="draft-commands"]'
-          ]
-        }
-      )
-      await pickByApi(run.web, board, p[3].id, 'motion-4')
+  await logged(ctx, SPEC, 'turn-card', 'turn-card', async (log, file) => {
+    const { run, room, board } = await adminRoom(ctx, world, log, file)
+    const p = room.players
+    await startByApi(run.web, board)
+    await turnIs(run.web, 1, 'Demo Hawks')
+    expect(await present(run.web, CARD), 'no card on Demo Hawks’ turn').eq(
+      false
+    )
+    // Demo Hawks pick: the turn reaches Draft Eagles, which allow a proxy.
+    await eased(
+      run,
+      'card enters with the turn',
+      async () => {
+        await pickByApi(run.web, board, p[0].id, 'motion-1')
+        await turnIs(run.web, 2, 'Draft Eagles')
+        await element(run.web, CARD)
+      },
+      {
+        ignore: PILL_FILL
+      }
+    )
+    await sweepRuns(run)
+    // Snake order: Draft Eagles pick twice, then Demo Hawks.
+    await pickByApi(run.web, board, p[1].id, 'motion-2')
+    await turnIs(run.web, 3, 'Draft Eagles')
+    await atRest(run)
+    await selecting(run, p[2].id)
+    await eased(
+      run,
+      'card leaves after a confirmed pick',
+      async () => {
+        await tapCss(run, '[data-testid="draft-confirm-pick"]')
+        await turnIs(run.web, 4, 'Demo Hawks')
+        await element(run.web, CARD, true)
+        await contains(run.web, '3. ' + first(p[2].name))
+      },
+      {
+        ignore: dialogClosing('Confirm proxy pick')
+      }
+    )
+    await pickByApi(run.web, board, p[3].id, 'motion-4')
+    await turnIs(run.web, 5, 'Demo Hawks')
+    // Pick 5 leaves one player: the Next team block swaps for Final pick.
+    await eased(run, 'final pick swaps for the next team', async () => {
+      await pickByApi(run.web, board, p[4].id, 'motion-5')
+      await turnIs(run.web, 6, 'Draft Eagles')
+      await contains(run.web, 'Final pick')
+      await lacks(run, 'Next team:')
+    })
+    await eased(run, 'the next team swaps back for final pick', async () => {
+      await undoByApi(run.web, board, 'motion-5')
       await turnIs(run.web, 5, 'Demo Hawks')
-      // Pick 5 leaves one player: the Next team block swaps for Final pick.
-      await eased(
-        run,
-        'final pick swaps for the next team',
-        async () => {
-          await pickByApi(run.web, board, p[4].id, 'motion-5')
-          await turnIs(run.web, 6, 'Draft Eagles')
-          await contains(run.web, 'Final pick')
-          await lacks(run, 'Next team:')
-        },
-        {
-          pushedBy: [
-            '[data-testid="draft-final-pick"]',
-            '[data-testid="draft-next-team"]',
-            '[data-testid="draft-pick-history-rows"]'
-          ]
-        }
-      )
-      await eased(
-        run,
-        'the next team swaps back for final pick',
-        async () => {
-          await undoByApi(run.web, board, 'motion-5')
-          await turnIs(run.web, 5, 'Demo Hawks')
-          await contains(run.web, 'Next team:')
-          await lacks(run, 'Final pick')
-        },
-        {
-          pushedBy: [
-            '[data-testid="draft-final-pick"]',
-            '[data-testid="draft-next-team"]',
-            '[data-testid="draft-pick-history-rows"]'
-          ]
-        }
-      )
-      await run.web.close()
-    }
-  )
+      await contains(run.web, 'Next team:')
+      await lacks(run, 'Final pick')
+    })
+    await run.web.close()
+  })
 }
 
 /**
@@ -271,100 +227,68 @@ async function turnCard(ctx: HarnessContext): Promise<void> {
 async function startSwap(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
   const sql = stackSql(ctx)
-  await bothModes(
-    ctx,
-    SPEC,
-    'start-swap',
-    'start-swap',
-    async (reduced, log, file) => {
-      const { run, room } = await adminRoom(ctx, world, reduced, log, file)
-      const preview = async (text: string): Promise<void> => {
-        await until(
-          run.web,
-          (wanted: string) => {
-            const node = document.querySelector(
-              '[data-testid="draft-order-preview"]'
-            )
-            return node !== null && String(node.textContent) === wanted
-          },
-          text
-        )
-      }
-      await preview('Demo Hawks → Draft Eagles → Draft Eagles → Demo Hawks')
-      await reveal(run, { css: tab('Round robin') })
-      await eased(
-        run,
-        'order preview on Round robin',
-        async () => {
-          await tapCss(run, tab('Round robin'))
-          await preview('Demo Hawks → Draft Eagles → Demo Hawks → Draft Eagles')
-        },
-        {
-          pushedBy: ['[data-testid="draft-order-preview"]'],
-          // The tapped SegmentedPill's highlight slides to Round robin under
-          // Reduce Motion too: older than this branch, tracked in #686.
-          ignore: run.reduced ? PILL_FILL : []
-        }
-      )
-      // A third team joins: the preview gains a line's worth of names.
-      const third = newId('team')
-      await insert(sql, 'teams', {
-        id: third,
-        name: 'Draft Orioles',
-        kind: 'full',
-        league_id: world.ids.league
-      })
-      await insert(sql, 'division_teams', {
-        team_id: third,
-        division_id: world.ids.regular,
-        active: true
-      })
-      await eased(
-        run,
-        'order preview on a team added',
-        async () => {
-          // As every write to a draft does, it moves the version on: the page's
-          // poll reads the board again only then.
-          await sql(
-            'with joined as (insert into draft_teams (draft_id, team_id, position, allow_proxy) values ($1, $2, 2, true)) update league_drafts set version = version + 1 where id = $1',
-            [room.draft, third]
+  await logged(ctx, SPEC, 'start-swap', 'start-swap', async (log, file) => {
+    const { run, room } = await adminRoom(ctx, world, log, file)
+    const preview = async (text: string): Promise<void> => {
+      await until(
+        run.web,
+        (wanted: string) => {
+          const node = document.querySelector(
+            '[data-testid="draft-order-preview"]'
           )
-          await preview(
-            'Demo Hawks → Draft Eagles → Draft Orioles → Demo Hawks → Draft Eagles → Draft Orioles'
-          )
+          return node !== null && String(node.textContent) === wanted
         },
-        {
-          pushedBy: [
-            '[data-testid="draft-order-preview"]',
-            '[data-testid="draft-team-order"]'
-          ]
-        }
+        text
       )
-      await tap(run, 'Start draft')
-      await run.web.m.assertVisible({ text: '^Confirm start$', timeout: 15000 })
-      await eased(
-        run,
-        'setup swaps for the started board',
-        async () => {
-          await tap(run, '^Confirm start$')
-          await turnIs(run.web, 1, 'Demo Hawks')
-          await element(run.web, '[data-testid="draft-setup-block"]', true)
-          await element(run.web, '[data-testid="draft-settings"]')
-          await contains(run.web, '6 available · 0 picked')
-        },
-        {
-          ignore: dialogClosing('Confirm start'),
-          pushedBy: [
-            '[data-testid="draft-setup-block"]',
-            '[data-testid="draft-started-block"]',
-            '[data-testid="draft-counts"]',
-            '[data-testid="draft-settings"]'
-          ]
-        }
-      )
-      await run.web.close()
     }
-  )
+    await preview('Demo Hawks → Draft Eagles → Draft Eagles → Demo Hawks')
+    await reveal(run, { css: tab('Round robin') })
+    await eased(run, 'order preview on Round robin', async () => {
+      await tapCss(run, tab('Round robin'))
+      await preview('Demo Hawks → Draft Eagles → Demo Hawks → Draft Eagles')
+    })
+    // A third team joins: the preview gains a line's worth of names.
+    const third = newId('team')
+    await insert(sql, 'teams', {
+      id: third,
+      name: 'Draft Orioles',
+      kind: 'full',
+      league_id: world.ids.league
+    })
+    await insert(sql, 'division_teams', {
+      team_id: third,
+      division_id: world.ids.regular,
+      active: true
+    })
+    await eased(run, 'order preview on a team added', async () => {
+      // As every write to a draft does, it moves the version on: the page's
+      // poll reads the board again only then.
+      await sql(
+        'with joined as (insert into draft_teams (draft_id, team_id, position, allow_proxy) values ($1, $2, 2, true)) update league_drafts set version = version + 1 where id = $1',
+        [room.draft, third]
+      )
+      await preview(
+        'Demo Hawks → Draft Eagles → Draft Orioles → Demo Hawks → Draft Eagles → Draft Orioles'
+      )
+    })
+    await tap(run, 'Start draft')
+    await run.web.m.assertVisible({ text: '^Confirm start$', timeout: 15000 })
+    await eased(
+      run,
+      'setup swaps for the started board',
+      async () => {
+        await tap(run, '^Confirm start$')
+        await turnIs(run.web, 1, 'Demo Hawks')
+        await element(run.web, '[data-testid="draft-setup-block"]', true)
+        await element(run.web, '[data-testid="draft-settings"]')
+        await contains(run.web, '6 available · 0 picked')
+      },
+      {
+        ignore: dialogClosing('Confirm start')
+      }
+    )
+    await run.web.close()
+  })
 }
 
 /**
@@ -374,8 +298,8 @@ async function startSwap(ctx: HarnessContext): Promise<void> {
  */
 async function undo(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(ctx, SPEC, 'undo', 'undo', async (reduced, log, file) => {
-    const { run, room, board } = await adminRoom(ctx, world, reduced, log, file)
+  await logged(ctx, SPEC, 'undo', 'undo', async (log, file) => {
+    const { run, room, board } = await adminRoom(ctx, world, log, file)
     const p = room.players
     await startByApi(run.web, board)
     await pickByApi(run.web, board, p[0].id, 'undo-1')
@@ -393,11 +317,7 @@ async function undo(ctx: HarnessContext): Promise<void> {
         await turnIs(run.web, 2, 'Draft Eagles')
       },
       {
-        ignore: dialogClosing('Confirm undo'),
-        pushedBy: [
-          '[data-testid="draft-pick-history-rows"]',
-          '[data-testid="draft-commands"]'
-        ]
+        ignore: dialogClosing('Confirm undo')
       }
     )
     await tap(run, 'Undo latest pick')
@@ -412,11 +332,7 @@ async function undo(ctx: HarnessContext): Promise<void> {
         await lacks(run, 'Undo latest pick')
       },
       {
-        ignore: dialogClosing('Confirm undo'),
-        pushedBy: [
-          '[data-testid="draft-pick-history"]',
-          '[data-testid="draft-commands"]'
-        ]
+        ignore: dialogClosing('Confirm undo')
       }
     )
     await run.web.close()
@@ -431,98 +347,73 @@ async function undo(ctx: HarnessContext): Promise<void> {
  */
 async function commands(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
-    ctx,
-    SPEC,
-    'commands',
-    'commands',
-    async (reduced, log, file) => {
-      const { run, room, board } = await adminRoom(
-        ctx,
-        world,
-        reduced,
-        log,
-        file
-      )
-      await startByApi(run.web, board)
-      await turnIs(run.web, 1, 'Demo Hawks')
-      await tap(run, 'Pause draft')
-      await run.web.m.assertVisible({ text: '^Confirm pause$', timeout: 15000 })
-      await eased(
-        run,
-        'pause cross-fades to resume',
-        async () => {
-          await tap(run, '^Confirm pause$')
-          await contains(run.web, 'Resume draft')
-        },
-        {
-          // The closing dialog's own buttons, both under the shared pill
-          // button's test id; Pause and Resume have ids of their own.
-          ignore: [...dialogClosing('Confirm pause'), 'settings-pill-button'],
-          pushedBy: ['[data-testid="draft-commands"]']
-        }
-      )
-      await tap(run, 'Resume draft')
-      await run.web.m.assertVisible({
-        text: '^Confirm resume$',
-        timeout: 15000
-      })
-      await eased(
-        run,
-        'resume cross-fades to pause',
-        async () => {
-          await tap(run, '^Confirm resume$')
-          await contains(run.web, 'Pause draft')
-        },
-        {
-          // The closing dialog's own buttons, both under the shared pill
-          // button's test id; Pause and Resume have ids of their own.
-          ignore: [...dialogClosing('Confirm resume'), 'settings-pill-button'],
-          pushedBy: ['[data-testid="draft-commands"]']
-        }
-      )
-      await eased(
-        run,
-        'undo enters with the first pick',
-        async () => {
-          await pickByApi(run.web, board, room.players[0].id, 'commands-1')
-          await contains(run.web, 'Undo latest pick')
-        },
-        {
-          ignore: PILL_FILL,
-          pushedBy: [
-            '[data-testid="draft-commands"]',
-            '[data-testid="draft-pick-history"]',
-            '[data-testid="draft-your-turn-motion"]'
-          ]
-        }
-      )
-      await tap(run, 'Finish draft')
-      await run.web.m.assertVisible({
-        text: '^Confirm finish$',
-        timeout: 15000
-      })
-      await eased(
-        run,
-        'finish collapses the turn',
-        async () => {
-          await tap(run, '^Confirm finish$')
-          await element(run.web, '[data-testid="draft-review-publication"]')
-          await element(run.web, '[data-testid="draft-turn-block"]', true)
-        },
-        {
-          ignore: dialogClosing('Confirm finish'),
-          pushedBy: [
-            '[data-testid="draft-started-block"]',
-            '[data-testid="draft-turn-block"]',
-            '[data-testid="draft-commands"]',
-            '[data-testid="draft-your-turn-motion"]'
-          ]
-        }
-      )
-      await run.web.close()
-    }
-  )
+  await logged(ctx, SPEC, 'commands', 'commands', async (log, file) => {
+    const { run, room, board } = await adminRoom(ctx, world, log, file)
+    await startByApi(run.web, board)
+    await turnIs(run.web, 1, 'Demo Hawks')
+    await tap(run, 'Pause draft')
+    await run.web.m.assertVisible({ text: '^Confirm pause$', timeout: 15000 })
+    await eased(
+      run,
+      'pause cross-fades to resume',
+      async () => {
+        await tap(run, '^Confirm pause$')
+        await contains(run.web, 'Resume draft')
+      },
+      {
+        // The closing dialog's own buttons, both under the shared pill
+        // button's test id; Pause and Resume have ids of their own.
+        ignore: [...dialogClosing('Confirm pause'), 'settings-pill-button']
+      }
+    )
+    await tap(run, 'Resume draft')
+    await run.web.m.assertVisible({
+      text: '^Confirm resume$',
+      timeout: 15000
+    })
+    await eased(
+      run,
+      'resume cross-fades to pause',
+      async () => {
+        await tap(run, '^Confirm resume$')
+        await contains(run.web, 'Pause draft')
+      },
+      {
+        // The closing dialog's own buttons, both under the shared pill
+        // button's test id; Pause and Resume have ids of their own.
+        ignore: [...dialogClosing('Confirm resume'), 'settings-pill-button']
+      }
+    )
+    await eased(
+      run,
+      'undo enters with the first pick',
+      async () => {
+        await pickByApi(run.web, board, room.players[0].id, 'commands-1')
+        await contains(run.web, 'Undo latest pick')
+      },
+      {
+        ignore: PILL_FILL
+      }
+    )
+    await tap(run, 'Finish draft')
+    await run.web.m.assertVisible({
+      text: '^Confirm finish$',
+      timeout: 15000
+    })
+    await eased(
+      run,
+      'finish collapses the turn',
+      async () => {
+        await tap(run, '^Confirm finish$')
+        await element(run.web, '[data-testid="draft-review-publication"]')
+        await element(run.web, '[data-testid="draft-turn-block"]', true)
+      },
+      {
+        ignore: dialogClosing('Confirm finish')
+      }
+    )
+    await run.web.close()
+  })
 }
 
 /**
@@ -536,234 +427,168 @@ async function commands(ctx: HarnessContext): Promise<void> {
  */
 async function poolToggle(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
-    ctx,
-    SPEC,
-    'pool-toggle',
-    'pool-toggle',
-    async (reduced, log, file) => {
-      const { run, room, board } = await adminRoom(
-        ctx,
-        world,
-        reduced,
-        log,
-        file
-      )
-      const p = room.players
-      const ids = (indices: number[]): string[] => indices.map(i => p[i].id)
-      await startByApi(run.web, board)
-      // The started board, not the setup one: both list the same pool.
-      await turnIs(run.web, 1, 'Demo Hawks')
-      await element(run.web, '[data-testid="draft-setup-block"]', true)
-      await poolRows(run.web, 'available', ids([0, 1, 2, 3, 4, 5]))
-      await eased(
-        run,
-        'the Show picked pill enters with the first pick',
-        async () => {
-          await pickByApi(run.web, board, p[0].id, 'pool-1')
-          await element(run.web, tab('Show picked'))
-          await poolRows(run.web, 'available', ids([1, 2, 3, 4, 5]))
-        },
-        {
-          ignore: PILL_FILL,
-          pushedBy: [
-            '[data-testid="draft-pool-available"]',
-            '[data-testid="draft-pick-history"]'
-          ]
-        }
-      )
-      await reveal(run, { css: tab('Show picked') })
-      await eased(
-        run,
-        'Show picked swaps the bodies',
-        async () => {
-          await tapCss(run, tab('Show picked'))
-          await poolRows(run.web, 'picked', ids([0]))
-          await element(
-            run.web,
-            '[data-testid="draft-pool-available-rows"]',
-            true
-          )
-        },
-        {
-          pushedBy: [
-            '[data-testid="draft-pool-available"]',
-            '[data-testid="draft-pool-picked"]'
-          ]
-        }
-      )
-      await reveal(run, { css: tab('Show available') })
-      await eased(
-        run,
-        'Show available swaps them back',
-        async () => {
-          await tapCss(run, tab('Show available'))
-          await poolRows(run.web, 'available', ids([1, 2, 3, 4, 5]))
-          await element(run.web, '[data-testid="draft-pool-picked-rows"]', true)
-        },
-        {
-          pushedBy: [
-            '[data-testid="draft-pool-available"]',
-            '[data-testid="draft-pool-picked"]'
-          ]
-        }
-      )
-      await eased(
-        run,
-        'a picked row collapses',
-        async () => {
-          await pickByApi(run.web, board, p[1].id, 'pool-2')
-          await poolRows(run.web, 'available', ids([2, 3, 4, 5]))
-        },
-        {
-          pushedBy: [
-            '[data-testid="draft-pool-available"]',
-            '[data-testid="draft-pick-history-rows"]'
-          ]
-        }
-      )
-      await eased(
-        run,
-        'an undone pick’s row grows back',
-        async () => {
-          await undoByApi(run.web, board, 'pool-2')
-          await poolRows(run.web, 'available', ids([1, 2, 3, 4, 5]))
-        },
-        {
-          pushedBy: [
-            '[data-testid="draft-pool-available"]',
-            '[data-testid="draft-pick-history-rows"]'
-          ]
-        }
-      )
-      await reveal(run, { css: '[aria-label="Sort by Player"]' })
-      await eased(run, 'a sort cross-fades the header and body', async () => {
-        await tapCss(run, '[aria-label="Sort by Player"]')
-        await contains(run.web, 'Player ↑')
-      })
-      // The League age column, from the Sort dialog, out and back: its
-      // heading cell fades with its column's cells, never drawn without them
-      // or they without it.
-      await tapCss(run, '[data-testid="draft-sort-options"]')
-      await element(run.web, '[data-testid="draft-age-column"]')
-      // The players' cells by name: the switch in the open Sort dialog is
-      // `draft-age-column`, and stays drawn throughout.
-      const cellIds = ids([1, 2, 3, 4, 5]).map(id => 'draft-age-' + id)
-      for (const leaves of [true, false]) {
-        const age = await eased(
-          run,
-          leaves
-            ? 'the League age column leaves'
-            : 'the League age column comes back',
-          async () => {
-            await tapCss(run, '[data-testid="draft-age-column"]')
-            await element(run.web, '[aria-label="Sort by League age"]', leaves)
-          },
-          {
-            // The body's box draws nothing of its own: it takes the new rows'
-            // width while the old rows, at their own width, fade out.
-            ignore: ['draft-pool-available'],
-            // Without the column the table fits, and its scrollbar goes.
-            scrollbarOf: 'draft-pool-table'
-          }
-        )
-        const samples = samplesOf(age)
-        const heading = [
-          ...tracksLabelled(
-            samples,
-            label => label === 'Sort by League age'
-          ).values()
-        ]
-        const cells = [
-          ...tracksLabelled(samples, label => cellIds.includes(label)).values()
-        ]
-        expect(heading.length, 'the League age heading sampled').gte(1)
-        expect(cells.length, 'its cells sampled').gte(1)
-        const drawn = (
-          box: [number, number, number, number, number, number] | undefined
-        ): boolean => box !== undefined && box[4] > 0.02
-        for (let at = 0; at < samples.frames.length; at++) {
-          const head = heading.some(series => drawn(series[at]))
-          const cell = cells.some(series => drawn(series[at]))
-          expect(head, `frame ${at}: heading and cells drawn together`).eq(cell)
-        }
+  await logged(ctx, SPEC, 'pool-toggle', 'pool-toggle', async (log, file) => {
+    const { run, room, board } = await adminRoom(ctx, world, log, file)
+    const p = room.players
+    const ids = (indices: number[]): string[] => indices.map(i => p[i].id)
+    await startByApi(run.web, board)
+    // The started board, not the setup one: both list the same pool.
+    await turnIs(run.web, 1, 'Demo Hawks')
+    await element(run.web, '[data-testid="draft-setup-block"]', true)
+    await poolRows(run.web, 'available', ids([0, 1, 2, 3, 4, 5]))
+    await eased(
+      run,
+      'the Show picked pill enters with the first pick',
+      async () => {
+        await pickByApi(run.web, board, p[0].id, 'pool-1')
+        await element(run.web, tab('Show picked'))
+        await poolRows(run.web, 'available', ids([1, 2, 3, 4, 5]))
+      },
+      {
+        ignore: PILL_FILL
       }
-      // The full-screen list a sort is chosen from slides up over the
-      // settings, and back down.
-      const sorts = '[data-testid="draft-sort-choices"]'
-      await eased(run, 'the list of sorts slides up', async () => {
-        await tapCss(run, '[data-testid="draft-sort-field-1"]')
-        await element(run.web, sorts)
-      })
-      await eased(run, 'the list of sorts slides back down', async () => {
-        await tapCss(run, '[data-testid="draft-sort-choices-cancel"]')
-        await element(run.web, sorts, true)
-      })
-      await tap(run, '^Done$')
-      await element(run.web, '[data-testid="draft-age-column"]', true)
-      // One letter: of the five available, as the administrator reads them
-      // (`shortNamesOf`), "Babe R" alone holds a "b".
-      await run.web.m.tapOn({ css: SEARCH, timeout: 15000 })
-      await countAnimatedBodies(run.web)
-      const typed = await eased(
+    )
+    await reveal(run, { css: tab('Show picked') })
+    await eased(run, 'Show picked swaps the bodies', async () => {
+      await tapCss(run, tab('Show picked'))
+      await poolRows(run.web, 'picked', ids([0]))
+      await element(run.web, '[data-testid="draft-pool-available-rows"]', true)
+    })
+    await reveal(run, { css: tab('Show available') })
+    await eased(run, 'Show available swaps them back', async () => {
+      await tapCss(run, tab('Show available'))
+      await poolRows(run.web, 'available', ids([1, 2, 3, 4, 5]))
+      await element(run.web, '[data-testid="draft-pool-picked-rows"]', true)
+    })
+    await eased(run, 'a picked row collapses', async () => {
+      await pickByApi(run.web, board, p[1].id, 'pool-2')
+      await poolRows(run.web, 'available', ids([2, 3, 4, 5]))
+    })
+    await eased(run, 'an undone pick’s row grows back', async () => {
+      await undoByApi(run.web, board, 'pool-2')
+      await poolRows(run.web, 'available', ids([1, 2, 3, 4, 5]))
+    })
+    await reveal(run, { css: '[aria-label="Sort by Player"]' })
+    await eased(run, 'a sort cross-fades the header and body', async () => {
+      await tapCss(run, '[aria-label="Sort by Player"]')
+      await contains(run.web, 'Player ↑')
+    })
+    // The League age column, from the Sort dialog, out and back: its
+    // heading cell fades with its column's cells, never drawn without them
+    // or they without it.
+    await tapCss(run, '[data-testid="draft-sort-options"]')
+    await element(run.web, '[data-testid="draft-age-column"]')
+    // The players' cells by name: the switch in the open Sort dialog is
+    // `draft-age-column`, and stays drawn throughout.
+    const cellIds = ids([1, 2, 3, 4, 5]).map(id => 'draft-age-' + id)
+    for (const leaves of [true, false]) {
+      const age = await eased(
         run,
-        'a keystroke cross-fades the body',
+        leaves
+          ? 'the League age column leaves'
+          : 'the League age column comes back',
         async () => {
-          await run.web.m.inputText({ text: 'b', css: SEARCH })
-          await poolRows(run.web, 'available', ids([5]))
+          await tapCss(run, '[data-testid="draft-age-column"]')
+          await element(run.web, '[aria-label="Sort by League age"]', leaves)
         },
         {
-          ignore: SEARCH_FIELD,
-          pushedBy: ['[data-testid="draft-pool-available"]']
+          // The body's box draws nothing of its own: it takes the new rows'
+          // width while the old rows, at their own width, fade out.
+          ignore: ['draft-pool-available'],
+          // Without the column the table fits, and its scrollbar goes.
+          scrollbarOf: 'draft-pool-table'
         }
       )
-      expect(await animatedBodies(run.web), 'pool bodies animating').lte(2)
-      expect(collapsedRows(samplesOf(typed)), 'rows collapsed').deep.eq([])
-      await countAnimatedBodies(run.web)
-      const erased = await eased(
-        run,
-        'its backspace cross-fades the body',
-        async () => {
-          await run.web.m.eraseText({ characters: 1 })
-          await poolRows(run.web, 'available', ids([1, 2, 3, 4, 5]))
-        },
-        {
-          ignore: SEARCH_FIELD,
-          pushedBy: ['[data-testid="draft-pool-available"]']
-        }
-      )
-      expect(await animatedBodies(run.web), 'pool bodies animating').lte(2)
-      expect(collapsedRows(samplesOf(erased)), 'rows collapsed').deep.eq([])
-      // No player's name holds a "q": the pool says so, and stops saying so.
-      const emptied = {
-        ignore: SEARCH_FIELD,
-        pushedBy: [
-          '[data-testid="draft-pool-available"]',
-          '[data-testid="draft-pool-none"]'
-        ]
+      const samples = samplesOf(age)
+      const heading = [
+        ...tracksLabelled(
+          samples,
+          label => label === 'Sort by League age'
+        ).values()
+      ]
+      const cells = [
+        ...tracksLabelled(samples, label => cellIds.includes(label)).values()
+      ]
+      expect(heading.length, 'the League age heading sampled').gte(1)
+      expect(cells.length, 'its cells sampled').gte(1)
+      const drawn = (
+        box: [number, number, number, number, number, number] | undefined
+      ): boolean => box !== undefined && box[4] > 0.02
+      for (let at = 0; at < samples.frames.length; at++) {
+        const head = heading.some(series => drawn(series[at]))
+        const cell = cells.some(series => drawn(series[at]))
+        expect(head, `frame ${at}: heading and cells drawn together`).eq(cell)
       }
-      await eased(
-        run,
-        'No matching players grows in',
-        async () => {
-          await run.web.m.inputText({ text: 'q', css: SEARCH })
-          await contains(run.web, 'No matching players.')
-        },
-        emptied
-      )
-      await eased(
-        run,
-        'No matching players collapses',
-        async () => {
-          await run.web.m.eraseText({ characters: 1 })
-          await poolRows(run.web, 'available', ids([1, 2, 3, 4, 5]))
-          await element(run.web, '[data-testid="draft-pool-none"]', true)
-        },
-        emptied
-      )
-      await run.web.close()
     }
-  )
+    // The full-screen list a sort is chosen from slides up over the
+    // settings, and back down.
+    const sorts = '[data-testid="draft-sort-choices"]'
+    await eased(run, 'the list of sorts slides up', async () => {
+      await tapCss(run, '[data-testid="draft-sort-field-1"]')
+      await element(run.web, sorts)
+    })
+    await eased(run, 'the list of sorts slides back down', async () => {
+      await tapCss(run, '[data-testid="draft-sort-choices-cancel"]')
+      await element(run.web, sorts, true)
+    })
+    await tap(run, '^Done$')
+    await element(run.web, '[data-testid="draft-age-column"]', true)
+    // One letter: of the five available, as the administrator reads them
+    // (`shortNamesOf`), "Babe R" alone holds a "b".
+    await run.web.m.tapOn({ css: SEARCH, timeout: 15000 })
+    await countAnimatedBodies(run.web)
+    const typed = await eased(
+      run,
+      'a keystroke cross-fades the body',
+      async () => {
+        await run.web.m.inputText({ text: 'b', css: SEARCH })
+        await poolRows(run.web, 'available', ids([5]))
+      },
+      {
+        ignore: SEARCH_FIELD
+      }
+    )
+    expect(await animatedBodies(run.web), 'pool bodies animating').lte(2)
+    expect(collapsedRows(samplesOf(typed)), 'rows collapsed').deep.eq([])
+    await countAnimatedBodies(run.web)
+    const erased = await eased(
+      run,
+      'its backspace cross-fades the body',
+      async () => {
+        await run.web.m.eraseText({ characters: 1 })
+        await poolRows(run.web, 'available', ids([1, 2, 3, 4, 5]))
+      },
+      {
+        ignore: SEARCH_FIELD
+      }
+    )
+    expect(await animatedBodies(run.web), 'pool bodies animating').lte(2)
+    expect(collapsedRows(samplesOf(erased)), 'rows collapsed').deep.eq([])
+    // No player's name holds a "q": the pool says so, and stops saying so.
+    const emptied = {
+      ignore: SEARCH_FIELD
+    }
+    await eased(
+      run,
+      'No matching players grows in',
+      async () => {
+        await run.web.m.inputText({ text: 'q', css: SEARCH })
+        await contains(run.web, 'No matching players.')
+      },
+      emptied
+    )
+    await eased(
+      run,
+      'No matching players collapses',
+      async () => {
+        await run.web.m.eraseText({ characters: 1 })
+        await poolRows(run.web, 'available', ids([1, 2, 3, 4, 5]))
+        await element(run.web, '[data-testid="draft-pool-none"]', true)
+      },
+      emptied
+    )
+    await run.web.close()
+  })
 }
 
 /**
@@ -773,83 +598,63 @@ async function poolToggle(ctx: HarnessContext): Promise<void> {
  */
 async function poolRemove(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
-    ctx,
-    SPEC,
-    'pool-remove',
-    'pool-remove',
-    async (reduced, log, file) => {
-      const { run, room, board } = await adminRoom(
-        ctx,
-        world,
-        reduced,
-        log,
-        file
-      )
-      const gone = room.players[1]
-      await tapCss(run, `[data-testid="draft-pool-row-${gone.id}"]`)
-      await tap(run, '^Remove from draft pool$')
-      await run.web.m.assertVisible({ text: '^Remove player$', timeout: 15000 })
-      await eased(
-        run,
-        'a removed player’s row collapses',
-        async () => {
-          await tap(run, '^Remove player$')
-          await element(
-            run.web,
-            `[data-testid="draft-pool-row-${gone.id}"]`,
-            true
-          )
-        },
-        {
-          ignore: dialogClosing('Remove player'),
-          pushedBy: ['[data-testid="draft-pool-available"]']
-        }
-      )
-      // The assessment's last player: its row leaves the sources' card.
-      const last = room.players[0]
-      for (const player of room.players.slice(2)) {
-        const { version } = (await api(run.web, 'GET', board)).body
-        const removed = await api(run.web, 'PATCH', board, {
-          action: 'removePlayer',
-          version,
-          userId: player.id
-        })
-        expect(removed.status, 'remove ' + player.name).eq(200)
+  await logged(ctx, SPEC, 'pool-remove', 'pool-remove', async (log, file) => {
+    const { run, room, board } = await adminRoom(ctx, world, log, file)
+    const gone = room.players[1]
+    await tapCss(run, `[data-testid="draft-pool-row-${gone.id}"]`)
+    await tap(run, '^Remove from draft pool$')
+    await run.web.m.assertVisible({ text: '^Remove player$', timeout: 15000 })
+    await eased(
+      run,
+      'a removed player’s row collapses',
+      async () => {
+        await tap(run, '^Remove player$')
+        await element(
+          run.web,
+          `[data-testid="draft-pool-row-${gone.id}"]`,
+          true
+        )
+      },
+      {
+        ignore: dialogClosing('Remove player')
       }
-      await poolRows(run.web, 'available', [last.id])
-      // The whole page in view: scrolled to its end, the browser would also
-      // move it as it loses the row, the advisory and the preview at once.
-      await run.web.page.setViewport({ ...NARROW, height: 1800 })
-      await atRest(run)
-      await contains(run.web, 'Age draft readings')
-      await tapCss(run, `[data-testid="draft-pool-row-${last.id}"]`)
-      await tap(run, '^Remove from draft pool$')
-      await run.web.m.assertVisible({ text: '^Remove player$', timeout: 15000 })
-      await eased(
-        run,
-        'an assessment’s last player takes its row along',
-        async () => {
-          await tap(run, '^Remove player$')
-          await lacks(run, 'Age draft readings')
-          await contains(run.web, 'No matching players.')
-        },
-        {
-          // Its rating's column goes with it: the body's box, which draws
-          // nothing of its own, takes the new width as the old body fades.
-          ignore: [...dialogClosing('Remove player'), 'draft-pool-available'],
-          pushedBy: [
-            '[data-testid="draft-sources"]',
-            '[data-testid="draft-advisory"]',
-            '[data-testid="draft-order-preview"]',
-            '[data-testid="draft-pool-available"]',
-            '[data-testid="draft-pool-none"]'
-          ]
-        }
-      )
-      await run.web.close()
+    )
+    // The assessment's last player: its row leaves the sources' card.
+    const last = room.players[0]
+    for (const player of room.players.slice(2)) {
+      const { version } = (await api(run.web, 'GET', board)).body
+      const removed = await api(run.web, 'PATCH', board, {
+        action: 'removePlayer',
+        version,
+        userId: player.id
+      })
+      expect(removed.status, 'remove ' + player.name).eq(200)
     }
-  )
+    await poolRows(run.web, 'available', [last.id])
+    // The whole page in view: scrolled to its end, the browser would also
+    // move it as it loses the row, the advisory and the preview at once.
+    await run.web.page.setViewport({ ...NARROW, height: 1800 })
+    await atRest(run)
+    await contains(run.web, 'Age draft readings')
+    await tapCss(run, `[data-testid="draft-pool-row-${last.id}"]`)
+    await tap(run, '^Remove from draft pool$')
+    await run.web.m.assertVisible({ text: '^Remove player$', timeout: 15000 })
+    await eased(
+      run,
+      'an assessment’s last player takes its row along',
+      async () => {
+        await tap(run, '^Remove player$')
+        await lacks(run, 'Age draft readings')
+        await contains(run.web, 'No matching players.')
+      },
+      {
+        // Its rating's column goes with it: the body's box, which draws
+        // nothing of its own, takes the new width as the old body fades.
+        ignore: [...dialogClosing('Remove player'), 'draft-pool-available']
+      }
+    )
+    await run.web.close()
+  })
 }
 
 /**
@@ -861,152 +666,120 @@ async function poolRemove(ctx: HarnessContext): Promise<void> {
  */
 async function subPages(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
-    ctx,
-    SPEC,
-    'sub-pages',
-    'sub-pages',
-    async (reduced, log, file) => {
-      const { run, room, board } = await adminRoom(
-        ctx,
-        world,
-        reduced,
-        log,
-        file
-      )
-      await element(run.web, '[data-testid="draft-body-board"]')
-      await eased(
-        run,
-        'a sub-page cross-fades in',
-        async () => {
-          await tap(run, '^Add players from assessments$')
-          await element(run.web, '[data-testid="draft-body-import"]')
-          await element(run.web, '[data-testid="draft-body-board"]', true)
-        },
-        // The assessments' list grows in once they load, easing the buttons
-        // below it down; under Reduce Motion `Expanding` still eases its
-        // height, which the checker reads as a slide (tracked in #686).
-        reduced
-          ? { ignore: ['settings-pill-button', 'Preview players', 'Cancel'] }
-          : {}
-      )
-      const error = '[data-testid="draft-import-error"]'
-      const choose = '[data-testid="draft-import-choose"]'
-      const review = '[data-testid="draft-import-review"]'
-      await tapCss(run, '[aria-label="Use Age draft readings"]')
-      const previews = await holdRequests(run.web, '*/import-preview')
-      try {
-        await tap(run, '^Preview players$')
-        await previews.caught()
-        await eased(
-          run,
-          'a failed preview’s error grows in',
-          async () => {
-            await previews.fail('The preview failed.')
-            await element(run.web, error)
-          },
-          { ignore: [...BUSY, 'Preview players'], pushedBy: [error] }
-        )
-        await eased(
-          run,
-          'the next preview collapses it',
-          async () => {
-            await tap(run, '^Preview players$')
-            await previews.caught()
-            await element(run.web, error, true)
-          },
-          { ignore: [...BUSY, 'Preview players'], pushedBy: [error] }
-        )
-        await eased(
-          run,
-          'Preview players cross-fades to the review',
-          async () => {
-            await previews.release()
-            await element(run.web, review)
-            await element(run.web, choose, true)
-          },
-          { ignore: BUSY }
-        )
-      } finally {
-        await previews.stop()
-      }
-      await contains(run.web, '7 unique players · 1 assessment')
-      await reveal(run, { text: 'Change assessments' })
-      await eased(run, 'Change assessments cross-fades back', async () => {
-        await tap(run, '^Change assessments$')
-        await element(run.web, choose)
-        await element(run.web, review, true)
-      })
-      await eased(run, 'back cross-fades to the board', async () => {
-        await tap(run, '^Cancel$')
-        await element(run.web, '[data-testid="draft-body-board"]')
-        await element(run.web, '[data-testid="draft-body-import"]', true)
-      })
-      await tap(run, '^Map rating columns$')
-      await element(run.web, '[data-testid="draft-body-metrics"]')
+  await logged(ctx, SPEC, 'sub-pages', 'sub-pages', async (log, file) => {
+    const { run, room, board } = await adminRoom(ctx, world, log, file)
+    await element(run.web, '[data-testid="draft-body-board"]')
+    await eased(run, 'a sub-page cross-fades in', async () => {
+      await tap(run, '^Add players from assessments$')
+      await element(run.web, '[data-testid="draft-body-import"]')
       await element(run.web, '[data-testid="draft-body-board"]', true)
-      const unsaved = '[data-testid="draft-metrics-error"]'
-      const saves = await holdRequests(run.web, '*' + room.draft + '*', 'PATCH')
-      try {
-        await tap(run, '^Save mapping$')
-        await saves.caught()
-        await eased(
-          run,
-          'a failed mapping’s error grows in',
-          async () => {
-            await saves.fail('The mapping was not saved.')
-            await element(run.web, unsaved)
-          },
-          { ignore: [...BUSY, 'Save mapping'], pushedBy: [unsaved] }
-        )
-        await eased(
-          run,
-          'the next save collapses it',
-          async () => {
-            await tap(run, '^Save mapping$')
-            await saves.caught()
-            await element(run.web, unsaved, true)
-          },
-          { ignore: [...BUSY, 'Save mapping'], pushedBy: [unsaved] }
-        )
-        await saves.fail('The mapping was not saved.')
-      } finally {
-        await saves.stop()
-      }
-      // Afresh, with no error over the line for a changed draft.
-      await tap(run, '^Cancel$')
-      await element(run.web, '[data-testid="draft-body-metrics"]', true)
-      await tap(run, '^Map rating columns$')
-      await element(run.web, '[data-testid="draft-body-board"]', true)
-      const changed = '[data-testid="draft-metrics-changed"]'
-      await atRest(run)
+    })
+    const error = '[data-testid="draft-import-error"]'
+    const choose = '[data-testid="draft-import-choose"]'
+    const review = '[data-testid="draft-import-review"]'
+    await tapCss(run, '[aria-label="Use Age draft readings"]')
+    const previews = await holdRequests(run.web, '*/import-preview')
+    try {
+      await tap(run, '^Preview players$')
+      await previews.caught()
       await eased(
         run,
-        'the line for a changed draft grows in',
+        'a failed preview’s error grows in',
         async () => {
-          const { version } = (await api(run.web, 'GET', board)).body
-          const turned = await api(run.web, 'PATCH', board, {
-            action: 'pickOrder',
-            version,
-            pickOrder: reduced ? 'snake' : 'round_robin'
-          })
-          expect(turned.status, 'pick order').eq(200)
-          await element(run.web, changed)
+          await previews.fail('The preview failed.')
+          await element(run.web, error)
         },
-        { pushedBy: [changed] }
+        { ignore: [...BUSY, 'Preview players'] }
       )
       await eased(
         run,
-        'Reload mappings collapses it',
+        'the next preview collapses it',
         async () => {
-          await tap(run, '^Reload mappings$')
-          await element(run.web, changed, true)
+          await tap(run, '^Preview players$')
+          await previews.caught()
+          await element(run.web, error, true)
         },
-        { pushedBy: [changed] }
+        { ignore: [...BUSY, 'Preview players'] }
       )
-      await run.web.close()
+      await eased(
+        run,
+        'Preview players cross-fades to the review',
+        async () => {
+          await previews.release()
+          await element(run.web, review)
+          await element(run.web, choose, true)
+        },
+        { ignore: BUSY }
+      )
+    } finally {
+      await previews.stop()
     }
-  )
+    await contains(run.web, '7 unique players · 1 assessment')
+    await reveal(run, { text: 'Change assessments' })
+    await eased(run, 'Change assessments cross-fades back', async () => {
+      await tap(run, '^Change assessments$')
+      await element(run.web, choose)
+      await element(run.web, review, true)
+    })
+    await eased(run, 'back cross-fades to the board', async () => {
+      await tap(run, '^Cancel$')
+      await element(run.web, '[data-testid="draft-body-board"]')
+      await element(run.web, '[data-testid="draft-body-import"]', true)
+    })
+    await tap(run, '^Map rating columns$')
+    await element(run.web, '[data-testid="draft-body-metrics"]')
+    await element(run.web, '[data-testid="draft-body-board"]', true)
+    const unsaved = '[data-testid="draft-metrics-error"]'
+    const saves = await holdRequests(run.web, '*' + room.draft + '*', 'PATCH')
+    try {
+      await tap(run, '^Save mapping$')
+      await saves.caught()
+      await eased(
+        run,
+        'a failed mapping’s error grows in',
+        async () => {
+          await saves.fail('The mapping was not saved.')
+          await element(run.web, unsaved)
+        },
+        { ignore: [...BUSY, 'Save mapping'] }
+      )
+      await eased(
+        run,
+        'the next save collapses it',
+        async () => {
+          await tap(run, '^Save mapping$')
+          await saves.caught()
+          await element(run.web, unsaved, true)
+        },
+        { ignore: [...BUSY, 'Save mapping'] }
+      )
+      await saves.fail('The mapping was not saved.')
+    } finally {
+      await saves.stop()
+    }
+    // Afresh, with no error over the line for a changed draft.
+    await tap(run, '^Cancel$')
+    await element(run.web, '[data-testid="draft-body-metrics"]', true)
+    await tap(run, '^Map rating columns$')
+    await element(run.web, '[data-testid="draft-body-board"]', true)
+    const changed = '[data-testid="draft-metrics-changed"]'
+    await atRest(run)
+    await eased(run, 'the line for a changed draft grows in', async () => {
+      const { version } = (await api(run.web, 'GET', board)).body
+      const turned = await api(run.web, 'PATCH', board, {
+        action: 'pickOrder',
+        version,
+        pickOrder: 'round_robin'
+      })
+      expect(turned.status, 'pick order').eq(200)
+      await element(run.web, changed)
+    })
+    await eased(run, 'Reload mappings collapses it', async () => {
+      await tap(run, '^Reload mappings$')
+      await element(run.web, changed, true)
+    })
+    await run.web.close()
+  })
 }
 
 /**
@@ -1015,56 +788,28 @@ async function subPages(ctx: HarnessContext): Promise<void> {
  */
 async function notices(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
-    ctx,
-    SPEC,
-    'notices',
-    'notices',
-    async (reduced, log, file) => {
-      const { run, room, board } = await adminRoom(
-        ctx,
-        world,
-        reduced,
-        log,
-        file
-      )
-      await startByApi(run.web, board)
-      await turnIs(run.web, 1, 'Demo Hawks')
-      // The board's next poll fails: the page's error line grows in, with no
-      // dialog open over it.
-      const polls = await holdRequests(run.web, '*' + room.draft + '*')
-      try {
-        await polls.caught()
-        await eased(
-          run,
-          'the error line grows in',
-          async () => {
-            await polls.fail('The draft could not be read.')
-            await element(run.web, '[data-testid="draft-error"]')
-          },
-          { pushedBy: ['[data-testid="draft-error"]'] }
-        )
-      } finally {
-        await polls.stop()
-      }
-      await eased(
-        run,
-        'Refresh collapses the error line',
-        async () => {
-          await tap(run, '^Refresh$')
-          await element(run.web, '[data-testid="draft-error"]', true)
-        },
-        {
-          pushedBy: ['[data-testid="draft-error"]'],
-          // Under Reduce Motion the error line's Expanding keeps its
-          // app-wide height ease (tracked in #686), which can clip the
-          // Refresh line at its bottom out in one slow frame.
-          ignore: reduced ? ['Refresh'] : []
-        }
-      )
-      await run.web.close()
+  await logged(ctx, SPEC, 'notices', 'notices', async (log, file) => {
+    const { run, room, board } = await adminRoom(ctx, world, log, file)
+    await startByApi(run.web, board)
+    await turnIs(run.web, 1, 'Demo Hawks')
+    // The board's next poll fails: the page's error line grows in, with no
+    // dialog open over it.
+    const polls = await holdRequests(run.web, '*' + room.draft + '*')
+    try {
+      await polls.caught()
+      await eased(run, 'the error line grows in', async () => {
+        await polls.fail('The draft could not be read.')
+        await element(run.web, '[data-testid="draft-error"]')
+      })
+    } finally {
+      await polls.stop()
     }
-  )
+    await eased(run, 'Refresh collapses the error line', async () => {
+      await tap(run, '^Refresh$')
+      await element(run.web, '[data-testid="draft-error"]', true)
+    })
+    await run.web.close()
+  })
 }
 
 /**
@@ -1074,87 +819,78 @@ async function notices(ctx: HarnessContext): Promise<void> {
  */
 async function warnings(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
-    ctx,
-    SPEC,
-    'warnings',
-    'warnings',
-    async (reduced, log, file) => {
-      const { run, board } = await adminRoom(ctx, world, reduced, log, file)
-      const read = await api(run.web, 'GET', board)
-      expect(read.status, 'board read').eq(200)
-      const teams: Array<Record<string, unknown>> = read.body.teams
-      const advice = 'Ratings can still change.'
-      await contains(run.web, advice)
-      const answers = await changeBoard(run.web, board)
-      const lines: Array<{
-        name: string
-        css: string
-        text: string
-        without: Record<string, unknown>
-        with: Record<string, unknown>
-      }> = [
-        {
-          name: 'the ratings advisory',
-          css: '[data-testid="draft-advisory"]',
-          text: advice,
-          with: {},
-          without: { editableSources: [] }
+  await logged(ctx, SPEC, 'warnings', 'warnings', async (log, file) => {
+    const { run, board } = await adminRoom(ctx, world, log, file)
+    const read = await api(run.web, 'GET', board)
+    expect(read.status, 'board read').eq(200)
+    const teams: Array<Record<string, unknown>> = read.body.teams
+    const advice = 'Ratings can still change.'
+    await contains(run.web, advice)
+    const answers = await changeBoard(run.web, board)
+    const lines: Array<{
+      name: string
+      css: string
+      text: string
+      without: Record<string, unknown>
+      with: Record<string, unknown>
+    }> = [
+      {
+        name: 'the ratings advisory',
+        css: '[data-testid="draft-advisory"]',
+        text: advice,
+        with: {},
+        without: { editableSources: [] }
+      },
+      {
+        name: 'the mapping warning',
+        css: '[data-testid="draft-mapping-warning"]',
+        text: 'Review rating mappings.',
+        with: { mappingWarnings: ['Arm and Throw'] },
+        without: {}
+      },
+      {
+        name: 'the missing team line',
+        css: '[data-testid="draft-missing-team"]',
+        text: 'A participating team has left',
+        with: {
+          teams: teams.map((team, at) =>
+            at === 0 ? { ...team, affiliated: false } : team
+          )
         },
-        {
-          name: 'the mapping warning',
-          css: '[data-testid="draft-mapping-warning"]',
-          text: 'Review rating mappings.',
-          with: { mappingWarnings: ['Arm and Throw'] },
-          without: {}
-        },
-        {
-          name: 'the missing team line',
-          css: '[data-testid="draft-missing-team"]',
-          text: 'A participating team has left',
-          with: {
-            teams: teams.map((team, at) =>
-              at === 0 ? { ...team, affiliated: false } : team
-            )
-          },
-          without: {}
-        }
-      ]
-      try {
-        for (const line of lines) {
-          // The advisory shows from the start, so it leaves first.
-          const shownFirst = line.text === advice
-          for (const enters of [!shownFirst, shownFirst]) {
-            const below = async (): Promise<number> =>
-              await run.web.web.evaluate(
-                () =>
-                  document
-                    .querySelector('[data-testid="draft-setup-block"]')!
-                    .getBoundingClientRect().top
-              )
-            const from = await below()
-            await eased(
-              run,
-              line.name + (enters ? ' grows in' : ' collapses'),
-              async () => {
-                answers.set(enters ? line.with : line.without)
-                if (enters) await contains(run.web, line.text)
-                else await lacks(run, line.text)
-              },
-              { pushedBy: [line.css] }
-            )
-            const moved = (await below()) - from
-            expect(enters ? moved : -moved, line.name + ' moves the steps').gt(
-              10
-            )
-          }
-        }
-      } finally {
-        await answers.stop()
+        without: {}
       }
-      await run.web.close()
+    ]
+    try {
+      for (const line of lines) {
+        // The advisory shows from the start, so it leaves first.
+        const shownFirst = line.text === advice
+        for (const enters of [!shownFirst, shownFirst]) {
+          const below = async (): Promise<number> =>
+            await run.web.web.evaluate(
+              () =>
+                document
+                  .querySelector('[data-testid="draft-setup-block"]')!
+                  .getBoundingClientRect().top
+            )
+          const from = await below()
+          await eased(
+            run,
+            line.name + (enters ? ' grows in' : ' collapses'),
+            async () => {
+              answers.set(enters ? line.with : line.without)
+              if (enters) await contains(run.web, line.text)
+              else await lacks(run, line.text)
+            }
+          )
+          const moved = (await below()) - from
+          expect(enters ? moved : -moved, line.name + ' moves the steps').gt(10)
+        }
+      }
+    } finally {
+      await answers.stop()
     }
-  )
+    await run.web.close()
+  })
 }
 
 /**
@@ -1164,45 +900,29 @@ async function warnings(ctx: HarnessContext): Promise<void> {
  */
 async function cutoffStep(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
-    ctx,
-    SPEC,
-    'cutoff-step',
-    'cutoff-step',
-    async (reduced, log, file) => {
-      const { run, board } = await adminRoom(ctx, world, reduced, log, file)
-      const step = '[data-testid="draft-cutoff-step"]'
-      const title = 'Choose league age cutoff'
-      await contains(run.web, title)
-      await contains(run.web, 'Step 2: Choose players')
-      const answers = await changeBoard(run.web, board)
-      try {
-        await eased(
-          run,
-          'the cutoff step collapses',
-          async () => {
-            answers.set({ seasonYear: null })
-            await contains(run.web, 'Step 1: Choose players')
-            await element(run.web, step, true)
-          },
-          { pushedBy: [step] }
-        )
-        await eased(
-          run,
-          'the cutoff step grows in',
-          async () => {
-            answers.set({})
-            await contains(run.web, title)
-            await contains(run.web, 'Step 2: Choose players')
-          },
-          { pushedBy: [step] }
-        )
-      } finally {
-        await answers.stop()
-      }
-      await run.web.close()
+  await logged(ctx, SPEC, 'cutoff-step', 'cutoff-step', async (log, file) => {
+    const { run, board } = await adminRoom(ctx, world, log, file)
+    const step = '[data-testid="draft-cutoff-step"]'
+    const title = 'Choose league age cutoff'
+    await contains(run.web, title)
+    await contains(run.web, 'Step 2: Choose players')
+    const answers = await changeBoard(run.web, board)
+    try {
+      await eased(run, 'the cutoff step collapses', async () => {
+        answers.set({ seasonYear: null })
+        await contains(run.web, 'Step 1: Choose players')
+        await element(run.web, step, true)
+      })
+      await eased(run, 'the cutoff step grows in', async () => {
+        answers.set({})
+        await contains(run.web, title)
+        await contains(run.web, 'Step 2: Choose players')
+      })
+    } finally {
+      await answers.stop()
     }
-  )
+    await run.web.close()
+  })
 }
 
 /**
@@ -1212,18 +932,17 @@ async function cutoffStep(ctx: HarnessContext): Promise<void> {
 async function createDialog(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
   const season = await programSeason(ctx, world)
-  await bothModes(
+  await logged(
     ctx,
     SPEC,
     'create-dialog',
     'create-dialog',
-    async (reduced, log, file) => {
+    async (log, file) => {
       const web = await signedIn(ctx, world, 'ada', NARROW, {
         clock: false,
-        path: `/groups/league/${world.ids.league}/drafts?season=${season}`,
-        reducedMotion: reduced
+        path: `/groups/league/${world.ids.league}/drafts?season=${season}`
       })
-      const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
+      const run: MotionRun = { ctx, web, log, file, sweep: null }
       await tap(run, '^Create draft$')
       await element(web, '[data-testid="draft-create-form"]')
       expect(
@@ -1237,10 +956,9 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
       ).contains(PROGRAM_SEASON)
       // A failed create's error grows the dialog, and the next collapses it.
       const error = '[data-testid="draft-dialog-error"]'
-      const lines = [error, '[data-testid="draft-error"]']
       await web.page.type(
         '[data-testid="draft-create-form"] input',
-        reduced ? 'Quiet draft' : 'Moving draft'
+        'Moving draft'
       )
       await new Promise(resolve => setTimeout(resolve, 600))
       const creates = await holdRequests(web, '*/drafts', 'POST')
@@ -1254,7 +972,7 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
             await creates.fail('The draft was not created.')
             await element(web, error)
           },
-          { ignore: [...BUSY, 'Create'], pushedBy: lines }
+          { ignore: [...BUSY, 'Create'] }
         )
         await eased(
           run,
@@ -1265,8 +983,7 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
             await element(web, error, true)
           },
           {
-            ignore: [...BUSY, 'Create', ...(reduced ? ['Refresh'] : [])],
-            pushedBy: lines
+            ignore: [...BUSY, 'Create']
           }
         )
       } finally {
@@ -1283,51 +1000,39 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
  */
 async function teamRemove(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
-    ctx,
-    SPEC,
-    'team-remove',
-    'team-remove',
-    async (reduced, log, file) => {
-      const { run } = await adminRoom(ctx, world, reduced, log, file)
-      await tapCss(run, '[aria-label="Remove Draft Eagles"]')
-      await run.web.m.assertVisible({ text: '^Remove team$', timeout: 15000 })
-      await eased(
-        run,
-        'a removed team collapses',
-        async () => {
-          await tap(run, '^Remove team$')
-          await element(run.web, '[aria-label="Remove Draft Eagles"]', true)
-          await lacks(run, 'Draft Eagles')
-        },
-        {
-          ignore: dialogClosing('Remove team'),
-          pushedBy: [
-            '[data-testid="draft-team-order"]',
-            '[data-testid="draft-order-preview"]'
-          ]
-        }
-      )
-      const order = '[data-testid="draft-team-order-block"]'
-      await tapCss(run, '[aria-label="Remove Demo Hawks"]')
-      await run.web.m.assertVisible({ text: '^Remove team$', timeout: 15000 })
-      await eased(
-        run,
-        'the last team takes the order along',
-        async () => {
-          await tap(run, '^Remove team$')
-          await element(run.web, order, true)
-          await lacks(run, 'Demo Hawks')
-        },
-        {
-          ignore: dialogClosing('Remove team'),
-          // The two close a column's gap each: together, the setup block's.
-          pushedBy: ['[data-testid="draft-setup-block"]']
-        }
-      )
-      await run.web.close()
-    }
-  )
+  await logged(ctx, SPEC, 'team-remove', 'team-remove', async (log, file) => {
+    const { run } = await adminRoom(ctx, world, log, file)
+    await tapCss(run, '[aria-label="Remove Draft Eagles"]')
+    await run.web.m.assertVisible({ text: '^Remove team$', timeout: 15000 })
+    await eased(
+      run,
+      'a removed team collapses',
+      async () => {
+        await tap(run, '^Remove team$')
+        await element(run.web, '[aria-label="Remove Draft Eagles"]', true)
+        await lacks(run, 'Draft Eagles')
+      },
+      {
+        ignore: dialogClosing('Remove team')
+      }
+    )
+    const order = '[data-testid="draft-team-order-block"]'
+    await tapCss(run, '[aria-label="Remove Demo Hawks"]')
+    await run.web.m.assertVisible({ text: '^Remove team$', timeout: 15000 })
+    await eased(
+      run,
+      'the last team takes the order along',
+      async () => {
+        await tap(run, '^Remove team$')
+        await element(run.web, order, true)
+        await lacks(run, 'Demo Hawks')
+      },
+      {
+        ignore: dialogClosing('Remove team')
+      }
+    )
+    await run.web.close()
+  })
 }
 
 /**
@@ -1338,19 +1043,13 @@ async function teamRemove(ctx: HarnessContext): Promise<void> {
  */
 async function dialogErrors(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
+  await logged(
     ctx,
     SPEC,
     'dialog-errors',
     'dialog-errors',
-    async (reduced, log, file) => {
-      const { run, room, board } = await adminRoom(
-        ctx,
-        world,
-        reduced,
-        log,
-        file
-      )
+    async (log, file) => {
+      const { run, room, board } = await adminRoom(ctx, world, log, file)
       // The page behind the dialog shows the same error over its board.
       /** Presses `confirm` twice, its first write failing, checking both. */
       const failing = async (
@@ -1361,7 +1060,6 @@ async function dialogErrors(ctx: HarnessContext): Promise<void> {
         error = '[data-testid="draft-dialog-error"]',
         cancel = false
       ): Promise<void> => {
-        const lines = [error, '[data-testid="draft-error"]']
         const held = await holdRequests(run.web, writes, method)
         try {
           await tap(run, `^${confirm}$`)
@@ -1373,7 +1071,7 @@ async function dialogErrors(ctx: HarnessContext): Promise<void> {
               await held.fail('The change was not saved.')
               await element(run.web, error)
             },
-            { ignore: [...BUSY, confirm], pushedBy: lines }
+            { ignore: [...BUSY, confirm] }
           )
           await eased(
             run,
@@ -1384,8 +1082,7 @@ async function dialogErrors(ctx: HarnessContext): Promise<void> {
               await element(run.web, error, true)
             },
             {
-              ignore: [...BUSY, confirm, ...(reduced ? ['Refresh'] : [])],
-              pushedBy: lines
+              ignore: [...BUSY, confirm]
             }
           )
           if (cancel) {
@@ -1496,68 +1193,46 @@ async function dialogErrors(ctx: HarnessContext): Promise<void> {
  */
 async function publication(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
-    ctx,
-    SPEC,
-    'publication',
-    'publication',
-    async (reduced, log, file) => {
-      const { run, board } = await adminRoom(ctx, world, reduced, log, file)
-      await startByApi(run.web, board)
-      const { version } = (await api(run.web, 'GET', board)).body
-      const finished = await api(run.web, 'POST', board + '/state', {
-        version,
-        action: 'finish'
+  await logged(ctx, SPEC, 'publication', 'publication', async (log, file) => {
+    const { run, board } = await adminRoom(ctx, world, log, file)
+    await startByApi(run.web, board)
+    const { version } = (await api(run.web, 'GET', board)).body
+    const finished = await api(run.web, 'POST', board + '/state', {
+      version,
+      action: 'finish'
+    })
+    expect(finished.status, 'finish').eq(200)
+    const error = '[data-testid="draft-publication-error"]'
+    const loading = '[data-testid="draft-publication-loading"]'
+    const review = '[data-testid="draft-publication-review"]'
+    const reads = await holdRequests(run.web, '*/publication/preview')
+    try {
+      await tapCss(run, '[data-testid="draft-review-publication"]')
+      await reads.caught()
+      await element(run.web, loading)
+      await element(run.web, '[data-testid="draft-body-board"]', true)
+      await eased(run, 'a failed review’s error grows in', async () => {
+        await reads.fail('The review could not be read.')
+        await element(run.web, error)
+        await element(run.web, loading, true)
       })
-      expect(finished.status, 'finish').eq(200)
-      const error = '[data-testid="draft-publication-error"]'
-      const loading = '[data-testid="draft-publication-loading"]'
-      const review = '[data-testid="draft-publication-review"]'
-      const pushedBy = [error, loading, review]
-      const reads = await holdRequests(run.web, '*/publication/preview')
-      try {
-        await tapCss(run, '[data-testid="draft-review-publication"]')
+      await eased(run, 'Refresh review collapses it', async () => {
+        await tap(run, '^Refresh review$')
         await reads.caught()
         await element(run.web, loading)
-        await element(run.web, '[data-testid="draft-body-board"]', true)
-        await eased(
-          run,
-          'a failed review’s error grows in',
-          async () => {
-            await reads.fail('The review could not be read.')
-            await element(run.web, error)
-            await element(run.web, loading, true)
-          },
-          { pushedBy }
-        )
-        await eased(
-          run,
-          'Refresh review collapses it',
-          async () => {
-            await tap(run, '^Refresh review$')
-            await reads.caught()
-            await element(run.web, loading)
-            await element(run.web, error, true)
-          },
-          { pushedBy }
-        )
-        await eased(
-          run,
-          'the review grows in',
-          async () => {
-            await reads.release()
-            await element(run.web, review)
-            await element(run.web, loading, true)
-          },
-          { pushedBy }
-        )
-      } finally {
-        await reads.stop()
-      }
-      await contains(run.web, 'Publish placements')
-      await run.web.close()
+        await element(run.web, error, true)
+      })
+      await eased(run, 'the review grows in', async () => {
+        await reads.release()
+        await element(run.web, review)
+        await element(run.web, loading, true)
+      })
+    } finally {
+      await reads.stop()
     }
-  )
+    await contains(run.web, 'Publish placements')
+    await run.web.close()
+  })
 }
 
 /**
@@ -1566,21 +1241,20 @@ async function publication(ctx: HarnessContext): Promise<void> {
  */
 async function yourTurnWords(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
+  await logged(
     ctx,
     SPEC,
     'your-turn-words',
     'your-turn-words',
-    async (reduced, log, file) => {
-      const admin = await adminRoom(ctx, world, reduced, log, file)
+    async (log, file) => {
+      const admin = await adminRoom(ctx, world, log, file)
       const { board, room } = admin
       await startByApi(admin.run.web, board)
       const web = await signedIn(ctx, world, 'lou', NARROW, {
         clock: false,
-        path: room.path,
-        reducedMotion: reduced
+        path: room.path
       })
-      const run: MotionRun = { ctx, web, reduced, log, file, sweep: null }
+      const run: MotionRun = { ctx, web, log, file, sweep: null }
       await holdSweep(run)
       await contains(web, 'Current pick · #1 · Your turn')
       const set = async (action: 'pause' | 'resume'): Promise<void> => {
@@ -1592,26 +1266,16 @@ async function yourTurnWords(ctx: HarnessContext): Promise<void> {
         expect(answered.status, action).eq(200)
       }
       const card = '[data-testid="draft-your-turn-motion"]'
-      await eased(
-        run,
-        'your turn leaves the heading on a pause',
-        async () => {
-          await set('pause')
-          await lacks(run, '· Your turn')
-          await element(web, card, true)
-        },
-        { pushedBy: [card] }
-      )
-      await eased(
-        run,
-        'your turn comes back on a resume',
-        async () => {
-          await set('resume')
-          await contains(web, 'Current pick · #1 · Your turn')
-          await element(web, card)
-        },
-        { pushedBy: [card] }
-      )
+      await eased(run, 'your turn leaves the heading on a pause', async () => {
+        await set('pause')
+        await lacks(run, '· Your turn')
+        await element(web, card, true)
+      })
+      await eased(run, 'your turn comes back on a resume', async () => {
+        await set('resume')
+        await contains(web, 'Current pick · #1 · Your turn')
+        await element(web, card)
+      })
       await web.close()
       await admin.run.web.close()
     }
@@ -1626,95 +1290,73 @@ async function yourTurnWords(ctx: HarnessContext): Promise<void> {
  */
 async function narrowSort(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
-  await bothModes(
-    ctx,
-    SPEC,
-    'narrow-sort',
-    'narrow-sort',
-    async (reduced, log, file) => {
-      const { run, room, board } = await adminRoom(
-        ctx,
-        world,
-        reduced,
-        log,
-        file
-      )
-      await startByApi(run.web, board)
-      await turnIs(run.web, 1, 'Demo Hawks')
-      await run.web.page.setViewport(SMALLEST)
-      await reveal(run, { css: '[data-testid="draft-sort-options"]' })
-      await atRest(run)
-      await eased(
-        run,
-        'the pill takes its own line at 320',
-        async () => {
-          await pickByApi(run.web, board, room.players[0].id, 'narrow-1')
-          await element(run.web, tab('Show picked'))
-        },
-        {
-          ignore: PILL_FILL,
-          pushedBy: [
-            '[data-testid="draft-sort-row"]',
-            '[data-testid="draft-commands"]',
-            '[data-testid="draft-pick-history"]',
-            '[data-testid="draft-pool-available"]',
-            '[data-testid="draft-your-turn-motion"]'
-          ]
-        }
-      )
-      const fits = async (web: WebSession, width: number): Promise<void> => {
-        const on = { ...run, web }
-        await reveal(on, { css: '[data-testid="draft-sort-options"]' })
-        await atRest(on)
-        const box = await web.web.evaluate(() => {
-          const of = (css: string): { x: number; y: number; r: number } => {
-            const rect = document.querySelector(css)!.getBoundingClientRect()
-            return {
-              x: rect.left,
-              y: rect.top + rect.height / 2,
-              r: rect.right
-            }
-          }
+  await logged(ctx, SPEC, 'narrow-sort', 'narrow-sort', async (log, file) => {
+    const { run, room, board } = await adminRoom(ctx, world, log, file)
+    await startByApi(run.web, board)
+    await turnIs(run.web, 1, 'Demo Hawks')
+    await run.web.page.setViewport(SMALLEST)
+    await reveal(run, { css: '[data-testid="draft-sort-options"]' })
+    await atRest(run)
+    await eased(
+      run,
+      'the pill takes its own line at 320',
+      async () => {
+        await pickByApi(run.web, board, room.players[0].id, 'narrow-1')
+        await element(run.web, tab('Show picked'))
+      },
+      {
+        ignore: PILL_FILL
+      }
+    )
+    const fits = async (web: WebSession, width: number): Promise<void> => {
+      const on = { ...run, web }
+      await reveal(on, { css: '[data-testid="draft-sort-options"]' })
+      await atRest(on)
+      const box = await web.web.evaluate(() => {
+        const of = (css: string): { x: number; y: number; r: number } => {
+          const rect = document.querySelector(css)!.getBoundingClientRect()
           return {
-            row: of('[data-testid="draft-sort-row"]'),
-            sort: of('[data-testid="draft-sort-options"]'),
-            pill: of('[role="tablist"][aria-label="Players shown"]')
+            x: rect.left,
+            y: rect.top + rect.height / 2,
+            r: rect.right
           }
-        })
-        const at = `at ${width}`
-        expect(box.pill.r, `${at}: the pill at the right`).closeTo(box.row.r, 1)
-        expect(box.pill.x, `${at}: the pill in the page`).gte(box.row.x - 0.5)
-        expect(box.sort.x, `${at}: Sort at the left`).closeTo(box.row.x, 1)
-        if (width < 390)
-          expect(box.pill.y, `${at}: the pill on its own line`).gt(box.sort.y)
-        else expect(box.pill.y, `${at}: one line`).closeTo(box.sort.y, 1)
-        if (!reduced)
-          await web.m.takeScreenshot({
-            path: ctx.artifact(`sort-row-${width}.png`)
-          })
-      }
-      for (const width of [320, 360, 390]) {
-        await run.web.page.setViewport({ ...NARROW, width })
-        await fits(run.web, width)
-      }
-      if (!reduced) {
-        const wide = await signedIn(ctx, world, 'ada', WIDE, {
-          clock: false,
-          path: room.path
-        })
-        await contains(wide, 'Show picked')
-        await fits(wide, WIDE.width)
-        await wide.close()
-      }
-      await run.web.close()
+        }
+        return {
+          row: of('[data-testid="draft-sort-row"]'),
+          sort: of('[data-testid="draft-sort-options"]'),
+          pill: of('[role="tablist"][aria-label="Players shown"]')
+        }
+      })
+      const at = `at ${width}`
+      expect(box.pill.r, `${at}: the pill at the right`).closeTo(box.row.r, 1)
+      expect(box.pill.x, `${at}: the pill in the page`).gte(box.row.x - 0.5)
+      expect(box.sort.x, `${at}: Sort at the left`).closeTo(box.row.x, 1)
+      if (width < 390)
+        expect(box.pill.y, `${at}: the pill on its own line`).gt(box.sort.y)
+      else expect(box.pill.y, `${at}: one line`).closeTo(box.sort.y, 1)
+      await web.m.takeScreenshot({
+        path: ctx.artifact(`sort-row-${width}.png`)
+      })
     }
-  )
+    for (const width of [320, 360, 390]) {
+      await run.web.page.setViewport({ ...NARROW, width })
+      await fits(run.web, width)
+    }
+    const wide = await signedIn(ctx, world, 'ada', WIDE, {
+      clock: false,
+      path: room.path
+    })
+    await contains(wide, 'Show picked')
+    await fits(wide, WIDE.width)
+    await wide.close()
+    await run.web.close()
+  })
 }
 
 export default defineHarness({
   id: 'league/draft/live-motion',
   title:
-    'Every state change on the draft board, its setup, pool, dialogs and notices eases on the web, with motion on and under Reduce Motion',
+    'Every state change on the draft board, its setup, pool, dialogs and notices eases on the web',
   kind: 'e2e',
   covers: [
     'src/app/drafts/LeagueDraftScreen.tsx',

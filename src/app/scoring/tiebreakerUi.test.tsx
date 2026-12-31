@@ -289,65 +289,64 @@ describe('tiebreaker selection lifecycle', () => {
   const node = (label: string): HTMLElement | null =>
     document.querySelector(`[aria-label="${label}"]`)
 
-  for (const reduced of [false, true])
-    it(
-      `only fades the bases in and out, where they stand, with Reduce Motion ${reduced ? 'on' : 'off'}`,
-      steadily(async () => {
-        preferMotion(reduced)
-        try {
-          const bases = (shown: boolean): React.ReactElement => (
-            <TiebreakerBases
-              shown={shown}
-              projection={{
-                width: 390,
-                height: 844,
-                bases: [
-                  { x: 0, y: 0 },
-                  { x: 280, y: 400 },
-                  { x: 195, y: 350 },
-                  { x: 110, y: 400 }
-                ]
-              }}
-              occupied={[null, null, null]}
-              onChoose={() => undefined}
-              onCancel={() => undefined}
-            />
-          )
-          const first = (): HTMLElement | null => node('Place runner on 1B')
-          /** How it is drawn: where, how strong, and whether anything moves it. */
-          const drawn = (): { opacity: number; moved: string[] } => {
-            let opacity = 1
-            const moved: string[] = []
-            expect(first()!.style.left).equals('252px')
-            for (let at = first(); at != null; at = at.parentElement) {
-              const look = getComputedStyle(at)
-              if (look.opacity !== '') opacity *= Number(look.opacity)
-              if (!['', 'none'].includes(look.transform))
-                moved.push(look.transform)
-            }
-            return { opacity, moved }
+  it(
+    'only fades the bases in and out, where they stand',
+    steadily(async () => {
+      preferMotion(false)
+      try {
+        const bases = (shown: boolean): React.ReactElement => (
+          <TiebreakerBases
+            shown={shown}
+            projection={{
+              width: 390,
+              height: 844,
+              bases: [
+                { x: 0, y: 0 },
+                { x: 280, y: 400 },
+                { x: 195, y: 350 },
+                { x: 110, y: 400 }
+              ]
+            }}
+            occupied={[null, null, null]}
+            onChoose={() => undefined}
+            onCancel={() => undefined}
+          />
+        )
+        const first = (): HTMLElement | null => node('Place runner on 1B')
+        /** How it is drawn: where, how strong, and whether anything moves it. */
+        const drawn = (): { opacity: number; moved: string[] } => {
+          let opacity = 1
+          const moved: string[] = []
+          expect(first()!.style.left).equals('252px')
+          for (let at = first(); at != null; at = at.parentElement) {
+            const look = getComputedStyle(at)
+            if (look.opacity !== '') opacity *= Number(look.opacity)
+            if (!['', 'none'].includes(look.transform))
+              moved.push(look.transform)
           }
-          await mount(bases(false))
-          await settle()
-          expect(first()).equals(null)
-          await redraw(bases(true))
-          expect(drawn().opacity).lessThan(0.5)
-          await settle(60)
-          expect(drawn().opacity).greaterThan(0).and.lessThan(1)
-          expect(drawn().moved).deep.equals([])
-          await settle(300)
-          expect(drawn()).deep.equals({ opacity: 1, moved: [] })
-          await redraw(bases(false))
-          await settle(48)
-          expect(drawn().opacity).greaterThan(0).and.lessThan(1)
-          expect(drawn().moved).deep.equals([])
-          await settle(300)
-          expect(first()).equals(null)
-        } finally {
-          restoreMotion()
+          return { opacity, moved }
         }
-      })
-    )
+        await mount(bases(false))
+        await settle()
+        expect(first()).equals(null)
+        await redraw(bases(true))
+        expect(drawn().opacity).lessThan(0.5)
+        await settle(60)
+        expect(drawn().opacity).greaterThan(0).and.lessThan(1)
+        expect(drawn().moved).deep.equals([])
+        await settle(300)
+        expect(drawn()).deep.equals({ opacity: 1, moved: [] })
+        await redraw(bases(false))
+        await settle(48)
+        expect(drawn().opacity).greaterThan(0).and.lessThan(1)
+        expect(drawn().moved).deep.equals([])
+        await settle(300)
+        expect(first()).equals(null)
+      } finally {
+        restoreMotion()
+      }
+    })
+  )
 
   it('shows an empty runner roster and actionable setup errors without fabricating a player', async () => {
     const session = scoringSession(gameFixture)

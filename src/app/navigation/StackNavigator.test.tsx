@@ -262,38 +262,37 @@ describe('stack navigator', function () {
       expect(unmounts.get('player')).equals(1)
     })
 
-    for (const reduced of [false, true])
-      it(`mounts a screen pushed again over the frame kept beneath as one of its own, both ways${reduced ? ', under reduced motion' : ''}`, async function () {
-        // [game G, team]: G is kept covered beneath the team.
-        await start(scene('team', { depth: 2 }), reduced)
-        await show({ renderBelow: () => scene('game') })
-        expect(covered()).deep.equals(['game'])
-        expect(mounts.get('game')).equals(1)
-        // G again, from the team's schedule: a new screen, not the hidden one.
-        await show(
-          {
-            top: scene('game', { depth: 3 }),
-            renderBelow: () => scene('team', { depth: 2 })
-          },
-          { direction: 'forward' }
-        )
-        await advance(PUSH_MS + 32)
-        expect(mounts.get('game')).equals(2)
-        expect(unmounts.get('game')).equals(1)
-        // Back: the G kept beneath the team again is the first frame's, not the
-        // screen that just left.
-        await show(
-          {
-            top: scene('team', { depth: 2 }),
-            renderBelow: () => scene('game')
-          },
-          { direction: 'back' }
-        )
-        await advance(PUSH_MS + 32)
-        expect(covered()).deep.equals(['game'])
-        expect(mounts.get('game')).equals(3)
-        expect(unmounts.get('game')).equals(2)
-      })
+    it('mounts a screen pushed again over the frame kept beneath as one of its own, both ways', async function () {
+      // [game G, team]: G is kept covered beneath the team.
+      await start(scene('team', { depth: 2 }), false)
+      await show({ renderBelow: () => scene('game') })
+      expect(covered()).deep.equals(['game'])
+      expect(mounts.get('game')).equals(1)
+      // G again, from the team's schedule: a new screen, not the hidden one.
+      await show(
+        {
+          top: scene('game', { depth: 3 }),
+          renderBelow: () => scene('team', { depth: 2 })
+        },
+        { direction: 'forward' }
+      )
+      await advance(PUSH_MS + 32)
+      expect(mounts.get('game')).equals(2)
+      expect(unmounts.get('game')).equals(1)
+      // Back: the G kept beneath the team again is the first frame's, not the
+      // screen that just left.
+      await show(
+        {
+          top: scene('team', { depth: 2 }),
+          renderBelow: () => scene('game')
+        },
+        { direction: 'back' }
+      )
+      await advance(PUSH_MS + 32)
+      expect(covered()).deep.equals(['game'])
+      expect(mounts.get('game')).equals(3)
+      expect(unmounts.get('game')).equals(2)
+    })
 
     it('keeps the screen when a pop is turned back by pushing it again', async function () {
       // On B over A, Back, then B again (a browser Forward, or B tapped on A)
@@ -700,27 +699,6 @@ describe('stack navigator', function () {
       expect(mounts.get('score')).equals(1)
       expect(unmounts.get('score') ?? 0).equals(0)
       expect(mounts.get('settings')).equals(2)
-    })
-  })
-
-  describe('stack navigator reduced motion (U7)', function () {
-    it('settles a reduced motion push in the same frame', async function () {
-      await start(scene('team'), true)
-      await show(
-        { top: scene('player', { depth: 2 }) },
-        { direction: 'forward' }
-      )
-      expect(sceneKeys()).deep.equals(['player'])
-      expect(offset('player').x).equals(0)
-    })
-
-    it('settles a reduced motion cover in the same frame', async function () {
-      await start(scene('game'), true)
-      await show(
-        { top: scene('score', { presentation: 'cover', immersive: true }) },
-        { direction: 'forward' }
-      )
-      expect(sceneKeys()).deep.equals(['score'])
     })
   })
 

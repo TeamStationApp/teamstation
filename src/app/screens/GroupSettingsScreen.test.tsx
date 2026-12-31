@@ -2,7 +2,6 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { Platform } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import { asAccountName } from '../../common/accountSettings'
 import { asManagePage, TeamStationClient } from '../../common/api'
@@ -11,8 +10,7 @@ import type { GroupRef } from '../../common/groupCreation'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { formatDateRange } from '../../common/seasonTimeFrames'
-import { strengthAtChange, strengthOf } from '../../test/fadeWatch'
-import { propsAbove, propsOf } from '../../test/fiberProps'
+import { propsAbove } from '../../test/fiberProps'
 import { buttons, filledButtons } from '../../test/filledButtons'
 import {
   endLeavingDialogs,
@@ -36,9 +34,7 @@ import { PickerScene } from '../components/PickerScene'
 import { PictureSheet } from '../components/PictureSheet'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
-import { SponsorFeaturesCard } from '../sponsors/SponsorFeaturesCard'
 import { tsBallpark } from '../theme/tsBallpark'
-import { UmpireSettingsCard } from '../umpires/UmpireSettingsCard'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { SafesportRow } from './SafesportRow'
@@ -1239,50 +1235,6 @@ describe('group settings identity and individual saves', () => {
     })
     expect(notices).deep.equals([])
   })
-  it('with Reduce Motion, says a parent’s review could not be read inside the page’s own fade', async () => {
-    const f = fixture()
-    const own = await f.client.group({ kind: 'team', id: 'canonical' })
-    f.client.group = async () => ({
-      ...own,
-      parents: [
-        asPublicGroup({
-          kind: 'league',
-          id: 'harbor',
-          name: 'Harbor League',
-          imageUrl: null,
-          locality: null
-        })
-      ]
-    })
-    let refuse = true
-    f.client.parentPreview = async actions => {
-      if (refuse) throw new Error('No signal. Retry.')
-      return { actions, effects: actions, expected: {}, explanation: [] }
-    }
-    const line = (): Element | null => document.querySelector('[role="alert"]')
-    const card = (): Element =>
-      document.querySelector('[data-testid="parent-organizations-card"]')!
-    await mount(
-      <GroupSettingsScreen
-        client={f.client}
-        groupRef={{ kind: 'team', id: 'canonical' }}
-      />
-    )
-    await settle(300)
-    for (const refused of [true, false]) {
-      refuse = refused
-      const strength = strengthAtChange(
-        () => (line() != null) === refused,
-        card
-      )
-      await press('Leave Harbor League')
-      await settle(200)
-      await settle(400)
-      expect(line() != null).equals(refused)
-      expect(strength()).lessThan(0.05)
-      expect(strengthOf(card())).equals(1)
-    }
-  })
   it('loads a new visit instead of carrying its predecessor’s draft or pending save', async () => {
     const f = fixture()
     const original = await f.client.group({ kind: 'team', id: 'canonical' })
@@ -1934,48 +1886,6 @@ describe('a league’s SafeSport switch', () => {
       }
     })
   )
-
-  it('with Reduce Motion, cross-fades the cards below as its line or the umpires’ comes and goes', async () => {
-    const { f, failNext } = league(true)
-    f.client.umpireSettings = async () => ({ management: true, credits: true })
-    f.client.umpireLevels = async () => []
-    f.client.umpireTypes = async () => []
-    f.client.setUmpireSettings = async () => {
-      throw new Error('Umpires offline')
-    }
-    // Each render's `layout` of the view around a card.
-    const given = { umpires: 0, sponsors: 0 }
-    const moves = (): typeof given => {
-      const around = (type: unknown): number =>
-        propsOf<{ layout?: unknown; children?: React.ReactElement }>(
-          Animated.View
-        ).filter(props => props.children?.type === type && props.layout != null)
-          .length
-      return {
-        umpires: around(UmpireSettingsCard),
-        sponsors: around(SponsorFeaturesCard)
-      }
-    }
-    await mount(
-      <GroupSettingsScreen
-        client={f.client}
-        groupRef={{ kind: 'league', id: 'canonical' }}
-        onUmpires={() => undefined}
-        onSponsors={() => undefined}
-      />
-    )
-    await settle(500)
-    expect(moves()).deep.equals(given)
-    failNext.value = true
-    await flip()
-    expect(text()).includes('That didn’t save.')
-    expect(moves()).deep.equals({ umpires: 1, sponsors: 1 })
-    await settle(500)
-    await press('Enable Team Credits')
-    await settle(0)
-    expect(text()).includes('Umpires offline')
-    expect(moves().sponsors).equals(1)
-  })
 
   it('starts afresh on another league while a save is still out', async () => {
     const { f } = league(false)

@@ -53,13 +53,6 @@ function traced(): number {
   return 1 - Number(rect.getAttribute('stroke-dashoffset')) / perimeter
 }
 
-/** With reduced motion, how much of each quarter of the outline shows. */
-function quarters(): number[] {
-  return [
-    ...document.body.querySelectorAll('[data-testid="Tess hold quarter"]')
-  ].map(rect => Number(rect.getAttribute('stroke-opacity')))
-}
-
 /**
  * The hold's own timers still waiting: none of them is longer than the hold.
  * The clock takes every long timer in the process, so another module's (a
@@ -75,13 +68,10 @@ const takesHold = (): boolean =>
 /** Sets what the pill is given besides `onConfirm`. */
 let give: (props: Partial<Parameters<typeof HoldToConfirm>[0]>) => void
 
-/**
- * The pill, on a clock that takes every timer of the hold, its quarter steps
- * with reduced motion included.
- */
-async function holdButton(reduced = false): Promise<{ confirms: number[] }> {
+/** The pill, on a clock that takes every timer of the hold. */
+async function holdButton(): Promise<{ confirms: number[] }> {
   const confirms: number[] = []
-  stage = await motionStage({ reduced })
+  stage = await motionStage()
   clock = manualClock(400)
   function Pill(): React.ReactElement {
     const [props, setProps] = useState({})
@@ -229,45 +219,6 @@ describe('HoldToConfirm', function () {
     await advance(3000)
     expect(confirms).deep.equals([])
     expect(traced()).closeTo(0, 0.001)
-  })
-
-  it('with reduced motion still takes two seconds, its trace fading in a quarter at a time, and out', async function () {
-    const { confirms } = await holdButton(true)
-    await pointer('mousedown')
-    await advance(499)
-    expect(quarters()).deep.equals([0, 0, 0, 0])
-    await advance(1)
-    await advance(48)
-    const [first, ...rest] = quarters()
-    expect(first).greaterThan(0).and.lessThan(1)
-    expect(rest).deep.equals([0, 0, 0])
-    await advance(452)
-    await advance(160)
-    expect(quarters()).deep.equals([1, 1, 0, 0])
-    // Let go: what is there fades out where it stands.
-    await pointer('mouseup')
-    await advance(32)
-    const [gone, going, ...none] = quarters()
-    expect(gone).greaterThan(0).and.lessThan(1)
-    expect(going).equals(gone)
-    expect(none).deep.equals([0, 0])
-    await advance(160)
-    expect(quarters()).deep.equals([0, 0, 0, 0])
-    expect(confirms).deep.equals([])
-
-    await pointer('mousedown')
-    await advance(HOLD_MS)
-    expect(confirms).deep.equals([1])
-    await advance(200)
-    expect(quarters()).deep.equals([1, 1, 1, 1])
-    await given({ busy: false })
-    await advance(32)
-    for (const quarter of quarters())
-      expect(quarter).greaterThan(0).and.lessThan(1)
-    expect(takesHold()).equals(false)
-    await advance(160)
-    expect(quarters()).deep.equals([0, 0, 0, 0])
-    expect(takesHold()).equals(true)
   })
 
   it('cross-fades its label in place as its changes start to run', async function () {

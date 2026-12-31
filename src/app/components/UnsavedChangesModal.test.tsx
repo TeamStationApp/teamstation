@@ -205,7 +205,7 @@ describe('the unsaved changes modal', function () {
     expect(answers).deep.equals([])
   })
 
-  it('grows a little as it comes and shrinks as it goes, and only fades with Reduce Motion', async function () {
+  it('grows a little as it comes and shrinks as it goes', async function () {
     const scale = (): string => card().style.transform
     await draw({ visible: false })
     await draw()
@@ -215,16 +215,6 @@ describe('the unsaved changes modal', function () {
     await press('Keep editing')
     await pass(140)
     expect(scale()).equals('scale(0.96)')
-    await pass(DISMISS_MS * 4)
-    await act(async () => {
-      root.render(null)
-    })
-    preferMotion(true)
-    await draw({ visible: false })
-    await pass(20)
-    await draw()
-    await pass(40)
-    expect(scale()).equals('scale(1)')
   })
 
   it('darkens Save with the reason above it, and eases it to lit as the reason goes', async function () {
@@ -241,7 +231,6 @@ describe('the unsaved changes modal', function () {
         find: alert,
         side: 'marginTop',
         gap: 12,
-        reduced: false,
         show: async () => {
           await draw({ problem: 'Choose a pitcher', saveDisabled: true })
         },

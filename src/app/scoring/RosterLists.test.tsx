@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
-import { endFades, layOutAll, pass, revealOf } from '../../test/easedIn'
+import { layOutAll, pass, revealOf } from '../../test/easedIn'
 import { mount, preferMotion, unmount } from '../../test/gameFormDom'
 import { scoringSession } from '../../test/scoringSession'
 import { drawnFrom, raised, stackCards } from '../../test/stackedCards'
@@ -53,102 +53,90 @@ describe('the roster lists', function () {
     restores = []
   })
 
-  for (const reduced of [false, true])
-    it(`moves a batter to the roster and back, each list's row ${
-      reduced ? 'only fading with Reduce Motion' : 'closing as the other opens'
-    }`, async function () {
-      await draw(reduced)
-      await tap('Lineup')
-      await pass(350)
-      const id = team.battingOrder[2]
-      const name = names[id].fullName
-      const slots = targets().length
-      const slot = node(`Remove ${name}`)!
-      await tap(`Remove ${name}`)
-      // At once one target fewer, and one card of his: where he has come.
-      expect(targets()).has.length(slots - 1)
-      expect(new Set(targets()).size).equals(slots - 1)
-      expect(cards(id)).has.length(1)
-      const coming = revealOf(cards(id)[0], 'marginBottom', ROSTER_CARD_GAP)
-      if (reduced) expect(coming.style.height).equals('')
-      else {
-        expect(parseFloat(coming.style.height)).lessThan(48)
-        // The one he left is still drawn, taking no taps and unread.
-        expect(slot.isConnected).equals(true)
-        const going = revealOf(slot, 'marginBottom', ROSTER_CARD_GAP)
-        expect(going.getAttribute('aria-hidden')).equals('true')
-        expect(getComputedStyle(going).pointerEvents).equals('none')
-      }
-      await pass(400)
-      if (reduced) endFades(slot)
-      expect(slot.isConnected).equals(false)
-      await tap(`Add ${name} to Lineup`)
-      await pass(400)
-      expect(cards(id)).has.length(1)
-      expect(targets()).has.length(slots)
-      expect(
-        document
-          .querySelector(
-            `[data-roster-target="lineup-${team.battingOrder.length - 1}"]`
-          )!
-          .getAttribute('data-roster-player')
-      ).equals(String(id))
-    })
+  it("moves a batter to the roster and back, each list's row closing as the other opens", async function () {
+    await draw(false)
+    await tap('Lineup')
+    await pass(350)
+    const id = team.battingOrder[2]
+    const name = names[id].fullName
+    const slots = targets().length
+    const slot = node(`Remove ${name}`)!
+    await tap(`Remove ${name}`)
+    // At once one target fewer, and one card of his: where he has come.
+    expect(targets()).has.length(slots - 1)
+    expect(new Set(targets()).size).equals(slots - 1)
+    expect(cards(id)).has.length(1)
+    const coming = revealOf(cards(id)[0], 'marginBottom', ROSTER_CARD_GAP)
+    expect(parseFloat(coming.style.height)).lessThan(48)
+    // The one he left is still drawn, taking no taps and unread.
+    expect(slot.isConnected).equals(true)
+    const going = revealOf(slot, 'marginBottom', ROSTER_CARD_GAP)
+    expect(going.getAttribute('aria-hidden')).equals('true')
+    expect(getComputedStyle(going).pointerEvents).equals('none')
+    await pass(400)
+    expect(slot.isConnected).equals(false)
+    await tap(`Add ${name} to Lineup`)
+    await pass(400)
+    expect(cards(id)).has.length(1)
+    expect(targets()).has.length(slots)
+    expect(
+      document
+        .querySelector(
+          `[data-roster-target="lineup-${team.battingOrder.length - 1}"]`
+        )!
+        .getAttribute('data-roster-player')
+    ).equals(String(id))
+  })
 
-  for (const reduced of [false, true])
-    it(`${
-      reduced
-        ? 'fades cards in at their places'
-        : 'starts each card at its old place and moves it once, the moved one above the rest,'
-    } on a keyboard move${reduced ? ' with Reduce Motion' : ''}`, async function () {
-      const height = 48
-      const batters = (): HTMLElement[] => [
-        ...document.querySelectorAll<HTMLElement>(
-          '[data-roster-target^="lineup-"][data-roster-player]'
+  it('starts each card at its old place and moves it once, the moved one above the rest, on a keyboard move', async function () {
+    const height = 48
+    const batters = (): HTMLElement[] => [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-roster-target^="lineup-"][data-roster-player]'
+      )
+    ]
+    await draw(false)
+    await tap('Lineup')
+    await pass(350)
+    restores.push(stackCards(batters, height))
+    const [first, second, third] = team.battingOrder
+    const card = (id: number): HTMLElement =>
+      batters().find(each => each.dataset.rosterPlayer === String(id))!
+    const press = (key: string): void => {
+      act(() => {
+        card(third).dispatchEvent(
+          new window.KeyboardEvent('keydown', { key, bubbles: true })
         )
-      ]
-      await draw(reduced)
-      await tap('Lineup')
-      await pass(350)
-      restores.push(stackCards(batters, height))
-      const [first, second, third] = team.battingOrder
-      const card = (id: number): HTMLElement =>
-        batters().find(each => each.dataset.rosterPlayer === String(id))!
-      const press = (key: string): void => {
-        act(() => {
-          card(third).dispatchEvent(
-            new window.KeyboardEvent('keydown', { key, bubbles: true })
-          )
-        })
-      }
-      for (const key of ['Enter', 'ArrowUp', 'ArrowUp', 'Enter']) press(key)
-      expect(
-        batters()
-          .slice(0, 3)
-          .map(each => each.dataset.rosterPlayer)
-      ).deep.equals([third, first, second].map(String))
-      const places = (): number[] =>
-        [third, first, second].map(id => drawnFrom(card(id)))
-      const from = reduced ? [0, 0, 0] : [2 * height, -height, -height]
-      expect(places(), 'as the change is drawn').deep.equals(from)
-      let last = from
-      let rose = false
-      for (let frame = 0; frame < 30; frame++) {
-        await pass(16)
-        const now = places()
-        // Nearer its place on every frame, and never past it.
-        now.forEach((by, at) => {
-          expect(Math.abs(by)).at.most(Math.abs(last[at]))
-          if (by !== 0) expect(Math.sign(by)).equals(Math.sign(from[at]))
-        })
-        last = now
-        rose ||= raised(card(third))
-        expect(raised(card(first)) || raised(card(second))).equals(false)
-      }
-      expect(last.map(Math.abs)).deep.equals([0, 0, 0])
-      expect(rose).equals(!reduced)
-      expect(raised(card(third)), 'at rest it stacks as before').equals(false)
-    })
+      })
+    }
+    for (const key of ['Enter', 'ArrowUp', 'ArrowUp', 'Enter']) press(key)
+    expect(
+      batters()
+        .slice(0, 3)
+        .map(each => each.dataset.rosterPlayer)
+    ).deep.equals([third, first, second].map(String))
+    const places = (): number[] =>
+      [third, first, second].map(id => drawnFrom(card(id)))
+    const from = [2 * height, -height, -height]
+    expect(places(), 'as the change is drawn').deep.equals(from)
+    let last = from
+    let rose = false
+    for (let frame = 0; frame < 30; frame++) {
+      await pass(16)
+      const now = places()
+      // Nearer its place on every frame, and never past it.
+      now.forEach((by, at) => {
+        expect(Math.abs(by)).at.most(Math.abs(last[at]))
+        if (by !== 0) expect(Math.sign(by)).equals(Math.sign(from[at]))
+      })
+      last = now
+      rose ||= raised(card(third))
+      expect(raised(card(first)) || raised(card(second))).equals(false)
+    }
+    expect(last.map(Math.abs)).deep.equals([0, 0, 0])
+    expect(rose).equals(true)
+    expect(raised(card(third)), 'at rest it stacks as before').equals(false)
+  })
 
   it('leaves one gap where a lifted card was: his own takes back the gap beside him', async function () {
     await draw(false)

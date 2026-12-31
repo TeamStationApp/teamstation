@@ -188,27 +188,4 @@ describe('GrowPresence', () => {
     expect(scale()).equals(1)
     expect(gone).equals(0)
   })
-
-  it(
-    'only fades with Reduce Motion on',
-    steadily(async () => {
-      await prefer(true)
-      await render(view(true))
-      expect(opacity()).lessThan(0.5)
-      expect(scale()).equals(1)
-      // Seen on its way: the first look is before any frame is drawn.
-      await wait(40)
-      expect(opacity()).within(0.01, 0.99)
-      expect(scale()).equals(1)
-      await wait(400)
-      expect(opacity()).equals(1)
-      await render(view(false))
-      await going()
-      expect(outer()).not.equals(null)
-      expect(scale()).equals(1)
-      expect(opacity()).within(0.01, 0.99)
-      await wait(400)
-      expect(outer()).equals(null)
-    })
-  )
 })

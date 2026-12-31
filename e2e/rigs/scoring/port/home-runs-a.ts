@@ -87,12 +87,10 @@ export async function openScoring(
     bats = 'switch',
     size = { width: 1200, height: 900 },
     observeNetwork,
-    watchWrites,
-    reducedMotion
+    watchWrites
   }: {
     bats?: Bats
     size?: { width: number; height: number }
-    reducedMotion?: boolean
   } & WatchOptions = {}
 ): Promise<Scoring> {
   const world = await ctx.fixture('scoring-field')
@@ -107,8 +105,7 @@ export async function openScoring(
   const scorer = await openWebScorer(ctx, 'scorer', size, {
     observeNetwork,
     watchWrites,
-    world,
-    reducedMotion
+    world
   })
   const unexpected = strayRequests(
     scorer.session,

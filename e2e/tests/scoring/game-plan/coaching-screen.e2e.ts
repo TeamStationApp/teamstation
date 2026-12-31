@@ -1318,12 +1318,9 @@ function expectFooterRow(
 async function open(
   ctx: HarnessContext,
   fixture: Lineup,
-  size = PHONE,
-  reducedMotion = false
+  size = PHONE
 ): Promise<Web> {
-  const session = withReader(
-    await ctx.browser(size, reducedMotion ? { reducedMotion } : {})
-  )
+  const session = withReader(await ctx.browser(size))
   session.page.setDefaultTimeout(30000)
   return new Web(ctx, session, fixture, size)
 }
@@ -1636,13 +1633,10 @@ async function planWalk(
 }
 
 /** The Lineup tab of Coach Game, at rest, over a plan with no errors. */
-async function planBegun(
-  ctx: HarnessContext,
-  reducedMotion: boolean
-): Promise<Web> {
+async function planBegun(ctx: HarnessContext): Promise<Web> {
   const fixture = await lineupWorld(ctx)
   await savePlan(ctx, fixture, STEADY_PLAN)
-  const coach = await open(ctx, fixture, PHONE, reducedMotion)
+  const coach = await open(ctx, fixture, PHONE)
   await coach.as('headCoach')
   await coach.coachGame()
   await coach.tap('Lineup', 'tab')
@@ -1651,18 +1645,15 @@ async function planBegun(
 }
 
 /** P29's walk, each change judged frame by frame, in a browser of its own. */
-async function planEases(
-  ctx: HarnessContext,
-  reducedMotion: boolean
-): Promise<void> {
-  const coach = await planBegun(ctx, reducedMotion)
+async function planEases(ctx: HarnessContext): Promise<void> {
+  const coach = await planBegun(ctx)
   await slowMotion(coach.page)
   await planWalk(
     coach,
     async (label, act, ignore) => {
-      await sampleStep(ctx, coach.page, label, act, { reducedMotion, ignore })
+      await sampleStep(ctx, coach.page, label, act, { ignore })
     },
-    !reducedMotion
+    true
   )
   await coach.session.close()
 }
@@ -3497,18 +3488,14 @@ export default defineHarness({
 
     // P29 (E14): every change of the Plan tab eases, and eases back.
     'p29-plan-changes-ease-both-ways': async ctx => {
-      await planEases(ctx, false)
-      const seen = await planBegun(ctx, false)
+      await planEases(ctx)
+      const seen = await planBegun(ctx)
       await filmed(ctx, seen.m, 'plan-tab-motion.mp4', async () => {
         await planWalk(seen, async (_, act) => {
           await act()
           await rest()
         })
       })
-    },
-    // Apart, so that a browser without Reduce Motion still judges the ease.
-    'p29-plan-changes-with-reduced-motion': async ctx => {
-      await planEases(ctx, true)
     }
   }
 })

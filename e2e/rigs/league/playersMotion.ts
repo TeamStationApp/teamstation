@@ -25,7 +25,6 @@ export interface Sampled {
 
 /** The list of the Players screen: only that screen has it. */
 const LIST = 'pool-search-list'
-const ROW = 'search-result-row'
 /** The view behind the last rows, as high as those not drawn: it draws nothing. */
 const GAP = 'list-gap'
 const HEADER_BOTTOM = 56
@@ -37,7 +36,6 @@ const WHOLE = 0.95
 /** The app's fades (`src/app/components/stateMotion.ts`), in milliseconds. */
 const ENTER_MS = 220
 const EXIT_MS = 160
-const REDUCED_MS = 120
 /** How long a `WordTicker` rests at its end (`undoTickerTiming`). */
 const END_PAUSE_MS = 2000
 /** What a sample's time can be off by: the frame it was taken in. */
@@ -242,33 +240,31 @@ export const headerTitle =
  * which the list itself goes from whole to nothing, and the list then fades
  * in with what it holds now.
  */
-export const resultsSwap =
-  (reduced: boolean): Allowance =>
-  (flag, all) => {
-    const [i, j] = flag.frames
-    if (flag.kind !== 'pop-out') return false
-    const list = labelled(all, LIST).find(
-      track =>
-        track[i] !== undefined &&
-        track[i][4] >= WHOLE &&
-        track[j] !== undefined &&
-        samePlace(track[i], track[j]) &&
-        fadesIn(all, track, j, reduced ? REDUCED_MS : ENTER_MS)
-    )?.[i]
-    if (list === undefined) return false
-    return everyTrack(flag, all, track => {
-      const b = track[i]
-      if (b === undefined) return false
-      const x = b[0] + b[2] / 2
-      const y = b[1] + b[3] / 2
-      return (
-        x >= list[0] &&
-        x <= list[0] + list[2] &&
-        y >= list[1] - 0.5 &&
-        b[1] <= list[1] + list[3]
-      )
-    })
-  }
+export const resultsSwap: Allowance = (flag, all) => {
+  const [i, j] = flag.frames
+  if (flag.kind !== 'pop-out') return false
+  const list = labelled(all, LIST).find(
+    track =>
+      track[i] !== undefined &&
+      track[i][4] >= WHOLE &&
+      track[j] !== undefined &&
+      samePlace(track[i], track[j]) &&
+      fadesIn(all, track, j, ENTER_MS)
+  )?.[i]
+  if (list === undefined) return false
+  return everyTrack(flag, all, track => {
+    const b = track[i]
+    if (b === undefined) return false
+    const x = b[0] + b[2] / 2
+    const y = b[1] + b[3] / 2
+    return (
+      x >= list[0] &&
+      x <= list[0] + list[2] &&
+      y >= list[1] - 0.5 &&
+      b[1] <= list[1] + list[3]
+    )
+  })
+}
 
 /**
  * A row the list no longer holds, put past the end of the window for the next
@@ -293,57 +289,6 @@ export const recycledRow: Allowance = (flag, all) => {
       (gaps.has(track) || fadedOutBy(all, track, i, j, EXIT_MS))
     )
   })
-}
-
-/**
- * With Reduce Motion, the rows under one switched off moving up into its
- * place: a small move, which plays as it does for everyone (#835). Up, inside
- * the list, by one row and the space under it at most.
- */
-export const rowsCloseUp: Allowance = (flag, all) => {
-  const [i, j] = flag.frames
-  if (flag.kind !== 'reduced-slide' || flag.edge !== 'top') return false
-  const tops = labelled(all, ROW)
-    .map(track => track[0])
-    .filter(b => b !== undefined)
-    .map(b => b[1])
-    .sort((a, b) => a - b)
-  const steps = tops.slice(1).map((y, k) => y - tops[k])
-  const pitch = Math.min(...steps.filter(y => y > 1))
-  const list = labelled(all, LIST)[0]?.[i]
-  if (list === undefined || !Number.isFinite(pitch)) return false
-  return everyTrack(flag, all, track => {
-    const a = track[i]
-    const b = track[j]
-    if (a === undefined || b === undefined) return false
-    const up = a[1] - b[1]
-    return (
-      up > 0 &&
-      up <= pitch + 1 &&
-      a[0] >= list[0] - 0.5 &&
-      a[0] + a[2] <= list[0] + list[2] + 0.5
-    )
-  })
-}
-
-/**
- * With Reduce Motion, one page put in the other's place: the app's navigator
- * changes pages at once then, on every page. Every pop of the change is in
- * that one frame, in which Players goes from whole to gone.
- */
-export const pageCut: Allowance = (flag, all) => {
-  const [i, j] = flag.frames
-  return (
-    isPop(flag) &&
-    all.flags
-      .filter(isPop)
-      .every(f => f.frames[0] === i && f.frames[1] === j) &&
-    labelled(all, LIST).some(list => {
-      const a = list[i]
-      return a !== undefined && a[4] >= WHOLE && list[j] === undefined
-    }) &&
-    everyTrack(flag, all, () => true)
-  )
 }
 
 /** A button's label going as the button is pressed and fading back in its place (#686). */
@@ -501,7 +446,6 @@ export const beforeItsEntrance =
     const first = painted[0]
     const last = painted[painted.length - 1]
     if (first === undefined || last === undefined) return false
-    if (flag.kind === 'reduced-slide') return false
     if (first[0] > last[0] / 4 && first[1] > GONE) return false
     if (painted.some(([w], k) => k > 0 && w < painted[k - 1][0] - 0.5))
       return false

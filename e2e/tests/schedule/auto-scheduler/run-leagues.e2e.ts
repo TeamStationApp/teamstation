@@ -124,7 +124,7 @@ async function address(s: Session): Promise<string> {
 
 async function seasonEntry(ctx: HarnessContext): Promise<void> {
   const { ids, nonce }: World = await ctx.fixture(WORLD)
-  const s = await session(ctx, 'admin', SIZE, false, false, true)
+  const s = await session(ctx, 'admin', SIZE, false, true)
   const { web } = s
   const west = ids.westsideLeague
   await visit(s, `/groups/league/${encodeURIComponent(west)}?tab=divisions`)
@@ -183,22 +183,18 @@ async function seasonEntry(ctx: HarnessContext): Promise<void> {
   })
 
   // The spinner fades out as what it waited for fades in.
-  for (const reduced of [false, true]) {
-    const each = reduced
-      ? await session(ctx, 'admin', SIZE, true, false, true)
-      : s
-    for (const [label, path, words] of [
-      ['needs a season', schedulerOf(league), 'needs a season first.'],
-      [
-        'a screen needs a season',
-        `${schedulerOf(league)}/fields`,
-        'needs a season first.'
-      ],
-      ['a screen opened', `${schedulerOf(west)}/leagues`, 'Only leagues you']
-    ])
-      await spinnerGaveWay(each, label, path, words)
-    motionClean(each)
-  }
+  const each = s
+  for (const [label, path, words] of [
+    ['needs a season', schedulerOf(league), 'needs a season first.'],
+    [
+      'a screen needs a season',
+      `${schedulerOf(league)}/fields`,
+      'needs a season first.'
+    ],
+    ['a screen opened', `${schedulerOf(west)}/leagues`, 'Only leagues you']
+  ])
+    await spinnerGaveWay(each, label, path, words)
+  motionClean(each)
 }
 
 /**
@@ -406,106 +402,101 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
   // The admin's too, and with no season to schedule.
   const lakeside = `Lakeside ${nonce}`
   const sessions: Session[] = []
-  for (const reduced of [false, true]) {
-    const s = await session(ctx, 'admin', SIZE, reduced, false, !reduced)
-    const { web } = s
-    if (!reduced) await seasonless(s, lakeside)
-    const names = {
-      eastside: await joiningNames(s, east, 'eastside', ids),
-      northside: await joiningNames(s, north, 'northside', ids)
-    }
-    const changes = async (): Promise<void> => {
-      await emptyRun(s, west)
-      await visit(s, schedulerOf(west))
-      await pageHolds(web, 'Only your league is in this schedule')
-      await tapUncovered(web.m, '[data-testid="search-leagues"]')
-      await at(readerOf(web), /\/scheduler\/leagues$/)
-      await pageHolds(web, 'Only leagues you administer are listed.')
-      expect(await cursorInField(s), 'the cursor as it opens').equals(true)
-      // Every league is some "side": Southside is not the admin's.
-      await search(s, `side ${nonce}`)
-      const cannot = `${lakeside}, Needs a season first`
-      await finds(s, [`Add ${east}`, cannot, `Add ${north}`])
-      expect((await found(s)).lit).equals(`Add ${east}`)
-      await motion(s, 'highlight moved', async () => {
-        await web.m.pressKey({ key: 'DOWN' })
-        await web.web.waitFor(
-          (label: string) => {
-            const row = document.querySelector(`[aria-label="${label}"]`)
-            return row !== null && row.getAttribute('aria-selected') === 'true'
-          },
-          { timeout: 5000 },
-          `Add ${north}`
-        )
-      })
-      // It passed the league that cannot be added, which a tap does not add
-      // either. Past the last one it stays.
-      expect(
-        await web.web.evaluate((label: string) => {
-          const row = document.querySelector<HTMLElement>(
-            `[aria-label="${label}"]`
-          )!
-          row.click()
-          return row.getAttribute('aria-disabled')
-        }, cannot)
-      ).equals('true')
-      await web.m.pressKey({ key: 'DOWN' })
-      expect((await found(s)).lit).equals(`Add ${north}`)
-      // Only what a card is called changes at once: its words cross-fade. The
-      // cards of the league that joined are called anew once its divisions
-      // have loaded (`names`).
-      await motion(
-        s,
-        'league added',
-        async () => {
-          await web.m.pressKey({ key: 'ENTER' })
-          await labelled(web, `Remove ${north}`)
-        },
-        names.northside
-      )
-      await labelled(web, `${north}, added`)
-      expect(await cursorInField(s), 'the cursor after Enter').equals(true)
-      await motion(
-        s,
-        'second league added',
-        async () => {
-          await tapUncovered(web.m, labelCss(`Add ${east}`))
-          await labelled(web, `Remove ${east}`)
-        },
-        names.eastside
-      )
-      expect(await cursorInField(s), 'the cursor after a tap').equals(true)
-      expect(
-        (await savedRun(s, west, 2)).leagues.map(league => league.leagueId)
-      ).deep.equals([ids.northsideLeague, ids.eastsideLeague])
-      await motion(s, 'nothing found', async () => {
-        await search(s, 'zzz')
-        await pageHolds(web, 'No league you administer matches.')
-      })
-      await web.m.back()
-      await at(readerOf(web), /\/scheduler$/)
-      await pageHolds(web, '2 leagues added')
-      await rowSays(s, 'run-season', ids.eastsideLeague, '2 divisions')
-      await motion(s, 'league removed', async () => {
-        await tapUncovered(web.m, labelCss(`Remove ${north}`))
-        await labelled(web, `Remove ${north}`, false)
-      })
-      await pageHolds(web, '1 league added')
-      expect(
-        (await savedRun(s, west, 1)).leagues.map(league => league.leagueId)
-      ).deep.equals([ids.eastsideLeague])
-    }
-    if (!reduced) await filmed(s, 'league-search.mp4', changes)
-    await changes()
-    if (!reduced) await removedWhileSaved(s, north, ids)
-    // An added league's row opens its page.
-    await tapUncovered(web.m, labelCss(`Open ${east}`))
-    await at(
-      readerOf(web),
-      new RegExp(`^/groups/league/${ids.eastsideLeague}$`)
-    )
-    sessions.push(s)
+  const s = await session(ctx, 'admin', SIZE, false, true)
+  const { web } = s
+  await seasonless(s, lakeside)
+  const names = {
+    eastside: await joiningNames(s, east, 'eastside', ids),
+    northside: await joiningNames(s, north, 'northside', ids)
   }
+  const changes = async (): Promise<void> => {
+    await emptyRun(s, west)
+    await visit(s, schedulerOf(west))
+    await pageHolds(web, 'Only your league is in this schedule')
+    await tapUncovered(web.m, '[data-testid="search-leagues"]')
+    await at(readerOf(web), /\/scheduler\/leagues$/)
+    await pageHolds(web, 'Only leagues you administer are listed.')
+    expect(await cursorInField(s), 'the cursor as it opens').equals(true)
+    // Every league is some "side": Southside is not the admin's.
+    await search(s, `side ${nonce}`)
+    const cannot = `${lakeside}, Needs a season first`
+    await finds(s, [`Add ${east}`, cannot, `Add ${north}`])
+    expect((await found(s)).lit).equals(`Add ${east}`)
+    await motion(s, 'highlight moved', async () => {
+      await web.m.pressKey({ key: 'DOWN' })
+      await web.web.waitFor(
+        (label: string) => {
+          const row = document.querySelector(`[aria-label="${label}"]`)
+          return row !== null && row.getAttribute('aria-selected') === 'true'
+        },
+        { timeout: 5000 },
+        `Add ${north}`
+      )
+    })
+    // It passed the league that cannot be added, which a tap does not add
+    // either. Past the last one it stays.
+    expect(
+      await web.web.evaluate((label: string) => {
+        const row = document.querySelector<HTMLElement>(
+          `[aria-label="${label}"]`
+        )!
+        row.click()
+        return row.getAttribute('aria-disabled')
+      }, cannot)
+    ).equals('true')
+    await web.m.pressKey({ key: 'DOWN' })
+    expect((await found(s)).lit).equals(`Add ${north}`)
+    // Only what a card is called changes at once: its words cross-fade. The
+    // cards of the league that joined are called anew once its divisions
+    // have loaded (`names`).
+    await motion(
+      s,
+      'league added',
+      async () => {
+        await web.m.pressKey({ key: 'ENTER' })
+        await labelled(web, `Remove ${north}`)
+      },
+      names.northside
+    )
+    await labelled(web, `${north}, added`)
+    expect(await cursorInField(s), 'the cursor after Enter').equals(true)
+    await motion(
+      s,
+      'second league added',
+      async () => {
+        await tapUncovered(web.m, labelCss(`Add ${east}`))
+        await labelled(web, `Remove ${east}`)
+      },
+      names.eastside
+    )
+    expect(await cursorInField(s), 'the cursor after a tap').equals(true)
+    expect(
+      (await savedRun(s, west, 2)).leagues.map(league => league.leagueId)
+    ).deep.equals([ids.northsideLeague, ids.eastsideLeague])
+    await motion(s, 'nothing found', async () => {
+      await search(s, 'zzz')
+      await pageHolds(web, 'No league you administer matches.')
+    })
+    await web.m.back()
+    await at(readerOf(web), /\/scheduler$/)
+    await pageHolds(web, '2 leagues added')
+    await rowSays(s, 'run-season', ids.eastsideLeague, '2 divisions')
+    await motion(s, 'league removed', async () => {
+      await tapUncovered(web.m, labelCss(`Remove ${north}`))
+      await labelled(web, `Remove ${north}`, false)
+    })
+    await pageHolds(web, '1 league added')
+    expect(
+      (await savedRun(s, west, 1)).leagues.map(league => league.leagueId)
+    ).deep.equals([ids.eastsideLeague])
+  }
+  await filmed(s, 'league-search.mp4', changes)
+  await changes()
+  await removedWhileSaved(s, north, ids)
+  // An added league's row opens its page.
+  await tapUncovered(web.m, labelCss(`Open ${east}`))
+  await at(readerOf(web), new RegExp(`^/groups/league/${ids.eastsideLeague}$`))
+  sessions.push(s)
   for (const s of sessions) motionClean(s)
 }
 
@@ -516,131 +507,124 @@ async function seasonsAndFields(ctx: HarnessContext): Promise<void> {
   const at0 = `${schedulerOf(west)}?seasonId=${ids.westsideCurrentSeason}`
   const park = `Eastside Park ${nonce}`
   const sessions: Session[] = []
-  for (const reduced of [false, true]) {
-    const s = await session(ctx, 'admin', SIZE, reduced)
-    const { web } = s
-    const start = async (): Promise<void> => {
-      await api(
-        web,
-        'PUT',
-        `/leagues/${encodeURIComponent(west)}/schedule-setup`,
-        {
-          crossSchedule: {
-            leagues: [{ leagueId: east, seasonId: ids.eastsideCurrentSeason }],
-            groups: [],
-            countInBoth: true
-          }
+  const s = await session(ctx, 'admin', SIZE)
+  const { web } = s
+  const start = async (): Promise<void> => {
+    await api(
+      web,
+      'PUT',
+      `/leagues/${encodeURIComponent(west)}/schedule-setup`,
+      {
+        crossSchedule: {
+          leagues: [{ leagueId: east, seasonId: ids.eastsideCurrentSeason }],
+          groups: [],
+          countInBoth: true
         }
-      )
-      await visit(s, at0)
-      await rowSays(s, 'run-season', east, '2 divisions')
-    }
-    const { seasons } = await api<{
-      seasons: Array<{ id: string; name: string; endsOn: string }>
-    }>(web, 'GET', `/seasons?league=${encodeURIComponent(east)}`)
-    const past = seasons.find(({ id }) => id === ids.eastsidePastSeason)!
-    const pastRow = `[role="radio"][aria-label^="${past.name}, "]`
-    const changes = async (): Promise<void> => {
-      await start()
-      await tapUncovered(
-        web.m,
-        `[data-testid="run-season-${east}"] [role="button"]`
-      )
-      await at(readerOf(web), /\/scheduler\/seasons\/[^/]+$/)
-      await waitForCss(web, pastRow, { timeout: 20_000 })
-      const listed = await web.web.evaluate(() =>
-        Array.from(document.querySelectorAll('[role="radio"]')).map(row => [
-          String(row.getAttribute('aria-label')).split(', ')[0],
-          row.getAttribute('aria-checked')
-        ])
-      )
-      expect(listed).deep.equals(
-        [...seasons]
-          .sort((a, b) => b.endsOn.localeCompare(a.endsOn))
-          .map(({ id, name }) => [
-            name,
-            String(id === ids.eastsideCurrentSeason)
-          ])
-      )
-      const choose = async (): Promise<void> => {
-        await tapUncovered(web.m, pastRow)
-        await at(readerOf(web), /\/scheduler$/)
-        await rowSays(s, 'run-season', east, past.name, '2 divisions')
       }
-      // The marks alone: the pages change with the navigator's own move. With
-      // Reduce Motion that move is a cut, which takes the marks with it.
-      if (reduced) await choose()
-      else await motion(s, 'season chosen', choose, [/^(?!season-mark)/])
-      await rowSays(s, 'run-fields', east, '2 fields')
-      await tapUncovered(web.m, fieldsRowCss(east))
-      await at(readerOf(web), /\/scheduler\/fields$/)
-      expect(await address(s)).equals(
-        `${schedulerOf(west)}/fields?seasonId=${ids.westsideCurrentSeason}&fieldsLeagueId=${east}`
-      )
-      await labelled(web, `Open ${park}`)
-      await pageHolds(web, `EASTSIDE ${nonce.toUpperCase()} VENUES`)
-      await labelled(web, `Open Westside Park ${nonce}`, false)
-      if (!reduced && s.filming !== true) {
-        await web.m.waitForAnimationToEnd()
-        await web.m.takeScreenshot(ctx.artifact('field-manager-after.png'))
-      }
-      const field = `input[aria-label="Search venues"]`
-      // The field's own clear button stands at once, as in every text field.
-      await motion(
-        s,
-        'other venues found',
-        async () => {
-          await tapUncovered(web.m, field)
-          await web.m.inputText({ text: `Park ${nonce}` })
-          await labelled(web, `Open Westside Park ${nonce}`)
-          await pageHolds(web, 'CLAIMED VENUES')
-        },
-        ['Clear search', 'close']
-      )
-      const order = await web.web.evaluate(() =>
-        Array.from(
-          document.querySelectorAll(
-            '[data-scene-role="top"] [aria-label^="Open "]'
-          )
-        ).map(node => String(node.getAttribute('aria-label')))
-      )
-      const parks = order.filter(label => label.includes(`Park ${nonce}`))
-      expect(parks[0]).equals(`Open ${park}`)
-      expect(parks).length(4)
-      await motion(s, 'other venues gone', async () => {
-        await web.web.evaluate((css: string) => {
-          const input = document.querySelector(css)
-          if (input instanceof HTMLInputElement) {
-            input.focus()
-            input.select()
-          }
-        }, field)
-        await web.m.pressKey({ key: 'BACKSPACE' })
-        await labelled(web, `Open Westside Park ${nonce}`, false)
-      })
-      await labelled(web, `Open ${park}`)
-    }
-    if (!reduced) await filmed(s, 'field-manager-groups.mp4', changes)
-    await changes()
-    sessions.push(s)
-
-    // Reloaded, Eastside's Field Manager is still Westside's run's.
-    await web.web.reload()
-    await labelled(web, `Open ${park}`)
-    await tapUncovered(web.m, labelCss('Back'))
-    await at(readerOf(web), /\/scheduler$/)
-    expect(await address(s)).equals(at0)
-    await rowSays(s, 'run-season', east, past.name)
-    await web.web.reload()
-    await rowSays(s, 'run-season', east, past.name, '2 divisions')
-    await ctx.checkpoint(reduced ? 'run-kept-reduced' : 'run-kept', {
-      readBack: async () => {
-        expect((await savedRun(s, west, 1)).leagues).deep.equals([
-          { leagueId: east, seasonId: past.id }
-        ])
-      }
-    })
+    )
+    await visit(s, at0)
+    await rowSays(s, 'run-season', east, '2 divisions')
   }
+  const { seasons } = await api<{
+    seasons: Array<{ id: string; name: string; endsOn: string }>
+  }>(web, 'GET', `/seasons?league=${encodeURIComponent(east)}`)
+  const past = seasons.find(({ id }) => id === ids.eastsidePastSeason)!
+  const pastRow = `[role="radio"][aria-label^="${past.name}, "]`
+  const changes = async (): Promise<void> => {
+    await start()
+    await tapUncovered(
+      web.m,
+      `[data-testid="run-season-${east}"] [role="button"]`
+    )
+    await at(readerOf(web), /\/scheduler\/seasons\/[^/]+$/)
+    await waitForCss(web, pastRow, { timeout: 20_000 })
+    const listed = await web.web.evaluate(() =>
+      Array.from(document.querySelectorAll('[role="radio"]')).map(row => [
+        String(row.getAttribute('aria-label')).split(', ')[0],
+        row.getAttribute('aria-checked')
+      ])
+    )
+    expect(listed).deep.equals(
+      [...seasons]
+        .sort((a, b) => b.endsOn.localeCompare(a.endsOn))
+        .map(({ id, name }) => [name, String(id === ids.eastsideCurrentSeason)])
+    )
+    const choose = async (): Promise<void> => {
+      await tapUncovered(web.m, pastRow)
+      await at(readerOf(web), /\/scheduler$/)
+      await rowSays(s, 'run-season', east, past.name, '2 divisions')
+    }
+    // The marks alone: the pages change with the navigator's own move.
+    await motion(s, 'season chosen', choose, [/^(?!season-mark)/])
+    await rowSays(s, 'run-fields', east, '2 fields')
+    await tapUncovered(web.m, fieldsRowCss(east))
+    await at(readerOf(web), /\/scheduler\/fields$/)
+    expect(await address(s)).equals(
+      `${schedulerOf(west)}/fields?seasonId=${ids.westsideCurrentSeason}&fieldsLeagueId=${east}`
+    )
+    await labelled(web, `Open ${park}`)
+    await pageHolds(web, `EASTSIDE ${nonce.toUpperCase()} VENUES`)
+    await labelled(web, `Open Westside Park ${nonce}`, false)
+    if (s.filming !== true) {
+      await web.m.waitForAnimationToEnd()
+      await web.m.takeScreenshot(ctx.artifact('field-manager-after.png'))
+    }
+    const field = `input[aria-label="Search venues"]`
+    // The field's own clear button stands at once, as in every text field.
+    await motion(
+      s,
+      'other venues found',
+      async () => {
+        await tapUncovered(web.m, field)
+        await web.m.inputText({ text: `Park ${nonce}` })
+        await labelled(web, `Open Westside Park ${nonce}`)
+        await pageHolds(web, 'CLAIMED VENUES')
+      },
+      ['Clear search', 'close']
+    )
+    const order = await web.web.evaluate(() =>
+      Array.from(
+        document.querySelectorAll(
+          '[data-scene-role="top"] [aria-label^="Open "]'
+        )
+      ).map(node => String(node.getAttribute('aria-label')))
+    )
+    const parks = order.filter(label => label.includes(`Park ${nonce}`))
+    expect(parks[0]).equals(`Open ${park}`)
+    expect(parks).length(4)
+    await motion(s, 'other venues gone', async () => {
+      await web.web.evaluate((css: string) => {
+        const input = document.querySelector(css)
+        if (input instanceof HTMLInputElement) {
+          input.focus()
+          input.select()
+        }
+      }, field)
+      await web.m.pressKey({ key: 'BACKSPACE' })
+      await labelled(web, `Open Westside Park ${nonce}`, false)
+    })
+    await labelled(web, `Open ${park}`)
+  }
+  await filmed(s, 'field-manager-groups.mp4', changes)
+  await changes()
+  sessions.push(s)
+
+  // Reloaded, Eastside's Field Manager is still Westside's run's.
+  await web.web.reload()
+  await labelled(web, `Open ${park}`)
+  await tapUncovered(web.m, labelCss('Back'))
+  await at(readerOf(web), /\/scheduler$/)
+  expect(await address(s)).equals(at0)
+  await rowSays(s, 'run-season', east, past.name)
+  await web.web.reload()
+  await rowSays(s, 'run-season', east, past.name, '2 divisions')
+  await ctx.checkpoint('run-kept', {
+    readBack: async () => {
+      expect((await savedRun(s, west, 1)).leagues).deep.equals([
+        { leagueId: east, seasonId: past.id }
+      ])
+    }
+  })
   for (const s of sessions) motionClean(s)
 }
 

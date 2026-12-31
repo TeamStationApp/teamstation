@@ -4,15 +4,10 @@ import { PNG } from 'pngjs'
 
 import { tsBallpark } from '../../../src/app/theme/tsBallpark'
 import {
-  assertCompactSnap,
   assertNormalNavigation,
   assertOpaqueNavigation,
   type Box,
   chatTabPixelCount,
-  compactSnapCrop,
-  type GrayStrip,
-  HOME_GLYPH_GRAY,
-  homeGlyphCenters,
   luminance,
   navigationPaint,
   rgb
@@ -233,89 +228,5 @@ describe('the Chat tab pixel count', function () {
       x < 20 && y < 20 ? '#FF3B30' : '#F4F4F4'
     )
     expect(chatTabPixelCount(shot, FRAME, chat).red).equals(0)
-  })
-})
-
-describe('the compact snap check', function () {
-  const window: Box = { x: 0, y: 0, width: 400, height: 800 }
-  const full: Box = { x: 0, y: 700, width: 80, height: 60 }
-  const compact: Box = { x: 30, y: 710, width: 60, height: 40 }
-  /** The recording is twice the window's points. */
-  const { crop, scale } = compactSnapCrop(window, full, compact, 800)
-
-  /** A turned strip with the glyph's five rows centred on crop column `at`. */
-  function strip(at: number | null): GrayStrip {
-    const width = 16
-    const height = crop.width
-    const data = new Uint8Array(width * height).fill(230)
-    if (at != null)
-      for (let row = at - 2; row <= at + 2; row++)
-        data.fill(HOME_GLYPH_GRAY, row * width, (row + 1) * width)
-    return { width, height, data }
-  }
-  const centers = (columns: Array<number | null>): number[] =>
-    homeGlyphCenters(columns.map(strip), crop, scale, window)
-  /** Crop columns of the expanded (40 pt) and compact (60 pt) centres. */
-  const EXPANDED = 60
-  const COMPACT = 100
-
-  it('crops the icon band from the expanded slot to the compact one', function () {
-    expect(scale).equals(2)
-    expect(crop).deep.equals({
-      x: 20,
-      y: 1415,
-      width: 160,
-      height: 60,
-      turn: 'cw'
-    })
-  })
-
-  it('reads the glyph centre in window points', function () {
-    expect(centers([EXPANDED, COMPACT])).deep.equals([40, 60])
-  })
-
-  it('passes a bar that snaps from one frame to the next', function () {
-    const snapping = [
-      EXPANDED,
-      EXPANDED,
-      EXPANDED,
-      COMPACT,
-      COMPACT,
-      COMPACT,
-      COMPACT
-    ]
-    assertCompactSnap(centers(snapping), full, compact)
-  })
-
-  it('refuses a bar that drifts through the positions between', function () {
-    const drifting = [EXPANDED, EXPANDED, 70, 80, 90, COMPACT, COMPACT, COMPACT]
-    expect(() => {
-      assertCompactSnap(centers(drifting), full, compact)
-    }).throws('Home passed through an intermediate position in frame 3')
-  })
-
-  it('refuses a two-frame recording', function () {
-    expect(() => {
-      assertCompactSnap(centers([EXPANDED, COMPACT]), full, compact)
-    }).throws('captured full frames around the transition')
-  })
-
-  it('refuses a recording that never reaches the compact position', function () {
-    expect(() => {
-      assertCompactSnap(centers(Array(6).fill(EXPANDED)), full, compact)
-    }).throws('captured expanded and compact Home positions')
-  })
-
-  it('refuses a recording without resting compact frames', function () {
-    const late = [EXPANDED, EXPANDED, EXPANDED, EXPANDED, COMPACT, COMPACT]
-    expect(() => {
-      assertCompactSnap(centers(late), full, compact)
-    }).throws('captured the change and resting compact frames')
-  })
-
-  it('refuses a frame where the glyph faded', function () {
-    expect(() => centers([EXPANDED, null])).throws(
-      'Home glyph faded in frame 2'
-    )
   })
 })

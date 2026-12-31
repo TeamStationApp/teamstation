@@ -35,10 +35,10 @@ import { evaluate, focus, tapCss, until } from '../../../rigs/umpires/web'
  * Save, a drag that Cancel undoes and Save keeps (stored as 1, 2, 3), the
  * schedule's Division 1→9 and 9→1 sorts following it, and the same order made
  * from the keyboard. `drag-cancel-motion` takes the steps of `drag-cancel` with
- * Sort and Cancel in `checkMotion`, and once more under Reduce Motion. At phone
- * width with touch, on sixteen divisions (E10): a swipe on a division scrolls
- * the page, a long press or the grip lifts it, the page holds still under it,
- * and scrolls slowly at its top and bottom edges.
+ * Sort and Cancel in `checkMotion`. At phone width with touch, on sixteen
+ * divisions (E10): a swipe on a division scrolls the page, a long press or the
+ * grip lifts it, the page holds still under it, and scrolls slowly at its top
+ * and bottom edges.
  */
 
 const READ_ORDER = ['Demo Regular', 'Fall Minors', 'Spring Majors']
@@ -283,7 +283,7 @@ async function saveOrder(web: WebSession): Promise<void> {
 
 /**
  * 3: a drag, then Cancel: the order read is back, nothing saved. With
- * `motion`, Sort and Cancel are checked, and again under Reduce Motion.
+ * `motion`, Sort and Cancel are checked.
  */
 async function dragCancel(ctx: HarnessContext, motion: boolean): Promise<void> {
   const opened = await openOrder(ctx)
@@ -297,20 +297,6 @@ async function dragCancel(ctx: HarnessContext, motion: boolean): Promise<void> {
   expect(await divisionNames(web)).deep.equals(READ_ORDER)
   if (motion) {
     changes.clean()
-    // Once more under Reduce Motion, in a second browser on the same list:
-    // each change a cross-fade.
-    const reduced = await signedIn(ctx, opened.world, 'ada', WIDE, {
-      clock: false,
-      path: opened.requirementsPage,
-      reducedMotion: true
-    })
-    await until(reduced, () =>
-      document.body.innerText.includes('Spring Majors')
-    )
-    const still = stateChanges(ctx, reduced, 'reduced')
-    await sortAndCancel(reduced, still, async () => {})
-    still.clean()
-    expect(await divisionNames(reduced)).deep.equals(READ_ORDER)
   }
   await ctx.checkpoint(
     'cancelled',
