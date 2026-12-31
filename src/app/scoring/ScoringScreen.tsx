@@ -1165,13 +1165,15 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   // a read naming them is the server taking up a swap this device already
   // made, not another device's. Once the swaps are sent (or the
   // queue is held, which says so itself) the game is read again and
-  // compared, as when the screen opened.
+  // compared, as when the screen opened. A queue this phone stopped for
+  // want of an id was refused nothing: its swap still goes, when asked.
   const outbox = useOutboxSummary(props.client)
+  const heldQueue = outbox?.games[props.gameId]
   const ownSwapsOut =
     props.client instanceof CachingClient &&
     (outbox == null ||
       ((outbox.swaps?.[props.gameId] ?? 0) > 0 &&
-        outbox.games[props.gameId] == null))
+        (heldQueue == null || heldQueue.cause === 'noSource')))
   useGameReplaced(
     props.socket,
     props.gameId,

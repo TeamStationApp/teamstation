@@ -31,6 +31,7 @@
 - fixed: a notice on the scoring screen is no longer shrunk too small to read on Android, and follows the phone's text size
 - fixed: on an iPhone, Coach Game's notice that a player was added no longer touches the line over the buttons
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
+- fixed: The ids the app makes for new players, waiting changes and city searches come from the system's secure random source
 - fixed: In the Android app, the names on the field's nameplates draw whole, instead of losing the bottom of letters such as g and y
 - fixed: Tests: the people search test passes in any year, instead of failing once 2026 is over
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit

@@ -81,6 +81,10 @@ describe('what the phone says offline', function () {
     expect(heldGameText({ state: 'dead', message: null })).equals(
       `Not sent: ${DEAD_GAME_FALLBACK}`
     )
+    for (const state of ['parked', 'dead'] as const)
+      expect(
+        heldGameText({ state, message: 'No number.', cause: 'noSource' })
+      ).equals('Not sent: No number.')
   })
 
   it('lists every held game, then every held team, each in id order', function () {
