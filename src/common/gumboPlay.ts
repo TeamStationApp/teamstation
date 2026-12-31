@@ -187,6 +187,14 @@ type Stored<T> =
 /** The checked fields, and whatever else the sender put in the document. */
 export type GumboPlay = Stored<ReturnType<typeof asGumboPlayShape>>
 
+/**
+ * Whether a play only carries the score its game was reopened with, and says
+ * so (`carriedScore`). An import can hold a `score_correction` of its own,
+ * which tells of runs its other plays do not.
+ */
+export const isCarriedScore = (play: GumboPlay): boolean =>
+  play.result?.eventType === 'score_correction' && play.result.carried === true
+
 /** Checks one play, and names it by its `about.atBatIndex` when it fails. */
 export function asGumboPlay(raw: unknown): GumboPlay {
   try {

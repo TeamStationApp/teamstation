@@ -12,6 +12,7 @@ import type { ScoringAction } from './actions'
 import {
   battersOf,
   battingOrderSaid,
+  carriesScore,
   defensiveSubstitutionSaid,
   fieldingChanges,
   type LineupSaid,
@@ -1271,12 +1272,19 @@ function reordered(
 }
 
 /**
+ * Whether the play at `at` is the first scored here of a game begun here:
+ * nothing stands before it but the score the game was reopened with.
+ */
+const opensScoring = (plays: readonly GamePlay[], at: number): boolean =>
+  plays.slice(0, at).every(carriesScore)
+
+/**
  * What the side in the field announces at the start of the first play of
  * its half: the net change to its fielders since it last left the field —
  * as the half before began, when that half's first play opened — to its
  * first pitch or action here. Every change it made in between, at bat or at
  * the break, is folded in, so a change it undid is not written, and a man
- * who never pitched is never announced. The game's first half has nothing
+ * who never pitched is never announced. The first half scored has nothing
  * before it: the lineups it begins with are the reference. Null when this
  * play is not the first of its half, or a play the reference needs was not
  * scored here.
@@ -1294,12 +1302,13 @@ function takingTheField(
   let first = at - 1
   while (
     first > 0 &&
+    !carriesScore(plays[first - 1]) &&
     plays[first - 1].about.halfInning === last.about.halfInning &&
     plays[first - 1].about.inning === last.about.inning
   )
     first--
   const lineups = plays[first].lineups
-  const was = first === 0 ? lineups?.began : lineups?.opened
+  const was = opensScoring(plays, first) ? lineups?.began : lineups?.opened
   const now = play.lineups?.began
   if (was == null || now == null) return null
   const side: Side = play.about.halfInning === 'top' ? 'home' : 'away'
@@ -1422,7 +1431,7 @@ function eventsOfPlay(
     // with, announce nobody; whoever has left since is out of the game.
     const seen = cast.seeded
       ? lineups.opened
-      : at === 0
+      : opensScoring(plays, at)
         ? lineups.began
         : lineups.opened
     const present = new Set(

@@ -1,4 +1,4 @@
-import type { GumboPlay } from '../gumboPlay'
+import { type GumboPlay, isCarriedScore } from '../gumboPlay'
 import { hitsAndErrors } from './hitsAndErrors'
 
 export { hitsAndErrors }
@@ -75,15 +75,21 @@ function markerOuts(play: GumboPlay): number | null {
  * One outcome per half that has a play. A play with no half is left out. A
  * half whose last play carries no score for the side at bat scores no runs,
  * rather than the negative of everything before it.
+ *
+ * The score a game was reopened with (`carriedScore`) can hold runs of the
+ * side not at bat that no half of its own accounts for. They go to the last
+ * half it has by then, or else to its first, and stay there.
  */
 export function halfOutcomes(plays: GumboPlay[]): HalfOutcome[] {
   const byHalf = new Map<string, GumboPlay>()
+  const carried = new Set<string>()
   for (const play of plays) {
     const inning = play.about.inning
     const half = play.about.halfInning
     if (inning == null) continue
     if (half !== 'top' && half !== 'bottom') continue
     const key = `${inning}:${half}`
+    if (isCarriedScore(play)) carried.add(key)
     const previous = byHalf.get(key)
     if (previous == null || play.about.atBatIndex > previous.about.atBatIndex)
       byHalf.set(key, play)
@@ -95,25 +101,38 @@ export function halfOutcomes(plays: GumboPlay[]): HalfOutcome[] {
     const bTop = b.about.halfInning === 'top' ? 0 : 1
     return aTop - bTop
   })
-  let previousAway = 0
-  let previousHome = 0
-  return ordered.map(play => {
+  const previous = { top: 0, bottom: 0 }
+  const outcomes: HalfOutcome[] = []
+  for (const play of ordered) {
     const half = play.about.halfInning === 'bottom' ? 'bottom' : 'top'
-    const baseline = half === 'top' ? previousAway : previousHome
+    const other = half === 'top' ? 'bottom' : 'top'
+    const inning = play.about.inning ?? 0
     const awayScore = play.result.awayScore ?? null
     const homeScore = play.result.homeScore ?? null
-    const side = half === 'top' ? awayScore : homeScore
-    previousAway = awayScore ?? previousAway
-    previousHome = homeScore ?? previousHome
-    return {
-      inning: play.about.inning ?? 0,
+    const score = { top: awayScore, bottom: homeScore }
+    const atBat = score[half]
+    const runs = atBat == null ? 0 : atBat - previous[half]
+    previous[half] = atBat ?? previous[half]
+    const inField = score[other]
+    if (inField != null) {
+      const last = carried.has(`${inning}:${half}`)
+        ? outcomes.findLast(outcome => outcome.half === other)
+        : undefined
+      if (last != null) last.runs += inField - previous[other]
+      // With no half of its own yet, its first one will count them.
+      if (last != null || !carried.has(`${inning}:${half}`))
+        previous[other] = inField
+    }
+    outcomes.push({
+      inning,
       half,
       awayScore,
       homeScore,
       outs: halfOutsOf(play),
-      runs: side == null ? 0 : side - baseline
-    }
-  })
+      runs
+    })
+  }
+  return outcomes
 }
 
 /**

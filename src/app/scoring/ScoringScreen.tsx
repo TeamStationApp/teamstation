@@ -34,7 +34,7 @@ import { gamePlayerNames } from '../../common/replay/replayNames'
 import { managesRoster } from '../../common/roles'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { rulesOf } from '../../common/scoring/gameRules'
-import { begun, withEmptySpots } from '../../common/scoring/lineup'
+import { begun, scoredOn, withEmptySpots } from '../../common/scoring/lineup'
 import { undoLength } from '../../common/scoring/lineupHistory'
 import {
   type PlaysLost,
@@ -2191,7 +2191,7 @@ function ScoringPanel(props: {
     (missing.length === 0 &&
       lineupAccepted &&
       // The first pitch waits for the choice its league leaves to game start.
-      (begun(session) ||
+      (scoredOn(session) ||
         (rulesOf(session).pending.length === 0 && !questionHeard)))
   const choosingRunnerPitch =
     props.active &&
@@ -3218,7 +3218,7 @@ function ScoringPanel(props: {
   // team change above the game). A read that fails or is refused changes
   // nothing. Answered rules that differ from the session's are taken up the
   // way another device's change is: the session reads the game again.
-  const pitched = begun(state.session)
+  const pitched = scoredOn(state.session)
   const takeRules = useCallback((answer: GameRulesAnswer): void => {
     const same =
       JSON.stringify(answer.rules) ===
@@ -3270,7 +3270,7 @@ function ScoringPanel(props: {
     } catch {
       return
     }
-    if (begun(scoringNow.current.session)) return
+    if (scoredOn(scoringNow.current.session)) return
     takeRules(answer)
   }, [client, gameId, persistent, pitched, takeRules])
   const readRules = useScreenScope(loadRules, client, undefined, {

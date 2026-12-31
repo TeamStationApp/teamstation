@@ -19,7 +19,7 @@ import { asGumboId } from '../userId'
 import type { ScoringAction } from './actions'
 import type { GameRulesForGame } from './gameRules'
 import { recordOf, replayPlays, storedRecordOf } from './gumbo'
-import { addPlayer, begun } from './lineup'
+import { addPlayer, carriesScore, scoredOn } from './lineup'
 import {
   ALL_POSITIONS,
   asDefenseOf,
@@ -43,7 +43,7 @@ import { ownTeams } from './teamRecord'
 /**
  * Lineups read out of a game TeamStation stores: the lineup each side began
  * with, every change MLB's record announces, and the lineup as it stands.
- * `replayPlays`, `begun` and `lineupsOf` do the work; nothing here replays a
+ * `replayPlays`, `scoredOn` and `lineupsOf` do the work; nothing here replays a
  * game any other way.
  */
 
@@ -155,7 +155,7 @@ export interface GameLineups {
    */
   due: DueBatter | null
   /**
-   * Whether the game has begun, as `begun` says; null when the record no
+   * Whether the game has begun, as `scoredOn` says; null when the record no
    * longer replays, so nobody can say.
    */
   begun: boolean | null
@@ -677,7 +677,7 @@ export function readLineups(
   const firstRecord = records.find(record => record != null)
   if (firstRecord == null) {
     const hasBegun =
-      stored.plays.length > 0 ||
+      stored.plays.some(play => !carriesScore(play)) ||
       eventsOf(stored.currentPlay).some(event => event.isSubstitution !== true)
     return {
       sides: sidesOf(changesOf(played, context, {}), null, null),
@@ -713,9 +713,10 @@ export function readLineups(
     }
   const state = replayed.state
   const players = state.gameData.players
-  const hasBegun = begun(state)
+  const hasBegun = scoredOn(state)
   const first =
-    state.liveData.plays.allPlays[0] ?? state.liveData.plays.currentPlay
+    state.liveData.plays.allPlays.find(play => !carriesScore(play)) ??
+    state.liveData.plays.currentPlay
   const began = hasBegun ? (first?.lineups?.began ?? null) : null
   const now = lineupsOf(state)
   return {
