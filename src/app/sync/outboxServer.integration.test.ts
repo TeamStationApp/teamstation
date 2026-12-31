@@ -92,6 +92,8 @@ interface Transport {
   /** Nothing leaves the phone after this many more POSTs. */
   holdAfterPosts?: number
   dropRecoveryRead?: 'waiting' | 'armed'
+  /** Run as each POST's answer is about to reach the phone. */
+  onAnswer?: () => Promise<void>
 }
 
 function phoneOn(
@@ -142,6 +144,7 @@ function phoneOn(
         body: (await response.clone().json()) as Record<string, unknown>,
         request: JSON.parse(init.body as string) as Record<string, unknown>
       })
+    if (init.method === 'POST') await transport.onAnswer?.()
     if (
       init.method === 'POST' &&
       transport.dropRecovered === 'armed' &&
@@ -2352,33 +2355,13 @@ describe('home and away swapped on a phone with no signal', function () {
     other: (calls: ReadonlyArray<'B' | 'C'>) => Promise<void>
   }
 
-  /**
-   * With no signal: somebody who exists is added to the home team, saved in
-   * its lineup in the last place, a pitch is scored (but for a plain swap),
-   * home and away are swapped as `swap` says, and two pitches are scored. The
-   * server has not heard of any of it, and will hold his add for approval
-   * or refuse it. With `none` nobody is added. Left on the `bench`, whoever
-   * was added is in no lineup, and none is saved.
-   */
-  async function offline(
-    add: 'held' | 'refused' | 'none',
-    /**
-     * `reset` after a pitch, `swap` before the first one, as the app asks;
-     * `twice` resets and swaps again after two more pitches.
-     */
-    swap: 'none' | 'swap' | 'reset' | 'twice',
-    /**
-     * `begun`: the server took the pitch before the signal went. `lineup`:
-     * it did, and the home batting order is changed after it, unsent.
-     */
-    first?: 'begun' | 'lineup',
-    bench = false
-  ): Promise<Offline> {
+  /** Two teams of nine who play for them, scored by either of two coaches. */
+  async function scorable(): ReturnType<typeof addScorableTeams> {
     const context = await addScorableTeams(f.h.db, {
       home: `Hawks ${++made}`,
       away: `Owls ${made}`
     })
-    const { home, away } = context.teams
+    const { home } = context.teams
     for (const side of ['home', 'away'] as const)
       for (const id of context.setup.sides[side].players)
         await f.h.db
@@ -2402,6 +2385,33 @@ describe('home and away swapped on a phone with no signal', function () {
             role
           })
           .execute()
+    return context
+  }
+
+  /**
+   * With no signal: somebody who exists is added to the home team, saved in
+   * its lineup in the last place, a pitch is scored (but for a plain swap),
+   * home and away are swapped as `swap` says, and two pitches are scored. The
+   * server has not heard of any of it, and will hold his add for approval
+   * or refuse it. With `none` nobody is added. Left on the `bench`, whoever
+   * was added is in no lineup, and none is saved.
+   */
+  async function offline(
+    add: 'held' | 'refused' | 'none',
+    /**
+     * `reset` after a pitch, `swap` before the first one, as the app asks;
+     * `twice` resets and swaps again after two more pitches.
+     */
+    swap: 'none' | 'swap' | 'reset' | 'twice',
+    /**
+     * `begun`: the server took the pitch before the signal went. `lineup`:
+     * it did, and the home batting order is changed after it, unsent.
+     */
+    first?: 'begun' | 'lineup',
+    bench = false
+  ): Promise<Offline> {
+    const context = await scorable()
+    const { home, away } = context.teams
     // Mookie Betts signs in himself and plays for a team this coach has
     // nothing to do with: the add asks him first.
     const betts = 7000 + made
@@ -3072,4 +3082,171 @@ describe('home and away swapped on a phone with no signal', function () {
     expect(guestsSent(again)).deep.equals([])
     await again.phone.client.sessionRefused()
   })
+
+  for (const [behind, swaps] of [
+    ['no swap (control)', 0],
+    ['a Reset and Swap', 1],
+    ['two of them', 2]
+  ] as const)
+    for (const peer of ['scoring', 'sheet', 'nobody'] as const)
+      it(`always opens its own game while a lineup saved behind ${peer === 'nobody' ? 'nobody else’s (control)' : peer === 'sheet' ? "another coach's lineup sheet" : "another scorer's lineup"} is sent, with ${behind} waiting`, async function () {
+        const context = await scorable()
+        const gameId = await addGame(f.h.db, {
+          homeTeamId: context.teams.home.id,
+          awayTeamId: context.teams.away.id,
+          startAt: new Date()
+        })
+        await f.h.db
+          .updateTable('games')
+          .set({ fence_distance_ft: 400 })
+          .where('id', '=', gameId)
+          .execute()
+        /** The game as `by`'s screen opens it, on the sides it stands on. */
+        const open = async (by: CachingClient): Promise<ScoringSession> => {
+          const { homeTeamId } = await by.game(gameId)
+          const { teams, setup } = context
+          return await ScoringSession.open(
+            {
+              load: async id => await by.gameEvents(id),
+              save: async (id, change) => await by.saveGameEvents(id, change)
+            },
+            gameId,
+            {
+              gamePk: gameId,
+              fenceDistanceFt: 400,
+              ...(homeTeamId === teams.home.id
+                ? context
+                : {
+                    teams: { home: teams.away, away: teams.home },
+                    setup: {
+                      ...setup,
+                      sides: { home: setup.sides.away, away: setup.sides.home }
+                    }
+                  })
+            },
+            { setTimer: () => null, clearTimer: () => undefined }
+          )
+        }
+        const apply = async (
+          session: ScoringSession,
+          action: ScoringAction
+        ): Promise<void> => {
+          expect(session.apply(action).problems).deep.equals([])
+          await session.flush()
+        }
+        const { client, transport } = phoneOn(
+          f,
+          mkdtempSync(join(dir, 'rebuilt-'))
+        )
+        await client.gameLineups(gameId)
+        let ours = await open(client)
+        // Four walks and a ball.
+        for (let pitch = 0; pitch < 17; pitch++)
+          await apply(ours, { type: 'pitch', call: 'B' })
+        const second = phoneOn(f, mkdtempSync(join(dir, 'peer-')), 102)
+        const theirs = await open(second.client)
+
+        transport.held = true
+        const order = [...setupOf(ours.state).sides.away.battingOrder]
+        ;[order[6], order[7]] = [order[7], order[6]]
+        await apply(ours, {
+          type: 'lineup',
+          kind: 'battingOrder',
+          side: 'away',
+          order
+        })
+        for (let swap = 0; swap < swaps; swap++) {
+          const seen = ours.shownScoringMutation
+          ours.close()
+          await client.queueSwap(gameId, 'reset', seen)
+          ours = await open(client)
+          await apply(ours, { type: 'pitch', call: 'C' })
+        }
+        ours.close()
+
+        const side = setupOf(theirs.state).sides.home
+        const homeOrder = [...side.battingOrder]
+        ;[homeOrder[4], homeOrder[5]] = [homeOrder[5], homeOrder[4]]
+        if (peer === 'scoring')
+          await apply(theirs, {
+            type: 'lineup',
+            kind: 'battingOrder',
+            side: 'home',
+            order: homeOrder
+          })
+        if (peer === 'sheet') {
+          const index = (id: number): number => side.players.indexOf(id)
+          await second.client.saveLineups(gameId, {
+            side: 'home',
+            base: (await second.client.gameLineups(gameId)).digest,
+            players: side.players.map(id => ({
+              gumboId: id,
+              fullName: context.setup.players[id].fullName,
+              jersey: context.setup.players[id].jersey
+            })),
+            battingOrder: homeOrder.map(index),
+            defense: Object.fromEntries(
+              Object.entries(side.defense)
+                .filter(([, id]) => id != null)
+                .map(([position, id]) => [position, index(id!)])
+            )
+          })
+        }
+        theirs.close()
+
+        /** What the phone's screen reads: its sides, plays, count, and why not. */
+        const read = async (): Promise<unknown[]> => {
+          const session = await open(client)
+          const { plays } = session.state.liveData
+          const { balls, strikes } = plays.currentPlay!.count
+          const read = [
+            session.state.gameData.teams.home.id,
+            plays.allPlays.length,
+            [balls, strikes],
+            session.problem
+          ]
+          session.close()
+          return read
+        }
+        const own = await read()
+        expect(own.slice(2)).deep.equals([swaps === 0 ? [1, 0] : [0, 1], null])
+        const reads: unknown[][] = []
+        transport.onAnswer = async () => {
+          reads.push(await read())
+        }
+        transport.held = false
+        client.wakeOutbox(true)
+        for (let round = 0; round < 4; round++) await client.drainOutbox()
+        transport.onAnswer = undefined
+        reads.push(await read())
+        expect((await client.outboxSummary()).count).equals(0)
+        expect(
+          transport.posts
+            .filter(post => post.request.lineupsBase != null)
+            .map(post => post.status)
+            .slice(17, peer === 'nobody' ? 18 : 19)
+        ).deep.equals(peer === 'nobody' ? [200] : [409, 200])
+        expect(reads).deep.equals(reads.map(() => own))
+        // Both lineups stand, or a reset took them back with the plays.
+        const last = await open(second.client)
+        const { home, away } = setupOf(last.state).sides
+        const orders = Object.fromEntries(
+          [away, home].map((stood, at) => [
+            last.state.gameData.teams[at === 0 ? 'away' : 'home'].id,
+            stood.battingOrder
+          ])
+        )
+        const began = context.setup.sides
+        expect(orders).deep.equals({
+          [context.teams.away.id]:
+            swaps === 0 ? order : began.away.battingOrder,
+          [context.teams.home.id]:
+            swaps === 0 && peer !== 'nobody'
+              ? homeOrder
+              : began.home.battingOrder
+        })
+        last.close()
+        await client.sessionRefused()
+        await second.client.sessionRefused()
+      })
 })
