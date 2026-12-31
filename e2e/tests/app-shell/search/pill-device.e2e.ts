@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { pressBackspace } from '../../../rigs/app/imeDelete'
 import {
   appOf,
   boxOf,
@@ -27,7 +28,8 @@ async function chooseSanDiego(ctx: HarnessContext, device: any): Promise<void> {
 /**
  * The chosen place's pill on a phone or tablet: its close circle sits on the
  * pill's midline, its centre half the pill's height in from its right end,
- * and Backspace in the empty field takes the pill out. The app is the
+ * and Backspace in the empty field (the keyboard's own delete key, where
+ * Android's input method draws one) takes the pill out. The app is the
  * caller's develop build on the run's stack, whose Places stand-in suggests
  * San Diego, as for `keyboard-dock`.
  */
@@ -112,7 +114,9 @@ export default defineHarness({
         appId: appOf(ctx)
       })
       await chooseSanDiego(ctx, device)
-      await device.pressKey('Backspace')
+      // Samsung's keyboard ignores an injected Backspace in an empty field;
+      // its own on-screen key is what a person presses.
+      await pressBackspace(device, platformOf(ctx))
       await ctx.checkpoint('pill-removed-by-backspace', {
         expect: [{ id: 'location-pill', absent: true }],
         readBack: async () => {
