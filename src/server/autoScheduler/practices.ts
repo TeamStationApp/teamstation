@@ -14,11 +14,14 @@ import {
   type PracticePreview
 } from '../../common/practicePreviews'
 import { practiceConflicts } from '../../common/practiceScheduler/buildPractices'
+import type { PlannedPractice } from '../../common/practiceScheduler/types'
 import { asPracticeSettings } from '../../common/practiceSettings'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
+import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database, PracticePreviewsTable } from '../db/database'
+import { runsOf } from '../db/runs'
 import { type Clock, realClock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
 import { cleanBody } from '../jsonBody'
@@ -27,10 +30,17 @@ import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import {
   practiceDeviceInput,
   practiceInput,
-  type PracticeSnapshot
+  type PracticeSnapshot,
+  type RemovedPractice
 } from './practiceInput'
 import { bookedOver, joinedTeamIds } from './practiceView'
-import { lockLeaguesForWrite, requireSeason, solverLimitFor } from './previews'
+import {
+  type LockedField,
+  lockGameClosures,
+  lockLeaguesForWrite,
+  requireSeason,
+  solverLimitFor
+} from './previews'
 import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
@@ -244,6 +254,79 @@ export async function discardPracticePreview(
   })
 }
 
+/**
+ * Puts a publication's practices on the calendar, each on its field as it was
+ * locked, under the marker of the preview that made them, and lets their
+ * teams' screens know. The fields' warnings are the caller's to refresh.
+ */
+export async function insertPractices(
+  trx: Db,
+  practices: readonly PlannedPractice[],
+  fields: ReadonlyMap<string, LockedField>,
+  marker: { practice_preview_id: string } | { schedule_preview_id: string },
+  now: Date
+): Promise<void> {
+  const rows = practices.map(practice => {
+    const field = fields.get(practice.fieldId)!
+    return {
+      id: makeId('teamEvent'),
+      team_id: practice.teamId,
+      division_id: practice.divisionId,
+      ...marker,
+      field_id: practice.fieldId,
+      event_type: 'practice' as const,
+      title: 'Practice',
+      start_at: new Date(practice.startAt),
+      end_at: new Date(practice.endAt),
+      venue: field.name,
+      address: field.address,
+      timezone: field.timezone,
+      latitude: field.field_lat ?? field.latitude,
+      longitude: field.field_lng ?? field.longitude,
+      created_at: now,
+      updated_at: now
+    }
+  })
+  // The driver can bind at most 65,535 parameters in one INSERT.
+  for (const run of runsOf(rows))
+    await trx.insertInto('team_events').values(run).execute()
+  for (const teamId of new Set(practices.map(practice => practice.teamId)))
+    noteScopeChange(trx, { teamId })
+}
+
+/**
+ * Takes practices off the calendar, their answers with them, and lets their
+ * teams' screens know. A team keeps its place in its division's next summary,
+ * also when it has left the division and this was its last practice.
+ */
+export async function deletePractices(
+  trx: Db,
+  practices: ReadonlyArray<
+    Pick<RemovedPractice, 'id' | 'team_id' | 'division_id'>
+  >
+): Promise<void> {
+  if (practices.length === 0) return
+  await trx
+    .deleteFrom('team_events')
+    .where('id', '=', anyOf(practices.map(({ id }) => id)))
+    .execute()
+  const recipients = new Map<string, { division_id: string; team_id: string }>()
+  for (const { division_id: divisionId, team_id: teamId } of practices)
+    if (divisionId != null)
+      recipients.set(divisionId + ' ' + teamId, {
+        division_id: divisionId,
+        team_id: teamId
+      })
+  for (const run of runsOf([...recipients.values()]))
+    await trx
+      .insertInto('pending_schedule_summary_teams')
+      .values(run)
+      .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
+      .execute()
+  for (const teamId of new Set(practices.map(({ team_id: id }) => id)))
+    noteScopeChange(trx, { teamId })
+}
+
 export async function publishPracticePreview(
   db: Db,
   actor: Actor,
@@ -258,29 +341,11 @@ export async function publishPracticePreview(
     if (row.status !== 'open')
       throw conflict('Only an open practice preview can be published')
     const result = asPracticeResult(row.result)
-    await lockKeys(trx, [`schedule-setup:${row.league_id}`])
-    const fieldIds = [...new Set(result.practices.map(p => p.fieldId))]
-    const fields =
-      fieldIds.length === 0
-        ? []
-        : await trx
-            .selectFrom('venue_fields')
-            .innerJoin('venues', 'venues.id', 'venue_fields.venue_id')
-            .select([
-              'venue_fields.id',
-              'venues.name',
-              'venues.address',
-              'venues.timezone',
-              'venues.latitude',
-              'venues.longitude',
-              'venue_fields.pin_latitude as field_lat',
-              'venue_fields.pin_longitude as field_lng'
-            ])
-            .where('venue_fields.id', 'in', fieldIds)
-            .where('venue_fields.deleted_at', 'is', null)
-            .orderBy('venue_fields.id')
-            .forShare()
-            .execute()
+    const fields = await lockGameClosures(
+      trx,
+      [row.league_id],
+      result.practices
+    )
     const fresh = await practiceInput(
       trx,
       actor,
@@ -294,54 +359,26 @@ export async function publishPracticePreview(
         'The practice schedule has changed. Build a new preview.',
         { stale }
       )
-    const byId = new Map(fields.map(f => [f.id, f]))
     const vanished = result.practices
-      .filter(p => !byId.has(p.fieldId))
+      .filter(p => !fields.has(p.fieldId))
       .map(p => p.key)
     if (vanished.length > 0)
       throw conflict('A practice field is no longer available.', {
         stale: vanished
       })
-    const values = result.practices.map(p => {
-      const field = byId.get(p.fieldId)!
-      return {
-        id: makeId('teamEvent'),
-        team_id: p.teamId,
-        division_id: p.divisionId,
-        practice_preview_id: id,
-        field_id: p.fieldId,
-        event_type: 'practice' as const,
-        title: 'Practice',
-        start_at: new Date(p.startAt),
-        end_at: new Date(p.endAt),
-        venue: field.name,
-        address: field.address,
-        timezone: field.timezone,
-        latitude: field.field_lat ?? field.latitude,
-        longitude: field.field_lng ?? field.longitude,
-        created_at: clock.now(),
-        updated_at: clock.now()
-      }
-    })
-    // The driver can bind at most 65,535 parameters in one INSERT.
-    for (let offset = 0; offset < values.length; offset += 500)
-      await trx
-        .insertInto('team_events')
-        .values(values.slice(offset, offset + 500))
-        .execute()
-    for (const teamId of new Set(result.practices.map(p => p.teamId)))
-      noteScopeChange(trx, { teamId })
-    await refreshFieldWarnings(
+    await insertPractices(
       trx,
-      fieldIds,
-      clock,
-      [],
-      'record',
-      row.league_id
+      result.practices,
+      fields,
+      { practice_preview_id: id },
+      clock.now()
     )
+    await refreshFieldWarnings(trx, [...fields.keys()], clock, [], 'record', [
+      row.league_id
+    ])
     await markSchedulesChanged(
       trx,
-      values.map(p => p.division_id),
+      result.practices.map(p => p.divisionId),
       clock.now()
     )
     const published = await trx

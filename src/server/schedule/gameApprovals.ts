@@ -595,7 +595,7 @@ async function refreshAroundGame(
     clock,
     game == null ? [] : [gameId],
     publishing == null ? 'notify' : 'record',
-    publishing == null ? null : await senderLeague(trx, publishing)
+    [publishing == null ? null : await senderLeague(trx, publishing)]
   )
 }
 
@@ -1529,7 +1529,7 @@ export async function proposeGame(
       clock,
       [(terms.gameId ?? terms.proposedGameId)!],
       options.hold === true ? 'record' : 'notify',
-      options.hold === true ? await senderLeague(trx, body.sender) : null
+      [options.hold === true ? await senderLeague(trx, body.sender) : null]
     )
     await notifyGameChange(trx, { game: terms.proposedGameId!, kind: 'game' })
     noteScopeChange(trx, { gameId: terms.proposedGameId! })
@@ -1770,7 +1770,7 @@ async function sendAll(
     clock,
     sending.map(each => each.proposal.terms.proposedGameId!),
     hold ? 'record' : 'notify',
-    hold ? await senderLeague(trx, sending[0].body.sender) : null
+    [hold ? await senderLeague(trx, sending[0].body.sender) : null]
   )
   // Each published game's umpire recheck, as `finishGameRequest` makes it,
   // from one read of the assignments and the games they could touch.
