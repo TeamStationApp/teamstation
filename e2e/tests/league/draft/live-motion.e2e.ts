@@ -729,13 +729,13 @@ async function toTop(run: MotionRun): Promise<void> {
 }
 
 /**
- * Scrolls the draft page until half of the block `id` is past its top edge,
+ * Scrolls the draft page until half of what `css` names is past its top edge,
  * and checks that it stands there.
  */
-async function acrossTopEdge(run: MotionRun, id: string): Promise<void> {
+async function acrossTopEdge(run: MotionRun, css: string): Promise<void> {
   const from = await run.web.web.evaluate((block: string) => {
     const page = document.querySelector('[data-testid="draft-page"]')!
-    const node = page.querySelector(`[data-testid="${block}"]`)
+    const node = page.querySelector(block)
     if (node === null) throw new Error('No ' + block)
     const middle = (): number => {
       const { top, height } = node.getBoundingClientRect()
@@ -743,8 +743,8 @@ async function acrossTopEdge(run: MotionRun, id: string): Promise<void> {
     }
     page.scrollTop += middle()
     return middle()
-  }, id)
-  expect(from, `${id} half past the top edge`).closeTo(0, 2)
+  }, css)
+  expect(from, `${css} half past the top edge`).closeTo(0, 2)
 }
 
 /**
@@ -818,7 +818,8 @@ async function endingCommands(ctx: HarnessContext): Promise<void> {
  * With the turn, the commands or the your-turn card across the page's top
  * edge: the only pick undone, and the pick that ends the draft and its undo.
  * What is below goes straight to its place, though the block the browser
- * would hold still closes half-way.
+ * would hold still closes half-way. That pick again with the page scrolled to
+ * the history, where the browser lets go for the first frames.
  */
 const topEdge =
   (size: { width: number; height: number }) =>
@@ -832,20 +833,20 @@ const topEdge =
       await startByApi(run.web, board)
       await turnIs(run.web, 1, 'Demo Hawks')
       const BLOCKS = [
-        ['draft-turn-block', 'the turn'],
-        ['draft-commands', 'the commands'],
-        ['draft-your-turn-motion', 'the card']
+        ['[data-testid="draft-turn-block"]', 'the turn'],
+        ['[data-testid="draft-commands"]', 'the commands'],
+        ['[data-testid="draft-your-turn-motion"]', 'the card']
       ]
       const all = await poolOrder(run)
       const picked = all[all.length - 1]
       const oldest = `1. ${nameOf.get(picked) ?? ''}`
-      for (const [id, words] of BLOCKS) {
-        const pickId = `${name}-only-${id}`
+      for (const [css, words] of BLOCKS) {
+        const pickId = `${name}-only-${words.replace(' ', '-')}`
         await pickByApi(run.web, board, picked, pickId)
         await poolRows(run.web, 'available', all.slice(0, -1))
-        await element(run.web, `[data-testid="${id}"]`)
+        await element(run.web, css)
         await atRest(run)
-        await acrossTopEdge(run, id)
+        await acrossTopEdge(run, css)
         await atRest(run)
         const label = `the only pick undone with ${words} at the top edge`
         const report = await eased(run, label, async () => {
@@ -860,11 +861,12 @@ const topEdge =
         ])
       }
       const [last] = await pickDownTo(run, board, 1, name)
-      for (const [id, words] of BLOCKS) {
-        const pickId = `${name}-last-${id}`
-        await element(run.web, `[data-testid="${id}"]`)
+      // With the history's pills there, the whole pool is past the edge.
+      for (const [css, words] of [...BLOCKS, [tab('All'), 'the history']]) {
+        const pickId = `${name}-last-${words.replace(' ', '-')}`
+        await element(run.web, css)
         await atRest(run)
-        await acrossTopEdge(run, id)
+        await acrossTopEdge(run, css)
         await atRest(run)
         const rows = ['Pick history', oldest, 'Draft settings']
         const label = `the last pick with ${words} at the top edge`
