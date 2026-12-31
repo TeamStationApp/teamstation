@@ -21,7 +21,8 @@ import { preferMotion } from '../../test/gameFormDom'
 import { expectSpacedRows } from '../../test/listGaps'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { countsOf, pageOf } from '../../test/pageOf'
-import { moves, nameNode } from '../../test/peopleRows'
+import { moves, nameNode, stackedHeight } from '../../test/peopleRows'
+import { layOutEach, layOutWide } from '../../test/revealDom'
 import { Screen } from '../components'
 import { RowMotion } from '../components/EasedRow'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -524,6 +525,81 @@ describe('a public team’s Admins and Staff, read again while they show', () =>
     await wait(700)
     await draw([cobb, ruth])
     expect(moves(['Babe R.', 'Ty C.'])).deep.equals([true, true])
+  })
+
+  it('grows a section in with its first person and collapses it with its last', async () => {
+    const coach: Listed = { name: 'Tim R.', roles: ['coach'] }
+    const putBack = layOutEach(stackedHeight)
+    try {
+      const sections = (): HTMLElement[] => [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="public-staff"]'
+        )
+      ]
+      const line = (): HTMLElement | undefined =>
+        [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+          node => node.textContent === 'No public staff listed.'
+        )
+      /** The box that eases the line that says there is nobody. */
+      const lineBox = (): HTMLElement => line()!.parentElement!.parentElement!
+      await draw([admin('Babe R.')])
+      expect(sections().map(box => box.style.height)).deep.equals(['auto'])
+      expect(line()).equals(undefined)
+
+      await draw([admin('Babe R.'), coach])
+      const [admins, staff] = sections()
+      expect([admins, staff].map(box => box.style.height)).deep.equals([
+        'auto',
+        '0px'
+      ])
+      await wait(700)
+      expect(staff.style.height).equals('auto')
+
+      await draw([])
+      expect(
+        sections().map(box => box.getAttribute('aria-hidden'))
+      ).deep.equals(['true', 'true'])
+      expect(staff.textContent).includes('Tim R.')
+      expect(lineBox().style.height).equals('0px')
+      await wait(700)
+      expect(sections()).deep.equals([])
+      expect(lineBox().style.height).equals('auto')
+
+      await draw([coach])
+      expect(lineBox().getAttribute('aria-hidden')).equals('true')
+      expect(sections().map(box => box.style.height)).deep.equals(['0px'])
+      await wait(700)
+      expect(line()).equals(undefined)
+    } finally {
+      putBack()
+    }
+  })
+
+  it('follows the window’s edge as it is dragged, easing nothing after it', async () => {
+    let width = 402
+    let more = 0
+    const heights = layOutEach(node => stackedHeight(node) + more)
+    const widths = layOutWide(() => width)
+    try {
+      const boxes = (): string[] =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-testid="public-staff"]'
+          )
+        ].map(box => box.style.height)
+      await draw([admin('Babe R.')])
+      width = 390
+      more = 11
+      await draw([admin('Babe R.')])
+      expect(boxes()).deep.equals(['auto'])
+      // At that width, a new height is eased to.
+      more = 40
+      await draw([admin('Babe R.')])
+      expect(boxes()).not.deep.equals(['auto'])
+    } finally {
+      heights()
+      widths()
+    }
   })
 
   it('keeps a row for each of two people of one name, with no ids', async () => {
