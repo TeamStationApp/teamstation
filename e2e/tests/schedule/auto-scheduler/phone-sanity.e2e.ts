@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { copyFileSync, writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { expect } from 'chai'
@@ -35,6 +35,7 @@ import {
 import { previewPillsShow } from '../../../rigs/schedule/previewPills'
 import {
   divisionOf,
+  keepPractices,
   type LeagueKey,
   leagueOf,
   majorsGroup,
@@ -88,6 +89,12 @@ async function phoneOf(ctx: HarnessContext, named = WORLD): Promise<Phone> {
   }
 }
 
+/** Westside's divisions, which the scenarios with practices give them to. */
+const westside = (world: FixtureManifest): string[] => [
+  divisionOf(world, 'westside', 'Majors'),
+  divisionOf(world, 'westside', 'Minors')
+]
+
 /** Keeps Westside's run in the stack's database, as its screens save it. */
 async function keptRun(
   ctx: HarnessContext,
@@ -137,7 +144,68 @@ async function autoSchedulerSteps(ctx: HarnessContext): Promise<void> {
     timeout: 120_000,
     maxScrolls: 30
   })
-  await m.scrollUntilVisible({ element: { text: 'Build schedule' } })
+  await m.scrollUntilVisible({ element: { text: 'Build Schedule' } })
+  await warningSwaps(ctx, m, world)
+}
+
+/**
+ * A division set to no games, and back, with the page's one warning in sight:
+ * its card and "No early warnings." take each other's place. The number is
+ * taken as its cell is left, which waits until the warnings are scrolled to.
+ */
+async function warningSwaps(
+  ctx: HarnessContext,
+  m: any,
+  world: FixtureManifest
+): Promise<void> {
+  const NONE = 'No early warnings.'
+  const WARNS = '.*Minors has no games or practices to schedule\\..*'
+  const { height: tall } = await screenOf(m)
+  /** Types a number in Minors' Games, and shows the warnings, still typing. */
+  const typed = async (from: number, to: number): Promise<void> => {
+    const cell = `.*Minors Games: ${from}`
+    await m.scrollUntilVisible({
+      element: { text: cell },
+      direction: 'UP',
+      timeout: 120_000,
+      maxScrolls: 30,
+      centerElement: true
+    })
+    await m.tapOn({ text: cell })
+    await m.waitForAnimationToEnd()
+    await m.inputText({ text: String(to) })
+    for (let drags = 0; drags < 40; drags++) {
+      const head = await boxNamed(m, 'Early warnings').catch(() => undefined)
+      if (head != null && head.y < tall * 0.35) return
+      await m.swipe({ start: '3%,42%', end: '3%,22%', duration: 300 })
+      await m.waitForAnimationToEnd()
+    }
+    throw new Error('The early warnings were not scrolled to')
+  }
+  const { regularGames } = (
+    await sqlRows(
+      ctx,
+      'select regular_games as "regularGames" from division_schedule_settings where division_id = $1',
+      [divisionOf(world, 'westside', 'Minors')]
+    )
+  )[0] as { regularGames: number }
+  const swap = async (
+    from: number,
+    to: number,
+    comes: string,
+    name: string
+  ): Promise<void> => {
+    await typed(from, to)
+    const { file } = await recordScreen(m, ctx.runDir, name, async () => {
+      await delay(1000)
+      await m.pressKey({ key: 'Enter' })
+      await m.assertVisible({ text: comes, timeout: 15_000 })
+      await delay(1500)
+    })
+    copyFileSync(file, ctx.artifact(`${name}.mp4`))
+  }
+  await swap(regularGames, 0, WARNS, 'early-warnings-phone')
+  await swap(0, regularGames, NONE, 'early-warnings-phone-back')
 }
 
 async function leagueSearch(ctx: HarnessContext): Promise<void> {
@@ -664,13 +732,14 @@ async function practiceSteps(ctx: HarnessContext): Promise<void> {
  */
 async function buildWindow(ctx: HarnessContext): Promise<void> {
   const { m, world, platform, open, photograph } = await phoneOf(ctx)
+  await keepPractices(ctx, westside(world))
   await open(schedulerPath(world))
   await m.scrollUntilVisible({
-    element: { text: 'Build schedule' },
+    element: { text: 'Build Schedule' },
     timeout: 60_000,
     maxScrolls: 30
   })
-  await m.tapOn({ text: 'Build schedule' })
+  await m.tapOn({ text: 'Build Schedule' })
   await m.assertVisible({ text: BUILDING, timeout: 15_000 })
   await photograph('build-window')
   await ctx.checkpoint(
@@ -694,13 +763,13 @@ async function buildLogScrolledUp(ctx: HarnessContext): Promise<void> {
   const { m, world, platform, open } = await phoneOf(ctx, LONG_BUILD)
   await open(`groups/league/${encodeURIComponent(world.ids.league)}/scheduler`)
   // The grid is a phone's screen down the page; its last row brings them all.
-  for (const text of ['Auto-schedule S6', 'Build schedule'])
+  for (const text of ['Auto-schedule S6', 'Build Schedule'])
     await m.scrollUntilVisible({
       element: { text },
       timeout: 60_000,
       maxScrolls: 30
     })
-  await m.tapOn({ text: 'Build schedule' })
+  await m.tapOn({ text: 'Build Schedule' })
   await m.assertVisible({ text: '.*Finding a schedule.*', timeout: 60_000 })
   // The box smoothly at its foot after the first steps' lines.
   await delay(1000)
@@ -1038,26 +1107,36 @@ async function turnsIn(file: string, wide: number, pill: Box): Promise<Turn[]> {
   })
 }
 
+/** The preview's tabs in the order they are turned to, from All Events. */
+const TURNS = ['Games', 'Practices', 'Fairness', 'All Events']
+
 /**
- * A preview's turns, Schedule to Fairness and back, and its end as Publish
- * goes, each filmed from the phone's own screen.
+ * A preview's turns, All Events to each other tab and back, and its end as
+ * Publish goes, each filmed from the phone's own screen.
  */
 async function previewTurns(ctx: HarnessContext): Promise<void> {
   const { m, world, platform, open } = await phoneOf(ctx)
+  await keepPractices(ctx, westside(world))
   await open(schedulerPath(world))
   await m.scrollUntilVisible({
-    element: { text: 'Build schedule' },
+    element: { text: 'Build Schedule' },
     timeout: 60_000,
     maxScrolls: 30
   })
-  await m.tapOn({ text: 'Build schedule' })
+  await m.tapOn({ text: 'Build Schedule' })
   await m.assertVisible({ text: 'Fairness', timeout: 180_000 })
   await m.waitForAnimationToEnd()
-  const turn = await boxNamed(m, 'Fairness')
-  const strip = flatten(await m.hierarchy())
-    .filter(node => (node.accessibilityText ?? node.text) === 'Schedule')
-    .map(node => boxOf(node))
-    .find(box => box != null && Math.abs(box.y - turn.y) < 4)!
+  const { y: stripY } = await boxNamed(m, 'Fairness')
+  const drawn = flatten(await m.hierarchy())
+  // The bottom bar may have a tab of the same name.
+  const strip = TURNS.map(name => {
+    const box = drawn
+      .filter(node => (node.accessibilityText ?? node.text) === name)
+      .map(node => boxOf(node))
+      .find(found => found != null && Math.abs(found.y - stripY) < 4)
+    if (box == null) throw new Error(`The preview has no ${name} tab`)
+    return { name, box }
+  })
   const pointOf = ({ x, y, width, height }: Box): { point: string } => ({
     point: `${Math.round(x + width / 2)},${Math.round(y + height / 2)}`
   })
@@ -1083,12 +1162,11 @@ async function previewTurns(ctx: HarnessContext): Promise<void> {
   const { width: wide } = await screenOf(m)
   const turning = await film('preview-turns', async () => {
     await delay(1500)
-    at.fairness = Date.now()
-    await m.tapOnPoint(pointOf(turn))
-    await delay(2000)
-    at.schedule = Date.now()
-    await m.tapOnPoint(pointOf(strip))
-    await delay(2000)
+    for (const { name, box } of strip) {
+      at[name] = Date.now()
+      await m.tapOnPoint(pointOf(box))
+      await delay(2000)
+    }
   })
   // Flung by its edge, past weeks a sideways scroller would catch: reading
   // the page's hundreds of boxes between scrolls takes longer than they do.
@@ -1109,14 +1187,13 @@ async function previewTurns(ctx: HarnessContext): Promise<void> {
     await delay(4000)
   })
   const turns = await turnsIn(turning, wide, options)
-  const [away, back] = turns
   proveLog(
     ctx,
     `phone-${platform}-preview-turns.log`,
     turns
       .map(
-        ({ slideMs, heldMs, places }) =>
-          `slid ${Math.round(slideMs)} ms, held ${Math.round(heldMs)} ms, x/y@ms: ${places
+        ({ slideMs, heldMs, places }, i) =>
+          `${TURNS[i]}: slid ${Math.round(slideMs)} ms, held ${Math.round(heldMs)} ms, x/y@ms: ${places
             .map(
               ({ x, y, ms }) =>
                 `${x.toFixed(1)}/${y.toFixed(1)}@${Math.round(ms)}`
@@ -1125,7 +1202,8 @@ async function previewTurns(ctx: HarnessContext): Promise<void> {
       )
       .join('\n') + '\n'
   )
-  expect(turns.length, 'the turns filmed').equal(2)
+  expect(turns.length, 'the turns filmed').equal(TURNS.length)
+  const [toGames, toPractices, away, back] = turns
   // Fairness has fewer pinned rows: the pill goes up, then down again.
   const places = back.places.map(({ y }) => y)
   const way = places.at(-1)! - places[0]
@@ -1139,12 +1217,20 @@ async function previewTurns(ctx: HarnessContext): Promise<void> {
       easeReach(way, 2 / 60)
     )
     // With every week drawn at once the page is there in its first frame.
-    for (const { slideMs } of [away, back])
-      expect(slideMs, 'the slide that is seen, in ms').greaterThan(50)
+    for (const [i, { slideMs }] of turns.entries())
+      expect(
+        slideMs,
+        `the slide to ${TURNS[i]} that is seen, in ms`
+      ).greaterThan(50)
     // Drawing the weeks holds it no more than the turn to Fairness is held.
-    expect(back.heldMs, 'the longest stand on the way, in ms').lessThan(
-      away.heldMs + 50
-    )
+    for (const [name, { heldMs }] of [
+      ['Games', toGames],
+      ['Practices', toPractices],
+      ['All Events', back]
+    ] as const)
+      expect(heldMs, `the longest stand on the way to ${name}, in ms`).lessThan(
+        away.heldMs + 50
+      )
   }
 }
 

@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+- added: Build Schedule in the Auto-Scheduler builds the games and then the practices of every division that has practice dates, in one preview that is published whole; a division with practice dates and no games gets practices alone
+- added: The Auto-Scheduler's preview shows games and practices together under All Events, and each alone under Games and Practices, with a line for each team that is short of practices and why
+- added: Adding a game over a practice in the Auto-Scheduler's preview says which practice leaves the schedule to make room for it, and Recalculate places that practice again
+- added: When the practices of a build can't be made, its games are kept and can be published, and the preview says so
 - added: In the Auto-Scheduler's preview, a game can be added to a group of divisions: Add game lists each group under the divisions, and then the teams of all of its divisions
+- changed: The Auto-Scheduler has one button, Build Schedule, in place of Build schedule and Build practices; its build window names the option, the league and the week whose practices it is placing
+- changed: Building over what is already scheduled counts the upcoming games and practices; Replace them takes off both when the new schedule is published and leaves practices entered by hand, and Work around them keeps everything
+- changed: Early warnings no longer ask a division with practice dates for games; one with neither has no games or practices to schedule
 - changed: Add game's lists of divisions, teams and fields open as full pages that scroll, with long names shown whole
 - changed: In the Auto-Scheduler's preview, each game shows when it starts and ends in a short form, such as 9 - 11 AM, and does the same for the time at a field in another time zone
 - added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was

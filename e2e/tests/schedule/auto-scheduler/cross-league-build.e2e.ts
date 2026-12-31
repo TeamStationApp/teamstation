@@ -896,7 +896,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       const seen = async (css: string): Promise<void> => {
         if (s.filming !== true) await scrolledTo(s, css)
       }
-      if (s.filming === true) await scrollTo(web.m, { text: 'Build schedule' })
+      if (s.filming === true) await scrollTo(web.m, { text: 'Build Schedule' })
       await seen(totalCss(minors))
       await early('first warning', minors, '0', async () => {
         await warned(s, 'has no games to schedule.')

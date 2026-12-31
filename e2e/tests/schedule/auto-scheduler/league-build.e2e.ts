@@ -68,10 +68,7 @@ import {
 /** A build that asks for more than the field holds searches longest. */
 const BUILD_MS = 180_000
 const TAB = '[role="tab"]'
-/**
- * The preview's own Schedule and Fairness tabs: the floating tab bar's
- * Schedule tab (`AppNavCapsule`) is a tab of that text too, after them.
- */
+/** The preview's own tabs, All Events to Fairness. */
 const SECTION = '[aria-label="Preview sections"] [role="tab"]'
 
 /** Builds from the Auto-Scheduler, answering the existing-games question. */
@@ -83,7 +80,7 @@ async function buildFromScheduler(
   prompt?: string
 ): Promise<string> {
   await visit(ctx, web, `/groups/league/${league}/scheduler`)
-  await tapText(web.m, 'Build schedule')
+  await tapText(web.m, 'Build Schedule')
   if (prompt != null) await shown(readerOf(web), prompt)
   await tapTarget(web.m, { css: byLabel(existing) })
   return await openPreview(web)
@@ -233,7 +230,7 @@ export default defineHarness({
         admin,
         ids.setupLeague,
         'Work around them',
-        'These divisions already have 2 upcoming games'
+        '2 upcoming games are already scheduled'
       )
       const stored = await storedPreview(sql, previewId)
       const [best] = stored.options
@@ -380,7 +377,7 @@ export default defineHarness({
       await shown(page, '4 games')
       await gone(page, 'exhibition game')
       await m.takeScreenshot(ctx.artifact('preview-fairness.png'))
-      await tapText(m, 'Schedule', SECTION)
+      await tapText(m, 'All Events', SECTION)
       if (stored.options.length > 1) {
         expect(stored.options[1].reasons.length).greaterThan(0)
         await tapText(m, 'Option 2', '[role="tab"], [role="button"]')
@@ -793,7 +790,7 @@ export default defineHarness({
         hours: [{ weekday: 6, start: '08:00', end: '09:00' }]
       })
       await visit(ctx, admin, `/groups/league/${ids.setupLeague}/scheduler`)
-      await tapText(m, 'Build schedule')
+      await tapText(m, 'Build Schedule')
       await tapTarget(m, { css: byLabel('Replace them') })
       const blockedId = lastSegment(
         await at(page, /\/scheduler\/previews\/[^/]+$/, BUILD_MS)

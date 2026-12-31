@@ -181,7 +181,7 @@ async function build(
   const { web, ids } = world
   const asked: string[] = []
   await web.m.openLink({ link: schedulerUrl(world) })
-  await web.m.tapOn({ text: 'Build schedule', timeout: 30_000 })
+  await web.m.tapOn({ text: 'Build Schedule', timeout: 30_000 })
   try {
     for (;;) {
       const said = await askedOrOpen(web, 240_000)

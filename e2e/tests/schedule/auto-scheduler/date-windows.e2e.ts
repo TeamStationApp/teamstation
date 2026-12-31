@@ -1093,7 +1093,7 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
     ]
   })
   await visit(stagePaths(ids).scheduler)
-  await tapText(web, 'Build schedule')
+  await tapText(web, 'Build Schedule')
   await web.web.waitFor(
     () =>
       location.pathname.includes('/scheduler/previews/') ||

@@ -67,7 +67,7 @@ async function failedSaveRetries(ctx: HarnessContext): Promise<void> {
   await visit(stagePaths(ids).scheduler)
   await pageHolds(web, 'Step 7: Select division schedule constraints')
   await ctx.checkpoint('scheduler-open', {
-    expect: [{ text: 'Build schedule' }]
+    expect: [{ text: 'Build Schedule' }]
   })
   await control.call('PUT', 'refuse', {
     method: 'PUT',
@@ -174,9 +174,9 @@ async function datedWindowsBuild(ctx: HarnessContext): Promise<void> {
     { windows: periods }
   )
   await visit(stagePaths(ids).scheduler)
-  await pageHolds(web, 'Build schedule')
+  await pageHolds(web, 'Build Schedule')
   const { network } = web
-  await tapText(web, 'Build schedule')
+  await tapText(web, 'Build Schedule')
   await pageHolds(web, 'Work around them')
   // Counted from here: the build's first request is refused, for the times
   // already taken, which is what the page asks about.

@@ -1,0 +1,227 @@
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import type { JobPage, MotionJob, MotionStep } from '../core/motionCli'
+
+/**
+ * A motion job (`npm run -s motion-check -- e2e/motion/schedulePreview.ts
+ * [--out <dir>]`, on a test machine): each change of a schedule's preview and
+ * of the Auto-Scheduler's build that `schedule/auto-scheduler/build-together`
+ * makes, whose shared browsers can't sample frames. It bundles both screens
+ * over an invented league (`schedulePreviewScreens.tsx`), so it needs no
+ * stack, and removes the bundle as the process ends.
+ */
+const out = mkdtempSync(join(tmpdir(), 'schedule-preview-'))
+process.once('exit', () => {
+  rmSync(out, { recursive: true, force: true })
+})
+const bundled = spawnSync(
+  process.execPath,
+  [
+    join(__dirname, 'bundle.mjs'),
+    join(__dirname, 'schedulePreviewScreens.tsx'),
+    out
+  ],
+  { stdio: 'inherit' }
+)
+if (bundled.status !== 0) throw new Error('the preview did not bundle')
+const url = pathToFileURL(join(out, 'index.html')).href
+
+const settled = async (page: JobPage, ms = 900): Promise<void> => {
+  await page.evaluate(
+    async (wait: number) =>
+      await new Promise(resolve => setTimeout(resolve, wait)),
+    ms
+  )
+}
+
+/** Clicks the last thing on the page with this name, its label or its text. */
+const tap = async (page: JobPage, name: string): Promise<void> => {
+  const found = await page.evaluate((wanted: string) => {
+    const nodes = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        '[role="button"], [role="tab"], [role="radio"], [aria-label]'
+      )
+    ).filter(
+      node =>
+        node.closest('[aria-hidden="true"], [inert]') === null &&
+        (node.getAttribute('aria-label') === wanted ||
+          node.innerText.trim() === wanted)
+    )
+    const last = nodes[nodes.length - 1]
+    if (last === undefined) return false
+    last.click()
+    return true
+  }, name)
+  if (!found) throw new Error(`Nothing to tap: ${name}`)
+}
+
+const show = async (page: JobPage, text: string): Promise<void> => {
+  await page.evaluate((wanted: string) => {
+    const node = Array.from(
+      document.querySelectorAll<HTMLElement>('div, span')
+    ).find(each => each.childElementCount === 0 && each.textContent === wanted)
+    if (node === undefined) throw new Error(`Not on the page: ${wanted}`)
+    node.scrollIntoView({ block: 'center' })
+  }, text)
+  await settled(page, 500)
+}
+
+const opened = async (page: JobPage, query: string): Promise<void> => {
+  await page.goto(`${url}${query}`)
+  await page.waitForFunction(
+    () =>
+      document.body.innerText.includes('Publish this option') ||
+      document.body.innerText.includes('Build Schedule'),
+    { polling: 50, timeout: 20_000 }
+  )
+  await settled(page)
+}
+
+/** One tap, on a page just opened and brought there by other taps. */
+const step = (
+  label: string,
+  name: string,
+  { before = [], query = '', at }: Reached = {}
+): MotionStep => ({
+  label,
+  prepare: async page => {
+    await opened(page, query)
+    for (const each of before) {
+      await tap(page, each)
+      await settled(page)
+    }
+    if (at !== undefined) await show(page, at)
+  },
+  act: async page => {
+    await tap(page, name)
+  }
+})
+interface Reached {
+  /** What is tapped first. */
+  before?: string[]
+  query?: string
+  /** What is scrolled into view. */
+  at?: string
+}
+
+/** Add game filled in but for its start, over the Hawks' Wednesday practice. */
+const FILLED = [
+  'Add game',
+  'Home: Choose',
+  'Foxes',
+  'Away: Choose',
+  'Owls',
+  'Field: Choose',
+  'Example Park/Field 1',
+  'Size: Choose',
+  '46/60'
+]
+const DATED = [...FILLED, 'Date: Choose', 'Choose 2027-03-03', 'Use date']
+const TIMED = [
+  ...DATED,
+  'Start: Choose',
+  'Hour 05',
+  'Minute 00',
+  'Period PM',
+  'Use time'
+]
+
+const RED = 'Option 1 · Recommended'
+const SCHEDULER = '?page=scheduler'
+const NEITHER = '?page=scheduler&neither'
+
+/** Types a number of games into the Majors' cell, and leaves it. */
+const games = async (
+  page: JobPage,
+  from: number,
+  to: number
+): Promise<void> => {
+  await tap(page, `Majors Games: ${from}`)
+  await settled(page, 300)
+  await page.keyboard.type(String(to))
+}
+
+const job: MotionJob = {
+  url,
+  viewport: { width: 1280, height: 1400 },
+  stripAlways: true,
+  steps: [
+    step('tab-games', 'Games'),
+    step('tab-practices', 'Practices', { before: ['Games'] }),
+    step('tab-fairness', 'Fairness', { before: ['Practices'] }),
+    step('tab-back', 'All Events', { before: ['Fairness'] }),
+    step('fairness-division', 'Minors', { before: ['Fairness'] }),
+    step('empty-fairness', 'Fairness', { query: '?practices-only' }),
+    step('option-two', 'Option 2'),
+    step('option-without-shortfalls', 'Option 3', { before: ['Option 2'] }),
+    step('option-back', RED, { before: ['Option 3'] }),
+    step('filter-division', 'Majors'),
+    step('filter-to-nothing', 'Example Park/Field 2', {
+      before: ['Foxes']
+    }),
+    step('filter-back', 'All fields', {
+      before: ['Foxes', 'Example Park/Field 2']
+    }),
+    step('shortfalls-open', 'Show all 7 shortfalls'),
+    step('add-game-division', 'Division: Majors', { before: ['Add game'] }),
+    step('add-game-home', 'Home: Choose', { before: ['Add game'] }),
+    step('add-game-home-chosen', 'Foxes', {
+      before: ['Add game', 'Home: Choose']
+    }),
+    step('add-game-size', 'Size: Choose', { before: FILLED.slice(0, 7) }),
+    step('add-game-date', 'Date: Choose', { before: FILLED }),
+    step('add-game-start', 'Start: Choose', { before: DATED }),
+    step('warning-comes', 'Use time', { before: TIMED.slice(0, -1) }),
+    step('practice-leaves', 'Add this game', { before: TIMED }),
+    step('recalculate-line', 'Add this game', {
+      before: TIMED,
+      at: 'Publish this option'
+    }),
+    step('publish', 'Publish this option'),
+    step('publish-foot', 'Publish this option', { at: 'Publish this option' }),
+    step('question-comes', 'Build Schedule', {
+      query: SCHEDULER,
+      at: 'Build Schedule'
+    }),
+    step('question-goes', 'Cancel', {
+      query: SCHEDULER,
+      before: ['Build Schedule']
+    }),
+    step('question-answered', 'Work around them', {
+      query: SCHEDULER,
+      before: ['Build Schedule'],
+      at: 'Build Schedule'
+    }),
+    step('build-canceled', 'Cancel', {
+      query: SCHEDULER,
+      before: ['Build Schedule', 'Work around them'],
+      at: 'Build Schedule'
+    }),
+    {
+      label: 'last-warning-goes',
+      prepare: async page => {
+        await page.setViewport({ width: 1280, height: 3400 })
+        await opened(page, NEITHER)
+        await games(page, 0, 8)
+      },
+      act: async page => {
+        await page.keyboard.press('Enter')
+      }
+    },
+    {
+      label: 'warning-comes-alone',
+      prepare: async page => {
+        await games(page, 8, 0)
+      },
+      act: async page => {
+        await page.keyboard.press('Enter')
+      }
+    }
+  ]
+}
+
+export default job

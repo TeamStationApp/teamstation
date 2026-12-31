@@ -110,7 +110,7 @@ describe('the Auto-Scheduler rig', function () {
 
   it('reads the page’s text, requests, warnings, build log and API', async function () {
     const web = webOn(
-      `<p>Build schedule</p><div data-testid="schedule-build-log-full">${FULL_LOG}</div>`
+      `<p>Build Schedule</p><div data-testid="schedule-build-log-full">${FULL_LOG}</div>`
     )
     const { window } = web.dom
     window.eval(WATCH_PAGE)
@@ -141,7 +141,7 @@ describe('the Auto-Scheduler rig', function () {
         }
       }
     })
-    expect(await bodyText(web)).contains('Build schedule')
+    expect(await bodyText(web)).contains('Build Schedule')
     expect(await requested(web, WORKER)).deep.equals([
       'https://stack.example.test/scheduler-worker-A1.js'
     ])

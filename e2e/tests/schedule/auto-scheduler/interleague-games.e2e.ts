@@ -470,7 +470,7 @@ async function messages(ctx: HarnessContext): Promise<void> {
     await typed(s, cellCss(west, 'games'), '4')
     await holds(s, WARNINGS, OVER)
     await shot(s, 'Step 6: ', 'balance-message-over-games-after.png')
-    await tapText(web, 'Build schedule')
+    await tapText(web, 'Build Schedule')
     await web.web.waitFor(
       (words: string) =>
         String(document.body.textContent).split(words).length === 3,

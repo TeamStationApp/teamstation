@@ -167,7 +167,7 @@ async function venueFieldDivision(ctx: HarnessContext): Promise<void> {
   })
 
   await visit(paths.scheduler)
-  await tapText(web, 'Build schedule')
+  await tapText(web, 'Build Schedule')
   await tapText(web, 'Work around them')
   const previewId = await openedPreview(web)
   await tapText(web, 'Publish this option')

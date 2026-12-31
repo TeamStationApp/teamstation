@@ -8,7 +8,6 @@ import {
 } from '../../../../src/app/components/weekScheduleGeometry'
 import { clockLabel, compactClockLabel } from '../../../../src/common/clockText'
 import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
-import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { VenueDetail, WeekdayHours } from '../../../../src/common/venues'
 import { eventually } from '../../../core/readback'
@@ -995,7 +994,7 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
   })
   await web.m.takeScreenshot(ctx.artifact('practice-hours-after.png'))
   await dayPills(ctx, web)
-  const preview: PracticePreview = await buildPracticeRun(world)
+  const preview = await buildPracticeRun(world)
   await ctx.checkpoint('practices-within-hours', {
     readBack: async () => {
       const zone = preview.timezones[division]

@@ -86,9 +86,9 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('run-fields-after.png'))
   // Build the division's schedule, working around its two games on Field 1.
   await visit(paths.scheduler)
-  await pageHolds(web, 'Build schedule')
-  await tapText(web, 'Build schedule')
-  await pageHolds(web, 'These divisions already have 2 upcoming games')
+  await pageHolds(web, 'Build Schedule')
+  await tapText(web, 'Build Schedule')
+  await pageHolds(web, '2 upcoming games are already scheduled')
   await tapLabel(web, 'Work around them')
   const previewId = await openedPreview(web)
   await pageHolds(web, 'Publish this option')

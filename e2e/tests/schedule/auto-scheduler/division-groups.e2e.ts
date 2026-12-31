@@ -474,7 +474,7 @@ async function tables(ctx: HarnessContext): Promise<void> {
     )
     const over = `Westside ${world.nonce} Majors: 3 interleague games are more than its 2 games. Raise its # Games, or lower its # Interleague.`
     await pageHolds(web, over)
-    await pressed(s, 'Build schedule')
+    await pressed(s, 'Build Schedule')
     // The notice says the same words over the step's own.
     await web.web.waitFor(
       (words: string) =>

@@ -558,7 +558,7 @@ describe('scheduler steps: reading the page', function () {
   it('reads texts, elements, buttons, boxes and labels from the page', async function () {
     const web = domPage(`
       <div role="button" aria-disabled="true">Recalculate</div>
-      <div role="button">Build schedule</div>
+      <div role="button">Build Schedule</div>
       <div data-testid="preview-game">Hawks at Owls</div>
       <div data-testid="preview-game">Bears at Comets</div>
       <div aria-hidden="true"><div data-testid="preview-game">Otters at Bears</div></div>
@@ -576,7 +576,7 @@ describe('scheduler steps: reading the page', function () {
     await element(web, '[data-testid="preview-week"]', true)
     expect(await pageText(web)).includes('Bears at Comets')
     expect(await disabled(web, 'Recalculate')).equals(true)
-    expect(await disabled(web, 'Build schedule')).equals(false)
+    expect(await disabled(web, 'Build Schedule')).equals(false)
     expect(await boxTexts(web)).deep.equals([
       'Hawks at Owls',
       'Bears at Comets'
