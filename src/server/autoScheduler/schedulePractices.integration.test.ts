@@ -1327,7 +1327,7 @@ describe('practices prepared, checked and stored with a schedule', function () {
       ).not.have.property('practices')
     })
 
-    it('publishes practices alone whatever games their division has, old or new', async () => {
+    it('publishes practices alone, replacing the games their division had and keeping one made since', async () => {
       await practicesOn(majors(), [ids.westsideField1])
       await playsNone(majors())
       const game = async (date: string): Promise<string> =>
@@ -1352,11 +1352,11 @@ describe('practices prepared, checked and stored with a schedule', function () {
       const { prepared } = await build({ run: run(), existing: 'replace' })
       games.push(await game(addDays(monday, 12)))
       const answer = await publish(prepared.id)
-      expect(answer).include({ scheduled: 0, awaiting: 0, removed: 0 })
+      expect(answer).include({ scheduled: 0, awaiting: 0, removed: 1 })
       expect(answer.practices).deep.equals({ scheduled: 10, removed: 0 })
-      expect((await scheduledGames()).map(({ id }) => id)).to.have.members(
-        games
-      )
+      expect((await scheduledGames()).map(({ id }) => id)).deep.equals([
+        games[1]
+      ])
     })
 
     it('waits for the setup and the field of practices alone', async () => {
