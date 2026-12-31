@@ -122,14 +122,14 @@ describe('the native division layout', () => {
         await new Promise(resolve => setTimeout(resolve, 50))
       })
     }
-    const scroll = async (y: number): Promise<void> => {
+    const scroll = async (y: number, eventName = 'onScroll'): Promise<void> => {
       const handler = props(byId('sticky-division-sections'), 'onScroll').find(
         h =>
           (h as { workletEventHandler?: unknown }).workletEventHandler != null
       ) as { workletEventHandler: { worklet: (event: unknown) => void } }
       await act(async () => {
         handler.workletEventHandler.worklet({
-          eventName: 'onScroll',
+          eventName,
           contentOffset: { x: 0, y },
           contentSize: { width: 390, height: 3000 },
           layoutMeasurement: { width: 390, height: 800 }
@@ -213,6 +213,45 @@ describe('the native division layout', () => {
       expect(pane()).deep.equals({
         top: `${-HEADER}px`,
         height: `${HEADER + SECTION}px`
+      })
+    })
+
+    describe('when a place from during the scroll is drawn after it', () => {
+      const os = Platform.OS
+      afterEach(() => {
+        Platform.OS = os
+      })
+      /** The section, pinned a hundred points into a long page. */
+      const pinned = async (): Promise<CSSStyleDeclaration> => {
+        await mount()
+        const resize = props(
+          byId('sticky-division-sections'),
+          'onContentSizeChange'
+        )[0] as (width: number, height: number) => void
+        await act(async () => {
+          resize(390, 3000)
+        })
+        await scroll(PIN_AT + 100)
+        const { style } = byId('sticky-division-sections')
+        expect(style.transform).equals('translateY(100px)')
+        return style
+      }
+      for (const end of ['onMomentumScrollEnd', 'onScrollEndDrag'])
+        it(`draws an iPhone's section in its place again on ${end}`, async () => {
+          Platform.OS = 'ios'
+          const style = await pinned()
+          style.transform = 'translateY(5px)'
+          await scroll(PIN_AT + 100, end)
+          expect(style.transform).equals('translateY(100px)')
+        })
+
+      it('leaves the section alone on Android', async () => {
+        Platform.OS = 'android'
+        const style = await pinned()
+        style.transform = 'translateY(5px)'
+        await scroll(PIN_AT + 100, 'onScrollEndDrag')
+        await scroll(PIN_AT + 100, 'onMomentumScrollEnd')
+        expect(style.transform).equals('translateY(5px)')
       })
     })
 
