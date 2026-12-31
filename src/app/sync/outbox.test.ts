@@ -1914,6 +1914,15 @@ describe('the phone outbox', function () {
       { gumboId: null, name: '', jersey: '', empty: true },
       { gumboId: null, name: '', jersey: '' }
     ])
+    // What the save leaves of the rest of his side only the server can say.
+    const side = { start: null, changes: [], current: null, unshown: 'u' }
+    const held = appliedLineups(
+      { away: side, home: side },
+      { side: 'away' },
+      'local-d'
+    )
+    expect(held.away).not.to.have.property('unshown')
+    expect(held.home).deep.equals(side)
   })
 
   it('draws a queued save of a team that pitches to itself as the server will', function () {

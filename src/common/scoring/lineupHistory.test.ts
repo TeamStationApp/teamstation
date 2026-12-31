@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { softballGame } from '../../test/softballRules'
 import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
@@ -10,6 +11,7 @@ import { recordOf } from './gumbo'
 import { addPlayer, freshGame, newSetup } from './lineup'
 import {
   asLineup,
+  asSideLineups,
   asStoredDefaultLineup,
   confirmedSides,
   type Lineup,
@@ -598,6 +600,214 @@ describe('lineup history (U9)', function () {
       ).batters
     ).deep.equals([{ gumboId: null, name: '', jersey: '' }])
     expect(lineupsOf).a('function')
+  })
+})
+
+describe('a side a save arranged', function () {
+  const rosters = { away: roster(101, 9), home: roster(201, 9) }
+  const inOrder = (): GameSetup => newSetup(TEAMS, rosters)
+  /** The visitors in the order of a default that is not their roster's. */
+  const byDefault = (): GameSetup => {
+    const made = inOrder()
+    made.sides.away.battingOrder.reverse()
+    return made
+  }
+  const moved = (made: GameSetup, side: 'away' | 'home'): GameSetup => {
+    const order = made.sides[side].battingOrder
+    made.sides[side].battingOrder = [order[1], order[0], ...order.slice(2)]
+    return made
+  }
+  /** Each side's `arranged`, once a game opened on `opening` saves `saved`. */
+  const arranged = async (
+    opening: GameSetup,
+    saved: GameSetup,
+    more: ScoringAction[] = [],
+    rules = context.rules
+  ): Promise<Array<boolean | undefined>> => {
+    const kept = store()
+    const session = await ScoringSession.open(kept, 'g1', {
+      ...context,
+      setup: opening,
+      rules
+    })
+    const save: ScoringAction = {
+      type: 'lineup',
+      kind: 'roster',
+      setup: saved,
+      confirmed: ['away', 'home']
+    }
+    for (const action of [save, ...more])
+      expect(session.apply(action).problems).deep.equals([])
+    await session.flush()
+    const { sides } = readLineups(kept.game, { ...context, rules })
+    return [sides.away, sides.home].map(
+      side => asSideLineups(JSON.parse(JSON.stringify(side))).arranged
+    )
+  }
+
+  it('tells a roster order its saver chose from one he was shown', async function () {
+    // Shown the default, he puts the visitors in roster order.
+    const chosen = await arranged(byDefault(), inOrder())
+    expect(chosen).deep.equals([true, undefined])
+    // Not shown it, he leaves them so, and changes the hosts alone.
+    const left = await arranged(inOrder(), moved(inOrder(), 'home'))
+    expect(left).deep.equals([undefined, undefined])
+  })
+
+  it('says so of any other order, and still once the game has begun', async function () {
+    const saved = moved(byDefault(), 'away')
+    const said = await arranged(byDefault(), saved, [ball])
+    expect(said).deep.equals([true, undefined])
+  })
+
+  it('says nothing of a default the save left as it was', async function () {
+    const said = await arranged(byDefault(), moved(byDefault(), 'home'))
+    expect(said).deep.equals([undefined, undefined])
+  })
+
+  it('counts the roster order of the positions the game fields', async function () {
+    const rules = softballGame()
+    const ten = (): GameSetup =>
+      newSetup(
+        TEAMS,
+        { away: roster(101, 10), home: roster(201, 10) },
+        false,
+        rules.rules
+      )
+    expect(ten().sides.away.defense.SF).equals(110)
+    // Left so by somebody not shown the default, and then changed.
+    const left = await arranged(ten(), moved(ten(), 'away'), [], rules)
+    expect(left).deep.equals([undefined, undefined])
+  })
+
+  it('counts a game-only player out of the roster order', async function () {
+    const withGuest = (made: GameSetup): GameSetup => {
+      addPlayer(
+        {
+          gameData: { teams: TEAMS, players: made.players },
+          liveData: { boxscore: { teams: made.sides } },
+          meta: { tagOrder: made.tagOrder }
+        },
+        'away',
+        901,
+        'Guest',
+        '90'
+      )
+      return made
+    }
+    const changed = withGuest(moved(inOrder(), 'away'))
+    const left = await arranged(withGuest(inOrder()), changed)
+    expect(left).deep.equals([undefined, undefined])
+    const chosen = await arranged(withGuest(byDefault()), withGuest(inOrder()))
+    expect(chosen).deep.equals([true, undefined])
+  })
+})
+
+describe('what of a side its lineup does not show', function () {
+  type Said = Record<'away' | 'home', string | null>
+  const unshown = (kept: ReturnType<typeof store>): Said =>
+    readLineups(kept.game, context).unshown!
+  const saving = (
+    change: (setup: GameSetup) => void,
+    more: Partial<Extract<ScoringAction, { type: 'lineup' }>> = {}
+  ): ScoringAction => {
+    const made = setup()
+    change(made)
+    return { type: 'lineup', kind: 'roster', setup: made, ...more }
+  }
+  const benchHim = (made: GameSetup): void => {
+    made.sides.away.battingOrder.pop()
+  }
+
+  it('is nothing for a game nobody has saved, and for a lineup changed', async function () {
+    expect(unshown(store())).deep.equals({ away: null, home: null })
+    // A batter moved to the bench shows in the lineup.
+    const { kept } = await scored([saving(benchHim)])
+    expect(unshown(kept)).deep.equals({ away: null, home: null })
+  })
+
+  it('tells a player taken off a team or given another number, of that team, and not one who only joined', async function () {
+    const joins =
+      (jersey: string) =>
+      (made: GameSetup): void => {
+        made.players[250] = { ...made.players[201], id: 250, jersey }
+        made.sides.home.players.push(250)
+        made.tagOrder.push(250)
+      }
+    const said = async (...actions: ScoringAction[]): Promise<Said> =>
+      unshown((await scored(actions)).kept)
+    const joined = saving(joins('50'))
+    expect(await said(joined)).deep.equals({ away: null, home: null })
+    // Taken off again, though the record opened without him.
+    const without = saving(() => undefined)
+    const gone = await said(joined, without)
+    expect(gone.away).equals(null)
+    expect(gone.home).includes('250')
+    // Back once more, he is one who joined: nothing more is told.
+    expect(await said(joined, without, joined)).deep.equals(gone)
+    const numbered = await said(joined, saving(joins('51')))
+    expect(numbered.away).equals(null)
+    expect(numbered.home).includes('51')
+    // One the record opened with, from the bench.
+    const benched = await said(
+      saving(made => {
+        made.sides.away.players = made.sides.away.players.filter(
+          id => id !== 110
+        )
+      })
+    )
+    expect(benched.away).includes('110')
+    expect(benched.home).equals(null)
+  })
+
+  it('tells a lineup held until the play ends of the side it names, and not its names', async function () {
+    const held = async (name?: string): Promise<Said> => {
+      const { kept } = await scored([
+        ball,
+        saving(
+          made => {
+            made.sides.home.battingOrder.reverse()
+            if (name != null) made.players[201].fullName = name
+          },
+          { effectiveAtBat: 1, effectiveSides: ['home'] }
+        )
+      ])
+      return unshown(kept)
+    }
+    const { away, home } = await held()
+    expect(away).equals(null)
+    expect(home).a('string')
+    expect((await held('Mookie Betts')).home).equals(home)
+  })
+
+  it('tells a pinch runner who keeps the order, and the batter due out of turn, of the side at bat', async function () {
+    const walk = [ball, ball, ball, ball, close]
+    const { kept } = await scored([
+      ...walk,
+      { type: 'lineup', kind: 'runner', side: 'away', base: '1B', player: 110 }
+    ])
+    const { away, home } = unshown(kept)
+    expect(away).includes('110')
+    expect(home).equals(null)
+    const waiting = await scored([
+      saving(made => {
+        made.sides.away.battingOrder = [101]
+      }),
+      ...walk
+    ])
+    const due = unshown(waiting.kept)
+    expect(due.away).includes('true')
+    expect(due.home).equals(null)
+  })
+
+  it('is read back as sent, and absent when it was not', function () {
+    const side = { start: null, changes: [], current: null }
+    expect(asSideLineups(side)).deep.equals(side)
+    for (const unshown of [null, 'digest'])
+      expect(asSideLineups({ ...side, unshown })).deep.equals({
+        ...side,
+        unshown
+      })
   })
 })
 

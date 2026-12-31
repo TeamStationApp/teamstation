@@ -1414,9 +1414,14 @@ export class ScoringSession {
     return this.heldPlays.at(-1) === digest
   }
 
+  /** The digest of the lineups last read or saved here, if the server keeps one. */
+  get lineupsDigest(): string | undefined {
+    return this.heldLineups.at(-1)
+  }
+
   /** Only the latest lineup digest is an echo; a peer can restore an older one. */
   holdsLineups(digest: string): boolean {
-    return this.heldLineups.at(-1) === digest
+    return this.lineupsDigest === digest
   }
 
   /**

@@ -135,12 +135,10 @@ import {
   battingWarningKey,
   emptyDefensePlayers,
   fielderRefOf,
-  heldSides,
   lineupCountMessage,
   missingDefense,
   setupEditable,
   shortPlayerNames,
-  sideChangedSince,
   withRosterDetails,
   withUnchangedSidesFrom,
   withVisibleLineups
@@ -159,6 +157,7 @@ import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { EventTagEditor } from './EventTagEditor'
 import { FIELD_SCALE, FieldMotion, FROM_NOTHING } from './FieldMotion'
 import { guestRenames, sendGuestRenames } from './guestRenames'
+import { useTeamTaken } from './heardLineups'
 import { MoreMenu } from './MoreMenu'
 import { OutcomeControls } from './OutcomeControls'
 import { OverridesEditor } from './OverridesEditor'
@@ -186,7 +185,12 @@ import {
   type RosterMode,
   useRosterEditorState
 } from './RosterEditor'
-import { type GameChanges, listen, useRosterLive } from './rosterLive'
+import {
+  type GameChanges,
+  listen,
+  type RosterLineups,
+  useRosterLive
+} from './rosterLive'
 import { RotateToPortrait, usePhoneLandscape } from './RotateToPortrait'
 import { RuleChoicesSheet } from './RuleChoicesSheet'
 import { chainAllowed, chainDropError } from './runnerChain'
@@ -3306,6 +3310,12 @@ function ScoringPanel(props: {
     },
     []
   )
+  // Another device's lineups last heard while the roster sheet is open, those
+  // the game has been read in since, and whether their read is held up: it
+  // failed, or waits for a save of this screen's own.
+  const lineupsHeard = useRef<RosterLineups | undefined>(undefined)
+  const [lineupsRead, setLineupsRead] = useState<RosterLineups>()
+  const [lineupsHeldUp, setLineupsHeldUp] = useState(false)
   const followStale = useRef<() => void>(() => undefined)
   followStale.current = () => {
     if (
@@ -3320,7 +3330,10 @@ function ScoringPanel(props: {
       stale.current = false
       return
     }
-    if (props.game.saving || props.game.pending > 0) return
+    if (props.game.saving || props.game.pending > 0) {
+      if (sheet === 'rosters') setLineupsHeldUp(true)
+      return
+    }
     stale.current = false
     const heard = echoes.current
     echoes.current = []
@@ -3331,10 +3344,13 @@ function ScoringPanel(props: {
           ? props.game.holdsPlays(each.digest)
           : props.game.holdsLineups(each.digest)
       ) === true
-    )
+    ) {
+      setLineupsHeldUp(false)
       return
+    }
     following.current = true
     let failed = false
+    const reading = lineupsHeard.current
     const again = (): void => {
       stale.current = true
       echoes.current = null
@@ -3354,7 +3370,16 @@ function ScoringPanel(props: {
       .finally(() => {
         following.current = false
         // Declined: a save started while the game was being read.
-        if (props.game.saving || props.game.pending > 0) again()
+        const declined = props.game.saving || props.game.pending > 0
+        if (declined) again()
+        // With no signal the phone's own copy answers, from before the change.
+        const { lineupsDigest } = props.game
+        const old =
+          lineupsDigest != null &&
+          reading?.digest != null &&
+          lineupsDigest !== reading.digest
+        setLineupsHeldUp(failed || declined || (!stale.current && old))
+        if (!stale.current && !old) setLineupsRead(reading)
         if (follow.current.mounted && stale.current && !failed)
           setStaleCheck(value => value + 1)
       })
@@ -3405,12 +3430,17 @@ function ScoringPanel(props: {
     dirty: rosterChanged,
     // Never waits for this screen's own save: one still out reads as the
     // game's lineups before it, and its echo is told apart by its digest.
-    read: async () => (await props.client.gameLineups(gameId)).digest,
+    read: async () => await props.client.gameLineups(gameId),
+    readIn: lineups =>
+      lineups === lineupsRead ||
+      (lineups.digest != null && props.game.holdsLineups(lineups.digest)),
     onReload: () => {
       if (currentSheet.current !== 'rosters') return
       followServer().catch(() => undefined)
     }
   })
+  const { heard: rosterHeard } = rosterLive
+  lineupsHeard.current = rosterHeard?.now
   const rosterDirty = useRef(rosterChanged)
   rosterDirty.current = rosterChanged
   // Whether the open editor holds a staged change or a sheet of its own, as
@@ -4025,17 +4055,16 @@ function ScoringPanel(props: {
   }
   // Another device's change of a team he has left alone overwrites nothing:
   // the open editor follows it, and Save Rosters keeps it.
-  const teamTaken = useMemo(() => {
-    const { base, draft, runners, nextBatter } = rosterInitial ?? {}
-    return (
-      rosterLive.conflict &&
-      base != null &&
-      draft != null &&
-      heldSides(base, draft, runners, nextBatter).some(side =>
-        sideChangedSince(base, state.session, side)
-      )
-    )
-  }, [rosterLive.conflict, rosterInitial, state.session])
+  const teamTaken = useTeamTaken({
+    heard: rosterHeard,
+    readIn:
+      rosterHeard != null &&
+      (rosterHeard.now === lineupsRead ||
+        props.game.holdsLineups(rosterHeard.now.digest)),
+    heldUp: lineupsHeldUp,
+    edit: rosterInitial,
+    session: state.session
+  })
   const rosterConflict = sheet === 'rosters' && rosterChanged && teamTaken
   const notice = scoringNotice({
     held,
