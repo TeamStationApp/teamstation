@@ -1,4 +1,5 @@
 import React, {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -11,14 +12,18 @@ import {
   ScrollView,
   Switch,
   Text,
-  View
+  type TextStyle,
+  View,
+  type ViewStyle
 } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { AddPersonGlyph } from '../components/AddPersonGlyph'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { Reveal, useLeaving } from '../components/Reveal'
+import { CrossFade, Swapped } from '../components/Swapped'
 import { lstrings } from '../locales/strings'
+import type { Theme } from '../theme/ThemeContext'
 import { EasedMessage } from './EasedMessage'
 import { LineupQrGlyph } from './LineupQrGlyph'
 import { ROSTER_CARD_GAP } from './rosterLayout'
@@ -27,7 +32,7 @@ import type { EditRosterRow, LineupQrOffer } from './scoringRosterEdit'
 import {
   editRosterLabel,
   JERSEY_BADGE_SIZE,
-  rosterHand
+  rosterDetails
 } from './scoringRosterEdit'
 import { ScoringButton, ScoringError } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
@@ -40,6 +45,34 @@ const GAP = 8
 /** Longer than a row takes to fade in. */
 const RESTORED_MS = 250
 const rowKey = (row: EditRosterRow): string => row.key
+
+/** What the list's own cards and its players' are drawn with. */
+function rowStyles(theme: Theme): {
+  text: TextStyle
+  title: TextStyle
+  badge: Theme['scoringSurface']['badges']['green']
+  badgeStyle: ViewStyle
+} {
+  const text = {
+    color: theme.scoringSurface.text,
+    fontFamily: theme.regularTextFont,
+    fontSize: 14
+  }
+  const badge = theme.scoringSurface.badges.green
+  const badgeStyle: ViewStyle = {
+    width: JERSEY_BADGE_SIZE,
+    height: JERSEY_BADGE_SIZE,
+    flexShrink: 0,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: badge.border,
+    backgroundColor: badge.background,
+    alignItems: 'center',
+    justifyContent: 'center'
+  }
+  const title = { ...text, fontFamily: theme.semiBoldTextFont }
+  return { text, title, badge, badgeStyle }
+}
 
 export function EditRosterList({
   rows,
@@ -90,24 +123,7 @@ export function EditRosterList({
   onAddExisting?: () => void
 }): React.ReactElement {
   const theme = useScoringSheetTheme()
-  const text = {
-    color: theme.scoringSurface.text,
-    fontFamily: theme.regularTextFont,
-    fontSize: 14
-  }
-  const badge = theme.scoringSurface.badges.green
-  const badgeStyle = {
-    width: JERSEY_BADGE_SIZE,
-    height: JERSEY_BADGE_SIZE,
-    flexShrink: 0,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: badge.border,
-    backgroundColor: badge.background,
-    alignItems: 'center',
-    justifyContent: 'center'
-  } as const
-  const title = { ...text, fontFamily: theme.semiBoldTextFont }
+  const { text, title, badge, badgeStyle } = rowStyles(theme)
   const lineupLabel =
     lineupOffer === 'share'
       ? lstrings.lineupQr_shareOwn
@@ -129,6 +145,9 @@ export function EditRosterList({
       </Text>
     </ButtonIcon>
   )
+  // As last given, for a card to call without being drawn again for them.
+  const actions = useRef<RowActions>({})
+  actions.current = { onEdit, onEditLocal, onRosteredChange }
   const initialOffset = useRef({ x: 0, y: initialScrollOffset ?? 0 })
   const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const restorePending = useRef(true)
@@ -282,69 +301,19 @@ export function EditRosterList({
               }}
             >
               <SettledRow>
-                <ScoringPlayerCard
-                  label={editRosterLabel(row)}
-                  trailing={
-                    row.userId == null ||
-                    onRosteredChange == null ? undefined : (
-                      <Switch
-                        accessibilityLabel="Rostered for this game"
-                        testID={`Rostered ${row.userId}`}
-                        value={!unrostered.includes(row.id)}
-                        disabled={rosterBusy}
-                        onValueChange={value => {
-                          onRosteredChange(row.userId!, value)
-                        }}
-                      />
-                    )
+                <RosterRowCard
+                  row={row}
+                  rostered={
+                    row.userId == null || onRosteredChange == null
+                      ? undefined
+                      : !unrostered.includes(row.id)
                   }
+                  rosterBusy={rosterBusy}
                   disabled={
                     row.userId == null ? onEditLocal == null : onEdit == null
                   }
-                  onPress={() => {
-                    if (row.userId != null)
-                      onEdit?.(row.userId, row.navigationTitle)
-                    else onEditLocal?.(row.id)
-                  }}
-                >
-                  <View testID={`Jersey badge ${row.key}`} style={badgeStyle}>
-                    <Text
-                      style={{
-                        ...text,
-                        fontSize: 21,
-                        color: badge.text,
-                        fontFamily: theme.semiBoldTextFont
-                      }}
-                    >
-                      {row.jersey === '' ? '—' : `#${row.jersey}`}
-                    </Text>
-                  </View>
-                  <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                    <Text style={title}>{row.name}</Text>
-                    <Text
-                      style={{
-                        ...text,
-                        color: theme.scoringSurface.secondaryText
-                      }}
-                    >
-                      {[
-                        `B:${rosterHand(row.bats)}`,
-                        `T:${rosterHand(row.throws)}`,
-                        ...row.positions
-                      ].join(' · ')}
-                    </Text>
-                    {row.userId == null && (
-                      <Text
-                        style={{
-                          ...text,
-                          color: theme.scoringSurface.mutedText
-                        }}
-                      >
-                        Game-only player
-                      </Text>
-                    )}
-                  </View>
-                </ScoringPlayerCard>
+                  actions={actions}
+                />
               </SettledRow>
             </Reveal>
           ))}
@@ -403,3 +372,99 @@ function SettledRow(props: { children: React.ReactNode }): React.ReactElement {
     </Animated.View>
   )
 }
+
+interface RowActions {
+  onEdit?: (userId: string, name: string) => void
+  onEditLocal?: (id: number) => void
+  onRosteredChange?: (userId: string, rostered: boolean) => void
+}
+
+/**
+ * A row's card, drawn again only when what it shows changes. The list is drawn
+ * again as it scrolls, and each of a card's fades measures itself when drawn.
+ */
+const RosterRowCard = memo(function RosterRowCard({
+  row,
+  rostered,
+  rosterBusy,
+  disabled,
+  actions
+}: {
+  row: EditRosterRow
+  /** Whether he is in this game; without it the card has no switch. */
+  rostered?: boolean
+  rosterBusy: boolean
+  disabled: boolean
+  actions: React.RefObject<RowActions>
+}): React.ReactElement {
+  const theme = useScoringSheetTheme()
+  const { text, title, badge, badgeStyle } = rowStyles(theme)
+  return (
+    <ScoringPlayerCard
+      label={editRosterLabel(row)}
+      trailing={
+        rostered == null ? undefined : (
+          <Switch
+            accessibilityLabel="Rostered for this game"
+            testID={`Rostered ${row.userId}`}
+            value={rostered}
+            disabled={rosterBusy}
+            onValueChange={value => {
+              actions.current.onRosteredChange?.(row.userId!, value)
+            }}
+          />
+        )
+      }
+      disabled={disabled}
+      onPress={() => {
+        if (row.userId != null)
+          actions.current.onEdit?.(row.userId, row.navigationTitle)
+        else actions.current.onEditLocal?.(row.id)
+      }}
+    >
+      <View testID={`Jersey badge ${row.key}`} style={badgeStyle}>
+        {/* As wide as the badge, for the old number to leave
+            from where it stood. */}
+        <View style={{ alignSelf: 'stretch' }}>
+          <CrossFade swapKey={row.jersey} style={{ alignItems: 'center' }}>
+            <Text
+              style={{
+                ...text,
+                fontSize: 21,
+                color: badge.text,
+                fontFamily: theme.semiBoldTextFont
+              }}
+            >
+              {row.jersey === '' ? '—' : `#${row.jersey}`}
+            </Text>
+          </CrossFade>
+        </View>
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <Swapped swapKey={row.name}>
+          <Text style={title}>{row.name}</Text>
+        </Swapped>
+        <Swapped swapKey={rosterDetails(row)}>
+          <Text
+            style={{
+              ...text,
+              color: theme.scoringSurface.secondaryText
+            }}
+          >
+            {rosterDetails(row)}
+          </Text>
+        </Swapped>
+        {row.userId == null && (
+          <Text
+            style={{
+              ...text,
+              color: theme.scoringSurface.mutedText
+            }}
+          >
+            Game-only player
+          </Text>
+        )}
+      </View>
+    </ScoringPlayerCard>
+  )
+})

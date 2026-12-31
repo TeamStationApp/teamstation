@@ -16,7 +16,10 @@ import { HttpError } from '../../common/errors'
 import type { PlanCell } from '../../common/gamePlan'
 import type { GameChangeData, GameSocketEvent } from '../../common/gameSocket'
 import { cleanAction, type ScoringAction } from '../../common/scoring/actions'
-import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/scoring/gameRules'
 import {} from '../../common/scoring/gumbo'
 import { overrideOf } from '../../common/scoring/rules'
 import {
@@ -28,10 +31,11 @@ import {
   type EventStore,
   type SaveChange,
   ScoringSession as GameSession,
+  type SessionContext,
   type StoredGame
 } from '../../common/scoring/session'
 import { appearedIn, reconcileRoster } from '../../common/scoring/startingSetup'
-import { setupOf, type Side } from '../../common/scoring/state'
+import { EMPTY_SPOT, setupOf, type Side } from '../../common/scoring/state'
 import {
   namesIn,
   withNames,
@@ -39,9 +43,13 @@ import {
 } from '../../common/scoring/storedNames'
 import { dictatingHealth, FakeDictationSocket } from '../../test/dictationFakes'
 import { pass, untilGone } from '../../test/easedIn'
+import { candidate } from '../../test/fakeCandidateClient'
+import { measureBoxes } from '../../test/measureBoxes'
+import { mintedRosterEntry } from '../../test/mintedRosterEntry'
 import { cancelRosters, leaveRosters } from '../../test/rosterSheet'
 import { PLAN_SWAPPED } from '../../test/scoringPlans'
 import { scoringRoster } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { steadily } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
 import type { BaseballScreen } from '../field/BaseballScreen'
@@ -331,6 +339,8 @@ async function scoring(
      * does (`reconcileSetup`): the test can change them between reads.
      */
     rosters?: { value: Record<Side, RosterEntry[]> }
+    /** The game's guests, whom each read reconciles beside those rosters. */
+    guests?: { value: Record<Side, RosterEntry[]> }
     /**
      * Every read names the roster's players by `firstName` and `lastName`,
      * as the server answers them, whatever form the screen wrote them in.
@@ -340,6 +350,8 @@ async function scoring(
     now?: () => Date
     /** The source saves tags, so holding Undo opens the history. */
     tags?: boolean
+    /** The rules every read gives the game; Baseball's unless given. */
+    rules?: { value: GameRulesForGame }
   } = {}
 ): Promise<{
   /** Each inning column the screen downloaded, as `team inning`. */
@@ -394,21 +406,31 @@ async function scoring(
     const { load } = store
     store.load = async gameId => namedInParts(await load(gameId))
   }
+  const rules = options.rules
+  const contextOf = (): SessionContext => ({
+    gamePk: 'g1',
+    teams: teamsOf(gameFixture),
+    setup: startingSetup(gameFixture, scoringRoster(1), scoringRoster(10)),
+    rules: rules?.value ?? BASEBALL_GAME_RULES
+  })
+  if (rules != null) {
+    const { load } = store
+    store.load = async gameId => ({
+      ...(await load(gameId)),
+      context: contextOf()
+    })
+  }
   const reloads: boolean[] = []
   const adopted: boolean[] = []
   let opened: GameSession | undefined
   const rosters = options.rosters
+  const guests = options.guests ?? { value: { away: [], home: [] } }
   const clock = options.now == null ? {} : { now: options.now }
   const open = async (): Promise<GameSession> =>
     await GameSession.open(
       store,
       'g1',
-      {
-        gamePk: 'g1',
-        teams: teamsOf(gameFixture),
-        setup: startingSetup(gameFixture, scoringRoster(1), scoringRoster(10)),
-        rules: BASEBALL_GAME_RULES
-      },
+      contextOf(),
       rosters == null
         ? clock
         : {
@@ -418,7 +440,7 @@ async function scoring(
                 setup,
                 teamsOf(gameFixture),
                 rosters.value,
-                { away: [], home: [] },
+                guests.value,
                 { away: [], home: [] },
                 appearedIn(state)
               )
@@ -453,7 +475,10 @@ async function scoring(
   const digest = { value: 'd1' }
   const client = testCachingClient()
   if (options.dictation === true) client.health = dictatingHealth
-  client.game = async () => gameFixture
+  client.game = async () =>
+    options.guests == null
+      ? gameFixture
+      : { ...gameFixture, guestPlayers: guests.value }
   client.roster = async teamId => {
     const away = teamId === gameFixture.awayTeamId
     return (
@@ -3644,9 +3669,8 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
   const AWAY = [1, 2, 3, 4, 5, 6, 7, 8, 9]
   const HOME = AWAY.map(id => id + 9)
   const lastUp = (order: number[]): number[] => [
-    ...order.slice(0, 7),
-    order[8],
-    order[7]
+    ...order.slice(0, -2),
+    ...order.slice(-2).reverse()
   ]
   const firstSwapped = ([first, second, ...rest]: number[]): number[] => [
     second,
@@ -3812,6 +3836,933 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
     expect(stored.home.battingOrder).deep.equals(home.battingOrder)
     expect(stored.home.defense).deep.equals(home.defense)
     expect(stored.away.battingOrder).deep.equals(lastUp(AWAY))
+  })
+
+  type Live = Awaited<ReturnType<typeof scoring>>
+  const conflict = lstrings.scoring_roster_conflict
+  /** What the scorekeeper is told now, once anything leaving has gone. */
+  const told = async (): Promise<string | undefined> => {
+    await pass(350)
+    return (
+      document.querySelector('[data-testid="scoringNotice"]')?.textContent ??
+      undefined
+    )
+  }
+  /** Another device's save reaches the screen: its plays, and its lineups. */
+  let heard = 1
+  async function hear({ changes, digest }: Live): Promise<void> {
+    digest.value = `d${++heard}`
+    await changes.plays()
+    await changes.lineups(digest.value)
+    await settle()
+  }
+  async function showTeam(side: Side): Promise<void> {
+    await click(side === 'away' ? 'Away Team' : 'Home Team')
+    await pass(350)
+  }
+  const rowsShown = (): HTMLElement[] => [
+    ...document.querySelectorAll<HTMLElement>(
+      '[data-roster-target^="lineup-"][data-roster-player]'
+    )
+  ]
+  /** The batting order shown, by player id. */
+  const lineupShown = (): number[] =>
+    rowsShown().map(row => Number(row.dataset.rosterPlayer))
+  const saveRosters = async ({ session }: Live): Promise<void> => {
+    await click('Save Rosters')
+    await settle()
+    await session().flush()
+  }
+  /** Clicks the last control of this name: the topmost sheet's. */
+  async function clickLast(label: string): Promise<void> {
+    const found = document.querySelectorAll<HTMLElement>(
+      `[aria-label="${label}"]`
+    )
+    expect(found.length, label).greaterThan(0)
+    await act(async () => {
+      found.item(found.length - 1).click()
+    })
+    await settle()
+  }
+  async function type(label: string, value: string): Promise<void> {
+    const input = document.querySelector(`[aria-label="${label}"]`)
+    expect(input, label).not.equals(null)
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value'
+      )!.set!.call(input, value)
+      input!.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+  }
+  /** Applies one device's actions, each of which must stand, and saves them. */
+  async function play(
+    peer: GameSession,
+    ...actions: ScoringAction[]
+  ): Promise<void> {
+    for (const action of actions)
+      expect(peer.apply(action).problems, action.type).deep.equals([])
+    await peer.flush()
+  }
+  const ball: ScoringAction = { type: 'pitch', call: 'B' }
+  const strike: ScoringAction = { type: 'pitch', call: 'C' }
+  const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+  const walk = [ball, ball, ball, ball, close]
+  const strikeout = [strike, strike, strike, close]
+  /** Another device saves the visitors' order, naming who bats if it must. */
+  async function saveAway(
+    peer: GameSession,
+    order: number[],
+    nextBatter?: number
+  ): Promise<void> {
+    const setup = setupOf(peer.state)
+    setup.sides.away.battingOrder = order
+    await play(peer, {
+      type: 'lineup',
+      kind: 'roster',
+      setup,
+      ...(nextBatter == null ? {} : { keepSlot: true, nextBatter })
+    })
+  }
+
+  it('shows another device’s save of the other team under an unsaved change, and an edit of it starts from there', async function () {
+    const live = await scoring()
+    await openLineup('away')
+    await moveLastUp()
+    await swapFirstTwo(await live.other(), 'home')
+    await hear(live)
+    expect(lineupShown()).deep.equals(lastUp(AWAY))
+    await showTeam('home')
+    expect(lineupShown()).deep.equals(firstSwapped(HOME))
+    expect(await told()).equals(undefined)
+    await moveLastUp()
+    expect(lineupShown()).deep.equals(lastUp(firstSwapped(HOME)))
+    expect(await told()).equals(undefined)
+    await saveRosters(live)
+    expect(await orders(live.other)).deep.equals({
+      away: lastUp(AWAY),
+      home: lastUp(firstSwapped(HOME))
+    })
+  })
+
+  /** Another device saves a side with its last batter's spot left empty. */
+  async function emptyLast(peer: GameSession, side: Side): Promise<void> {
+    const setup = setupOf(peer.state)
+    setup.sides[side].battingOrder[8] = EMPTY_SPOT
+    await play(peer, { type: 'lineup', kind: 'roster', setup })
+  }
+  const spotShown = (): boolean =>
+    document.body.textContent!.includes(lstrings.scoring_empty_spot)
+
+  it('keeps an empty spot taken out of one team, and the other team as another device saves it', async function () {
+    const live = await scoring({ rules: { value: softballGame() } })
+    await emptyLast(await live.other(), 'away')
+    await live.reopen()
+    await openLineup('away')
+    expect(spotShown()).equals(true)
+    await click('Remove empty spot 9')
+    await pass(350)
+    expect(spotShown()).equals(false)
+    await swapFirstTwo(await live.other(), 'home')
+    await hear(live)
+    expect(spotShown()).equals(false)
+    await showTeam('home')
+    expect(lineupShown()).deep.equals(firstSwapped(HOME))
+    expect(await told()).equals(undefined)
+    await saveRosters(live)
+    expect(await orders(live.other)).deep.equals({
+      away: AWAY.slice(0, 8),
+      home: firstSwapped(HOME)
+    })
+  })
+
+  it('shows an empty spot another device saves for the other team, and saves it back as it is', async function () {
+    const live = await scoring({ rules: { value: softballGame() } })
+    await openLineup('away')
+    await moveLastUp()
+    await emptyLast(await live.other(), 'home')
+    await hear(live)
+    expect(spotShown()).equals(false)
+    await showTeam('home')
+    expect(spotShown()).equals(true)
+    expect(lineupShown()).deep.equals(HOME.slice(0, 8))
+    expect(await told()).equals(undefined)
+    await saveRosters(live)
+    expect(await orders(live.other)).deep.equals({
+      away: lastUp(AWAY),
+      home: [...HOME.slice(0, 8), EMPTY_SPOT]
+    })
+  })
+
+  it('takes the rules another device gives the game under an unsaved change, which is saved under them', async function () {
+    const rules = { value: softballGame() }
+    const live = await scoring({ rules })
+    await emptyLast(await live.other(), 'away')
+    await live.reopen()
+    await openLineup('away')
+    await moveLastUp()
+    expect(spotShown()).equals(true)
+    rules.value = BASEBALL_GAME_RULES
+    await hear(live)
+    await pass(350)
+    // Baseball takes no out for a missing batter.
+    expect(spotShown()).equals(false)
+    const his = lastUp(AWAY.slice(0, 8))
+    expect(lineupShown()).deep.equals(his)
+    expect(await told()).equals(undefined)
+    await saveRosters(live)
+    expect(await orders(live.other)).deep.equals({ away: his, home: HOME })
+  })
+
+  it('shows the server’s lineups for both teams on Cancel', async function () {
+    const live = await scoring()
+    await openLineup('away')
+    await moveLastUp()
+    await swapFirstTwo(await live.other(), 'home')
+    await hear(live)
+    await cancelRosters()
+    await settle()
+    expect(lineupShown()).deep.equals(AWAY)
+    await showTeam('home')
+    expect(lineupShown()).deep.equals(firstSwapped(HOME))
+  })
+
+  it('follows the other team once an open Create Player sheet closes, and not under it', async function () {
+    const live = await scoring()
+    await openLineup('away')
+    await moveLastUp()
+    await showTeam('home')
+    await click('Create Player')
+    await settle()
+    await swapFirstTwo(await live.other(), 'home')
+    await hear(live)
+    expect(shown('Number of placeholder players')).equals(true)
+    expect(lineupShown()).deep.equals(HOME)
+    await clickLast('Cancel')
+    await pass(350)
+    expect(shown('Number of placeholder players')).equals(false)
+    expect(lineupShown()).deep.equals(firstSwapped(HOME))
+    await showTeam('away')
+    expect(lineupShown()).deep.equals(lastUp(AWAY))
+    expect(await told()).equals(undefined)
+  })
+
+  type Hold = 'mouse' | 'touch' | 'keyboard'
+  /**
+   * Has the page lay each player's card out where a browser would: the rows
+   * of the order down the left, 50 tall, and any other card below them all.
+   */
+  function layOutCards(): () => void {
+    const proto = window.HTMLElement.prototype
+    Object.defineProperty(proto, 'getBoundingClientRect', {
+      configurable: true,
+      value(this: HTMLElement) {
+        const card = this.closest<HTMLElement>('[data-roster-player]')
+        const at = card == null ? -1 : rowsShown().indexOf(card)
+        const [y, height] =
+          card == null ? [0, 5000] : [at < 0 ? 4000 : at * 50, 50]
+        const box = { x: 0, y, left: 0, top: y, width: 400, height }
+        return { ...box, right: 400, bottom: y + height }
+      }
+    })
+    return () => {
+      Reflect.deleteProperty(proto, 'getBoundingClientRect')
+    }
+  }
+  /** Holds a card, and answers how it is let go: at this height, or dropped back. */
+  async function hold(
+    card: HTMLElement,
+    how: Hold,
+    from: number
+  ): Promise<{
+    drop: (y: number) => Promise<void>
+    cancel: () => Promise<void>
+  }> {
+    const key = async (name: string, on: EventTarget): Promise<void> => {
+      await act(async () => {
+        on.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key: name, bubbles: true })
+        )
+      })
+      await settle()
+    }
+    if (how === 'keyboard') {
+      await key('Enter', card)
+      return {
+        drop: async y => {
+          const by = Math.round((y - from) / 50)
+          for (let row = 0; row < Math.abs(by); row++)
+            await key(by < 0 ? 'ArrowUp' : 'ArrowDown', card)
+          await key('Enter', card)
+        },
+        cancel: async () => {
+          await key('Escape', card)
+        }
+      }
+    }
+    const send = async (name: string, y: number): Promise<void> => {
+      const touch = how === 'touch'
+      const event = touch
+        ? new window.Event(name, { bubbles: true, cancelable: true })
+        : new window.MouseEvent(name, {
+            bubbles: true,
+            button: 0,
+            clientX: 200,
+            clientY: y
+          })
+      const point = { identifier: 1, clientX: 200, clientY: y }
+      const up = name === 'touchend'
+      Object.defineProperties(
+        event,
+        touch
+          ? {
+              touches: { value: up ? [] : [point] },
+              changedTouches: { value: [point] }
+            }
+          : { pointerType: { value: 'mouse' }, pointerId: { value: 1 } }
+      )
+      await act(async () => {
+        card.dispatchEvent(event)
+      })
+      await settle()
+    }
+    const [down, move, up] =
+      how === 'touch'
+        ? ['touchstart', 'touchmove', 'touchend']
+        : ['pointerdown', 'pointermove', 'pointerup']
+    await send(down, from)
+    await pass(520)
+    return {
+      drop: async y => {
+        await send(move, y)
+        await send(up, y)
+      },
+      cancel: async () => {
+        await key('Escape', window)
+        await send(up, from)
+      }
+    }
+  }
+
+  for (const how of ['mouse', 'touch', 'keyboard'] as const) {
+    it(`follows the other team once a row held by ${how} is let go, a drop first`, async function () {
+      const live = await scoring()
+      await openLineup('away')
+      await moveLastUp()
+      await showTeam('home')
+      const restore = layOutCards()
+      try {
+        // Held as the save comes: nothing moves under it.
+        const cancelled = await hold(rowsShown()[8], how, 425)
+        await swapFirstTwo(await live.other(), 'home')
+        await hear(live)
+        expect(lineupShown()).deep.equals(HOME)
+        await cancelled.cancel()
+        await pass(350)
+        expect(lineupShown()).deep.equals(firstSwapped(HOME))
+        expect(await told()).equals(undefined)
+        // Dropped, he moves on the order shown, which is then changed here.
+        const dropped = await hold(rowsShown()[8], how, 425)
+        await swapFirstTwo(await live.other(), 'home')
+        await hear(live)
+        expect(lineupShown()).deep.equals(firstSwapped(HOME))
+        await dropped.drop(355)
+        await pass(350)
+        expect(lineupShown()).deep.equals(lastUp(firstSwapped(HOME)))
+        expect(await told()).equals(conflict)
+      } finally {
+        restore()
+        document.dispatchEvent(
+          new window.MouseEvent('mouseup', { bubbles: true })
+        )
+      }
+    })
+
+    it(`keeps a drop by ${how} on the changed team, and then follows the other`, async function () {
+      const live = await scoring()
+      await openLineup('away')
+      await moveLastUp()
+      const restore = layOutCards()
+      try {
+        const held = await hold(rowsShown()[8], how, 425)
+        await swapFirstTwo(await live.other(), 'home')
+        await hear(live)
+        await held.drop(355)
+        await pass(350)
+        // Moved back up: the visitors are as they were, and nothing is
+        // unsaved, so both teams are the server's.
+        expect(lineupShown()).deep.equals(AWAY)
+        await showTeam('home')
+        expect(lineupShown()).deep.equals(firstSwapped(HOME))
+        expect(await told()).equals(undefined)
+      } finally {
+        restore()
+        document.dispatchEvent(
+          new window.MouseEvent('mouseup', { bubbles: true })
+        )
+      }
+    })
+  }
+
+  it('takes the other device’s order once a change to that team is put back by hand', async function () {
+    const live = await scoring()
+    await openLineup('away')
+    await moveLastUp()
+    await showTeam('home')
+    await moveLastUp()
+    await swapFirstTwo(await live.other(), 'home')
+    await hear(live)
+    expect(await told()).equals(conflict)
+    expect(lineupShown()).deep.equals(lastUp(HOME))
+    const reads = live.reloads.length
+    await moveLastUp()
+    await pass(350)
+    expect(lineupShown()).deep.equals(firstSwapped(HOME))
+    expect(await told()).equals(undefined)
+    // Nothing was read again for it.
+    expect(live.reloads.length).equals(reads)
+    await showTeam('away')
+    expect(lineupShown()).deep.equals(lastUp(AWAY))
+  })
+
+  it('leaves both teams at the server’s lineups once the last change is put back by hand', async function () {
+    const live = await scoring()
+    await openLineup('away')
+    await moveLastUp()
+    const peer = await live.other()
+    await swapFirstTwo(peer, 'away')
+    await swapFirstTwo(peer, 'home')
+    await hear(live)
+    expect(await told()).equals(conflict)
+    await moveLastUp()
+    await pass(350)
+    expect(await told()).equals(undefined)
+    expect(lineupShown()).deep.equals(firstSwapped(AWAY))
+    await showTeam('home')
+    expect(lineupShown()).deep.equals(firstSwapped(HOME))
+  })
+
+  /** Runs `body` with a dictation socket and microphone of the test's own. */
+  async function dictating(
+    body: (
+      say: (transcript: string, roster: object[]) => Promise<void>
+    ) => Promise<void>
+  ): Promise<void> {
+    const originalSocket = globalThis.WebSocket
+    const devices = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+    const sockets: FakeDictationSocket[] = []
+    globalThis.WebSocket = class extends FakeDictationSocket {
+      constructor(url: string) {
+        super(url)
+        sockets.push(this)
+      }
+    } as unknown as typeof WebSocket
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: async () => await new Promise(() => {}) }
+    })
+    const press = async (name: string): Promise<void> => {
+      const mics = document.querySelectorAll('[aria-label="Dictation"]')
+      await act(async () => {
+        mics
+          .item(mics.length - 1)
+          .dispatchEvent(new window.MouseEvent(name, { bubbles: true }))
+      })
+    }
+    let on = false
+    try {
+      await body(async (transcript, roster) => {
+        if (!on) {
+          await press('pointerdown')
+          await press('pointerup')
+          await settle()
+          await act(async () => {
+            sockets.at(-1)!.open()
+          })
+          on = true
+        }
+        await press('pointerdown')
+        await pass(350)
+        const start = sockets.at(-1)!.frames.at(-1)!
+        expect(start.kind).equals('start')
+        await press('pointerup')
+        await act(async () => {
+          sockets.at(-1)!.reply({
+            kind: 'actions',
+            id: start.id,
+            transcript,
+            actions: [],
+            roster,
+            dropped: []
+          })
+        })
+        await settle()
+      })
+    } finally {
+      globalThis.WebSocket = originalSocket
+      if (devices == null)
+        delete (navigator as { mediaDevices?: unknown }).mediaDevices
+      else Object.defineProperty(navigator, 'mediaDevices', devices)
+    }
+  }
+
+  it('waits for a dictated sentence creating a player, and keeps both his team and the other device’s', async function () {
+    await dictating(async say => {
+      const rosters = {
+        value: { away: scoringRoster(1), home: scoringRoster(10) }
+      }
+      const live = await scoring({ dictation: true, rosters })
+      const made: RosterEntry = {
+        ...scoringRoster(40)[0],
+        shortName: 'Shohei O',
+        jersey: '17'
+      }
+      let answer!: () => void
+      live.client.createRosterPlayer = async () => {
+        await new Promise<void>(resolve => {
+          answer = resolve
+        })
+        return made
+      }
+      await openLineup('away')
+      await moveLastUp()
+      await showTeam('home')
+      await say('Add Shohei Ohtani, number 17', [
+        {
+          type: 'addPlayer',
+          side: 'away',
+          name: 'Shohei Ohtani',
+          jersey: '17'
+        }
+      ])
+      expect(answer, 'the player asked for').a('function')
+      await swapFirstTwo(await live.other(), 'home')
+      await hear(live)
+      expect(lineupShown()).deep.equals(HOME)
+      rosters.value = {
+        ...rosters.value,
+        away: [...rosters.value.away, made]
+      }
+      await act(async () => {
+        answer()
+      })
+      await pass(350)
+      await click('Lineup')
+      await showTeam('home')
+      expect(lineupShown()).deep.equals(firstSwapped(HOME))
+      expect(await told()).equals(undefined)
+      await saveRosters(live)
+      expect(await orders(live.other)).deep.equals({
+        away: lastUp(AWAY),
+        home: firstSwapped(HOME)
+      })
+      const { teams } = (await live.other()).state.liveData.boxscore
+      expect(teams.away.players).includes(40)
+    })
+  })
+
+  /** Adds Betts to the team shown, by the search and Add to Roster. */
+  async function addExisting(): Promise<void> {
+    await click('Roster')
+    await settle()
+    // The list of those found draws only the rows its height holds.
+    const restore = measureBoxes()
+    try {
+      await clickLast('Add Existing Player')
+      // The search asks once typing has rested.
+      for (let turn = 0; turn < 60 && !shown('Choose Mookie B'); turn++)
+        await pass(50)
+      await clickLast('Choose Mookie B')
+      await clickLast('Add to Roster')
+      await pass(350)
+    } finally {
+      restore()
+    }
+    expect(shown('Add to Roster')).equals(false)
+  }
+  const betts = candidate('Mookie Betts', { bats: 'right', throws: 'right' })
+  /** Has the client find Betts, and answer adding him under this id. */
+  function findsBetts({ client }: Live, gumboId: number): void {
+    client.rosterCandidates = async () => [betts]
+    client.addExistingRosterPlayer = async () => ({
+      entry: {
+        ...scoringRoster(gumboId)[0],
+        userId: betts.userId,
+        shortName: 'Mookie B'
+      },
+      noticeId: null
+    })
+  }
+
+  it('goes on saying who was added through a follow', async function () {
+    const rosters = {
+      value: { away: scoringRoster(1), home: scoringRoster(10) }
+    }
+    const live = await scoring({ rosters })
+    findsBetts(live, 50)
+    await openLineup('away')
+    await addExisting()
+    const added = 'Mookie B was added.'
+    expect(document.body.textContent).includes(added)
+    await swapFirstTwo(await live.other(), 'home')
+    await hear(live)
+    await pass(350)
+    expect(document.body.textContent).includes(added)
+    // It was followed: the other tab has the order.
+    await click('Lineup')
+    await showTeam('home')
+    expect(lineupShown()).deep.equals(firstSwapped(HOME))
+  })
+
+  /** A game whose visitors bat eight, with their ninth man free to come in. */
+  async function runnerOnFirst(live: Live): Promise<void> {
+    const peer = await live.other()
+    await saveAway(peer, AWAY.slice(0, 8))
+    await play(peer, ...walk)
+    await live.reopen()
+  }
+  const runsForHim = [
+    { type: 'pinchRunner', player: { name: 'Player 9' }, base: '1B' }
+  ]
+
+  it('goes on saying why a save was refused through a follow', async function () {
+    await dictating(async say => {
+      const live = await scoring({ dictation: true })
+      await runnerOnFirst(live)
+      await openLineup('away')
+      await say('Player 9 runs for the runner on first', runsForHim)
+      // He steals second meanwhile, so there is nobody on first to run for.
+      const peer = await live.other()
+      await play(peer, {
+        type: 'baseRunning',
+        kind: 'steal',
+        runner: 1,
+        to: '2B'
+      })
+      await live.changes.plays()
+      await settle()
+      await click('Save Rosters')
+      await pass(350)
+      const why = 'Nobody is on 1B'
+      expect(document.body.textContent).includes(why)
+      await swapFirstTwo(peer, 'home')
+      await hear(live)
+      await pass(350)
+      expect(document.body.textContent).includes(why)
+      await showTeam('home')
+      expect(lineupShown()).deep.equals(firstSwapped(HOME))
+    })
+  })
+
+  /** The cards of Choose Next Batter, by name, none on its way out. */
+  const nextBatters = (): string[] =>
+    [
+      ...document.querySelectorAll(
+        '[aria-label^="Next batter "]:not([aria-label^="Next batter is"])'
+      )
+    ]
+      .filter(card => card.closest('[aria-hidden="true"]') == null)
+      .map(card =>
+        card.getAttribute('aria-label')!.slice('Next batter '.length)
+      )
+  /**
+   * The visitors bat four, two are on base with two out, and the first of
+   * them is due: the game waits for its next batter.
+   */
+  async function waitingForBatter(live: Live): Promise<void> {
+    const peer = await live.other()
+    await saveAway(peer, [1, 2, 3, 4])
+    await play(peer, ...walk, ...strikeout, ...strikeout, ...walk)
+    expect(peer.state.awaitingBatter).to.include({ duePlayerId: 1 })
+    await live.reopen()
+  }
+  const chooseAnother =
+    'Choose a next batter in the lineup who is not already on base.'
+  const saveDims = (): boolean =>
+    document
+      .querySelector('[aria-label="Save Rosters"]')!
+      .getAttribute('aria-disabled') === 'true'
+
+  it('lists the next batters in his own order as he changes it, and says when the one chosen has gone from it', async function () {
+    const live = await scoring()
+    await waitingForBatter(live)
+    await openLineup('away')
+    expect(nextBatters()).deep.equals([1, 2, 3, 4].map(n => `Player ${n}`))
+    await click('Next batter Player 2')
+    await settle()
+    expect(saveDims()).equals(false)
+    const restore = layOutCards()
+    try {
+      // The third onto the second's row: they swap.
+      await (await hold(rowsShown()[2], 'mouse', 125)).drop(75)
+      await pass(350)
+      expect(lineupShown()).deep.equals([1, 3, 2, 4])
+      expect(nextBatters()).deep.equals([1, 3, 2, 4].map(n => `Player ${n}`))
+      expect(document.body.textContent).not.includes(chooseAnother)
+      // A bench player onto the row of the batter chosen.
+      const bench = document.querySelector<HTMLElement>(
+        '[data-roster-player="5"]'
+      )!
+      await (await hold(bench, 'mouse', 4025)).drop(125)
+      await pass(350)
+    } finally {
+      restore()
+      document.dispatchEvent(
+        new window.MouseEvent('mouseup', { bubbles: true })
+      )
+    }
+    expect(lineupShown()).deep.equals([1, 3, 5, 4])
+    expect(nextBatters()).deep.equals([1, 3, 5, 4].map(n => `Player ${n}`))
+    expect(document.body.textContent).includes(chooseAnother)
+    expect(saveDims()).equals(true)
+    // Another device's save ends the wait the message is about.
+    await saveAway(await live.other(), [1, 2, 3, 4], 3)
+    await hear(live)
+    await pass(350)
+    expect(nextBatters()).deep.equals([])
+    expect(document.body.textContent).not.includes(chooseAnother)
+  })
+
+  it('closes Choose Next Batter when another device names him, and keeps a change to the fielding team beside it', async function () {
+    const live = await scoring()
+    await waitingForBatter(live)
+    await openLineup('home')
+    await moveLastUp()
+    expect(nextBatters()).has.length(4)
+    await saveAway(await live.other(), [1, 3, 2, 4], 3)
+    await hear(live)
+    expect(await told()).equals(undefined)
+    expect(nextBatters()).deep.equals([])
+    expect(lineupShown()).deep.equals(lastUp(HOME))
+    await saveRosters(live)
+    expect(await orders(live.other)).deep.equals({
+      away: [1, 3, 2, 4],
+      home: lastUp(HOME)
+    })
+    const { offense } = (await live.other()).state.liveData.linescore
+    expect(offense.batter?.id).equals(3)
+  })
+
+  describe('and its warning, each read naming the players in parts', function () {
+    const open = async (
+      more: Parameters<typeof scoring>[0] = {}
+    ): Promise<Live> => await scoring({ namesInParts: true, ...more })
+
+    for (const [theirs, warned] of [
+      [['home'], false],
+      [['away'], true],
+      [['away', 'home'], true]
+    ] as Array<[Side[], boolean]>)
+      it(`${warned ? 'warns' : 'says nothing'} when an away change is unsaved and another device saves ${theirs.join(' and ')}`, async function () {
+        const live = await open()
+        await openLineup('away')
+        await moveLastUp()
+        const peer = await live.other()
+        for (const side of theirs) await swapFirstTwo(peer, side)
+        await hear(live)
+        expect(await told()).equals(warned ? conflict : undefined)
+        // Its lineups are saved now, and read back so; another save for the
+        // other team, and the plays that go on after it, change nothing.
+        const again = await live.other()
+        await swapFirstTwo(again, 'home')
+        await hear(live)
+        await play(again, ...walk, ball)
+        await live.changes.plays()
+        expect(await told()).equals(warned ? conflict : undefined)
+      })
+
+    for (const [what, warned, save] of [
+      [
+        'a runner for that base',
+        true,
+        async peer => {
+          await play(peer, {
+            type: 'lineup',
+            kind: 'runner',
+            side: 'away',
+            base: '1B',
+            player: 9
+          })
+        }
+      ],
+      [
+        'a runner for that base in his place in the order',
+        true,
+        async peer => {
+          await saveAway(peer, [9, ...AWAY.slice(1, 8)])
+        }
+      ],
+      [
+        'the fielding team',
+        false,
+        async peer => {
+          await swapFirstTwo(peer, 'home')
+        }
+      ]
+    ] as Array<[string, boolean, (peer: GameSession) => Promise<void>]>)
+      it(`${warned ? 'warns' : 'says nothing'} when a runner is staged and another device saves ${what}`, async function () {
+        await dictating(async say => {
+          const live = await open({ dictation: true })
+          await runnerOnFirst(live)
+          await openLineup('away')
+          await say('Player 9 runs for the runner on first', runsForHim)
+          expect(saveDims()).equals(false)
+          expect(await told()).equals(undefined)
+          await save(await live.other())
+          await hear(live)
+          expect(await told()).equals(warned ? conflict : undefined)
+          // Taken back, he leaves the visitors to the other device.
+          await cancelRosters()
+          expect(await told()).equals(undefined)
+          expect(lineupShown()).deep.equals((await orders(live.other)).away)
+        })
+      })
+
+    it('warns when a next batter is chosen and another device names one, who stays up', async function () {
+      const live = await open()
+      await waitingForBatter(live)
+      await openLineup('away')
+      await click('Next batter Player 2')
+      await saveAway(await live.other(), [1, 2, 3, 4], 3)
+      await hear(live)
+      expect(await told()).equals(conflict)
+      expect(nextBatters()).deep.equals([])
+      await saveRosters(live)
+      const { offense } = (await live.other()).state.liveData.linescore
+      expect(offense.batter?.id).equals(3)
+    })
+
+    for (const side of ['away', 'home'] as const)
+      it(`${side === 'away' ? 'warns' : 'says nothing'} when another device’s lineup held until the play ends names the ${side} team`, async function () {
+        const live = await open()
+        const peer = await live.other()
+        await play(peer, ball)
+        await live.reopen()
+        await openLineup('away')
+        await moveLastUp()
+        const setup = setupOf(peer.state)
+        const [first, second, ...rest] = setup.sides[side].battingOrder
+        setup.sides[side].battingOrder = [second, first, ...rest]
+        await play(peer, {
+          type: 'lineup',
+          kind: 'roster',
+          setup,
+          effectiveAtBat: 1,
+          effectiveSides: [side]
+        })
+        expect(peer.state.deferredLineups).has.length(1)
+        await hear(live)
+        expect(await told()).equals(side === 'away' ? conflict : undefined)
+      })
+
+    /** Puts a player on the visitors, as the client's queue answers it. */
+    const makes: Array<
+      [string, (live: Live, id: number) => Promise<void>, 'rosters' | 'guests']
+    > = [
+      [
+        'a roster player',
+        async (live, id) => {
+          live.client.createRosterPlayer = async (_team, player) =>
+            mintedRosterEntry(player, id)
+          await clickLast('Create Player')
+          await type('First Name', 'Shohei')
+          await clickLast('Create Player')
+        },
+        'rosters'
+      ],
+      [
+        'a guest',
+        async (live, id) => {
+          live.client.createGuestPlayer = async (_game, _side, player) =>
+            mintedRosterEntry(player, id)
+          await clickLast('Create Player')
+          await clickLast('Create Placeholder Player')
+          await clickLast('Create')
+        },
+        'guests'
+      ],
+      [
+        'an existing player',
+        async (live, id) => {
+          findsBetts(live, id)
+          await addExisting()
+        },
+        'rosters'
+      ]
+    ]
+    for (const [who, make, listed] of makes)
+      for (const cancels of [false, true])
+        it(`says nothing when he adds ${who}${cancels ? ', cancels and changes that team again,' : ''} and another device saves the other team`, async function () {
+          const none: Record<Side, RosterEntry[]> = { away: [], home: [] }
+          const lists = {
+            rosters: {
+              value: { away: scoringRoster(1), home: scoringRoster(10) }
+            },
+            guests: { value: none }
+          }
+          const live = await open(lists)
+          await openLineup('away')
+          await make(live, 9001)
+          await pass(350)
+          // Later reads list him by the id the server gave him.
+          const his = lists[listed]
+          his.value = {
+            ...his.value,
+            away: [...his.value.away, { ...scoringRoster(701)[0] }]
+          }
+          if (cancels) {
+            await cancelRosters()
+            await settle()
+          }
+          await click('Lineup')
+          await settle()
+          if (cancels) await moveLastUp()
+          await swapFirstTwo(await live.other(), 'home')
+          await hear(live)
+          expect(saveDims()).equals(false)
+          expect(await told()).equals(undefined)
+          await showTeam('home')
+          expect(lineupShown()).deep.equals(firstSwapped(HOME))
+        })
+
+    it('says nothing when another device only adds a player to the changed team, whom the next read after the save lists', async function () {
+      const rosters = {
+        value: { away: scoringRoster(1), home: scoringRoster(10) }
+      }
+      const live = await open({ rosters })
+      await openLineup('away')
+      await moveLastUp()
+      rosters.value = {
+        ...rosters.value,
+        away: [...rosters.value.away, scoringRoster(701)[0]]
+      }
+      const peer = await live.other()
+      expect(peer.state.liveData.boxscore.teams.away.players).includes(701)
+      await saveSetup(peer, setupOf(peer.state))
+      await hear(live)
+      expect(await told()).equals(undefined)
+      await saveRosters(live)
+      const { away } = (await live.other()).state.liveData.boxscore.teams
+      expect(away.battingOrder).deep.equals(lastUp(AWAY))
+      expect(away.players).includes(701)
+    })
+
+    it('warns when another device puts a new player in the changed team’s order', async function () {
+      const rosters = {
+        value: { away: scoringRoster(1), home: scoringRoster(10) }
+      }
+      const live = await open({ rosters })
+      await openLineup('away')
+      await moveLastUp()
+      rosters.value = {
+        ...rosters.value,
+        away: [...rosters.value.away, scoringRoster(701)[0]]
+      }
+      const peer = await live.other()
+      await saveAway(peer, [...AWAY, 701])
+      await hear(live)
+      expect(await told()).equals(conflict)
+    })
   })
 })
 

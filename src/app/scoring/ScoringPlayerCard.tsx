@@ -1,5 +1,11 @@
 import React from 'react'
-import { Pressable, Text, View, type ViewStyle } from 'react-native'
+import {
+  Pressable,
+  Text,
+  type TextStyle,
+  View,
+  type ViewStyle
+} from 'react-native'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 
 import { useEased, usePressedFill } from '../components/useEased'
@@ -28,6 +34,13 @@ export function scoringPlayerCardStyle(
       : theme.scoringSurface.idle
   }
 }
+
+/** A card's own words, for one that draws them as its children. */
+export const scoringPlayerCardText = (theme: Theme): TextStyle => ({
+  color: theme.scoringSurface.text,
+  fontFamily: theme.semiBoldTextFont,
+  fontSize: 13
+})
 
 export function ScoringPlayerCard({
   label,
@@ -72,15 +85,7 @@ export function ScoringPlayerCard({
       ]}
     >
       {children ?? (
-        <Text
-          style={{
-            flex: 1,
-            minWidth: 0,
-            color: theme.scoringSurface.text,
-            fontFamily: theme.semiBoldTextFont,
-            fontSize: 13
-          }}
-        >
+        <Text style={[{ flex: 1, minWidth: 0 }, scoringPlayerCardText(theme)]}>
           {name ?? label}
         </Text>
       )}

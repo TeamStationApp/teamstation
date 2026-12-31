@@ -114,6 +114,74 @@ describe('Roster tab cards and selector', function () {
     }
   })
 
+  it('draws no card again as the list is, and calls what it was last given', async function () {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    let drawn = 0
+    const counted = (id: number): EditRosterRow =>
+      Object.defineProperty(row(id, String(id)), 'name', {
+        enumerable: true,
+        get: () => {
+          drawn++
+          return 'Mookie Betts'
+        }
+      })
+    const rows = [counted(1), counted(2)]
+    const edits: string[] = []
+    const draw = async (
+      nth: string,
+      unrostered: readonly number[] = []
+    ): Promise<void> => {
+      await act(async () => {
+        root.render(
+          <ThemeProvider>
+            <EditRosterList
+              rows={rows}
+              unrostered={unrostered}
+              onEdit={userId => edits.push(`${nth} ${userId}`)}
+              onRosteredChange={(userId, on) =>
+                edits.push(`${nth} ${userId} ${String(on)}`)
+              }
+            />
+          </ThemeProvider>
+        )
+      })
+    }
+    try {
+      await draw('first')
+      expect(drawn).greaterThan(0)
+      drawn = 0
+      await draw('second')
+      expect(drawn).equals(0)
+      const [card] = host.querySelectorAll<HTMLElement>(
+        '[aria-label^="Mookie Betts,"]'
+      )
+      const [on] = host.querySelectorAll<HTMLElement>('input[type="checkbox"]')
+      await act(async () => {
+        card.click()
+      })
+      await act(async () => {
+        on.click()
+      })
+      const user = userIdOfGumbo(1)
+      expect(edits).deep.equals([`second ${user}`, `second ${user} false`])
+      // His switch is his card's alone.
+      drawn = 0
+      await draw('third', [1])
+      const one = drawn
+      expect(one).greaterThan(0)
+      drawn = 0
+      await draw('fourth', [2])
+      expect(drawn).equals(2 * one)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
+
   it('uses the staff team once roles finish loading and preserves chosen or retained sides', async function () {
     const state = initialScoringState(scoringSession(gameFixture))
     for (const scenario of ['default', 'chosen', 'retained'] as const) {
@@ -642,6 +710,40 @@ describe('Roster tab motion', function () {
         await update({ error: undefined })
       }
     })
+  })
+
+  it('fades out each line of a card that changed, and no line that did not', async function () {
+    const was = row(1, '1')
+    const all = (first: EditRosterRow): EditRosterRow[] => [first, row(2, '2')]
+    await draw(false, { rows: all(was), onEdit: () => undefined })
+    /** The words on their way out of the two cards. */
+    const leaving = (): string[] =>
+      [
+        ...document.querySelectorAll(
+          '[data-testid="Edit roster players"] [aria-hidden="true"]'
+        )
+      ]
+        .map(each => each.textContent ?? '')
+        .filter(text => text !== '')
+    const hands = 'B:S · T:L · P · SS · CF'
+    const cases: Array<[Partial<EditRosterRow>, string[]]> = [
+      [{}, []],
+      [{ jersey: '77' }, ['#1']],
+      [{ name: 'Shohei Ohtani' }, ['Mookie Betts']],
+      [{ bats: 'left' }, [hands]],
+      [{ throws: 'right' }, [hands]],
+      [{ positions: ['P'] }, [hands]],
+      [{ name: 'Shohei Ohtani', bats: 'left' }, ['Mookie Betts', hands]]
+    ]
+    for (const [more, words] of cases) {
+      await update({ rows: all(was) })
+      await pass(400)
+      expect(leaving()).deep.equals([])
+      await update({ rows: all({ ...was, ...more }) })
+      expect(leaving(), JSON.stringify(more)).deep.equals(words)
+      await pass(400)
+      expect(leaving()).deep.equals([])
+    }
   })
 
   it('draws the rows a read brings at their full height while a scroll position waits', async function () {

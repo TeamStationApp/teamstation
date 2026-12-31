@@ -727,6 +727,33 @@ describe('shared roster dragging', function () {
       engine.cancel()
     })
   })
+
+  it('tells of a card held by a drag or by the keyboard, once as it is and once as none is', async function () {
+    const engine = new RosterGesture(() => undefined)
+    const told: boolean[] = []
+    engine.busyListeners.add(busy => told.push(busy))
+    engine.cancel()
+    expect(told).deep.equals([])
+    engine.begin(1, 'One', { x: 0, y: 0 })
+    expect(engine.busy).equals(true)
+    await engine.move({ x: 120, y: 120 })
+    expect(told).deep.equals([true])
+    await engine.release({ x: 120, y: 120 })
+    expect(engine.busy).equals(false)
+    expect(told).deep.equals([true, false])
+    engine.begin(2, 'Two', { x: 0, y: 0 })
+    engine.cancel()
+    expect(told).deep.equals([true, false, true, false])
+    // Grabbed from the keyboard, with a drag begun and dropped meanwhile.
+    const letGo = engine.grab('row')
+    engine.begin(3, 'Three', { x: 0, y: 0 })
+    engine.cancel()
+    expect(engine.busy).equals(true)
+    expect(told.slice(4)).deep.equals([true])
+    letGo()
+    expect(engine.busy).equals(false)
+    expect(told.slice(4)).deep.equals([true, false])
+  })
 })
 
 describe('a roster card let go with no drop', function () {
@@ -799,6 +826,26 @@ describe('a roster card let go with no drop', function () {
     engine.land('one', back.id)
     expect(engine.returning.size).equals(0)
     expect(told()).equals(1)
+  })
+
+  it('is held no more once it is back in its place, or its group has gone', async function () {
+    const { engine } = rows()
+    const told: boolean[] = []
+    engine.busyListeners.add(busy => told.push(busy))
+    await letGo(engine)
+    expect(engine.busy).equals(true)
+    expect(told.splice(0)).deep.equals([true])
+    engine.land('one', engine.returning.get('one')!.id)
+    expect(engine.busy).equals(false)
+    expect(told.splice(0)).deep.equals([false])
+    // Refused by the target it was let go on, it goes back too.
+    engine.targets.get('row-1')!.drop = () => false
+    await letGo(engine, { x: 50, y: 130 })
+    expect(engine.returning.size).equals(1)
+    expect(told.at(-1)).equals(true)
+    engine.stopCarrying()
+    expect(engine.returning.size).equals(0)
+    expect(told.at(-1)).equals(false)
   })
 
   it('comes back from a cancelled drag, but not from a tap, nor where nothing draws it', async function () {
