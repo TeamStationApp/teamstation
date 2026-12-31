@@ -111,6 +111,49 @@ async function meanBehind(web: PlayerWeb): Promise<Behind> {
   return (await web.page.evaluate(`window.__meanBehind`)) as Behind
 }
 
+/** The first two tiles at one moment, as the page itself reads them. */
+interface TilesRead {
+  /** Whether each tile is paused; null when there is no such tile. */
+  paused: Array<boolean | null>
+  /** The second tile's state, its newest footage, and its seeks so far. */
+  state: string | null
+  seekableEnd: number | null
+  seeks: number
+}
+
+/**
+ * Reads the first two tiles once a second until the wall clock says `until`.
+ * The page takes the readings, on its own machine's clock, so a slow way to
+ * the browser neither thins them out nor carries one past that moment.
+ */
+async function readUntil(web: PlayerWeb, until: number): Promise<TilesRead[]> {
+  await web.page.evaluate(`(() => {
+    const readings = []
+    window.__tilesRead = null
+    const timer = setInterval(() => {
+      if (Date.now() >= ${until}) {
+        clearInterval(timer)
+        window.__tilesRead = readings
+        return
+      }
+      const tiles = ${GRID_VIDEOS}
+      const v = tiles[1]
+      readings.push({
+        paused: [0, 1].map(index => tiles[index]?.paused ?? null),
+        state: v?.closest('[data-tile-state]')?.getAttribute('data-tile-state') ?? null,
+        seekableEnd: v != null && v.seekable.length > 0
+          ? v.seekable.end(v.seekable.length - 1)
+          : null,
+        seeks: (window.__seeks.get(v) ?? []).length
+      })
+    }, 1000)
+  })()`)
+  await web.page.waitForFunction(`window.__tilesRead != null`, {
+    timeout: Math.max(0, until - Date.now()) + 30_000
+  })
+  return (await web.page.evaluate(`window.__tilesRead`)) as TilesRead[]
+}
+
 async function playlists(ctx: HarnessContext): Promise<void> {
   const pw = await playerWorld(ctx)
   const V = await liveGame(pw)
@@ -371,20 +414,17 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
       { timeoutMs: STALL.at * 1000 + 60_000 }
     )
     const stoppedAt = Date.now()
-    const states: string[] = []
-    /** Angle 2's newest footage, as its player sees it, through the stop. */
-    const ends: number[] = []
-    // Let go, the camera sends all it owes at once, so the last read comes
-    // before that, however long each takes.
+    // Let go, the camera sends all it owes at once, so the reads end before
+    // that.
     const letGo = second.t0 + (STALL.at + STALL.seconds) * 1000
-    while (Date.now() < letGo - 2000) {
-      const [first, second2] = (await read(web, 1000)).slice(0, 2)
-      if (second2.state != null) states.push(second2.state)
-      if (second2.seekableEnd != null) ends.push(second2.seekableEnd)
-      expect(first.paused, 'angle 1 plays on').equals(false)
-      expect(second2.seekingPerSec, 'angle 2 never sought').equals(0)
-      expect(second2.paused, 'angle 2 plays from what it holds').equals(false)
-      await pause(1000)
+    const stopped = await readUntil(web, letGo - 2000)
+    const states = stopped.flatMap(one => one.state ?? [])
+    /** Angle 2's newest footage, as its player sees it, through the stop. */
+    const ends = stopped.flatMap(one => one.seekableEnd ?? [])
+    for (const one of stopped) {
+      expect(one.paused[0], 'angle 1 plays on').equals(false)
+      expect(one.seeks, 'angle 2 never sought').equals(stopped[0].seeks)
+      expect(one.paused[1], 'angle 2 plays from what it holds').equals(false)
     }
     pw.say('E7 angle 2 states', states)
     pw.say('E7 angle 2 newest footage', { first: ends[0], last: ends.at(-1) })
