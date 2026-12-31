@@ -239,10 +239,17 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   useEffect(() => {
     reporting.value = options.onPosition != null
   })
-  // No longer following its end (a line opened to read): a release still
-  // settling no longer excuses a shrink, which is put back as any other,
-  // and where the page is is told again at the next scroll, so a page left
-  // at its end follows again when it is next scrolled there.
+  /**
+   * The content eases under a page that follows its end: each scroll,
+   * the content's own clamp included, is the page keeping up with it, not
+   * a shrink to put back.
+   */
+  const followEase = useSharedValue(false)
+  // No longer following its end (a line opened to read): neither a release
+  // still settling nor content still easing excuses a shrink any more, which
+  // is put back as any other, and where the page is is told again at the next
+  // scroll, so a page left at its end follows again when it is next scrolled
+  // there.
   const followEnd = options.followEnd === true
   // Whether the page follows its end now: the caller's live read where it
   // gives one (a scroll up a moment ago, before it renders again), else the
@@ -252,8 +259,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   useEffect(() => {
     if (followEnd) return
     releasing.value = false
+    followEase.value = false
     placed.value = UNPLACED
-  }, [followEnd, placed, releasing])
+  }, [followEase, followEnd, placed, releasing])
 
   /** When the last ease told by the content ends, and the timer for it. */
   const easingUntil = useRef(0)
@@ -271,12 +279,6 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     (): boolean => easeTimer.current != null && pending.current == null,
     []
   )
-  /**
-   * The content eases under a page that follows its end: each scroll,
-   * the content's own clamp included, is the page keeping up with it, not
-   * a shrink to put back.
-   */
-  const followEase = useSharedValue(false)
   /** A release was held back for a finger on the page. */
   const releaseHeld = useRef(false)
 
@@ -303,6 +305,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       // the content eases, that is done once the ease is over.
       if (followingEnd()) {
         if (!easingNow()) releaseRef.current(false)
+        return
+      }
+      if (latest.current.letsGo?.() === true) {
+        releaseRef.current(false)
         return
       }
       const room = spaceNow.current + lost
@@ -597,7 +603,16 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       contentBottom,
       viewport
     }
-    contentEnd.value = Math.max(anchor.offset + pin, contentBottom - viewport)
+    // Kept here too: the shared value reads as it was until the UI thread has
+    // the new one.
+    const end = Math.max(anchor.offset + pin, contentBottom - viewport)
+    contentEnd.value = end
+    // Nothing left to read where the page is: it comes back with the end. A
+    // page at the end is told of there, with no scroll to say so.
+    if (latest.current.letsGo?.() === true && y.value >= end - AT_END) {
+      releaseRef.current(false)
+      return
+    }
     // And room for where the page is, so shrinking content cannot pull it;
     // the keyboard's room holds its own part of that.
     setSpace(
@@ -970,6 +985,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     releaseRef.current(animated)
   }, [])
 
+  const tellPosition = useCallback((): void => {
+    if (contentEnd.value >= 0) report(y.value, contentEnd.value)
+  }, [contentEnd, report, y])
+
   // A tab selected again, already laid out, needs no new layout to anchor;
   // the first load waits here for its data.
   useLayoutEffect(() => {
@@ -1095,7 +1114,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         }
       },
       select,
-      scrollToEnd
+      scrollToEnd,
+      tellPosition
     }),
     [
       cardRef,
@@ -1118,6 +1138,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       select,
       setTop,
       space,
+      tellPosition,
       tryAnchor
     ]
   )
