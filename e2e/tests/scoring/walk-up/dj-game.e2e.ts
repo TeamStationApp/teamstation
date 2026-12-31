@@ -301,6 +301,10 @@ export default defineHarness({
       devices: [{ role: 'device', needs: ['ios-phone'], simulator: 'never' }]
     }
   },
+  scenarioNeeds: {
+    'apple-music-walkthrough': ['apple-music'],
+    'first-visit-walkthrough': ['apple-music']
+  },
   services: [],
   apps: ['teamstation-ios'],
   secrets: [],
