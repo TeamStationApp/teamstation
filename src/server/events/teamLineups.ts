@@ -178,24 +178,24 @@ export async function namedLineups(
     await resolveScoringGame(db, stored, { gameId: game.id }),
     context
   )
-  const sides = {
-    away: {
-      teamId: context.teams.away.id,
-      teamName: context.teams.away.name,
-      ...read.sides.away
-    },
-    home: {
-      teamId: context.teams.home.id,
-      teamName: context.teams.home.name,
-      ...read.sides.home
-    }
-  }
+  const { unshown } = read
+  const sideOf = (side: Side): TeamSideLineups => ({
+    teamId: context.teams[side].id,
+    teamName: context.teams[side].name,
+    ...read.sides[side],
+    ...(unshown == null ? {} : { unshown: digested(unshown[side]) })
+  })
   return {
-    ...sides,
+    away: sideOf('away'),
+    home: sideOf('home'),
     digest: game.lineups_digest ?? digestOf(readLineups(stored, context)),
     generation: game.play_generation
   }
 }
+
+/** A digest in place of what it is of: a change shows, and not what changed. */
+const digested = (text: string | null): string | null =>
+  text == null ? null : createHash('sha256').update(text).digest('hex')
 
 /**
  * The digest a game keeps of its lineups, as `lineupsAnswer` gives it, without

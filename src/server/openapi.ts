@@ -3782,6 +3782,26 @@ export function openApiDocument(version: string): OpenApiDocument {
                 'yet, such as a pinch hitter waiting to bat. Null for a game ' +
                 'TeamStation did not score, or whose record no longer replays.',
               oneOf: [{ $ref: '#/components/schemas/Lineup' }, { type: 'null' }]
+            },
+            arranged: {
+              type: 'boolean',
+              description:
+                'True when the game’s record opened with this side in a ' +
+                'lineup of its own, as its team’s default gives it, and a ' +
+                'save has changed it since. Absent otherwise, so also for a ' +
+                'side left in roster order by somebody who cannot see its ' +
+                'team’s default.'
+            },
+            unshown: {
+              type: ['string', 'null'],
+              description:
+                'A digest of what neither `current` nor `changes` shows of ' +
+                'the side: each player taken off it or given another number ' +
+                'since the record opened, and not one who only joined; its ' +
+                'pinch runners who keep the order, its batter due out of ' +
+                'turn and its lineups held until the play ends. It tells ' +
+                'that one of them changed, not what. Null when there is ' +
+                'none of it. Absent for a game whose record does not replay.'
             }
           }
         },

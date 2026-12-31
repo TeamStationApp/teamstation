@@ -794,9 +794,8 @@ export function RosterEditor({
       )
     }
   }
-  useEffect(() => {
-    if (!visible) return
-    onDraftChange?.({
+  const reported = useMemo<RosterEditorDraft>(
+    () => ({
       draft,
       side,
       mode,
@@ -804,18 +803,15 @@ export function RosterEditor({
       scrollOffsets,
       ...(runners.length === 0 ? {} : { runners }),
       ...(openedOver == null ? {} : { base: openedOver })
-    })
-  }, [
-    draft,
-    side,
-    mode,
-    nextBatter,
-    runners,
-    scrollOffsets,
-    visible,
-    onDraftChange,
-    openedOver
-  ])
+    }),
+    [draft, side, mode, nextBatter, runners, scrollOffsets, openedOver]
+  )
+  /** What the screen was told in the commit itself, and is not told again. */
+  const told = useRef<RosterEditorDraft | undefined>(undefined)
+  // Once painted: the screen draws itself and the editor again for it.
+  useEffect(() => {
+    if (visible && told.current !== reported) onDraftChange?.(reported)
+  }, [visible, reported, onDraftChange])
   /** The drafts a drop made, whose lists settle at once. */
   const dropped = useRef(new WeakSet<ScoringSessionState>()).current
   const edit = (
@@ -1127,6 +1123,17 @@ export function RosterEditor({
     editingLocal != null ||
     helping
   const holding = dirty || sheetOpen
+  // As it stops holding anything, its draft is told in the commit itself, and
+  // before `onHeldChange`: a screen that then draws a read it had put off
+  // would otherwise get this draft after its own.
+  const wasHolding = useRef(holding)
+  useLayoutEffect(() => {
+    if (visible && wasHolding.current && !holding) {
+      told.current = reported
+      onDraftChange?.(reported)
+    }
+    wasHolding.current = holding
+  }, [visible, holding, reported, onDraftChange])
   useLayoutEffect(() => {
     if (visible) onHeldChange?.(holding)
   }, [visible, holding, onHeldChange])

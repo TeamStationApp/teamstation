@@ -31,6 +31,7 @@
 - changed: Tests: the tests of watching several cameras together also catch seven faults they used to miss, such as every angle stopping when another app pauses one
 - changed: Tests: the box score's growing lines and the questions a Back asks over unsaved switches and rosters are checked in seconds, so a slow machine no longer comes near their time limit
 - changed: While scoring, the other team's lineup stays up to date in an open Set Team Rosters, and the warning that someone else edited the roster shows only for a team you changed
+- changed: Coach Game no longer warns that someone else edited the roster when only the other team's lineup changed
 - fixed: On the phones, a play, a half-inning or a half's closing figures scored while a live game's Plays tab is open is shown, without opening the page again
 - fixed: Test infrastructure: the tests of two iPhones scoring one game run on the shared mesh browsers again, and a test that signs in on an iPhone puts away both of iOS's offers of a saved password
 - fixed: While scoring, Save Rosters changes only the team you edited, so a lineup someone else has just saved for the other team is kept
