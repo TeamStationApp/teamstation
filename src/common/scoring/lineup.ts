@@ -1115,6 +1115,26 @@ export function begun(state: GameState): boolean {
   )
 }
 
+/** A play that only carries the score a game was reopened with (`carriedScore`). */
+export const carriesScore = (play: {
+  result: { eventType?: string }
+}): boolean => play.result.eventType === 'score_correction'
+
+/**
+ * Something has been scored in the game itself: it has `begun`, with more
+ * than the score it was reopened with. Until then its lineups are the ones it
+ * starts with, and what a league leaves to game start is still asked.
+ */
+export function scoredOn(state: GameState): boolean {
+  const { allPlays } = state.liveData.plays
+  return (
+    allPlays.some(play => !carriesScore(play)) ||
+    state.liveData.plays.currentPlay?.playEvents.some(
+      event => event.isSubstitution !== true
+    ) === true
+  )
+}
+
 /**
  * A pitch has been thrown in the game: any event of a finished play or of
  * the play under way is a pitch. From then the lineup is locked to
@@ -1129,17 +1149,29 @@ export function pitchThrown(state: GameState): boolean {
 }
 
 /**
- * Nothing has happened yet: the game has not begun, and it stands at the top
- * of the first with nobody on base and no batter awaited. A game picked up
- * part way through by a correction by hand has a situation, and is under way.
+ * Whether the game stands in the half it opened in: the top of the first, or
+ * the one its carried score was made in.
+ */
+export function inOpeningHalf(state: GameState): boolean {
+  const line = state.liveData.linescore
+  const opened = state.liveData.plays.allPlays.findLast(carriesScore)?.about
+  return (
+    line.currentInning === (opened?.inning ?? 1) &&
+    line.isTopInning === ((opened?.halfInning ?? 'top') === 'top')
+  )
+}
+
+/**
+ * Nothing has happened yet: nothing is scored, and the game stands in the
+ * half it opened in with nobody on base and no batter awaited. A game picked
+ * up part way through by a correction by hand has a situation, and is under
+ * way.
  */
 function beforeTheGame(state: GameState): boolean {
-  const line = state.liveData.linescore
   return (
-    !begun(state) &&
+    !scoredOn(state) &&
     state.awaitingBatter == null &&
-    line.currentInning === 1 &&
-    line.isTopInning &&
+    inOpeningHalf(state) &&
     baseIds(state).every(id => id == null)
   )
 }
@@ -1148,7 +1180,7 @@ function beforeTheGame(state: GameState): boolean {
 export function recordsOverrideReplacement(state: GameState): boolean {
   return (
     state.overrideLineupSetup === true &&
-    (begun(state) ||
+    (scoredOn(state) ||
       state.overridePlayStarted === true ||
       (state.pendingLineupEvents?.length ?? 0) > 0 ||
       state.liveData.plays.currentPlay?.playEvents.some(
@@ -1221,7 +1253,7 @@ export function lineupChanges(
   takers: Record<Side, ReadonlyMap<number, number>>,
   recordReplacement = false
 ): LineupChange[] {
-  if (!begun(before) && !recordReplacement) return []
+  if (!scoredOn(before) && !recordReplacement) return []
   const changes = (['away', 'home'] as const).flatMap(side =>
     sideChanges(before, after, side, takers[side], recordReplacement)
   )

@@ -80,7 +80,9 @@ function sources(dir) {
 // `isTurnAtBat` tells a turn at bat from a lineup change or a placeholder.
 // `lineupHistory`'s `undoLength` says how far back a log's Undo reaches, and
 // its `reconciledRostersIn` which of a stored play's rosters nobody scored.
-// `lineup`'s `withEmptySpots` answers a short order's full one, a new list.
+// `lineup`'s `withEmptySpots` answers a short order's full one, a new list;
+// its `scoredOn` and `carriesScore` tell what was scored in a game from the
+// score it was reopened with.
 // `sideSwap`'s `pregameRecord` tells whether a stored record is still before
 // the first pitch.
 const READ_ONLY_EXPORTS = {
@@ -88,7 +90,14 @@ const READ_ONLY_EXPORTS = {
   // never constructs a stored scoring record or applies scoring actions.
   gumbo: ['storedRecordOf', 'FINAL_INDEX'],
   scoringMutation: ['sameScoringMutation'],
-  lineup: ['ordinal', 'begun', 'pitchThrown', 'withEmptySpots'],
+  lineup: [
+    'ordinal',
+    'begun',
+    'scoredOn',
+    'carriesScore',
+    'pitchThrown',
+    'withEmptySpots'
+  ],
   readerNames: ['withoutReaderNames', 'withReaderNames'],
   rosterAvailability: ['gameRosterEntries'],
   lineupHistory: [
