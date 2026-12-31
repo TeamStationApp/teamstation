@@ -524,6 +524,8 @@
 - fixed: Tests: the sign-up funnel test waits for its search to be counted, and the sponsor reel test's recording carries its game's sponsor logos, as an upload does
 - fixed: A player, team or division card dragged and let go where it cannot land, or refused by a locked lineup, travels back to its place instead of vanishing from under the finger. Picked up again on the way it is held at once, and a card dropped on a valid place still lands at once
 - fixed: A Reset and Swap made without a signal no longer deletes what another scorer has scored since; the game says that its plays changed
+- fixed: Scoring done without a signal is sent when home and away were swapped after adding an existing player whose add needs approval or is refused
+- fixed: The placeholder that plays for an existing player added for one game is named after their own team when home and away were swapped since
 
 ## 1.6.2 (2026-12-18)
 
