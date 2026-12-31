@@ -38,6 +38,8 @@ export interface CheckedDivision {
   participants: number
   /** How many of a team's games are against other divisions of its group. */
   interleagueGames?: number
+  /** `scheduled`: it has practice dates (`hasPracticeDates`). */
+  practices?: { scheduled?: boolean }
   settings: Pick<
     ScheduleSettings,
     | 'fieldIds'
@@ -131,8 +133,16 @@ export function schedulingChecks(
   for (const division of divisions) {
     const s = division.settings
     const name = division.name
-    if (s.regularGames === 0)
-      add('noGames', division.id, `${name} has no games to schedule.`, true)
+    if (s.regularGames === 0) {
+      // Built for its practices alone: nothing its games need is asked of it.
+      if (division.practices?.scheduled === true) continue
+      add(
+        'noGames',
+        division.id,
+        `${name} has no games or practices to schedule.`,
+        true
+      )
+    }
     // Both weekly maxima at 0 leave a team no day to play on.
     if ((s.maxGamesOnWeekdays ?? 1) === 0 && (s.maxGamesOnWeekend ?? 1) === 0)
       add(

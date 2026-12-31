@@ -952,7 +952,12 @@ describe('a schedule preview', () => {
     await tapText('Recalculate')
     await settle(20)
     expect(fake.builds).deep.equals([
-      { mode: 'partial', fromPreviewId: 'spv_one', option: 0 }
+      {
+        mode: 'partial',
+        fromPreviewId: 'spv_one',
+        option: 0,
+        practices: true
+      }
     ])
     expect(opened).deep.equals(['spv_two'])
     await tapText('Publish this option')

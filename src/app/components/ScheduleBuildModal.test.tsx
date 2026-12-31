@@ -515,7 +515,7 @@ describe('ScheduleBuildModal', function () {
     let outcome: Array<string | undefined> = []
     let runner:
       | ((
-          request: PreviewRequest | string[],
+          request: PreviewRequest,
           over?: { leagues: number; groups: number }
         ) => void)
       | undefined
@@ -538,8 +538,7 @@ describe('ScheduleBuildModal', function () {
       })
     }
     const fake = {
-      buildSchedulePreview: built,
-      buildPracticePreview: built
+      buildSchedulePreview: built
     } as unknown as TeamStationClient
 
     function Harness(): React.ReactElement {
@@ -547,10 +546,7 @@ describe('ScheduleBuildModal', function () {
       draws++
       running = build.running
       runner = (request, over) => {
-        const run: Promise<{ id: string } | undefined> = Array.isArray(request)
-          ? build.runPractices(request)
-          : build.run(request, over)
-        run.then(
+        build.run(request, over).then(
           preview => outcome.push(preview?.id ?? 'nothing'),
           (error: unknown) => outcome.push(`threw ${String(error)}`)
         )
@@ -559,7 +555,7 @@ describe('ScheduleBuildModal', function () {
     }
 
     async function start(
-      request: PreviewRequest | string[] = { mode: 'full' },
+      request: PreviewRequest = { mode: 'full' },
       over?: { leagues: number; groups: number }
     ): Promise<void> {
       outcome = []
@@ -698,7 +694,7 @@ describe('ScheduleBuildModal', function () {
       await act(async () => {
         finish?.(PREVIEW)
         // The build has its preview and waits for the modal to show its end.
-        for (let i = 0; i < 5; i++) await Promise.resolve()
+        for (let i = 0; i < 3; i++) await Promise.resolve()
         root?.unmount()
         root = undefined
       })
@@ -756,7 +752,7 @@ describe('ScheduleBuildModal', function () {
     })
 
     it('asks a practice build at its limit to go on, use what it has, or cancel', async function () {
-      await start(['sea_1'])
+      await start()
       const answers: string[] = []
       const ask = async (week: number): Promise<void> => {
         await act(async () => {
@@ -1275,7 +1271,7 @@ describe('ScheduleBuildModal', function () {
           it(`goes on in sight after ${button} of a ${practices ? 'practice' : 'game'} build: the running step stays the last line, the same row, ticking`, async function () {
             const undo = preferMotion(false)
             try {
-              await start(practices ? ['sea_1'] : { mode: 'full' })
+              await start()
               await atFoot(practices ? 'practices' : 'targets')
               const step = practices
                 ? 'Placing practices…'

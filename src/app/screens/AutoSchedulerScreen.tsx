@@ -29,9 +29,11 @@ import {
 import { HttpError } from '../../common/errors'
 import { viewerTimezone } from '../../common/eventTime'
 import { isRecord } from '../../common/groupCreation'
+import { hasPracticeDates } from '../../common/practiceSettings'
 import {
   type GameToReschedule,
   type LatestPreview,
+  playingGroups,
   type PreviewRequest,
   type PreviewRun,
   rescheduleReasonLabel
@@ -55,6 +57,7 @@ import {
 } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { EasedHolds } from '../components/EasedHolds'
 import { FieldRowsCard } from '../components/FieldRowsCard'
 import type { NumberColumn } from '../components/GridNumberCell'
 import { InPlaceFade } from '../components/InPlaceFade'
@@ -103,7 +106,11 @@ import {
   useInterleagueView
 } from './InterleagueGamesTable'
 import { NeedsSeason } from './NeedsSeason'
-import { waitForPracticeSettings } from './practiceSettingsWrites'
+import {
+  everyPracticeSettingsSettled,
+  practiceSettingsSettled,
+  waitForPracticeSettings
+} from './practiceSettingsWrites'
 import { ScheduleClearSheet } from './ScheduleClearSheet'
 import { gameTimeLabel } from './SchedulePreviewScreen'
 import {
@@ -285,6 +292,58 @@ function divisionsToSend(
   })
 }
 
+/** A division built for its practices alone, whatever its group plays. */
+const isPracticesOnly = ({
+  settings,
+  practices
+}: Pick<SetupDivision, 'settings' | 'practices'>): boolean =>
+  settings.regularGames === 0 && practices?.scheduled === true
+
+/** What a run's divisions already have ahead that a build made. */
+interface Existing {
+  games: number
+  practices: number
+}
+
+/** What the question about them says, by the kinds there are. */
+export function existingWords({ games, practices }: Existing): {
+  title: string
+  replace: string
+  workAround: string
+} {
+  const some = (count: number, one: string): string =>
+    `${count} ${one}${count === 1 ? '' : 's'}`
+  const there =
+    games === 0
+      ? some(practices, 'upcoming practice')
+      : [
+          some(games, 'upcoming game'),
+          ...(practices === 0 ? [] : [some(practices, 'practice')])
+        ].join(' and ')
+  const title = `${there} ${games + practices === 1 ? 'is' : 'are'} already scheduled`
+  if (practices === 0)
+    return {
+      title,
+      replace:
+        'Schedule your league’s upcoming games again. Played games, and games a team outside the league agreed to, stay.',
+      workAround: 'Keep every upcoming game and schedule around it.'
+    }
+  if (games === 0)
+    return {
+      title,
+      replace:
+        'Schedule your league’s upcoming practices again. Practices entered by hand stay.',
+      workAround: 'Keep every upcoming practice and schedule around it.'
+    }
+  return {
+    title,
+    replace:
+      'Schedule your league’s upcoming games and practices again. Played games, games a team outside the league agreed to, and practices entered by hand stay.',
+    workAround:
+      'Keep every upcoming game and practice and schedule around them.'
+  }
+}
+
 /** The fields the run's divisions chose, one that two leagues use once. */
 function runFields(
   leagues: ReadonlyArray<{ fields: SetupField[]; divisions: SetupDivision[] }>
@@ -316,7 +375,6 @@ export function AutoSchedulerScreen({
   onFieldManager,
   onOpenDivision,
   onOpenDivisionPage,
-  onOpenPracticePreview,
   onOpenPreview,
   onOpenRanks,
   onNotice
@@ -345,7 +403,6 @@ export function AutoSchedulerScreen({
   ) => void
   /** Opens a division's own page. */
   onOpenDivisionPage: (divisionId: string) => void
-  onOpenPracticePreview: (previewId: string, seasonId?: string) => void
   onOpenPreview: (previewId: string, seasonId?: string) => void
   /** Opens a league's field priorities, for games or for practices. */
   onOpenRanks: (leagueId: string, kind: RankKind, seasonId?: string) => void
@@ -383,7 +440,7 @@ export function AutoSchedulerScreen({
   }>({ name: 'Your league', imageUrl: null })
   // Drawn while hidden, for its way out to be over before a build's window
   // comes.
-  const [asking, setAsking] = useState<{ existing: number; open: boolean }>()
+  const [asking, setAsking] = useState<{ existing: Existing; open: boolean }>()
   // A build runs in the modal, which shows its log and its time limit.
   const scheduleBuild = useScheduleBuild(client, leagueId)
   // A build being readied (the flush, the pending saves and the checks)
@@ -556,8 +613,12 @@ export function AutoSchedulerScreen({
       if (scheduled == null) seasonsRead.current = undefined
       return scheduled
     }
-    // A number just typed on a priority table is in what this reads.
-    const settled = fieldRanksSettled(client)
+    // A number just typed on a priority table is in what this reads, and so
+    // are practice dates just saved.
+    const settled = Promise.all([
+      fieldRanksSettled(client),
+      everyPracticeSettingsSettled(client)
+    ])
     const scheduled = settled.then(toSchedule)
     reading.current = Promise.all([
       settled.then(async () => {
@@ -609,13 +670,33 @@ export function AutoSchedulerScreen({
     )
   }, [client, leagueId, seasonId, revision, reveals, begin])
   /**
-   * Builds a preview in the modal and opens it. A first build of divisions
-   * that already have upcoming games asks whether to replace them or work
-   * around them.
+   * Waits for the practice settings on their way in every league of the run,
+   * and answers whether each division waited for has practice dates now, which
+   * its setup may not say yet. A save that failed is thrown.
    */
-  const build = async (
-    request: PreviewRequest | 'practices'
-  ): Promise<void> => {
+  const practicesStored = async (): Promise<Map<string, boolean>> => {
+    const ids = [
+      setupNow.current,
+      ...schedulerRun(client, leagueId).leagues.map(({ setup }) => setup)
+    ].flatMap(setup => setup?.divisions.map(({ id }) => id) ?? [])
+    const saved = await Promise.all(
+      ids.map(async id => await practiceSettingsSettled(client, id))
+    )
+    await waitForPracticeSettings(client, ids)
+    return new Map(
+      ids.flatMap((id, index) => {
+        const settings = saved[index]
+        return settings === undefined ? [] : [[id, hasPracticeDates(settings)]]
+      })
+    )
+  }
+  /**
+   * Builds a preview in the modal and opens it: the games, then in a full
+   * build the practices of every division that has practice dates. A first
+   * build of divisions that already have upcoming ones asks whether to replace
+   * them or work around them.
+   */
+  const build = async (request: PreviewRequest): Promise<void> => {
     if (readyingRef.current) return
     readyingRef.current = true
     setReadying(true)
@@ -626,6 +707,11 @@ export function AutoSchedulerScreen({
       // cell, lands first, so the build reads the numbers the grid shows.
       await saved()
       await fieldRanksSettled(client)
+      // A partial build makes no practices and waits for none.
+      const practiced =
+        request.mode === 'full'
+          ? await practicesStored()
+          : new Map<string, boolean>()
       // What it schedules, as those saves stored it.
       const state = schedulerRun(client, leagueId)
       const { groups } = state
@@ -649,23 +735,30 @@ export function AutoSchedulerScreen({
               {
                 ...league,
                 fields: setup.fields,
-                divisions: scheduledDivisions(setup, groups).map(item => ({
-                  ...item,
-                  ...stored.current.get(item.id)
-                }))
+                divisions: scheduledDivisions(setup, groups).map(item => {
+                  const kept = { ...item, ...stored.current.get(item.id) }
+                  const scheduled = practiced.get(item.id)
+                  return scheduled === undefined || item.practices == null
+                    ? kept
+                    : { ...kept, practices: { ...item.practices, scheduled } }
+                })
               }
             ]
       )
       // A partial build places only its own games, whatever the grid asks for.
-      if (request !== 'practices' && request.mode === 'full') {
+      if (request.mode === 'full') {
+        const named = leagues.flatMap(({ name, divisions }) =>
+          divisions.map(division => ({
+            ...division,
+            name: `${name} ${division.name}`
+          }))
+        )
+        const practicesOnly = new Set(
+          named.filter(isPracticesOnly).map(({ id }) => id)
+        )
         const over = overTotal(
-          groups,
-          leagues.flatMap(({ name, divisions }) =>
-            divisions.map(division => ({
-              ...division,
-              name: `${name} ${division.name}`
-            }))
-          )
+          playingGroups(groups, id => !practicesOnly.has(id)),
+          named
         )
         if (over != null) {
           notice.current?.(over, 'error')
@@ -681,9 +774,6 @@ export function AutoSchedulerScreen({
         )
           return
       }
-      const divisionIds = (leagues[0]?.divisions ?? []).map(({ id }) => id)
-      if (request === 'practices')
-        await waitForPracticeSettings(client, divisionIds)
       const scheduled: PreviewRun = {
         leagues: leagues.flatMap(({ id, seasonId, divisions }) =>
           seasonId == null
@@ -699,27 +789,31 @@ export function AutoSchedulerScreen({
         groups: [...groups],
         countInBoth: state.countInBoth
       }
-      const run =
-        request === 'practices'
-          ? scheduleBuild.runPractices(divisionIds)
-          : scheduleBuild.run(
-              { ...request, run: scheduled },
-              { leagues: scheduled.leagues.length, groups: groups.length }
-            )
+      const run = scheduleBuild.run(
+        { ...request, run: scheduled },
+        { leagues: scheduled.leagues.length, groups: groups.length }
+      )
       readyingRef.current = false
       setReadying(false)
       const preview = await run
-      if (preview != null) {
-        if (request === 'practices') onOpenPracticePreview(preview.id, season)
-        else onOpenPreview(preview.id, season)
-      }
+      if (preview != null) onOpenPreview(preview.id, season)
     } catch (failure) {
       const details =
         failure instanceof HttpError && isRecord(failure.details)
           ? failure.details
           : undefined
       if (details != null && typeof details.existingGames === 'number')
-        setAsking({ existing: details.existingGames, open: true })
+        setAsking({
+          existing: {
+            games: details.existingGames,
+            // Left out by a server that builds games alone.
+            practices:
+              typeof details.existingPractices === 'number'
+                ? details.existingPractices
+                : 0
+          },
+          open: true
+        })
       else failed(failure)
     } finally {
       readyingRef.current = false
@@ -1026,7 +1120,6 @@ export function AutoSchedulerScreen({
     fields: row.setup?.fields ?? [],
     divisions: row.setup == null ? [] : scheduledDivisions(row.setup, groups)
   }))
-  const divisions = scheduled[0].divisions
   // A build can place again only the games of the divisions it schedules.
   const divisionIds = new Set(
     scheduled.flatMap(league => league.divisions.map(({ id }) => id))
@@ -1534,45 +1627,41 @@ export function AutoSchedulerScreen({
           )}
         </MovedReveal>
         <Moved style={styles.section}>
-          <Button
-            label="Build schedule"
-            disabled={busy || building || partial || !buildable(checks)}
-            onPress={() => {
-              build({ mode: 'full' }).catch(() => undefined)
-            }}
-          />
-          <Button
-            label="Build practices"
-            disabled={busy || building || stale || divisions.length === 0}
-            kind="secondary"
-            onPress={() => {
-              build('practices').catch(() => undefined)
-            }}
-          />
-          <Button
-            label="Clear games and practices…"
-            kind="secondary"
-            disabled={busy || building || stale || setup.divisions.length === 0}
-            onPress={() => {
-              setClearing(true)
-            }}
-          />
-          <Button
-            label="Send notifications…"
-            kind="secondary"
-            // A league still to be read has divisions the sheet would miss.
-            disabled={
-              busy ||
-              building ||
-              stale ||
-              partial ||
-              rows.every(row => row.setup?.divisions.length === 0)
-            }
-            onPress={() => {
-              setSentForLeague(undefined)
-              setSending(true)
-            }}
-          />
+          <EasedHolds>
+            <Button
+              label="Build Schedule"
+              disabled={busy || building || partial || !buildable(checks)}
+              onPress={() => {
+                build({ mode: 'full', practices: true }).catch(() => undefined)
+              }}
+            />
+            <Button
+              label="Clear games and practices…"
+              kind="secondary"
+              disabled={
+                busy || building || stale || setup.divisions.length === 0
+              }
+              onPress={() => {
+                setClearing(true)
+              }}
+            />
+            <Button
+              label="Send notifications…"
+              kind="secondary"
+              // A league still to be read has divisions the sheet would miss.
+              disabled={
+                busy ||
+                building ||
+                stale ||
+                partial ||
+                rows.every(row => row.setup?.divisions.length === 0)
+              }
+              onPress={() => {
+                setSentForLeague(undefined)
+                setSending(true)
+              }}
+            />
+          </EasedHolds>
         </Moved>
         <MovedReveal shown={sentForLeague === leagueId} gapBefore={gap}>
           <Text accessibilityLiveRegion="polite" style={styles.meta}>
@@ -1600,29 +1689,31 @@ export function AutoSchedulerScreen({
               </ListCard>
             </CardThemeScope>
           </View>
-          <Button
-            label="Recalculate just these teams"
-            disabled={busy || building || partial}
-            onPress={() => {
-              build({
-                mode: 'partial',
-                existing: 'replace',
-                teamIds: [
-                  ...new Set(
-                    listed.flatMap(game => [game.homeTeamId, game.awayTeamId])
-                  )
-                ]
-              }).catch(() => undefined)
-            }}
-          />
-          <Button
-            label="Recalculate everything"
-            kind="secondary"
-            disabled={busy || building || partial || !buildable(checks)}
-            onPress={() => {
-              build({ mode: 'full' }).catch(() => undefined)
-            }}
-          />
+          <EasedHolds>
+            <Button
+              label="Recalculate just these teams"
+              disabled={busy || building || partial}
+              onPress={() => {
+                build({
+                  mode: 'partial',
+                  existing: 'replace',
+                  teamIds: [
+                    ...new Set(
+                      listed.flatMap(game => [game.homeTeamId, game.awayTeamId])
+                    )
+                  ]
+                }).catch(() => undefined)
+              }}
+            />
+            <Button
+              label="Recalculate everything"
+              kind="secondary"
+              disabled={busy || building || partial || !buildable(checks)}
+              onPress={() => {
+                build({ mode: 'full', practices: true }).catch(() => undefined)
+              }}
+            />
+          </EasedHolds>
         </MovedReveal>
       </View>
     </MoveScope>,
@@ -1663,27 +1754,30 @@ export function AutoSchedulerScreen({
       {asking != null && (
         <ChoiceSheet
           visible={asking.open}
-          title={`These divisions already have ${asking.existing === 1 ? 'an upcoming game' : `${asking.existing} upcoming games`}`}
+          title={existingWords(asking.existing).title}
           choices={[
             {
               label: 'Replace them',
               opensModal: true,
-              detail:
-                'Schedule your league’s upcoming games again. Played games, and games a team outside the league agreed to, stay.',
+              detail: existingWords(asking.existing).replace,
               onPress: () => {
-                build({ mode: 'full', existing: 'replace' }).catch(
-                  () => undefined
-                )
+                build({
+                  mode: 'full',
+                  existing: 'replace',
+                  practices: true
+                }).catch(() => undefined)
               }
             },
             {
               label: 'Work around them',
               opensModal: true,
-              detail: 'Keep every upcoming game and schedule around it.',
+              detail: existingWords(asking.existing).workAround,
               onPress: () => {
-                build({ mode: 'full', existing: 'workAround' }).catch(
-                  () => undefined
-                )
+                build({
+                  mode: 'full',
+                  existing: 'workAround',
+                  practices: true
+                }).catch(() => undefined)
               }
             }
           ]}

@@ -42,7 +42,7 @@ export async function savePracticeDraft(
  * screen that shows what was saved. Answers with the settings the last save
  * stored, or undefined when there was no save to wait for or the last one
  * failed, for the screen to read them itself. A save that failed is left
- * stored, so the next practice build, or the practices screen as it opens,
+ * stored, so the next build, or the practices screen as it opens,
  * still learns of it from `waitForPracticeSettings`.
  */
 export async function practiceSettingsSettled(
@@ -60,6 +60,21 @@ export async function practiceSettingsSettled(
     // save sent meanwhile is waited for too.
     if (divisions.get(divisionId) === current) return undefined
   }
+}
+
+/**
+ * Waits until no division's practice settings are on their way, for what
+ * reads a league's setup, which says who has practice dates. A save that
+ * failed holds it up no longer, and stays for its reader.
+ */
+export async function everyPracticeSettingsSettled(
+  client: TeamStationClient
+): Promise<void> {
+  await Promise.all(
+    [...(writes.get(client)?.keys() ?? [])].map(
+      async divisionId => await practiceSettingsSettled(client, divisionId)
+    )
+  )
 }
 
 export async function waitForPracticeSettings(

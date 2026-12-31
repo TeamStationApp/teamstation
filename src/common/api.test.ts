@@ -1,12 +1,9 @@
-import assert from 'node:assert/strict'
-
 import { expect } from 'chai'
 import { asString } from 'cleaners'
 import { describe, it } from 'mocha'
 
 import { mintedRosterEntry } from '../test/mintedRosterEntry'
 import { testPasswordParameters } from '../test/passwordFixtures'
-import { practiceDeviceFixture } from '../test/practiceDeviceFixture'
 import { asAccountSettings } from './accountSettings'
 import {
   asAccountAffiliations,
@@ -42,7 +39,6 @@ import { HttpError, isUpdateRequired } from './errors'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from './gameSocket'
 import { asGumboPlay } from './gumboPlay'
 import { asNodeAccount } from './nodeAdministration'
-import type { PracticeResult } from './practicePreviews'
 import { asGroupDetail, asPublicGroup } from './publicGroups'
 import { halfOutcomes, lineScore } from './scoring/linescore'
 import { userIdOfGumbo } from './userId'
@@ -5915,159 +5911,49 @@ describe('the request deadline', function () {
 })
 
 describe('practice preview client', () => {
-  const input = practiceDeviceFixture()
-  const prepared = { id: 'ppv/march', input }
   const preview = {
-    id: prepared.id,
+    id: 'ppv/march',
     leagueId: 'lea/spring',
     status: 'open',
     teamNames: { hawks: 'Hawks' },
     divisionNames: { spring: 'Spring' },
     fieldNames: { north: 'North field' },
-    timezones: { spring: 'UTC' }
+    timezones: { spring: 'UTC' },
+    joinedTeamIds: {},
+    bookedOver: {},
+    practices: [],
+    shortfalls: []
   }
   const path = '/practice-previews/ppv%2Fmarch'
-  const prepare = '/leagues/lea%2Fspring/practice-previews/preparations'
-  function clientFor(
-    reply: (method: string, url: string, body: unknown) => [number, unknown]
-  ): TeamStationClient {
-    return new TeamStationClient({
+
+  it('reads, publishes and discards a preview an installed app built', async () => {
+    const calls: string[] = []
+    const client = new TeamStationClient({
       baseUrl: '/api/v1',
       fetch: async (url, options) => {
-        const [status, body] = reply(
-          options?.method ?? 'GET',
-          asString(url).slice('/api/v1'.length),
-          options?.body == null ? undefined : JSON.parse(asString(options.body))
-        )
-        return new Response(status === 204 ? null : JSON.stringify(body), {
-          status
-        })
+        const method = options?.method ?? 'GET'
+        const asked = asString(url).slice('/api/v1'.length)
+        calls.push(method + ' ' + asked)
+        return method === 'DELETE'
+          ? new Response(null, { status: 204 })
+          : new Response(
+              JSON.stringify({
+                ...preview,
+                status: method === 'POST' ? 'published' : 'open'
+              })
+            )
       }
     })
-  }
-  it('prepares selected divisions, places on the device, saves the times and acts on the preview', async () => {
-    const calls: string[] = []
-    const progress: string[] = []
-    let result: PracticeResult = { practices: [], shortfalls: [] }
-    const client = clientFor((method, url, body) => {
-      calls.push(method + ' ' + url)
-      if (url === prepare) {
-        expect(body).deep.equals({
-          divisionIds: ['spring'],
-          supportsRunInput: true
-        })
-        return [200, prepared]
-      }
-      if (method === 'PUT') {
-        result = body as PracticeResult
-        expect(result.practices).has.length(1)
-        expect(result.practices[0]).includes({
-          teamId: 'hawks',
-          fieldId: 'north',
-          startAt: '2027-03-01T16:00:00.000Z',
-          endAt: '2027-03-01T17:30:00.000Z'
-        })
-        expect(result.shortfalls).deep.equals([])
-      }
-      return method === 'DELETE'
-        ? [204, null]
-        : [
-            200,
-            {
-              ...preview,
-              ...result,
-              status: url.endsWith('/publications') ? 'published' : 'open'
-            }
-          ]
-    })
-    const built = await client.buildPracticePreview(
-      preview.leagueId,
-      ['spring'],
-      {
-        onProgress: event => {
-          if (event.kind === 'phase-start' || event.kind === 'phase')
-            progress.push(event.kind + ' ' + event.phase)
-        }
-      }
-    )
-    expect(built.practices).deep.equals(result.practices)
-    expect(await client.practicePreview(prepared.id)).deep.equals(built)
-    expect((await client.publishPracticePreview(prepared.id)).status).equals(
+    expect(await client.practicePreview(preview.id)).deep.equals(preview)
+    expect((await client.publishPracticePreview(preview.id)).status).equals(
       'published'
     )
-    await client.discardPracticePreview(prepared.id)
+    await client.discardPracticePreview(preview.id)
     expect(calls).deep.equals([
-      'POST ' + prepare,
-      'PUT ' + path + '/result',
       'GET ' + path,
       'POST ' + path + '/publications',
       'DELETE ' + path
     ])
-    expect(progress).deep.equals([
-      'phase-start preparing',
-      'phase preparing',
-      'phase-start practices',
-      // Its one week.
-      'phase-start practices',
-      'phase practices',
-      'phase-start upload',
-      'phase upload'
-    ])
-  })
-  it('discards a preparation on cancellation or an engine failure', async () => {
-    for (const cancel of [true, false]) {
-      const calls: string[] = []
-      const stop = new AbortController()
-      const client = clientFor((method, url) => {
-        calls.push(method + ' ' + url)
-        if (method === 'DELETE') return [204, null]
-        if (cancel) stop.abort()
-        return [200, cancel ? prepared : { ...prepared, input: {} }]
-      })
-      await assert.rejects(
-        client.buildPracticePreview(preview.leagueId, ['spring'], {
-          signal: stop.signal
-        })
-      )
-      expect(calls).deep.equals([
-        'POST ' + prepare,
-        'DELETE ' + path + '/preparation'
-      ])
-      if (cancel) {
-        await assert.rejects(
-          client.buildPracticePreview(preview.leagueId, ['spring'], {
-            signal: stop.signal
-          }),
-          /canceled/
-        )
-        expect(calls).has.length(2)
-      }
-    }
-  })
-  it('recovers the stored result when an upload response was lost, and propagates a refused result', async () => {
-    for (const kept of [true, false]) {
-      const calls: string[] = []
-      const client = clientFor((method, url) => {
-        calls.push(method + ' ' + url)
-        if (url === prepare) return [200, prepared]
-        if (method === 'PUT')
-          return [503, { code: 'unavailable', message: 'Could not save' }]
-        if (method === 'DELETE')
-          return kept
-            ? [409, { code: 'conflict', message: 'Already built' }]
-            : [204, null]
-        return [200, { ...preview, practices: [], shortfalls: [] }]
-      })
-      const build = client.buildPracticePreview(preview.leagueId, ['spring'])
-      if (kept) expect((await build).id).equals(prepared.id)
-      else await assert.rejects(build, /Could not save/)
-      expect(calls).deep.equals([
-        'POST ' + prepare,
-        'PUT ' + path + '/result',
-        'DELETE ' + path + '/preparation',
-        ...(kept ? ['GET ' + path] : [])
-      ])
-    }
   })
 })
 
