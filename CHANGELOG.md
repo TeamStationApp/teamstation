@@ -22,6 +22,7 @@
 - changed: The app's surfaces stay translucent whatever the device's Reduce Transparency setting, or Android's high contrast text
 - changed: The Apple TV app moves in full and stays translucent whatever the Apple TV's Reduce Motion and Reduce Transparency settings
 - changed: Tests: the pictures of people's names and of the button icons are taken with the app's motion on, leaving out a line that pans and a knob that pulses
+- changed: Tests: the end-to-end tests of Reduce Transparency are gone, since the app no longer follows that setting
 - fixed: On Android, tapping back into Add People's Search users with a name still in it shows the accounts found again, under the field, without typing another letter
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost
 - fixed: On an Android phone with a hardware keyboard, tapping the field you are already typing in has the page follow the cursor again, as it did before the page was touched
