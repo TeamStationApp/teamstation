@@ -1,9 +1,16 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Platform } from 'react-native'
 
 import { defaultScoreboardSettings } from '../../../common/nodeSettings'
+import {
+  type FrameClock,
+  installFrameClock,
+  runFrames
+} from '../../../test/frameClock'
+import { FADE_IN_MS, FADE_OUT_MS } from '../../components/presenceMotion'
 import { getTheme, ThemeProvider, useTheme } from '../../theme/ThemeContext'
 import { MultiCamBar } from '../MultiCamBar'
 import {
@@ -13,7 +20,8 @@ import {
   exitTopClear,
   fractionOf,
   gridControls,
-  TrackStrips
+  TrackStrips,
+  WEB_CONTROLS_FADE
 } from './barParts'
 import { playerLayout } from './playerLayout'
 
@@ -344,5 +352,151 @@ describe('the full-screen controls (gridControls)', function () {
     const sound = icons.find(icon => icon.zone === 'audio')!
     const exit = icons.find(icon => icon.zone === 'corner')!
     expect(sound.y).closeTo(exit.y, 0.01)
+  })
+})
+
+describe('the way out, coming and going', function () {
+  const platform = Platform.OS
+  let frames: FrameClock
+  let closed: number
+
+  beforeEach(function () {
+    frames = installFrameClock()
+    closed = 0
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+  })
+
+  afterEach(async function () {
+    // Off the page before the clock its fade runs on.
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    frames.restore()
+    Platform.OS = platform
+  })
+
+  async function show(visible: boolean): Promise<void> {
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <ExitButton
+            visible={visible}
+            onPress={() => {
+              closed++
+            }}
+          />
+        </ThemeProvider>
+      )
+    })
+  }
+
+  const button = (): HTMLElement =>
+    host!.querySelector<HTMLElement>('[aria-label="Close"]')!
+  const box = (): HTMLElement => button().parentElement!
+  const opacity = (): number => Number(box().style.opacity)
+
+  /** What is drawn after each frame of `ms`. */
+  async function fade(ms: number): Promise<number[]> {
+    const seen: number[] = []
+    for (let passed = 0; passed < ms; passed += 16) {
+      await runFrames(frames, 16)
+      seen.push(opacity())
+    }
+    return seen
+  }
+
+  async function press(): Promise<void> {
+    await act(async () => {
+      button().click()
+    })
+  }
+
+  it('fades in from nothing and out again on a phone, never in one step', async function () {
+    Platform.OS = 'ios'
+    await show(false)
+    expect(opacity()).equals(0)
+
+    await show(true)
+    expect(opacity()).lessThan(0.5)
+    const coming = await fade(FADE_IN_MS + 48)
+    expect(coming.filter(one => one > 0 && one < 1)).length.at.least(5)
+    expect(coming).deep.equals([...coming].sort((a, b) => a - b))
+    expect(coming.at(-1)).equals(1)
+
+    await show(false)
+    expect(opacity()).greaterThan(0.5)
+    const going = await fade(FADE_OUT_MS + 48)
+    expect(going.filter(one => one > 0 && one < 1)).length.at.least(4)
+    expect(going).deep.equals([...going].sort((a, b) => b - a))
+    expect(going.at(-1)).equals(0)
+  })
+
+  it('turns back from where it is when called up again as it goes', async function () {
+    Platform.OS = 'ios'
+    await show(true)
+    expect(opacity()).equals(1)
+    await show(false)
+    await fade(32)
+    const left = opacity()
+    expect(left).within(0.01, 0.99)
+    await show(true)
+    const back = await fade(FADE_IN_MS + 48)
+    expect(Math.min(...back)).at.least(left)
+    expect(back.at(-1)).equals(1)
+  })
+
+  it('takes a tap from the moment it is called up, and none from the moment it goes', async function () {
+    Platform.OS = 'ios'
+    await show(false)
+    await press()
+    expect(closed).equals(0)
+    await show(true)
+    // Hardly drawn yet.
+    expect(opacity()).lessThan(0.5)
+    expect(button().getAttribute('tabindex')).equals('0')
+    await press()
+    expect(closed).equals(1)
+    await fade(FADE_IN_MS + 48)
+    await show(false)
+    // Still on the screen, on its way out.
+    expect(opacity()).greaterThan(0.5)
+    expect(getComputedStyle(box()).pointerEvents).equals('none')
+    expect(button().getAttribute('tabindex')).equals('-1')
+    await press()
+    expect(closed).equals(1)
+  })
+
+  it("fades by the page's own transition in a browser, with its bar's timing", async function () {
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <ExitButton visible onPress={() => undefined} />
+          <MultiCamBar
+            window={{ fromMs: 0, toMs: 100_000 }}
+            atMs={0}
+            angles={[]}
+            visible
+          />
+        </ThemeProvider>
+      )
+    })
+    const bar = host!
+      .querySelector('[role="slider"]')!
+      .closest('[aria-hidden]')!
+    for (const one of [box(), bar]) {
+      const {
+        transitionProperty,
+        transitionDuration,
+        transitionTimingFunction
+      } = getComputedStyle(one)
+      expect({
+        transitionProperty,
+        transitionDuration,
+        transitionTimingFunction
+      }).deep.equals(WEB_CONTROLS_FADE)
+    }
   })
 })

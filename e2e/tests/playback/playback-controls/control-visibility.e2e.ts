@@ -65,6 +65,19 @@ async function state(s: PlayerWeb, full: boolean): Promise<State> {
   })()`)) as State
 }
 
+/** Waits until the icons and the line are drawn whole: they fade in. */
+async function drawnWhole(s: PlayerWeb, full: boolean): Promise<void> {
+  await s.page.waitForFunction(
+    `(() => {
+      const icon = ${find('[data-testid="zoneIcon-replay_10"]', full)};
+      const line = ${find(full ? '[aria-label="Position in the game"]' : '[data-testid="gameVideoScrubLine"]', full)};
+      const faded = [icon?.parentElement, ${full ? "line?.closest('[aria-hidden]')" : 'line'}];
+      return faded.every(node => node != null && getComputedStyle(node).opacity === '1');
+    })()`,
+    { timeout: 5000 }
+  )
+}
+
 async function hold(s: PlayerWeb, b: Box): Promise<void> {
   const point = `${Math.round(b.x + b.w / 2)},${Math.round(b.y + b.h / 2)}`
   await s.m.dragAndDrop({
@@ -189,8 +202,10 @@ function controls(count: number, width: number, height: number) {
     )
     // At the actual icon, so its placement around the board is covered.
     await tapIn(s, reveal)
-    if (width === 402)
+    if (width === 402) {
+      await drawnWhole(s, full)
       await s.shot(`${count === 0 ? 'videos' : `fullscreen${count}`}-after.png`)
+    }
     expect((await state(s, full)).icons).equals(true)
     expect((await state(s, full)).line).equals(true)
     await pause(2300)

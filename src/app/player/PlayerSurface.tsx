@@ -12,6 +12,7 @@ import { seekTo } from './explicitSeek'
 import { SlowMoBadge } from './GestureFeedback'
 import {
   clock,
+  ControlsFade,
   getBarStyles,
   JumpToPresent,
   TrackStrips
@@ -590,16 +591,13 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       />
       {/* The scrub line follows the full-screen player's bar, with
           where the video is on the left and its length on the right. */}
-      <View
+      <ControlsFade
+        shown={playable && shown}
         testID="gameVideoScrubLine"
         pointerEvents={playable && shown ? 'box-none' : 'none'}
         accessibilityElementsHidden={!shown}
         importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
-        style={[
-          bar.bar,
-          styles.scrubLine,
-          { opacity: playable && shown ? 1 : 0 }
-        ]}
+        style={[bar.bar, styles.scrubLine]}
       >
         <Text pointerEvents="none" style={bar.time}>
           {clock((aimed ?? place.at) * 1000)}
@@ -644,7 +642,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
             }}
           />
         ) : null}
-      </View>
+      </ControlsFade>
       {/* Top right, stepped left of the full-screen icon while it shows. */}
       <SlowMoBadge
         rate={slow}
