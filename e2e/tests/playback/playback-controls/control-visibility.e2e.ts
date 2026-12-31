@@ -247,7 +247,9 @@ function controls(count: number, width: number, height: number) {
       await s.shot(`${count === 0 ? 'videos' : `fullscreen${count}`}-after.png`)
     expect(shown.icons, 'a tap shows the icons').equals(true)
     expect(shown.line, 'a tap shows the line').equals(true)
-    const scrubTap = async (): Promise<void> => await tapIn(s, scrub, 0.7)
+    const scrubTap = async (): Promise<void> => {
+      await tapIn(s, scrub, 0.7)
+    }
     const tapped = await hiddenThenShown(s, full, scrubTap)
     expect(tapped.hidden.icons, 'the icons hide again').equals(false)
     expect(tapped.hidden.line, 'the line hides again').equals(false)
@@ -263,11 +265,9 @@ function controls(count: number, width: number, height: number) {
     expect((await state(s, full)).seeks, 'visible scrub tap').greaterThan(
       tapped.hidden.seeks
     )
-    const dragged = await hiddenThenShown(
-      s,
-      full,
-      async () => await drag(s, scrub)
-    )
+    const dragged = await hiddenThenShown(s, full, async () => {
+      await drag(s, scrub)
+    })
     expect(dragged.shown.seeks, 'hidden scrub drag').equals(
       dragged.hidden.seeks
     )
@@ -275,11 +275,9 @@ function controls(count: number, width: number, height: number) {
     expect((await state(s, full)).seeks, 'visible scrub drag').greaterThan(
       dragged.hidden.seeks
     )
-    const muted = await hiddenThenShown(
-      s,
-      full,
-      async () => await tapIn(s, reveal)
-    )
+    const muted = await hiddenThenShown(s, full, async () => {
+      await tapIn(s, reveal)
+    })
     expect(muted.shown.muted, 'hidden audio').equals(muted.hidden.muted)
     expect((await state(s, full)).muted, 'visible audio').equals(
       !muted.hidden.muted
@@ -312,7 +310,9 @@ function controls(count: number, width: number, height: number) {
           'hidden corner'
         ).equals(count)
       },
-      async () => await hold(s, corner)
+      async () => {
+        await hold(s, corner)
+      }
     )
     await s.page.waitForFunction(
       `${GRID_VIDEOS}.length ${full ? '===' : '>'} 0`,
@@ -370,8 +370,12 @@ async function liveJump(ctx: HarnessContext): Promise<void> {
         const { hidden, shown } = await hiddenThenShown(
           s,
           full,
-          async () => await tapIn(s, jump),
-          async () => await hold(s, jump)
+          async () => {
+            await tapIn(s, jump)
+          },
+          async () => {
+            await hold(s, jump)
+          }
         )
         expect(shown.seeks, 'hidden live jump').equals(hidden.seeks)
         await pause(500)
@@ -419,7 +423,9 @@ function keyboard(key: 'enter' | 'space') {
         await s.m.pressKey({ key })
         expect(await s.page.evaluate(`${GRID_VIDEOS}.length`)).equals(0)
       },
-      async () => await s.m.pressKey({ key })
+      async () => {
+        await s.m.pressKey({ key })
+      }
     )
     expect(hidden.icons, 'hidden while it has the focus').equals(false)
     expect(shown.icons, 'a key on the hidden button shows it').equals(true)
