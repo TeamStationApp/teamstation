@@ -188,6 +188,8 @@ import { migration168LockScoredGames } from './168lockScoredGames'
 import { migration169OfficialResults } from './169officialResults'
 import { migration170GameTeamStats } from './170gameTeamStats'
 import { migration171AdvancedStats } from './171advancedStats'
+import { migration172SchedulePractices } from './172schedulePractices'
+import { migration173SchedulePracticeIndex } from './173schedulePracticeIndex'
 
 /** Every migration, in the order they were written. */
 export const migrations: Migration[] = [
@@ -379,5 +381,7 @@ export const migrations: Migration[] = [
   migration168LockScoredGames,
   migration169OfficialResults,
   migration170GameTeamStats,
-  migration171AdvancedStats
+  migration171AdvancedStats,
+  migration172SchedulePractices,
+  migration173SchedulePracticeIndex
 ]

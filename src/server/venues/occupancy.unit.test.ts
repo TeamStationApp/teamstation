@@ -276,5 +276,17 @@ describe('whose booking each booking is', () => {
         booking => booking.key
       )
     ).deep.equals(['practice-field:owners', 'practice-field:loose'])
+    // Unless the visitors' league is one of a run that makes practices too.
+    expect(
+      teamEventBookings(holds, new Set(), {
+        leagueId: 'lea_own',
+        owners,
+        run: new Set(['lea_own', 'lea_x'])
+      }).map(booking => [booking.key, booking.soft])
+    ).deep.equals([
+      ['practice-field:owners', undefined],
+      ['practice-field:visitors', undefined],
+      ['practice-field:loose', undefined]
+    ])
   })
 })

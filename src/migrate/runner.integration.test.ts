@@ -133,8 +133,14 @@ describe('migrations', function () {
     expect(second.alreadyApplied.length).equals(migrations.length)
   })
 
-  it('rolls back the advanced stats, the game team stats, the official results, the locks of scored games, the Game Rules, the game recaps, the managed teams that play, the schedule indexes, the games between divisions, the cross schedule, the field ranks, the practice windows, the season of drafts and assessments, the season players, the thin seasons, the division rename, the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
+  it('rolls back the index of a schedule’s practices, the schedule’s practices, the advanced stats, the game team stats, the official results, the locks of scored games, the Game Rules, the game recaps, the managed teams that play, the schedule indexes, the games between divisions, the cross schedule, the field ranks, the practice windows, the season of drafts and assessments, the season players, the thin seasons, the division rename, the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
     await migrateUp(pool, migrations)
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '173schedulePracticeIndex'
+    ])
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '172schedulePractices'
+    ])
     expect(await migrateDown(pool, migrations)).deep.equals([
       '171advancedStats'
     ])
@@ -933,7 +939,9 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '168lockScoredGames',
           '169officialResults',
           '170gameTeamStats',
-          '171advancedStats'
+          '171advancedStats',
+          '172schedulePractices',
+          '173schedulePracticeIndex'
         ])
       expect(result.alreadyApplied).deep.equals(priorNames)
       const { rows } = await pool.query(
