@@ -605,11 +605,14 @@ class Web {
 
 async function setUp(
   ctx: HarnessContext,
-  { holdHealth = false } = {}
+  { holdHealth = false, observeNetwork = false } = {}
 ): Promise<{ fixture: Lineup; coach: Web }> {
   const fixture = await lineupWorld(ctx)
   const session = withReader(
-    await ctx.browser({ width: WIDTH, height: HEIGHT })
+    await ctx.browser(
+      { width: WIDTH, height: HEIGHT },
+      observeNetwork ? { observeNetwork } : undefined
+    )
   )
   session.page.setDefaultTimeout(30000)
   return { fixture, coach: new Web(ctx, session, fixture, holdHealth) }
@@ -1478,6 +1481,85 @@ export default defineHarness({
         }
       )
       await stop()
+    },
+
+    // The scorekeeper changes only the other team under a coach's edit: first
+    // with the game's first save, then once both sides have a record.
+    'c14-other-team-no-warning': async ctx => {
+      const { fixture, coach } = await setUp(ctx, { observeNetwork: true })
+      const { network } = coach.session
+      await coach.as('headCoach')
+      await coach.coachGame()
+      await coach.tap('Lineup', 'tab')
+      await coach.page.waitForSelector('[data-roster-target="lineup-0"]')
+      await coach.tap('Remove Canha')
+      await coach.page.waitForSelector('[aria-label="Remove Canha"]', {
+        hidden: true
+      })
+      const mine = await coach.lineup()
+      expect(mine).deep.equals(HOSTS.filter(name => name !== 'Canha'))
+      const api = await clientAs(ctx, fixture, 'headCoach')
+      expect((await api.gameLineups(fixture.gameId)).home.current).equals(null)
+      const visitors = async (): Promise<string[]> =>
+        (await api.gameLineups(fixture.gameId)).away.current.batters.map(
+          (player: any) =>
+            VISITORS.find(name => String(player.name).includes(name))
+        )
+      let theirs = VISITORS
+      for (const nth of ['first', 'second']) {
+        await network.settled({ idleMs: 500 })
+        const since = await network.mark()
+        theirs = [theirs[1], theirs[2], theirs[0], ...theirs.slice(3)]
+        await score(ctx, fixture, game => {
+          const order = [...game.liveData.boxscore.teams.away.battingOrder]
+          order.splice(2, 0, order.shift())
+          return [{ type: 'lineup', kind: 'battingOrder', side: 'away', order }]
+        })
+        // His page has been told of it over the game socket.
+        let frame
+        for (let left = 60; frame == null; left--) {
+          expect(left, `the ${nth} change was heard`).greaterThan(0)
+          await sleep(250)
+          ;[frame] = await network.frames(
+            {
+              url: '/socket',
+              where: ({ direction, payload }) =>
+                direction === 'received' &&
+                String(payload).includes('"kind":"lineups"')
+            },
+            { since }
+          )
+        }
+        await network.settled({ idleMs: 1000 })
+        await coach.shot(`opponent-change-${nth}.png`)
+        expect(
+          await coach.page.$('[data-testid="Roster conflict"]'),
+          `a warning after the ${nth} change`
+        ).equals(null)
+        const { seq } = frame
+        const reads = await network.exchanges(
+          {
+            url: `/api/v1/games/${fixture.gameId}/lineups`,
+            method: 'GET',
+            where: request => request.seq > seq
+          },
+          { since }
+        )
+        expect(reads.length, 'reads of the lineups after it').equals(0)
+        expect(await coach.lineup()).deep.equals(mine)
+        expect(await coach.saveDisabled()).equals(false)
+        expect(await visitors()).deep.equals(theirs)
+      }
+      await coach.tapEnabled('Save Rosters')
+      await coach.waitSave(true)
+      await network.settled({ idleMs: 1000 })
+      const stored = await api.gameLineups(fixture.gameId)
+      expect(
+        stored.home.current.batters.map((player: any) =>
+          HOSTS.find(name => String(player.name).includes(name))
+        )
+      ).deep.equals(mine)
+      expect(await visitors()).deep.equals(theirs)
     },
 
     // E7: nothing edited, the coach's bar is Save Rosters, dark, and the
