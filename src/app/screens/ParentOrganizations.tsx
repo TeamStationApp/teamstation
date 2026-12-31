@@ -1,11 +1,11 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Text } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { PublicGroup } from '../../common/publicGroups'
 import { SectionHeader } from '../components'
-import { CardThemeScope } from '../components/ActionRow'
-import { MotionListCard } from '../components/MotionListCard'
+import { EasedHolds } from '../components/EasedHolds'
+import { FieldRowsCard } from '../components/FieldRowsCard'
 import { Reveal } from '../components/Reveal'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { GroupRelationshipRow } from './GroupRelationshipRow'
@@ -56,20 +56,28 @@ export function ParentOrganizations({
     onRefused?.(breaker.error)
   }, [onRefused, breaker.error])
   const error = refused ?? breaker.error
+  // Leagues and divisions have ids of their own, which may be the same.
+  const rows = useMemo(
+    () =>
+      parents.map(parent => ({ id: `${parent.kind}:${parent.id}`, parent })),
+    [parents]
+  )
   return (
     <>
-      <Reveal
-        shown={parents.length > 0}
-        gapBefore={gapBefore}
-        style={styles.section}
-        testID="parent-organizations"
-      >
-        <SectionHeader title="Parent Organizations" />
-        <CardThemeScope>
-          <MotionListCard testID="parent-organizations-card">
-            {parents.map(parent => (
+      {/* Every Leave goes faint and comes back by easing around a review. */}
+      <EasedHolds>
+        <Reveal
+          shown={parents.length > 0}
+          gapBefore={gapBefore}
+          style={styles.section}
+          testID="parent-organizations"
+        >
+          <SectionHeader title="Parent Organizations" />
+          <FieldRowsCard
+            fields={rows}
+            testID="parent-organizations-card"
+            row={({ parent }) => (
               <GroupRelationshipRow
-                key={`${parent.kind}:${parent.id}`}
                 group={parent}
                 label={`Leave ${parent.name}`}
                 disabled={breaker.busy}
@@ -81,15 +89,15 @@ export function ParentOrganizations({
                   )
                 }}
               />
-            ))}
-          </MotionListCard>
-        </CardThemeScope>
-        <Reveal shown={error !== ''} gapBefore={theme.rem(SECTION_GAP_REM)}>
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
+            )}
+          />
+          <Reveal shown={error !== ''} gapBefore={theme.rem(SECTION_GAP_REM)}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {error}
+            </Text>
+          </Reveal>
         </Reveal>
-      </Reveal>
+      </EasedHolds>
       {breaker.sheet}
     </>
   )
