@@ -769,7 +769,10 @@ export function RosterEditor({
       )
     }
   }
-  useEffect(() => {
+  // In the commit itself, and before `onHeldChange`: a screen that draws a read
+  // it had put off, as the draft is clean again, would otherwise get this draft
+  // after its own.
+  useLayoutEffect(() => {
     onDraftChange?.({
       draft,
       side,
