@@ -696,10 +696,8 @@ export function setup(m: Setup): void {
       on: [{ type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] }],
       tools: { node: '24', xcode: '27.3', rust: '1.98.0' },
       timeout: '30m',
-      run: async ctx => {
-        await ctx.sh('node scripts/chatCryptoBuild.mjs node', {
-          env: rustEnvironment()
-        })
+      run: buildAddon
+    })
         await ctx.sh('shasum -a 256 src/common/chatCrypto/node/chat_crypto.node')
         await ctx.artifacts.save(
           'chat-crypto-node',
@@ -1262,6 +1260,17 @@ export async function buildTv(ctx: Stage): Promise<void> {
   await ctx.artifacts.save('tvos-ipa', archived.ipa)
   await ctx.artifacts.save('tvos-dsym', archived.dsyms)
   await ctx.publish({ app: TV_APP, platform: 'tvos', path: archived.ipa })
+}
+
+export async function buildAddon(ctx: Stage): Promise<void> {
+  await ctx.sh('node scripts/chatCryptoBuild.mjs node', {
+    env: rustEnvironment()
+  })
+  await ctx.sh('shasum -a 256 src/common/chatCrypto/node/chat_crypto.node')
+  await ctx.artifacts.save(
+    'chat-crypto-node',
+    'src/common/chatCrypto/node/chat_crypto.node'
+  )
 }
 
 export async function coverTv(ctx: Stage): Promise<void> {
