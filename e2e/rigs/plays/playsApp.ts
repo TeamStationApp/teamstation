@@ -255,8 +255,10 @@ export interface PagePosition {
 }
 
 /** The page under the game's pills: the scroller that holds the stream. */
-export async function pagePosition(app: PlaysApp): Promise<PagePosition> {
-  return await app.web.page.evaluate(() => {
+export async function pagePosition(
+  app: Pick<PlaysApp, 'web'>
+): Promise<PagePosition> {
+  return await app.web.web.evaluate(() => {
     const content = document.querySelector('[data-testid="eventTabContent"]')
     let page: Element | null = content
     while (page != null) {
@@ -282,8 +284,10 @@ export async function pagePosition(app: PlaysApp): Promise<PagePosition> {
 }
 
 /** Whether the Latest play button is drawn and not faded out. */
-export async function latestShown(app: PlaysApp): Promise<boolean> {
-  return await app.web.page.evaluate(() => {
+export async function latestShown(
+  app: Pick<PlaysApp, 'web'>
+): Promise<boolean> {
+  return await app.web.web.evaluate(() => {
     const button = document.querySelector('[data-testid="plays-latest"]')
     if (button == null) return false
     let node: Element | null = button
