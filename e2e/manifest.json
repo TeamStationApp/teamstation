@@ -34689,6 +34689,47 @@
       "file": "e2e/tests/messaging/web-chat/conversation-list.e2e.ts"
     },
     {
+      "id": "messaging/web-chat/conversation-list#pill-upper-right",
+      "title": "The chat list’s scope pills, bands, row menu and touch handling in the browser",
+      "kind": "e2e",
+      "covers": [
+        "src/app/chat/ChatWorkspace.tsx",
+        "src/app/chat/ChatListScreen.tsx",
+        "src/app/chat/ConversationScreen.tsx",
+        "src/app/chat/MessageBubble.tsx",
+        "src/app/chat/chatWorkspaceModel.ts",
+        "src/app/chat/ConversationMenu.tsx",
+        "src/app/chat/chatModel.ts",
+        "src/app/chat/chatWebInteractions.ts",
+        "src/app/chat/NewDmScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "web-chat"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "messaging/web-chat/conversation-list",
+      "file": "e2e/tests/messaging/web-chat/conversation-list.e2e.ts"
+    },
+    {
       "id": "messaging/web-chat/conversation-list#scope-pills-and-row-menu-narrow",
       "title": "The chat list’s scope pills, bands, row menu and touch handling in the browser",
       "kind": "e2e",
