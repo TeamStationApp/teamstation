@@ -1675,6 +1675,22 @@ describe("saving a side's lineup (U8)", function () {
       const seen = await save(games.seen, SCORER, hosts)
       expect(seen.status, JSON.stringify(seen.body)).equals(200)
       expect(await awayBatters(games.seen)).deep.equals([...order].reverse())
+      // Neither save arranged the visitors. The scorekeeper's next one puts
+      // them in the roster order he was not shown, which tells it from the
+      // same order the hosts' coach left.
+      const arranged = async (gameId: string): Promise<unknown> => {
+        const read = asGameLineupsResponse(
+          (await ask('GET', `/games/${gameId}/lineups`, FAN)).body
+        )
+        return [read.away.arranged, read.home.arranged]
+      }
+      expect(await arranged(games.blind)).deep.equals([undefined, undefined])
+      expect(await arranged(games.seen)).deep.equals([undefined, undefined])
+      const visitors = bodyOf(opened.state, 'away')
+      const chosen = await save(games.seen, SCORER, visitors)
+      expect(chosen.status, JSON.stringify(chosen.body)).equals(200)
+      expect(await awayBatters(games.seen)).deep.equals(order)
+      expect(await arranged(games.seen)).deep.equals([true, undefined])
     } finally {
       await db!
         .updateTable('teams')

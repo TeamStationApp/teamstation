@@ -7,6 +7,7 @@ import {
   type Lineup,
   lineupOf,
   type LineupPerson,
+  rosterOrderOf,
   sameArrangement,
   unseenLineup
 } from './lineupHistory'
@@ -209,6 +210,26 @@ export function defaultPending(
   const arranged = (game: GameState): Lineup =>
     lineupOf(lineupsOf(game), side, game.gameData.players)
   return shown !== state && !sameArrangement(arranged(shown), arranged(state))
+}
+
+/**
+ * The lineups a side of `game`, which nobody has saved yet, is left in by a
+ * first save that does not change it: the one it opened with, or the roster
+ * order, which a save leaves on a team whose default lineup its saver may not
+ * read. Not the roster order once the server says a save `arranged` the side:
+ * that saver was shown another one.
+ */
+export function unsavedLineups(
+  game: GameState,
+  side: Side,
+  arranged = false
+): Lineup[] {
+  const { teams, players } = game.gameData
+  const sides = game.liveData.boxscore.teams
+  const opened = lineupOf(lineupsOf(game), side, players)
+  return arranged
+    ? [opened]
+    : [opened, rosterOrderOf(teams, { players, sides }, side)]
 }
 
 /**
