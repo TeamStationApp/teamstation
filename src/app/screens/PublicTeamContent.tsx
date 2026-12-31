@@ -11,6 +11,7 @@ import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import { PeopleCard, type PersonPresentation } from '../components/PeopleList'
+import { Reveal } from '../components/Reveal'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { type PagedRows, usePagedList } from '../hooks/usePagedList'
 import { useScreenScope } from '../hooks/useScreenScope'
@@ -39,6 +40,9 @@ type OpenGame = (
 const ROW_HEIGHT = { schedule: 150, videos: 110 }
 /** A list's space between its cards; the page ends at its last card. */
 const ROW_GAP = listGap(() => 0.75)
+
+/** The space between the parts of the page, and of a section. */
+const PAGE_GAP_REM = 0.75
 
 /** The order `publicGames` lists a team's games in. */
 const SCHEDULE_QUERY: GamesPageQuery = { order: 'asc' }
@@ -166,13 +170,19 @@ function publicPeople(
     })
 }
 
-/** The team's Admins and Staff, as rows that open nothing. */
+/**
+ * The team's Admins and Staff, as rows that open nothing. When the server's
+ * page takes the stored one's place, a section grows in with its first person
+ * and collapses with its last, as does the line that says there is nobody.
+ */
 function PublicStaff({
   staff
 }: {
   staff: GroupDetail['staff']
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(PAGE_GAP_REM)
   const sections = useMemo(
     () =>
       (['admin', 'staff'] as const).map(section => ({
@@ -183,20 +193,24 @@ function PublicStaff({
   )
   return (
     <>
-      {sections.map(({ section, people }) =>
-        people.length === 0 ? null : (
-          <View key={section} style={styles.section} testID="public-staff">
-            <SectionHeader
-              title={section === 'admin' ? 'Admins' : 'Staff'}
-              note={String(people.length)}
-            />
-            <PeopleCard people={people} keyOf={publicKey} />
-          </View>
-        )
-      )}
-      {staff.length === 0 && (
+      {sections.map(({ section, people }) => (
+        <Reveal
+          key={section}
+          testID="public-staff"
+          shown={people.length > 0}
+          gapBefore={gap}
+          style={styles.section}
+        >
+          <SectionHeader
+            title={section === 'admin' ? 'Admins' : 'Staff'}
+            note={String(people.length)}
+          />
+          <PeopleCard people={people} keyOf={publicKey} />
+        </Reveal>
+      ))}
+      <Reveal shown={staff.length === 0} gapBefore={gap}>
         <Text style={styles.hint}>No public staff listed.</Text>
-      )}
+      </Reveal>
     </>
   )
 }
@@ -411,7 +425,7 @@ const PublicScheduleRow = memo(function PublicScheduleRow(props: {
 })
 
 const getStyles = cacheStyles((theme: Theme) => ({
-  section: { gap: theme.rem(0.75) },
+  section: { gap: theme.rem(PAGE_GAP_REM) },
   card: { gap: theme.rem(0.5) },
   error: {
     color: theme.dangerColor,
