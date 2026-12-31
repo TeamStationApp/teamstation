@@ -5473,6 +5473,14 @@ export class TeamStationClient {
     }
   }
 
+  /**
+   * Whether the last answer here of a game's lineups or plays was the copy
+   * the device stores, as the server gave none. This client stores nothing.
+   */
+  answeredFromStore(_gameId: string, _read: 'lineups' | 'events'): boolean {
+    return false
+  }
+
   private unreachable = false
   private readonly offlineListeners = new Set<(offline: boolean) => void>()
   /**

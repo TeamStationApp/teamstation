@@ -309,6 +309,47 @@ describe('what draws the roster editor again', function () {
     expect(drawnWith()[1]).not.equals(after[1])
   })
 
+  it('tells the screen its draft once drawn, and in the commit itself only as it stops holding a change', async function () {
+    const order: string[] = []
+    // Drawn inside the editor: its effect runs once the commit is painted,
+    // ahead of the editor's own, and after every layout effect.
+    function Painted(): null {
+      React.useEffect(() => {
+        order.push('painted')
+      })
+      return null
+    }
+    await open({
+      audience: 'coach',
+      fixedSide: 'away',
+      renderBoxScore: () => <Painted />,
+      onDraftChange: () => {
+        order.push('draft told')
+      },
+      onHeldChange: holding => {
+        order.push(holding ? 'holds' : 'holds nothing')
+      }
+    })
+    await click('Lineup')
+    await act(async () => {
+      document.querySelector<HTMLElement>('[aria-label^="Remove "]')!.click()
+    })
+    await settle(400)
+    order.length = 0
+    await click('Box Score')
+    expect(order.slice(0, 2)).deep.equals(['painted', 'draft told'])
+    expect(order.filter(what => what === 'draft told')).has.length(1)
+    order.length = 0
+    await click('Cancel')
+    expect(order.slice(0, 3)).deep.equals([
+      'draft told',
+      'holds nothing',
+      'painted'
+    ])
+    // Not once more after it, which would undo what the screen drew then.
+    expect(order.filter(what => what === 'draft told')).has.length(1)
+  })
+
   it('tells one height from another only where it is laid out otherwise', function () {
     expect(sameRosterRoom(700, 520)).equals(true)
     expect(sameRosterRoom(440, 439)).equals(false)

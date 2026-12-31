@@ -564,6 +564,43 @@ describe('CachingClient', function () {
     ).equals(1)
   })
 
+  it('tells a game’s lineups and plays the phone answered as stored from the server’s own', async function () {
+    const lineups = {
+      away: { teamId: 'a', teamName: 'Owls', start: null, changes: [] },
+      home: { teamId: 'h', teamName: 'Hawks', start: null, changes: [] },
+      digest: 'd1'
+    }
+    const net = server({
+      '/games/g1/lineups': { body: lineups },
+      '/games/g1/events': { body: { plays: [], currentPlay: null } }
+    })
+    const client = clientOf(net.fetch)
+    client.openFor('usr_1')
+    const stored = (): boolean[] => [
+      client.answeredFromStore('g1', 'lineups'),
+      client.answeredFromStore('g1', 'events')
+    ]
+    await rawRead(client, '/games/g1/lineups')
+    await client.gameEvents('g1')
+    expect(stored()).deep.equals([false, false])
+    net.offline = true
+    await rawRead(client, '/games/g1/lineups')
+    expect(stored()).deep.equals([true, false])
+    await client.gameEvents('g1')
+    expect(stored()).deep.equals([true, true])
+    expect(client.answeredFromStore('g2', 'lineups')).equals(false)
+    net.offline = false
+    await rawRead(client, '/games/g1/lineups')
+    await client.gameEvents('g1')
+    expect(stored()).deep.equals([false, false])
+    expect(
+      new TeamStationClient({ baseUrl: '/api/v1' }).answeredFromStore(
+        'g1',
+        'events'
+      )
+    ).equals(false)
+  })
+
   it('answers a stored-first read from the phone before its held request settles, and tells the game once when the answer differs', async function () {
     const roles = (team: string): Answer => ({
       body: { teams: { [team]: ['scorekeeper'] }, guardianOf: [] }

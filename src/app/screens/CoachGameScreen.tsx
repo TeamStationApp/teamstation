@@ -39,7 +39,9 @@ import type { StagedRunner } from '../../common/scoring/rosterCommands'
 import type { ScoringSession } from '../../common/scoring/session'
 import {
   defaultPending,
-  shownWithDefault
+  lineupIn,
+  shownWithDefault,
+  unsavedLineups
 } from '../../common/scoring/startingSetup'
 import {
   copyState,
@@ -65,6 +67,7 @@ import { useInsets } from '../platform/safeArea'
 import { candidateNames } from '../scoring/candidateNames'
 import { EasedMessage } from '../scoring/EasedMessage'
 import { guestRenames, sendGuestRenames } from '../scoring/guestRenames'
+import { changesKey, lineupKey } from '../scoring/heardLineups'
 import { HeldGameNotice } from '../scoring/HeldGameNotice'
 import { HeldLayers } from '../scoring/HeldLayers'
 import type { PlanContext } from '../scoring/plan/PlanTab'
@@ -84,7 +87,12 @@ import {
   sameRosterRoom,
   useRosterEditorState
 } from '../scoring/RosterEditor'
-import { type GameChanges, listen, useRosterLive } from '../scoring/rosterLive'
+import {
+  type GameChanges,
+  listen,
+  type RosterLineups,
+  useRosterLive
+} from '../scoring/rosterLive'
 import { resumedScoringState } from '../scoring/scoringMachine'
 import { scoringPreferences } from '../scoring/scoringPreferences'
 import { withoutPrivateNames } from '../scoring/scoringRosterCache'
@@ -249,21 +257,30 @@ function presented(
   }
 }
 
-/** `game` with only the players `stays` keeps on `side`, at bat and in the field too. */
-function withOnly(
+/**
+ * `game` with only the players `stays` keeps on `side`, at bat and in the
+ * field too. All but that side's lineup is shared with `game`, not copied.
+ */
+export function withOnly(
   game: GameState,
   side: Side,
   stays: (id: number) => boolean
 ): GameState {
-  const kept = copyState(game)
-  const team = kept.liveData.boxscore.teams[side]
+  const { boxscore } = game.liveData
+  const team = copyState(boxscore.teams[side])
   team.players = team.players.filter(stays)
   team.battingOrder = team.battingOrder.filter(stays)
   for (const position of POSITIONS) {
     const id = team.defense[position]
     if (id != null && !stays(id)) team.defense[position] = null
   }
-  return kept
+  return {
+    ...game,
+    liveData: {
+      ...game.liveData,
+      boxscore: { ...boxscore, teams: { ...boxscore.teams, [side]: team } }
+    }
+  }
 }
 
 /**
@@ -302,6 +319,81 @@ function withRefused(
     if (!session.meta.tagOrder.includes(id)) session.meta.tagOrder.push(id)
   }
   return { ...read, session }
+}
+
+/**
+ * Whether `heard` differs from `held` in the lineup or the announced changes
+ * of the side across from `side`, and in neither of `side`'s own. A side
+ * `held` has no lineup for, as before the game's first save, is compared with
+ * those a save that left it alone gives it (`unsavedLineups`); the other side
+ * also differs when the server says a save `arranged` it, as no save had.
+ *
+ * `opened` is the game his draft was made over. `side` also equals `held` in
+ * the lineup it has there: a save blind to his default leaves roster order,
+ * and the next one, by somebody shown that default, puts it back. His draft
+ * starts from it, so his save replaces nobody's change.
+ *
+ * Anything else the digest counts (a bench, a pinch runner who keeps the
+ * order, a chosen next batter, a lineup held until the play ends) shows in
+ * neither side. The server says whether any of it changed for `side`, and not
+ * which, and then `side` has changed whatever came with it. A player who only
+ * joined `side` is no such change: his save loses nothing by him. An older
+ * server says nothing of it.
+ */
+export function onlyOtherSideChanged(
+  heard: RosterLineups,
+  held: RosterLineups,
+  opened: GameState,
+  side: Side
+): boolean {
+  const other = side === 'home' ? 'away' : 'home'
+  const same = (of: Side): boolean => {
+    const [now, before] = [heard[of], held[of]]
+    if (changesKey(now.changes) !== changesKey(before.changes)) return false
+    if (
+      of === side &&
+      now.unshown !== undefined &&
+      before.unshown !== undefined &&
+      now.unshown !== before.unshown
+    )
+      return false
+    if (now.current == null) return before.current == null
+    if (before.current == null && of === other && now.arranged === true)
+      return false
+    const key = lineupKey(now.current)
+    return (
+      before.current == null
+        ? unsavedLineups(opened, of, now.arranged)
+        : of === side
+          ? [before.current, lineupIn(opened, of)]
+          : [before.current]
+    ).some(lineup => lineupKey(lineup) === key)
+  }
+  return same(side) && !same(other)
+}
+
+/**
+ * Whether `heard` has `side`'s lineup as `held` has it, leaving out of both
+ * the players `switched` on or off for the game here.
+ */
+function sameButSwitched(
+  heard: RosterLineups,
+  held: RosterLineups,
+  side: Side,
+  switched: ReadonlySet<number>
+): boolean {
+  const key = ({ current }: RosterLineups[Side]): string | undefined => {
+    if (current == null) return undefined
+    const stays = ({ gumboId }: Lineup['batters'][number]): boolean =>
+      gumboId == null || !switched.has(gumboId)
+    const defense = { ...current.defense }
+    for (const position of POSITIONS) {
+      const fielder = defense[position]
+      if (fielder != null && !stays(fielder)) defense[position] = null
+    }
+    return lineupKey({ batters: current.batters.filter(stays), defense })
+  }
+  return key(heard[side]) === key(held[side])
 }
 
 /** A question about leaving over changes not saved, until it is answered. */
@@ -458,6 +550,23 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   const [planNotice, setPlanNotice] = useState<SuccessNotice>()
   // The lineups digest last read or saved, which a save names as its base.
   const digest = useRef('')
+  // The lineups of that digest: what another device's are told apart from.
+  const heldLineups = useRef<RosterLineups | undefined>(undefined)
+  // The game his draft was made over, as opened, read again or saved: his
+  // own lineup in it, and the other side's while they have none.
+  const openedGame = useRef<GameState | undefined>(undefined)
+  // Lineups known here that the editor is not drawn from, whose read is put
+  // off or failed: what he is compared with stays the lineup he sees, and a
+  // staged change is judged by these (`useRosterLive`).
+  const [undrawn, setUndrawn] = useState<RosterLineups>()
+  // The lineups another device's change brought last, until the server's own
+  // answer is drawn or his save replaces them. They become `undrawn` when the
+  // read they called for fails, or the phone's stored copy stands in for it.
+  const unread = useRef<RosterLineups | undefined>(undefined)
+  /** The players whose availability he switched on this screen. */
+  const switched = useRef(new Set<number>())
+  /** A switch's lineups could not be read: its own notice is still to come. */
+  const switchUnread = useRef(false)
   // His team's default, for a side a save left unseen. Null when he has
   // none or it could not be read.
   const ownDefault = useRef<Lineup | null>(null)
@@ -541,12 +650,19 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     )
   }, [])
   /**
-   * What the server's lineups say: the digest, whether his side waits on his
-   * default, and whether the opponent's is held.
+   * His draft is over these now, and his next save names their digest: those
+   * his editor is drawn from, or that differ from them for the opponent alone.
+   */
+  const holdLineups = useCallback((lineups: RosterLineups): void => {
+    digest.current = lineups.digest
+    heldLineups.current = lineups
+  }, [])
+  /**
+   * What the server's lineups say of the screen: whether his side waits on
+   * his default, and whether the opponent's is held.
    */
   const heard = useCallback(
     (lineups: GameLineupsResponse, of: Side): void => {
-      digest.current = lineups.digest
       judgeDefault(of)
       setTheirsHeld(lineups[of === 'home' ? 'away' : 'home'].current != null)
     },
@@ -583,6 +699,9 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   const unsaved = dirty || planChanged
   const dirtyNow = useRef(unsaved)
   dirtyNow.current = unsaved
+  // Whether his lineup alone is.
+  const lineupDirty = useRef(dirty)
+  lineupDirty.current = dirty
   // Whether the editor holds a staged change or a sheet of its own, as it
   // says in the commit that changes it: a read draws it again only while it
   // holds nothing, and one put off meanwhile is drawn once it holds nothing.
@@ -643,6 +762,11 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       if (!here()) return true
       if (!canAdopt()) return false
       const { side } = opened!
+      const asked = unread.current
+      /** Not read in: judged once he stages a change, but for newer ones. */
+      const keepUnread = (): void => {
+        if (here() && unread.current === asked) setUndrawn(asked)
+      }
       // Refused, his lineup is on screen and not in the game read.
       const made =
         ownLineup.current == null
@@ -653,7 +777,13 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       const [, lineups] = await Promise.all([
         session.reload(canAdopt),
         client.gameLineups(gameId)
-      ])
+      ]).catch((caught: unknown): never => {
+        keepUnread()
+        throw caught
+      })
+      const fromServer =
+        !client.answeredFromStore(gameId, 'lineups') &&
+        !client.answeredFromStore(gameId, 'events')
       // The screen moved on to another read of the game meanwhile.
       if (!here()) return true
       // Asked before a save made since, it may answer with what that save
@@ -681,6 +811,24 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       if (made == null) ownLineup.current = undefined
       heard(lineups, side)
       const read = presented(session, side, ownDefault.current)
+      if (!fromServer) keepUnread()
+      // Lineups heard since this was asked wait for a read of their own.
+      else if (
+        unread.current === asked ||
+        unread.current?.digest === lineups.digest
+      )
+        unread.current = lineups
+      // What he is compared with from here on, once the editor stands on it.
+      // The phone's own copy is drawn, and is no news of the server's.
+      const hold = (): void => {
+        if (!fromServer) return
+        holdLineups(lineups)
+        openedGame.current = read.session
+        switchUnread.current = false
+        if (unread.current === lineups) unread.current = undefined
+        const newer = unread.current
+        setUndrawn(now => (now === newer ? now : undefined))
+      }
       const next =
         made == null || ownLineup.current == null
           ? read
@@ -690,9 +838,14 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       // the editor, so its scroll and gestures stay. The state prop above
       // still updates validation for the current batter and runners.
       const shown = mountedOn.current
-      if (shown != null && sameValue(setupOf(shown), setupOf(next.session)))
+      if (shown != null && sameValue(setupOf(shown), setupOf(next.session))) {
+        // It stands on this read already, and not on one still to be drawn.
+        hold()
+        if (fromServer) heldRedraw.current = undefined
         return true
+      }
       const redraw = (): void => {
+        hold()
         mountedOn.current = next.session
         setHeld(last => ({
           draft: next.session,
@@ -704,12 +857,16 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
         }))
         setRead(value => value + 1)
       }
-      heldRedraw.current = undefined
-      if (editorHeld.current) heldRedraw.current = redraw
-      else redraw()
+      if (!editorHeld.current) {
+        heldRedraw.current = undefined
+        redraw()
+      } else if (fromServer) {
+        heldRedraw.current = redraw
+        setUndrawn(lineups)
+      } else heldRedraw.current ??= redraw
       return true
     },
-    [opened, client, gameId, gameSent, heard, reopenSwapped]
+    [opened, client, gameId, gameSent, heard, holdLineups, reopenSwapped]
   )
   /** The reload waiting for the queue, whom everybody who asks then shares. */
   const waitingReload = useRef<{
@@ -805,6 +962,35 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     }
   }, [socket, gameId, opened, unsaved, readAgain])
 
+  const concernsHim = (lineups: RosterLineups): boolean => {
+    const held = heldLineups.current
+    const over = openedGame.current
+    if (opened == null || held == null || over == null) return true
+    const { game, side } = opened
+    if (
+      lineups.generation == null ||
+      lineups.generation !== game.generation ||
+      lineups.home.teamId !== game.homeTeamId ||
+      lineups.away.teamId !== game.awayTeamId
+    )
+      return true
+    if (lineups.digest === held.digest) return false
+    const available = withOnly(
+      over,
+      side,
+      id => !game.unrostered[side].includes(id)
+    )
+    if (
+      !onlyOtherSideChanged(lineups, held, available, side) &&
+      !(
+        switchUnread.current &&
+        sameButSwitched(lineups, held, side, switched.current)
+      )
+    )
+      return true
+    holdLineups(lineups)
+    return false
+  }
   const live = useRosterLive({
     socket,
     gameId,
@@ -813,9 +999,26 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       const lineups = await client.gameLineups(gameId)
       const of = sideRef.current
       if (of != null) heard(lineups, of)
-      return lineups.digest
+      // The phone's copy is no news over what was heard since it was stored.
+      if (unread.current != null && client.answeredFromStore(gameId, 'lineups'))
+        throw new Error('The server gave no lineups')
+      return lineups
     },
-    onReload: () => {
+    // A change of the opponent's lineup alone overwrites nothing of his: his
+    // next save is made on it, and nothing on the screen changes. One the
+    // lineups cannot tell a team for, or of another game than he opened (its
+    // sides swapped, its plays reset), concerns him. Those his editor is
+    // drawn from already do not.
+    concerns: lineups => {
+      const his = concernsHim(lineups)
+      // Those `undrawn` may be older than the last heard.
+      if (lineups !== undrawn || lineups === unread.current)
+        unread.current = his ? lineups : undefined
+      return his
+    },
+    undrawn,
+    onReload: lineups => {
+      unread.current = lineups
       reload().catch(() => undefined)
     }
   })
@@ -830,6 +1033,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     answer(false)
     onEditorState(undefined)
     setDirty(false)
+    unread.current = undefined
+    switchUnread.current = false
     const load = async (): Promise<void> => {
       // With no signal known, each read answers what the phone stored at
       // once, rather than after its deadline.
@@ -884,9 +1089,15 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       if (!current) return
       sessionRef.current = session
       ownLineup.current = undefined
+      holdLineups(lineups)
       heard(lineups, of)
       const next = presented(session, of, kept)
+      openedGame.current = next.session
       mountedOn.current = next.session
+      // A read put off for the editor before is not drawn on this one.
+      heldRedraw.current = undefined
+      if (unread.current?.digest === lineups.digest) unread.current = undefined
+      setUndrawn(unread.current)
       setState(next)
       setHeld({ draft: next.session, side: of, mode: 'boxScore' })
       const stored = plans == null ? undefined : (plans.plan ?? NO_PLAN)
@@ -922,6 +1133,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     startLive,
     stopLive,
     heard,
+    holdLineups,
     reopened,
     answer,
     onEditorState
@@ -1262,7 +1474,12 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     // clean. The server's answer is read in behind it. A refusal puts the
     // game back as it was shown and the change back on the editor, staged,
     // with the server's reason.
-    const shownBefore = { state, mountedOn: mountedOn.current }
+    const shownBefore = {
+      state,
+      mountedOn: mountedOn.current,
+      redraw: heldRedraw.current,
+      unread: unread.current
+    }
     const redraw = (
       next: GameState,
       base?: GameState,
@@ -1284,12 +1501,21 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       setRead(value => value + 1)
     }
     mountedOn.current = draft
+    unread.current = undefined
+    setUndrawn(undefined)
     setState(current =>
       current == null ? current : { ...current, session: draft }
     )
     redraw(draft)
     try {
       const lineups = await posted
+      holdLineups(lineups)
+      // Written over whatever was known and not drawn before it answered.
+      unread.current = undefined
+      setUndrawn(undefined)
+      // What he edits next starts from this save, not from what he opened.
+      if (openedNow.current?.session === saving.session)
+        openedGame.current = draft
       heard(lineups, saving.side)
       reload().catch(() => undefined)
       const sent = sendPlan()
@@ -1312,6 +1538,9 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       mountedOn.current = shownBefore.mountedOn
       setState(shownBefore.state)
       redraw(edited, openedOver, true)
+      heldRedraw.current = shownBefore.redraw
+      unread.current ??= shownBefore.unread
+      setUndrawn(unread.current)
       return false
     }
   }
@@ -1504,14 +1733,42 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
                     { side, userId, rostered },
                     { background: true }
                   )
+                  const player = opened.rosters[teamId]?.find(
+                    row => row.userId === userId
+                  )?.gumboId
+                  if (player != null) switched.current.add(player)
+                  const readBack = async (): Promise<string> => {
+                    const lineups = await client.gameLineups(gameId)
+                    heard(lineups, side)
+                    const held = heldLineups.current
+                    const fromServer = !client.answeredFromStore(
+                      gameId,
+                      'lineups'
+                    )
+                    // More than his switch changed his team: that is somebody
+                    // else's, and his editor is not drawn from it.
+                    if (
+                      held == null ||
+                      sameButSwitched(lineups, held, side, switched.current)
+                    )
+                      holdLineups(lineups)
+                    else if (fromServer) {
+                      unread.current = lineups
+                      setUndrawn(lineups)
+                      if (!lineupDirty.current) reload().catch(() => undefined)
+                    }
+                    if (!fromServer)
+                      throw new Error('The server gave no lineups')
+                    switchUnread.current = false
+                    return lineups.digest
+                  }
+                  // Not read, what was heard meanwhile is heard then.
                   live.saving(
-                    posted
-                      .then(async () => {
-                        const lineups = await client.gameLineups(gameId)
-                        heard(lineups, side)
-                        return lineups.digest
-                      })
-                      .catch(() => digest.current)
+                    posted.then(async () => {
+                      switchUnread.current = true
+                      return await readBack()
+                    }),
+                    false
                   )
                   const request = ++rosteredRequests.current
                   const unrostered = await posted

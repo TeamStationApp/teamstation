@@ -43,12 +43,14 @@ import {
   candidatesQueryOf,
   candidatesTeamOf,
   documentKeyOf,
+  eventsKey,
   fallbackKeyOf,
   foundWords,
   gameKey,
   HOME_TEAMS,
   isProviderOutage,
   keepsPointThrough,
+  lineupsKey,
   OFFLINE_SET,
   PLACEHOLDER_TEAMS,
   PLACEHOLDERS_KEPT,
@@ -390,6 +392,8 @@ export class CachingClient extends TeamStationClient {
 
   /** The documents whose read behind is out: never sent twice at once. */
   private readonly refreshing = new Set<string>()
+  /** The documents last answered as stored, the server having given none. */
+  private readonly stoodIn = new Set<string>()
 
   private refreshTimer: unknown
   private readonly refreshTimers: RefreshTimer
@@ -623,6 +627,15 @@ export class CachingClient extends TeamStationClient {
         effect
       },
       { queue: 'swap' }
+    )
+  }
+
+  override answeredFromStore(
+    gameId: string,
+    read: 'lineups' | 'events'
+  ): boolean {
+    return this.stoodIn.has(
+      read === 'lineups' ? lineupsKey(gameId) : eventsKey(gameId)
     )
   }
 
@@ -1419,6 +1432,7 @@ export class CachingClient extends TeamStationClient {
         // A document this version cannot read is no document.
         throw error
       }
+      this.stoodIn.add(key)
       // A screen that opens on the phone's copies learned of no signal as
       // it read: the copy is read again once the signal comes back.
       if (
@@ -1437,6 +1451,7 @@ export class CachingClient extends TeamStationClient {
       }
       return answer
     }
+    this.stoodIn.delete(key)
     this.outbox.wake(true)
     const team = candidatesTeamOf(path)
     if (team != null)

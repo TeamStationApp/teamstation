@@ -63,11 +63,9 @@ export function appliedLineups(
       POSITIONS.map(position => [position, person(defense[position])])
     )
   }
-  return {
-    ...lineups,
-    [side]: { ...objectOf(lineups[side]), current },
-    digest
-  }
+  // Only the server can say what the save leaves of the rest (`unshown`).
+  const { unshown: _unshown, ...held } = objectOf(lineups[side])
+  return { ...lineups, [side]: { ...held, current }, digest }
 }
 
 /** A play's place in the game. */
