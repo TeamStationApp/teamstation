@@ -1,11 +1,13 @@
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
 import {
   checkMotion,
   type MotionPage,
-  type MotionReport
+  type MotionReport,
+  type MotionSamples,
+  seriesOf
 } from '../../../core/motion'
 import type { NetworkExchange, NetworkLog } from '../../../core/networkLog'
 import { readJson } from '../../../core/readback'
@@ -681,7 +683,59 @@ async function bothKept(ctx: HarnessContext, offline: boolean): Promise<void> {
 }
 
 /** Makes one change on the page watched, and watches it to its end. */
-type Watch = (label: string, act: () => Promise<unknown>) => Promise<void>
+type Watch = (
+  label: string,
+  act: () => Promise<unknown>,
+  squares?: Square[]
+) => Promise<void>
+
+/**
+ * A square of the Defense tab whose fielder changes: the old card fades out
+ * over the new one, which stands beneath it at once.
+ */
+interface Square {
+  position: string
+  was: string
+  now: string
+}
+
+/**
+ * Whether a square's old card, and his name on it, faded out in its place. The
+ * check itself reads the new card beneath as a pop, not seeing that the old one
+ * covers it, so what it flags of the square is accepted and this asked instead.
+ */
+function fadedOver(report: MotionReport, { position, was }: Square): boolean {
+  const { samples } = JSON.parse(readFileSync(report.report, 'utf8')) as {
+    samples: MotionSamples
+  }
+  const tracks = [...seriesOf(samples)].map(([id, boxes]) => ({
+    label: samples.tracks[id].label,
+    boxes: boxes.filter(box => box !== undefined),
+    left: boxes[boxes.length - 1] === undefined
+  }))
+  const card = `Defense ${position} card`
+  const square = tracks.find(({ label }) => label === card)?.boxes[0]
+  if (square === undefined) return false
+  const [x, y, width, height] = square
+  // From whole to nothing, through frames between, and never back up.
+  return [card, was].every(words =>
+    tracks.some(({ label, boxes, left }) => {
+      const shown = boxes.map(box => box[4])
+      return (
+        left &&
+        label === words &&
+        boxes.every(
+          ([atX, atY]) =>
+            atX >= x - 1 && atX < x + width && atY >= y - 1 && atY < y + height
+        ) &&
+        shown[0] > 0.95 &&
+        shown[shown.length - 1] < 0.05 &&
+        shown.filter(opacity => opacity > 0.05 && opacity < 0.95).length > 4 &&
+        shown.every((opacity, at) => at === 0 || opacity <= shown[at - 1])
+      )
+    })
+  )
+}
 
 /** How a walk is watched: judged frame by frame, or filmed. */
 interface Watching {
@@ -713,14 +767,30 @@ async function judgedThenFilmed(
       })
       await slowMotion(scorer.page)
     },
-    step: async (label, act) => {
+    step: async (label, act, squares = []) => {
       const check = await checkMotion(watched, label, act, {
         dir: ctx.artifact(`motion/${dir}`),
         stripAlways: true,
         maxMs: 6000 * SLOWER,
         // The unseen box a card is dropped on, which stands in the card's new
-        // place at once, and a modal's own unnamed box.
-        ignore: [/^Reorder /, '[dialog]']
+        // place at once, a modal's own unnamed box, and the notice's test id,
+        // which it gives up as it starts out: its words are still judged. So
+        // are those of a Roster card, whose accessible name says them at once.
+        // And the squares given, which `fadedOver` judges, with the same
+        // fielders and their numbers on the field behind the sheet.
+        ignore: [
+          /^Reorder /,
+          '[dialog]',
+          'scoringNotice',
+          /, edit sett/,
+          ...squares.flatMap(({ position, was, now }) => [
+            position,
+            `Defense ${position} card`,
+            was,
+            now
+          ]),
+          ...(squares.length > 0 ? [/^#\d+$/] : [])
+        ]
       })
       reports.push(check)
       const flags = check.flags.map(flag => `${flag.kind} ${flag.detail}`)
@@ -728,6 +798,11 @@ async function judgedThenFilmed(
         `      ${label}: ${check.frames} frames, ${check.frameMs.median} ms apart; flags: ${flags.length === 0 ? 'none' : flags.join('; ')}`
       )
       expect(check.changed, `${label} was sampled`).equals(true)
+      for (const square of squares)
+        expect(
+          fadedOver(check, square),
+          `${label}: ${square.was} faded out over ${square.now}`
+        ).equals(true)
       expect(check.strip, `${label}: ${check.stripError}`).a('string')
     }
   })
@@ -808,7 +883,8 @@ async function otherTeamWalk(
       label: string,
       tab: 'Lineup' | 'Defense' | 'Roster',
       change: () => Promise<void>,
-      seen: () => Promise<void>
+      seen: () => Promise<void>,
+      squares?: Square[]
     ): Promise<void> => {
       await a.openRosters()
       await a.tap('Home Team', 'tab')
@@ -816,10 +892,14 @@ async function otherTeamWalk(
       await a.m.waitForAnimationToEnd()
       await change()
       await a.m.waitForAnimationToEnd()
-      await step(label, async () => {
-        await a.saveShownWithin(5000)
-        await seen()
-      })
+      await step(
+        label,
+        async () => {
+          await a.saveShownWithin(5000)
+          await seen()
+        },
+        squares
+      )
       await a.waitSaved()
       expect(await b.banner(), `${label}: B's notice`).equals(null)
       expect(await b.saveDisabled(), `${label}: B's Save`).equals(false)
@@ -913,7 +993,11 @@ async function otherTeamWalk(
       async () => {
         await b.waitFielder('2B', short)
         await b.waitFielder('SS', second)
-      }
+      },
+      [
+        { position: 'SS', was: 'Marte', now: 'Nimmo' },
+        { position: '2B', was: 'Nimmo', now: 'Marte' }
+      ]
     )
     const { home: hosts } = JSON.parse(game.players) as {
       home: Array<{ gumboId: number; name: string }>
@@ -933,7 +1017,8 @@ async function otherTeamWalk(
       },
       async () => {
         await b.waitFielder('RF', soto)
-      }
+      },
+      [{ position: 'RF', was: 'Senga', now: 'Soto' }]
     )
     await b.tap('Roster', 'tab')
     await b.page.waitForSelector('[aria-label="Create Player"]')
