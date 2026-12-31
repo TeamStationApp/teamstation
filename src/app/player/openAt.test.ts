@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { cardOpenSec, type CardVideo, movedTo } from './openAt'
+import { cardOpenSec, type CardVideo } from './openAt'
 
 const START = '2026-05-01T18:00:00.000Z'
 
@@ -11,47 +11,6 @@ const recorded = (id = 'v1', startAt: string | null = START): CardVideo => ({
   startAt,
   syncOffsetSec: 0,
   durationSec: 3600
-})
-
-describe('where a resume goes once the viewer has moved', function () {
-  const wallMs = Date.parse(START)
-
-  it('takes a scrub’s own place, on either axis', function () {
-    const from = { videoId: 'v1', sec: 40, openSec: 40.2 }
-    expect(movedTo(from, { wallMs })).deep.equals({ videoId: 'v1', wallMs })
-    expect(movedTo({ videoId: 'v1', wallMs }, { sec: 12 })).deep.equals({
-      videoId: 'v1',
-      sec: 12
-    })
-  })
-
-  it('steps from where it was going, kept in the game window or after the start', function () {
-    const from = { videoId: 'v1', wallMs }
-    expect(movedTo(from, { stepSec: 10, window: null })).deep.equals({
-      videoId: 'v1',
-      wallMs: wallMs + 10_000
-    })
-    expect(
-      movedTo(from, {
-        stepSec: 10,
-        window: { fromMs: wallMs - 5000, toMs: wallMs + 4000 }
-      })
-    ).deep.equals({ videoId: 'v1', wallMs: wallMs + 4000 })
-    // The server's own place for it moves by as much.
-    expect(
-      movedTo({ ...from, placedSec: 4 }, { stepSec: 10, window: null })
-    ).deep.equals({ videoId: 'v1', wallMs: wallMs + 10_000, placedSec: 14 })
-    expect(
-      movedTo({ ...from, placedSec: 4 }, { stepSec: -10, window: null })
-        .placedSec
-    ).equals(0)
-    const second = { videoId: 'v1', sec: 8 }
-    expect(movedTo(second, { stepSec: 10, window: null }).sec).equals(18)
-    expect(movedTo(second, { stepSec: -10, window: null }).sec).equals(0)
-    expect(
-      movedTo({ videoId: 'v1' }, { stepSec: 10, window: null }).sec
-    ).equals(10)
-  })
 })
 
 describe('where the card opens a new source', function () {

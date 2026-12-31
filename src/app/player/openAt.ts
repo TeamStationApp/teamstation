@@ -9,8 +9,7 @@
  * moment, never from frame 0.
  */
 
-import { type AngleVideo, resumeSecondsAt, type Window } from './wallClock'
-import { stepWall } from './zones'
+import { type AngleVideo, resumeSecondsAt } from './wallClock'
 
 /** The card's pending resume, as GameScreen holds it. */
 export interface CardResume {
@@ -25,40 +24,6 @@ export interface CardResume {
   sec?: number
   /** the wall time to put it at, from the full-screen player. */
   wallMs?: number
-  /**
-   * Where the server places `wallMs` in the video, for a source that knows
-   * nothing better than its start: a highlight's own seconds.
-   */
-  placedSec?: number
-}
-
-/** Where a viewer's scrub or skip on the card goes. */
-export type ViewerMove =
-  /** To a wall time, on the game clock. */
-  | { wallMs: number }
-  /** To a second of the recording, off it. */
-  | { sec: number }
-  /** By so many seconds, kept in the game window where there is one. */
-  | { stepSec: number; window: Window | null }
-
-/** Where a resume still waiting to land goes once the viewer has moved. */
-export function movedTo(
-  from: Pick<CardResume, 'videoId' | 'sec' | 'wallMs' | 'placedSec'>,
-  move: ViewerMove
-): CardResume {
-  const { videoId } = from
-  if ('wallMs' in move) return { videoId, wallMs: move.wallMs }
-  if ('sec' in move) return { videoId, sec: move.sec }
-  const { stepSec, window } = move
-  if (from.wallMs == null)
-    return { videoId, sec: Math.max(0, (from.sec ?? 0) + stepSec) }
-  const wallMs =
-    window == null
-      ? from.wallMs + stepSec * 1000
-      : stepWall(from.wallMs, stepSec, window)
-  if (from.placedSec == null) return { videoId, wallMs }
-  const placedSec = from.placedSec + (wallMs - from.wallMs) / 1000
-  return { videoId, wallMs, placedSec: Math.max(0, placedSec) }
 }
 
 /** The card's video, as far as opening it at a moment needs. */

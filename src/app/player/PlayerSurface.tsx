@@ -10,6 +10,7 @@ import { type GestureResponderEvent, Pressable, Text, View } from 'react-native'
 
 import type { GameSponsors } from '../../common/sponsors/types'
 import { HOLE_MS, type WallTimeline } from '../../common/wallTimeline'
+import { DisabledFade } from '../components/DisabledFade'
 import { livePillBox, LivePillTop } from '../components/LivePill'
 import { useSceneShown } from '../components/sceneShown'
 import { lstrings } from '../locales/strings'
@@ -44,7 +45,6 @@ import type { Rect } from './multiCam/layout'
 import { ParkedNotice } from './multiCam/ParkedNotice'
 import { scrubSeeks } from './multiCam/scrubSeeks'
 import { tileNotice } from './multiCam/tileNotice'
-import type { ViewerMove } from './openAt'
 import { markSeek } from './playbackSession'
 import {
   type ControlGroup,
@@ -187,18 +187,19 @@ export interface PlayerSurfaceProps {
   /** Told the game's clock each time it changes. */
   onClock?: (clock: GameClock | null) => void
   /**
-   * Told as the viewer moves the picture on this card, before it moves. True
-   * when the page takes the move itself: its picture is still on its way to
-   * a moment, and goes where the viewer went instead.
+   * The picture is not in yet, or is still on its way to a moment: the skips
+   * and the scrub line are dimmed and take no press.
    */
-  onViewerSeek?: (move: ViewerMove) => boolean
+  seekWaits?: boolean
+  /** Told as the viewer moves the picture on this card, before it moves. */
+  onViewerSeek?: () => void
   /** Filled with the card's hold on the game clock (`CardHandle`). */
   handle?: React.RefObject<CardHandle | null>
   /**
    * The moment a switch of angle is taking the card to, on the wall clock,
    * until the new angle's player has been sent there: the label and the
    * playhead hold it, rather than reading the new player's opening frame.
-   * Read as the card draws, which a drag does without the page.
+   * Read as the card draws, which its clock does without the page.
    */
   holdWall?: () => number | null
   children: React.ReactNode
@@ -244,6 +245,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     onMutedChange,
     mapping,
     onClock,
+    seekWaits = false,
     onViewerSeek,
     handle,
     holdWall,
@@ -372,7 +374,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     const game = onGameRef.current
     const video = videoRef.current
     if (game == null || video == null) return
-    if (onViewerSeek?.({ wallMs }) === true) return
+    onViewerSeek?.()
     const held = parkedRef.current
     const plays = held != null ? held.playing : !video.paused
     const target = placeOnAngle(
@@ -390,6 +392,8 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
   }
   const onViewerSeekRef = useRef(onViewerSeek)
   onViewerSeekRef.current = onViewerSeek
+  const seekWaitsRef = useRef(seekWaits)
+  seekWaitsRef.current = seekWaits
   const goWallRef = useRef(goWall)
   goWallRef.current = goWall
   /**
@@ -763,13 +767,14 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
   const seeks = useMemo(
     () =>
       scrubSeeks(at => {
+        if (seekWaitsRef.current) return
         if (onGameRef.current != null) {
           goWallRef.current(at, 'scrub')
           return
         }
         const video = videoRef.current
         if (video == null) return
-        if (onViewerSeekRef.current?.({ sec: at / 1000 }) === true) return
+        onViewerSeekRef.current?.()
         seekTo(video, at / 1000, 'scrub', false)
       }),
     [videoRef]
@@ -781,6 +786,11 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     [seeks]
   )
   const scrubTo = (x: number, final = true): void => {
+    // A drag the picture left from under lets the line go back to it.
+    if (seekWaits) {
+      aimAt(null, false)
+      return
+    }
     const to = scrubTarget(x)
     if (to == null) return
     aimAt(to, !final)
@@ -808,20 +818,18 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     }
     if (video == null || zone === 'reveal') return
     if (zone === 'seekBack' || zone === 'seekForward') {
+      if (seekWaits) return
       const step = zone === 'seekBack' ? -STEP_SECONDS : STEP_SECONDS
       const game = onGameRef.current
-      // A picture still on its way to a moment has nothing on screen to step
-      // from: the page steps the moment.
-      if (
-        onViewerSeek?.({ stepSec: step, window: game?.window ?? null }) === true
-      )
-        return
       const from = wallOnScreen()
       // On the game clock the step moves the moment, kept in the window,
       // which the angle may have no pictures for.
       if (game != null && from != null)
         goWall(stepWall(from, step, game.window), 'seek_by')
-      else seekBy(video, step)
+      else {
+        onViewerSeek?.()
+        seekBy(video, step)
+      }
       return
     }
     // Parked, the play button runs and holds the cursor; the player stays
@@ -864,7 +872,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       show('controls')
     }
     // Held still on fast forward: slow motion until the finger lifts.
-    if (state.mode === 'pending' && state.zone === 'seekForward')
+    if (state.mode === 'pending' && state.zone === 'seekForward' && !seekWaits)
       state.timer = setTimeout(() => {
         state.timer = null
         if (press.current !== state || state.mode !== 'pending') return
@@ -1047,63 +1055,67 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
         visible={playable && shown}
         playing={parked?.playing ?? playing}
         soundOff={muted}
+        seekWaits={seekWaits}
         corner={onOpen != null ? 'fullscreen' : undefined}
       />
       {/* The scrub line follows the full-screen player's bar, with
           where the video is on the left and its length on the right. */}
-      <View
-        testID="gameVideoScrubLine"
-        pointerEvents={playable && shown ? 'box-none' : 'none'}
-        accessibilityElementsHidden={!shown}
-        importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
-        style={[
-          bar.bar,
-          styles.scrubLine,
-          { opacity: playable && shown ? 1 : 0 }
-        ]}
+      <DisabledFade
+        disabled={seekWaits}
+        pointerEvents="box-none"
+        style={styles.scrubLine}
       >
-        <Text testID="gameClockLabel" pointerEvents="none" style={bar.time}>
-          {leftLabel}
-        </Text>
         <View
-          pointerEvents="none"
-          style={styles.track}
-          onLayout={event => {
-            const { x, y, width: w, height: h } = event.nativeEvent.layout
-            track.current = { x, y, w, h }
-          }}
+          testID="gameVideoScrubLine"
+          pointerEvents={playable && shown ? 'box-none' : 'none'}
+          accessibilityElementsHidden={!shown}
+          importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+          style={[bar.bar, { opacity: playable && shown ? 1 : 0 }]}
         >
-          {/* The full-screen bar's strips: the card has one angle, so one
-              row, where the grid draws one per camera, with a gap wherever
-              the angle has no pictures. */}
-          <TrackStrips take={lineWindow} atMs={shownAt} angles={strips} />
-        </View>
-        <Text pointerEvents="none" style={bar.time}>
-          {rightLabel}
-        </Text>
-        {live ? (
-          <JumpToPresent
-            onPressStateChange={setControlPressed}
-            visible={playable && shown}
-            onPress={() => {
-              const allowed = shownRef.current
-              show('controls')
-              if (!allowed) return
-              const video = videoRef.current
-              if (video == null) return
-              const end = seekableEndOf(video)
-              if (end == null || !Number.isFinite(end) || end <= 0) return
-              const to = Math.max(video.currentTime, end)
-              markSeek(video, 'jump_to_present')
-              const game = onGameRef.current
-              const line = game == null ? to * 1000 : game.mapping.wallAt(to)
-              if (line == null) return
-              aimAt(line, false)
-              seeks.end(line)
+          <Text testID="gameClockLabel" pointerEvents="none" style={bar.time}>
+            {leftLabel}
+          </Text>
+          <View
+            pointerEvents="none"
+            style={styles.track}
+            onLayout={event => {
+              const { x, y, width: w, height: h } = event.nativeEvent.layout
+              track.current = { x, y, w, h }
             }}
-          />
-        ) : null}
-      </View>
+          >
+            {/* The full-screen bar's strips: the card has one angle, so one
+                row, where the grid draws one per camera, with a gap wherever
+                the angle has no pictures. */}
+            <TrackStrips take={lineWindow} atMs={shownAt} angles={strips} />
+          </View>
+          <Text pointerEvents="none" style={bar.time}>
+            {rightLabel}
+          </Text>
+          {live ? (
+            <JumpToPresent
+              disabled={seekWaits}
+              onPressStateChange={setControlPressed}
+              visible={playable && shown}
+              onPress={() => {
+                const allowed = shownRef.current
+                show('controls')
+                if (!allowed) return
+                const video = videoRef.current
+                if (video == null) return
+                const end = seekableEndOf(video)
+                if (end == null || !Number.isFinite(end) || end <= 0) return
+                const to = Math.max(video.currentTime, end)
+                markSeek(video, 'jump_to_present')
+                const game = onGameRef.current
+                const line = game == null ? to * 1000 : game.mapping.wallAt(to)
+                if (line == null) return
+                aimAt(line, false)
+                seeks.end(line)
+              }}
+            />
+          ) : null}
+        </View>
+      </DisabledFade>
       {/* Top right, stepped left of the full-screen icon while it shows. */}
       <SlowMoBadge
         rate={slow}

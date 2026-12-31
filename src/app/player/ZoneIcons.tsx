@@ -2,6 +2,7 @@ import React from 'react'
 import { View } from 'react-native'
 
 import { ButtonIcon } from '../components/ButtonIcon'
+import { DisabledFade } from '../components/DisabledFade'
 import type { IconName } from '../components/Icon'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import type { GridZone, PlacedIcon } from './pressGrid'
@@ -23,10 +24,12 @@ export function ZoneIcons(props: {
   visible: boolean
   playing: boolean
   soundOff: boolean
+  /** The picture is not in yet: the two skips are dimmed. */
+  seekWaits?: boolean
   /** The icon of the top-right square: the card's way into full screen. */
   corner?: IconName
 }): React.ReactElement {
-  const { icons, visible, playing, soundOff, corner } = props
+  const { icons, visible, playing, soundOff, seekWaits = false, corner } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const name = (zone: GridZone): IconName | null =>
@@ -55,30 +58,37 @@ export function ZoneIcons(props: {
       {icons.map(icon => {
         const shown = name(icon.zone)
         if (shown == null) return null
-        return (
-          <View
-            key={icon.zone}
-            testID={`zoneIcon-${shown}`}
-            style={[
-              styles.circle,
-              // The corners' sit over the board: solid enough to read on it.
-              icon.zone === 'audio' || icon.zone === 'corner'
-                ? styles.overBoard
-                : null,
-              {
-                left: icon.x - icon.r,
-                top: icon.y - icon.r,
-                width: icon.r * 2,
-                height: icon.r * 2,
-                borderRadius: icon.r
-              }
-            ]}
-          >
-            <ButtonIcon
-              name={shown}
-              size={(icon.r * 2 * 7) / 12 / theme.rem(1)}
-              color="rgba(255, 255, 255, 0.9)"
-            />
+        const circle = {
+          testID: `zoneIcon-${shown}`,
+          style: [
+            styles.circle,
+            // The corners' sit over the board: solid enough to read on it.
+            icon.zone === 'audio' || icon.zone === 'corner'
+              ? styles.overBoard
+              : null,
+            {
+              left: icon.x - icon.r,
+              top: icon.y - icon.r,
+              width: icon.r * 2,
+              height: icon.r * 2,
+              borderRadius: icon.r
+            }
+          ]
+        }
+        const glyph = (
+          <ButtonIcon
+            name={shown}
+            size={(icon.r * 2 * 7) / 12 / theme.rem(1)}
+            color="rgba(255, 255, 255, 0.9)"
+          />
+        )
+        return icon.zone === 'seekBack' || icon.zone === 'seekForward' ? (
+          <DisabledFade key={icon.zone} disabled={seekWaits} {...circle}>
+            {glyph}
+          </DisabledFade>
+        ) : (
+          <View key={icon.zone} {...circle}>
+            {glyph}
           </View>
         )
       })}

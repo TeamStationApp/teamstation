@@ -1,5 +1,5 @@
 import React, { useLayoutEffect } from 'react'
-import type { StyleProp, ViewStyle } from 'react-native'
+import type { StyleProp, ViewProps, ViewStyle } from 'react-native'
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -29,6 +29,8 @@ const DIM = { ...LIGHT, duration: 120 }
 export function DisabledFade({
   disabled,
   fromLit = false,
+  pointerEvents,
+  testID,
   style,
   children
 }: {
@@ -39,6 +41,8 @@ export function DisabledFade({
    * parent.
    */
   fromLit?: boolean
+  pointerEvents?: ViewProps['pointerEvents']
+  testID?: string
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
@@ -47,5 +51,13 @@ export function DisabledFade({
     opacity.value = withTiming(disabled ? DARK : 1, disabled ? DIM : LIGHT)
   }, [disabled, opacity])
   const faded = useAnimatedStyle(() => ({ opacity: opacity.value }))
-  return <Animated.View style={[style, faded]}>{children}</Animated.View>
+  return (
+    <Animated.View
+      testID={testID}
+      pointerEvents={pointerEvents}
+      style={[style, faded]}
+    >
+      {children}
+    </Animated.View>
+  )
 }

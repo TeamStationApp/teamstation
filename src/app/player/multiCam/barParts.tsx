@@ -228,6 +228,8 @@ export function BarButton(props: {
 /** Live-only chapter-forward control; hidden input belongs to the reveal layer. */
 export function JumpToPresent(props: {
   visible: boolean
+  /** The picture is not in yet. */
+  disabled?: boolean
   onPress: () => void
   onPressStateChange?: (pressed: boolean) => void
 }): React.ReactElement {
@@ -235,6 +237,8 @@ export function JumpToPresent(props: {
   return (
     <Pressable
       testID="jumpToPresent"
+      disabled={props.disabled}
+      accessibilityState={{ disabled: props.disabled === true }}
       accessibilityRole="button"
       accessibilityLabel={lstrings.angles_jump_present}
       accessibilityElementsHidden={!props.visible}
