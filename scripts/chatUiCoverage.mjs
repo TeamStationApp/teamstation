@@ -181,6 +181,7 @@ const specs = [
   'src/app/sync/outbox.test.ts',
   'src/common/gameSocket.test.ts',
   'src/server/openapi.test.ts',
+  'src/server/live/codecHold.integration.test.ts',
   'src/test/changedLineCoverage.test.ts',
   'src/test/coverageScripts.test.ts'
 ]
