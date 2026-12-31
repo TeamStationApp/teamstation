@@ -27,13 +27,32 @@ const SKIPPED = new Set(['node_modules', 'build'])
 /** How far into a file a NUL byte marks it binary, as git decides. */
 const BINARY_PROBE = 8000
 
+/**
+ * What may say the word. To let a new line in, copy its text from the failure
+ * and put it under its path as `"<text>": 1`, or raise the number that is
+ * there. Only a line that means the word belongs in it.
+ */
 const ALLOWLIST = 'src/test/divisionWord.allow.json'
+
+/** What may say the word: whole files, and lines by what they say. */
+export interface Allowlist {
+  /** A file's path, or a glob (`src/migrate/migrations/**`). */
+  files: readonly string[]
+  /** For each path, how often a trimmed line may stand in it at most. */
+  lines: Readonly<Record<string, Readonly<Record<string, number>>>>
+}
 
 /** A line that says the word. */
 export interface Mention {
   path: string
   line: number
   text: string
+}
+
+/** A mention the allowlist does not keep. */
+export interface Refused extends Mention {
+  /** How many lines like it its file may hold. */
+  allowed: number
 }
 
 /** Whether the start of the file at `path` holds a NUL byte. */
@@ -71,24 +90,36 @@ export function mentions(path: string, text: string): Mention[] {
 }
 
 /**
- * Whether an allowlist entry keeps a mention: an entry is a file's path, a
- * glob (`src/migrate/migrations/**`), or `path:line` for that line alone.
+ * The mentions, given in page order, that the allowlist does not keep. A line
+ * may stand anywhere in its file, but no more often than its number.
  */
-export function allowedBy(
-  entries: readonly string[]
-): (mention: Mention) => boolean {
-  const lines = new Set<string>()
-  const files = new Set<string>()
-  const globs: string[] = []
-  for (const entry of entries) {
-    if (/:\d+$/.test(entry)) lines.add(entry)
-    else if (/[*?[{]/.test(entry)) globs.push(entry)
-    else files.add(entry)
-  }
-  return ({ path, line }) =>
-    files.has(path) ||
-    lines.has(`${path}:${line}`) ||
-    globs.some(glob => matchesGlob(path, glob))
+export function notAllowed(
+  { files, lines }: Allowlist,
+  found: readonly Mention[]
+): Refused[] {
+  const whole = new Set(files)
+  const globs = files.filter(entry => /[*?[{]/.test(entry))
+  // Maps, since a path or a text can be a name every object has.
+  const most = new Map(
+    Object.entries(lines).map(([path, texts]) => [
+      path,
+      new Map(Object.entries(texts))
+    ])
+  )
+  const counts = new Map<string, Map<string, number>>()
+  return found.flatMap(mention => {
+    const { path, text } = mention
+    if (whole.has(path)) return []
+    const seen = counts.get(path) ?? new Map<string, number>()
+    counts.set(path, seen)
+    const count = (seen.get(text) ?? 0) + 1
+    seen.set(text, count)
+    const number = most.get(path)?.get(text)
+    const allowed = typeof number === 'number' ? number : 0
+    return count <= allowed || globs.some(glob => matchesGlob(path, glob))
+      ? []
+      : [{ ...mention, allowed }]
+  })
 }
 
 /** How a mention prints: `path:line: text`. */
@@ -96,13 +127,28 @@ export function described({ path, line, text }: Mention): string {
   return `${path}:${line}: ${text}`
 }
 
+/** How a refused mention prints: with the number, if its text has one. */
+function refusal(refused: Refused): string {
+  const { allowed } = refused
+  return (
+    described(refused) +
+    (allowed > 0 ? ` (${allowed} allowed in this file)` : '')
+  )
+}
+
 describe('the word division', () => {
   describe('allowlist', () => {
-    const mention = (path: string, line: number): Mention => ({
-      path,
-      line,
-      text: 'the season'
-    })
+    /** What the list says of these files, given as their texts. */
+    const refusals = (
+      list: Partial<Allowlist>,
+      texts: Array<[path: string, text: string]>
+    ): string[] =>
+      notAllowed(
+        { files: [], lines: {}, ...list },
+        texts.flatMap(([path, text]) => mentions(path, text))
+      ).map(refusal)
+    const once = { lines: { 'src/a.ts': { 'the season': 1 } } }
+    const twice = { lines: { 'src/a.ts': { 'the season': 2 } } }
 
     it('finds each line that says the word, in any case', () => {
       expect(
@@ -111,53 +157,151 @@ describe('the word division', () => {
         { path: 'src/a.ts', line: 2, text: 'A Season starts' },
         { path: 'src/a.ts', line: 4, text: 'SEASONS' }
       ])
-      expect(described(mention('src/a.ts', 2))).equals('src/a.ts:2: the season')
-    })
-
-    it('fails a line no entry names', () => {
-      const allowed = allowedBy(['src/b.ts', 'src/a.ts:3', 'src/old/**'])
-      expect(allowed(mention('src/a.ts', 2))).equals(false)
-      expect(allowed(mention('src/oldish.ts', 1))).equals(false)
+      expect(
+        described({ path: 'src/a.ts', line: 2, text: 'the season' })
+      ).equals('src/a.ts:2: the season')
     })
 
     it('passes every line of a listed file', () => {
-      const allowed = allowedBy(['src/a.ts'])
-      expect(allowed(mention('src/a.ts', 1))).equals(true)
-      expect(allowed(mention('src/a.ts', 90))).equals(true)
-      expect(allowed(mention('src/a.tsx', 1))).equals(false)
+      const text = 'the season\nthe season\nSeasons'
+      const list = { files: ['src/a.ts'] }
+      expect(refusals(list, [['src/a.ts', text]])).deep.equals([])
+      expect(refusals(list, [['src/a.tsx', 'the season']])).deep.equals([
+        'src/a.tsx:1: the season'
+      ])
     })
 
     it('passes the files under a listed glob', () => {
-      const allowed = allowedBy(['src/migrate/migrations/**'])
-      expect(allowed(mention('src/migrate/migrations/001init.ts', 4))).equals(
-        true
-      )
       expect(
-        allowed(mention('src/migrate/migrations/deep/fixture.sql', 9))
-      ).equals(true)
-      expect(allowed(mention('src/migrate/runner.ts', 4))).equals(false)
+        refusals({ files: ['src/old/**'] }, [
+          ['src/old/001init.ts', 'the season\nthe season'],
+          ['src/old/deep/fixture.sql', 'the season'],
+          ['src/oldish.ts', 'the season']
+        ])
+      ).deep.equals(['src/oldish.ts:1: the season'])
     })
 
-    it('passes the listed line of a file and no other', () => {
-      const allowed = allowedBy(['e2e/core/modules.ts:41'])
-      expect(allowed(mention('e2e/core/modules.ts', 41))).equals(true)
-      expect(allowed(mention('e2e/core/modules.ts', 42))).equals(false)
+    it('passes a listed line wherever it stands in its file', () => {
+      for (const text of [
+        'the season',
+        '\nthe season',
+        'one\ntwo\nthe season\r\n',
+        '    the season  '
+      ])
+        expect(refusals(once, [['src/a.ts', text]]), text).deep.equals([])
+    })
+
+    it('fails a line no entry names', () => {
+      expect(
+        refusals(once, [
+          ['src/a.ts', 'the season\na season'],
+          ['src/b.ts', 'one\na season']
+        ])
+      ).deep.equals(['src/a.ts:2: a season', 'src/b.ts:2: a season'])
+    })
+
+    it('fails a listed line with one word changed, or in another file', () => {
+      expect(
+        refusals(once, [
+          ['src/a.ts', 'this season'],
+          ['src/b.ts', 'the season']
+        ])
+      ).deep.equals(['src/a.ts:1: this season', 'src/b.ts:1: the season'])
+    })
+
+    it('fails each copy of a line past its number, and says the number', () => {
+      expect(
+        refusals(once, [['src/a.ts', 'the season\none\n  the season']])
+      ).deep.equals(['src/a.ts:3: the season (1 allowed in this file)'])
+      const copy = 'the season\n'
+      expect(refusals(twice, [['src/a.ts', copy.repeat(2)]])).deep.equals([])
+      expect(refusals(twice, [['src/a.ts', copy.repeat(4)]])).deep.equals([
+        'src/a.ts:3: the season (2 allowed in this file)',
+        'src/a.ts:4: the season (2 allowed in this file)'
+      ])
+    })
+
+    it('passes fewer copies of a line than its number, or none', () => {
+      expect(refusals(twice, [['src/a.ts', 'the season']])).deep.equals([])
+      expect(refusals(twice, [['src/a.ts', 'one']])).deep.equals([])
+    })
+
+    it('counts the copies in each file apart', () => {
+      const lines = { ...once.lines, 'src/b.ts': { 'the season': 1 } }
+      const text = 'the season'
+      expect(
+        refusals({ lines }, [
+          ['src/a.ts', text],
+          ['src/b.ts', text]
+        ])
+      ).deep.equals([])
+    })
+
+    it('knows no path or line by a name every object has', () => {
+      const read = (json: string): Partial<Allowlist> =>
+        JSON.parse(json) as Partial<Allowlist>
+      const texts: Array<[string, string]> = [
+        ['constructor', 'the season'],
+        ['__proto__', 'the season']
+      ]
+      expect(refusals({}, texts)).deep.equals([
+        'constructor:1: the season',
+        '__proto__:1: the season'
+      ])
+      expect(
+        refusals(
+          read(
+            '{"lines":{"constructor":{"the season":1},"__proto__":{"the season":1}}}'
+          ),
+          texts
+        )
+      ).deep.equals([])
+      // A text too: the scan finds no such line, but the list may be handed one.
+      const named = ['constructor', '__proto__'].map(text => ({
+        path: 'src/a.ts',
+        line: 1,
+        text
+      }))
+      const none = { files: [], lines: { 'src/a.ts': {} } }
+      expect(notAllowed(none, named)).length(2)
+      const both =
+        '{"files":[],"lines":{"src/a.ts":{"constructor":1,"__proto__":1}}}'
+      expect(notAllowed(JSON.parse(both) as Allowlist, named)).length(0)
+    })
+
+    it('allows no more than the last of an entry given twice, and nothing by what is no number', () => {
+      const text = 'the season\nthe season'
+      for (const [json, first] of [
+        ['{"src/a.ts":{"the season":2,"the season":1}}', 2],
+        ['{"src/a.ts":{"the season":2},"src/a.ts":{"the season":1}}', 2],
+        ['{"src/a.ts":{"the season":2},"src/a.ts":{}}', 1],
+        ['{"src/a.ts":{"the season":"2"}}', 1],
+        ['{"src/a.ts":{"the season":true}}', 1],
+        ['{"src/a.ts":{"the season":null}}', 1]
+      ] as Array<[string, number]>) {
+        const lines = JSON.parse(json) as Allowlist['lines']
+        const refused = notAllowed(
+          { files: [], lines },
+          mentions('src/a.ts', text)
+        )
+        expect(refused[0]?.line, json).equals(first)
+      }
     })
   })
 
   it('names the group of teams in every line the allowlist does not keep', function () {
     this.timeout(60000)
-    const allowed = allowedBy(
-      JSON.parse(readFileSync(ALLOWLIST, 'utf8')) as string[]
+    const list = JSON.parse(readFileSync(ALLOWLIST, 'utf8')) as Allowlist
+    const found = notAllowed(
+      list,
+      ROOTS.flatMap(textFiles)
+        .sort()
+        .flatMap(path => mentions(path, readFileSync(path, 'utf8')))
     )
-    const found = ROOTS.flatMap(textFiles)
-      .sort()
-      .flatMap(path => mentions(path, readFileSync(path, 'utf8')))
-      .filter(mention => !allowed(mention))
     if (found.length > 0)
       expect.fail(
         `${found.length} lines say "season" outside ${ALLOWLIST}:\n` +
-          found.map(described).join('\n')
+          found.map(refusal).join('\n')
       )
   })
 })

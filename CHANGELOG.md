@@ -22,6 +22,7 @@
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
 - fixed: In the Android app, the names on the field's nameplates draw whole, instead of losing the bottom of letters such as g and y
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit
+- changed: Tests: the check for the word season goes by what a line says, not by its number, so lines added or removed above one no longer fail it; a new line with the word, or one more copy of an allowed line, still does
 - changed: Test infrastructure: most web tests of the scoreboard pages, and those of sponsors, chat history recovery, blocking in chat and dictated plays read their pages through Mason's own steps, so they run on the shared mesh browsers
 - changed: Test infrastructure: the schedule tests read their pages through Mason's own steps, so the Auto-Scheduler, field, venue, division, practice, league teams and sponsor tests run on the shared mesh browsers, and a read Mason cannot serve yet names its Mason gap
 - fixed: A name that League, Team or Division Settings could not save says why under the Name field, instead of only at the foot of the page, and on a phone a screen reader says it too
