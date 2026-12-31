@@ -672,7 +672,7 @@ describe('practice previews and publication', () => {
         // Its own league's practices are recorded; other leagues are told.
         expect(fields.mock.calls[0].arguments.slice(4)).deep.equals([
           'record',
-          'l'
+          ['l']
         ])
       }
     )
