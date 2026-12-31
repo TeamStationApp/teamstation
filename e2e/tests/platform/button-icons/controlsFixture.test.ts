@@ -46,7 +46,7 @@ function steps(web: FakeWeb): string[] {
 
 describe('the button-icon controls fixture', function () {
   describe('eachView', function () {
-    it('opens the page at each window with reduced motion, reads it through web and closes it', async function () {
+    it('opens the page at each window, asking nothing of its motion, reads it through web and closes it', async function () {
       const web = here(fixture('Action: ready'))
       const { ctx, asked } = webRun(web)
       const views: Array<[string, string]> = []
@@ -62,8 +62,8 @@ describe('the button-icon controls fixture', function () {
         serve
       )
       expect(asked).deep.equals([
-        [{ width: 390, height: 844 }, { reducedMotion: true }],
-        [{ width: 1280, height: 900 }, { reducedMotion: true }]
+        [{ width: 390, height: 844 }],
+        [{ width: 1280, height: 900 }]
       ])
       expect(views).deep.equals([
         ['phone', 'Action: ready'],

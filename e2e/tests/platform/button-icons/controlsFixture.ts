@@ -7,7 +7,7 @@ import { type Box, centredArtwork } from '../../../rigs/platform/geometry'
  * The button-icon controls fixture (`src/test/buttonIcons.fixture.tsx`): real
  * controls on local state, each reporting what it did as `Action: <name>`.
  * Its navigation, shared by the web page's spec (`platform/button-icons/actions`,
- * at a phone's and a desktop's size, with reduced motion) and the principal
+ * at a phone's and a desktop's size) and the principal
  * fixture app's (`platform/button-icons/actions-app`).
  */
 
@@ -56,7 +56,7 @@ export async function eachView(
   if (ctx.surface === 'web-chromium') {
     const url = await serve(ctx)
     for (const { label, width, height } of WINDOWS) {
-      const web = await ctx.browser({ width, height }, { reducedMotion: true })
+      const web = await ctx.browser({ width, height })
       try {
         const open = async (link: string): Promise<void> => {
           await web.m.openLink({ link })

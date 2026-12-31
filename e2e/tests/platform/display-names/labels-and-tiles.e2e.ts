@@ -57,12 +57,10 @@ import {
  */
 
 /**
- * Every page here asks for reduced motion: a person's affiliation line that
- * is too long for its row scrolls through itself as a ticker, which a
- * golden would catch part way. And every page draws its hours in one zone,
- * not in that of the machine its browser runs on.
+ * Every page here draws its hours in one zone, not in that of the machine
+ * its browser runs on.
  */
-const STILL = { still: true, timeZone: 'UTC' }
+const IN_UTC = { timeZone: 'UTC' }
 
 /**
  * A desktop's window, for the division's people: a spectator's row there has
@@ -84,7 +82,7 @@ async function reader(
   web: Awaited<ReturnType<typeof signedInPage>>
 }> {
   const world = await ctx.fixture('display-names')
-  const web = await signedInPage(ctx, role, PHONE, STILL)
+  const web = await signedInPage(ctx, role, PHONE, IN_UTC)
   return { world, web }
 }
 
@@ -140,7 +138,9 @@ async function rowHolds(
  * Mason's browsers differ in whether a scrollbar takes width, and one that
  * does cuts names short, so the page is scrolled, read and pictured with
  * scrollbars that take none, as on a phone and a Mac. `also` names more to
- * mask; `glow` masks what shines through the header from tiles under it.
+ * mask; `glow` masks what shines through the header from tiles under it. A
+ * person's affiliation line too long for its row pans through it, so its row's
+ * box is masked too.
  */
 async function pictured(
   ctx: HarnessContext,
@@ -159,7 +159,7 @@ async function pictured(
     const mask = glow ? [...also, await maskGlow(web)] : also
     await ctx.checkpoint(id, {
       ...checks,
-      golden: await stableGolden(web, world.nonce, mask)
+      golden: await stableGolden(web, world.nonce, mask, [], { cutLines: true })
     })
   })
 }
@@ -200,7 +200,7 @@ export default defineHarness({
     'admin-reads-full-name': async ctx => {
       const world = await ctx.fixture('display-names')
       await louCoachesLeague(ctx, world)
-      const web = await signedInPage(ctx, 'leagueAdmin', PHONE, STILL)
+      const web = await signedInPage(ctx, 'leagueAdmin', PHONE, IN_UTC)
       await openSettled(ctx, web, screens(world).leaguePeople, 'Cal Ripken')
       await pictured(ctx, web, world, 'league-admins', {
         at: 'Cal Ripken',
@@ -250,7 +250,7 @@ export default defineHarness({
       const world = await ctx.fixture('display-names')
       // The league's picture, stored as its administrator uploads one.
       const picture = await giveLeaguePicture(ctx, world)
-      const web = await signedInPage(ctx, 'leagueAdmin', PHONE, STILL)
+      const web = await signedInPage(ctx, 'leagueAdmin', PHONE, IN_UTC)
       const division = named(world, 'Demo Regular')
       await openSettled(
         ctx,
@@ -398,7 +398,7 @@ export default defineHarness({
     'member-reads-short-names': async ctx => {
       const world = await ctx.fixture('display-names')
       await louCoachesLeague(ctx, world)
-      const web = await signedInPage(ctx, 'member', PHONE, STILL)
+      const web = await signedInPage(ctx, 'member', PHONE, IN_UTC)
       await openSettled(ctx, web, screens(world).leaguePeople, 'Cal R')
       await pictured(ctx, web, world, 'member-admins', {
         at: 'Cal R',
@@ -421,7 +421,7 @@ export default defineHarness({
     'twin-names-with-lines': async ctx => {
       const world = await ctx.fixture('display-names')
       await joshesJoinLeague(ctx, world)
-      const web = await signedInPage(ctx, 'member', DESKTOP, STILL)
+      const web = await signedInPage(ctx, 'member', DESKTOP, IN_UTC)
       await openSettled(ctx, web, screens(world).divisionPeople, 'Josh S')
       await pictured(ctx, web, world, 'twin-names', {
         at: 'Josh S',

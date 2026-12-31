@@ -13,12 +13,16 @@ import {
   SCREENS
 } from './controlsFixture'
 
+/** The stream screen's knob, which pulses between two reds, is masked. */
+const PULSING = { mask: [{ css: '[data-testid="slide-to-stop-knob"]' }] }
+
 /**
  * The button-icon controls on the web: each control acts, the game plan's
  * drawn icons sit centred in their pills, the scoring controls act, and every
- * screen region of the gallery draws, at a phone's and a desktop's size with
- * reduced motion. The fixture page is served from the stack's pages stand-in.
+ * screen region of the gallery draws, at a phone's and a desktop's size. The
+ * fixture page is served from the stack's pages stand-in.
  */
+
 export default defineHarness({
   id: 'platform/button-icons/actions',
   title:
@@ -112,7 +116,7 @@ export default defineHarness({
               readBack: async () => {
                 expect(await overflowProblem(view)).equals(undefined)
               },
-              golden: {}
+              golden: name === 'stream' ? PULSING : {}
             },
             view.m
           )

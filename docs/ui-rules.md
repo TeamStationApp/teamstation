@@ -350,7 +350,8 @@ there is no room beside the column and the table is as wide as the rest.
 ## Text in compact table cells
 
 Use `TickerText` when a single-line identity must fit a fixed table column.
-It pans only overflowing text, pauses at both ends, respects reduced motion,
-and exposes one complete accessible label. Names and affiliated teams in
-umpire assignment cells use this component. Ordinary descriptive table cells
-use two-line wrapping instead.
+It pans only overflowing text, pauses at both ends, takes its answer on reduced
+motion from `useMotionPreference.ts`, which is off today, and exposes one
+complete accessible label. Names and affiliated teams in umpire assignment
+cells use this component. Ordinary descriptive table cells use two-line
+wrapping instead.
