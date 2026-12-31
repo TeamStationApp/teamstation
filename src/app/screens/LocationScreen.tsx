@@ -14,6 +14,7 @@ import {
 
 import type { TeamStationClient } from '../../common/api'
 import type { CitySuggestion, Locality } from '../../common/locality'
+import { secureUuid } from '../../common/secureRandom'
 import { Button, DangerText, Screen, TextField } from '../components'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { useNavListScroll } from '../components/navCompact'
@@ -27,11 +28,6 @@ export function cityListHeight(
 ): number {
   return Math.max(56, Math.min(352, viewport - fieldBottom - footer - 16))
 }
-const newSession = (): string =>
-  'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-    const value = Math.floor(Math.random() * 16)
-    return (c === 'x' ? value : (value & 3) | 8).toString(16)
-  })
 
 export function LocationScreen({
   client,
@@ -59,7 +55,8 @@ export function LocationScreen({
   const [selecting, setSelecting] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const session = useRef(newSession())
+  /** One id for a search, from its first lookup to the city's own. */
+  const session = useRef<string | undefined>(undefined)
   const body = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const field = useRef<React.ComponentRef<typeof View>>(null)
   const input = useRef<React.ComponentRef<typeof TextInput>>(null)
@@ -108,8 +105,15 @@ export function LocationScreen({
     }
     const timeout = setTimeout(() => {
       setLoading(true)
-      client
-        .citySuggestions(query.trim(), session.current)
+      // Drawn inside, so that a failure to is told as a failed lookup.
+      Promise.resolve(query.trim())
+        .then(
+          async words =>
+            await client.citySuggestions(
+              words,
+              (session.current ??= secureUuid())
+            )
+        )
         .then(
           result => {
             if (!active()) return
@@ -143,12 +147,15 @@ export function LocationScreen({
     setSelecting(true)
     setError('')
     try {
-      const value = await client.location(row.id, session.current)
+      const value = await client.location(
+        row.id,
+        (session.current ??= secureUuid())
+      )
       if (!active()) return
       setChosen(value)
       setQuery(`${value.city}, ${value.region}`)
       setRows([])
-      session.current = newSession()
+      session.current = undefined
       dismiss()
     } catch {
       if (active()) setError('City lookup is unavailable. Try again.')
@@ -218,7 +225,7 @@ export function LocationScreen({
                 setRows([])
                 setError('')
                 setQuery(value)
-                if (value === '') session.current = newSession()
+                if (value === '') session.current = undefined
               }}
               onFocus={() => {
                 body.current?.scrollTo({ y: fieldY, animated: false })
