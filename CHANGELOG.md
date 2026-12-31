@@ -15,6 +15,7 @@
 - changed: The box score beside the field grows as a team's lineup arrives late
 - changed: Tests: the conversation's light, dark and large text checks run on an iPhone, set through Mason, instead of being Blocked; all but the text size, which no command reads, are read back from the phone
 - changed: Tests: the paused game video is checked by its state, controls hidden and playhead still, and no longer against a picture
+- changed: Tests: the tests that use Apple Music ask for a phone signed in to it, instead of failing on one that is not
 - changed: Tests: the tab bar's dark appearance test sets an iPhone that is on a fixed light or dark appearance through Mason, and fails unless it is back as the test found it
 - changed: On the Roster tab of a game's rosters, the players' cards stand as far apart as on the Lineup tab beside it, with the same margins at the sides
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
