@@ -44,12 +44,6 @@ export const ACCESSIBILITY_GAP = masonGap(
   'mason#78: no read of the accessibility tree'
 )
 
-/** mason#149: reduced transparency, which is not one of the media features Mason's `setDeviceEmulation` takes. */
-export const REDUCED_TRANSPARENCY_GAP = masonGap(
-  'browser-emulation',
-  'mason#149: setDeviceEmulation takes no prefers-reduced-transparency'
-)
-
 /** mason#118: a script inside a cross-origin (sandboxed) frame. */
 export const FRAME_SCRIPT_GAP = masonGap(
   'browser-frame-script',
