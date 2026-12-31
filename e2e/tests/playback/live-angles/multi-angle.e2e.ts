@@ -61,14 +61,24 @@ async function read(
   }))
 }
 
+/** How far the first two tiles play behind the newest footage, in seconds. */
+interface Behind {
+  /** Each tile behind the newest its own player lists. */
+  each: Array<number | null>
+  /** Behind the newest that both list, which is what the grid opens on. */
+  slowest: number | null
+}
+
 /**
- * How far behind its newest footage each of the first two tiles plays, on
- * average over two of the live playlist's four-second segments. At any one
- * moment it is up to a segment more or less: it falls as the tile plays, and
- * jumps when the player lists the next segment, which the two tiles do a
- * little apart. The page takes the readings, so none waits on the browser.
+ * How far behind their newest footage the first two tiles play, on average
+ * over two of the live playlist's four-second segments. At any one moment it
+ * is up to a segment more or less: it falls as the tiles play, and jumps when
+ * a player lists the next segment. Each tile's player asks for its playlist
+ * at times of its own, so one can list every segment a second or two before
+ * the other though both show the same moment. The page takes the readings, so
+ * none waits on the browser.
  */
-async function meanBehind(web: PlayerWeb): Promise<Array<number | null>> {
+async function meanBehind(web: PlayerWeb): Promise<Behind> {
   await web.page.evaluate(`(() => {
     const from = performance.now()
     const readings = []
@@ -76,11 +86,14 @@ async function meanBehind(web: PlayerWeb): Promise<Array<number | null>> {
     const timer = setInterval(() => {
       if (performance.now() - from >= 8000) {
         clearInterval(timer)
-        window.__meanBehind = [0, 1].map(index =>
-          readings.length < 40 || readings.some(one => one[index] == null)
+        const mean = of =>
+          readings.length < 40 || readings.some(one => one.includes(null))
             ? null
-            : readings.reduce((sum, one) => sum + one[index], 0) / readings.length
-        )
+            : readings.reduce((sum, one) => sum + of(one), 0) / readings.length
+        window.__meanBehind = {
+          each: [mean(one => one[0]), mean(one => one[1])],
+          slowest: mean(one => Math.min(...one))
+        }
         return
       }
       const tiles = ${GRID_VIDEOS}
@@ -95,9 +108,7 @@ async function meanBehind(web: PlayerWeb): Promise<Array<number | null>> {
   await web.page.waitForFunction(`window.__meanBehind != null`, {
     timeout: 30_000
   })
-  return (await web.page.evaluate(`window.__meanBehind`)) as Array<
-    number | null
-  >
+  return (await web.page.evaluate(`window.__meanBehind`)) as Behind
 }
 
 async function playlists(ctx: HarnessContext): Promise<void> {
@@ -318,12 +329,18 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
     const opening = (await read(web)).slice(0, 2)
     const behind = await meanBehind(web)
     pw.say('E7 opening', { behind, walls: opening.map(one => one.wall) })
-    for (const [index, gap] of behind.entries())
-      expect(gap, `tile ${index + 1} behind its newest`).closeTo(45, 3)
-    expect(Math.abs(behind[0]! - behind[1]!), 'equal behind').lessThan(1)
+    expect(behind.slowest, 'behind the newest both tiles list').closeTo(45, 3)
+    // Neither player is a whole segment later than the other to list one.
+    // That the tiles show the same moment is for their clocks, below, to say.
+    expect(
+      Math.abs(behind.each[0]! - behind.each[1]!),
+      'how far apart the tiles list new footage'
+    ).lessThan(4)
 
-    // A minute of reads: few seeks, clocks together.
+    // A minute of reads: few seeks, clocks together, from the opening on.
     const offsets: number[] = []
+    if (opening[0].wall != null && opening[1].wall != null)
+      offsets.push(Math.abs(opening[0].wall - opening[1].wall))
     for (let second = 0; second < 20; second++) {
       const reads = (await read(web)).slice(0, 2)
       for (const [index, one] of reads.entries())
