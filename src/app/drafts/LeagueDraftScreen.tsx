@@ -60,7 +60,7 @@ import { PillTabs } from '../components/PillTabs'
 import { type PagePlace, usePagePlace } from '../components/rowWindow'
 import { useSceneShown } from '../components/sceneShown'
 import { useColumnSide, useRoomBesideColumn } from '../components/Screen'
-import { anchorShare, holdScrollAnchor } from '../components/scrollAnchor'
+import { anchorShare } from '../components/scrollAnchor'
 import { SearchField } from '../components/SearchField'
 import { SettingSegmentRow } from '../components/settings/SettingSegmentRow'
 import { StateCrossFade } from '../components/StateCrossFade'
@@ -88,6 +88,8 @@ import { randomUuid } from '../stream/randomUuid'
 import { StoredFirst } from '../sync/storedFirst'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
+import { holdAnchor, pageScroller, useBoardPlace } from './boardPlace'
+import { type DraftCommand, DraftCommandRow } from './DraftCommandRow'
 import { DraftDivisionPicker } from './DraftDivisionPicker'
 import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
@@ -522,6 +524,11 @@ export function LeagueDraftScreen({
     poolAnchor,
     board == null ? undefined : board.state !== 'setup',
     swapHoldMs
+  )
+  useBoardPlace(
+    page,
+    poolAnchor,
+    board == null || board.state === 'setup' ? undefined : board.version
   )
   // New words for it wait until the pool has been let go: the line's height
   // eases to them (`Expanding resize`), and while the pool is held each step
@@ -997,9 +1004,31 @@ export function LeagueDraftScreen({
           }}
         />
       ) : null
-    // With motion on, a command that comes or goes fades and the others slide
-    // beside it; under Reduce Motion none slides: the row cross-fades whole.
-    const eases = motion.reducedMotion ? undefined : motion
+    const commands: DraftCommand[] = [
+      ...(undoShown
+        ? [
+            {
+              key: 'undo',
+              slides: false,
+              button: command('Undo latest pick', 'undo')
+            }
+          ]
+        : []),
+      ...(pauseOrResume == null
+        ? []
+        : [
+            { key: 'pause:' + board.state, slides: true, button: pauseOrResume }
+          ]),
+      ...(lastCommand == null
+        ? []
+        : [
+            {
+              key: 'end:' + (board.state === 'paused' ? 'live' : board.state),
+              slides: true,
+              button: lastCommand
+            }
+          ])
+    ]
     const yourTurn = board.state === 'live' && currentTeam?.managerId === userId
     const counts = `${remaining} available · ${accepted.length} picked`
     content = (
@@ -1327,43 +1356,12 @@ export function LeagueDraftScreen({
               >
                 <StateCrossFade
                   id={
-                    eases != null ? 'commands' : board.state + ':' + undoShown
+                    motion.reducedMotion
+                      ? board.state + ':' + undoShown
+                      : 'commands'
                   }
                 >
-                  <View style={s.row}>
-                    {undoShown && (
-                      <Animated.View
-                        key="undo"
-                        entering={eases?.entering}
-                        exiting={eases?.exiting}
-                      >
-                        {command('Undo latest pick', 'undo')}
-                      </Animated.View>
-                    )}
-                    {pauseOrResume != null && (
-                      <Animated.View
-                        key={'pause:' + board.state}
-                        entering={eases?.entering}
-                        exiting={eases?.exiting}
-                        layout={eases?.layout}
-                      >
-                        {pauseOrResume}
-                      </Animated.View>
-                    )}
-                    {lastCommand != null && (
-                      <Animated.View
-                        key={
-                          'end:' +
-                          (board.state === 'paused' ? 'live' : board.state)
-                        }
-                        entering={eases?.entering}
-                        exiting={eases?.exiting}
-                        layout={eases?.layout}
-                      >
-                        {lastCommand}
-                      </Animated.View>
-                    )}
-                  </View>
+                  <DraftCommandRow commands={commands} />
                 </StateCrossFade>
               </Expanding>
             </View>
@@ -1778,18 +1776,9 @@ function useSwapAnchor(
   useLayoutEffect(() => {
     const before = was.current
     was.current = started
-    if (
-      Platform.OS !== 'web' ||
-      before === undefined ||
-      started === undefined ||
-      before === started ||
-      typeof ResizeObserver === 'undefined'
-    )
+    if (before === undefined || started === undefined || before === started)
       return
-    const view = page.scrollProps.ref.current as unknown as {
-      getScrollableNode?: () => HTMLElement | null
-    } | null
-    const scroller = view?.getScrollableNode?.() ?? null
+    const scroller = pageScroller(page)
     const node = anchor.current as unknown as HTMLElement | null
     if (scroller == null || node == null) return
     // What the swap will take from above the pool: the setup as it is drawn,
@@ -1806,28 +1795,10 @@ function useSwapAnchor(
         height('draft-counts', true)
       : 0
     release.current?.()
-    release.current = holdScrollAnchor(
-      scroller,
-      node,
-      { ms, share: anchorShare(scroller.scrollTop, loss) },
-      onResize => {
-        const observer = new ResizeObserver(onResize)
-        return {
-          observe: target => {
-            observer.observe(target as Element)
-          },
-          disconnect: () => {
-            observer.disconnect()
-          }
-        }
-      },
-      (run, after) => {
-        const timer = setTimeout(run, after)
-        return () => {
-          clearTimeout(timer)
-        }
-      }
-    )
+    release.current = holdAnchor(scroller, node, {
+      ms,
+      share: anchorShare(scroller.scrollTop, loss)
+    })
     // Only the draft starting (or going back to its setup) holds the anchor.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [started])
