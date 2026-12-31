@@ -57,6 +57,21 @@ export function layOutEach(
   }
 }
 
+/**
+ * Has the page lay out every view as wide as `widthOf` says. The function
+ * returned puts jsdom's own back.
+ */
+export function layOutWide(widthOf: () => number): () => void {
+  const width = Object.getOwnPropertyDescriptor(proto(), 'offsetWidth')!
+  Object.defineProperty(proto(), 'offsetWidth', {
+    configurable: true,
+    get: widthOf
+  })
+  return () => {
+    Object.defineProperty(proto(), 'offsetWidth', width)
+  }
+}
+
 /** Has the app run as on a phone; the function returned puts the web back. */
 export function onPhone(): () => void {
   const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!

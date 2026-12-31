@@ -40,6 +40,8 @@ const frame = (...rows: SeenRow[]): RowsFrame => ({
   rows,
   lines: [],
   header: { height: 24, titleTop: 0 },
+  card: 0,
+  add: 0,
   below: 200
 })
 
@@ -349,9 +351,13 @@ describe('the page’s own recording', () => {
     }
     return web
   }
-  const record = async (web: FakeWeb, draws: number): Promise<RowsFrame[]> => {
+  const record = async (
+    web: FakeWeb,
+    draws: number,
+    below: string | null = 'STAFF'
+  ): Promise<RowsFrame[]> => {
     const session = meshSession(web)
-    const stop = await watchRows(session, 'ADMINS', 'STAFF')
+    const stop = await watchRows(session, 'ADMINS', below)
     const win = web.dom.window as unknown as { drawFrame: () => void }
     for (let i = 0; i < draws; i++) win.drawFrame()
     const frames = await stop()
@@ -404,7 +410,53 @@ describe('the page’s own recording', () => {
 
   it('leaves out frames in which the list is not laid out', async () => {
     expect(await record(page(PAGE, false), 2)).deep.equals([])
-    const empty = '<b dir="auto">ADMINS</b><b dir="auto">STAFF</b>'
-    expect((await record(page(empty), 1))[0].rows).deep.equals([])
+    // One that has no heading under it, where one is asked for.
+    const last = '<section><h2><b dir="auto">ADMINS</b></h2></section>'
+    expect(await record(page(last), 1)).deep.equals([])
+  })
+
+  /** A section, its parts as tall as they say, with nothing after it. */
+  const section = (parts: string): FakeWeb => {
+    const web = page(
+      `<section><h2 title="48"><b dir="auto">ADMINS</b>
+        <i data-testid="people-add-admin" title="48">Add Admin</i></h2>${parts}</section>`
+    )
+    const { Element } = web.dom.window as unknown as {
+      Element: typeof globalThis.Element
+    }
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const height = Number(this.getAttribute('title') ?? 0)
+      return { top: 5, left: 0, width: 300, height } as unknown as DOMRect
+    }
+    return web
+  }
+  const CARD = `<div title="86"><div><div data-testid="person-row" title="72">
+    <div>${look('Babe Ruth', '')}</div></div></div></div>`
+  const ADD =
+    '<div title="62"><i data-testid="people-add-admin">Add Admin</i></div>'
+
+  it('reads a section with nobody in it, its header’s height the header’s alone', async () => {
+    const [frame] = await record(section(ADD), 1, null)
+    expect(frame).deep.include({
+      rows: [],
+      lines: [],
+      header: { height: 48, titleTop: 5 },
+      card: 0,
+      add: 62,
+      below: null
+    })
+    // The header's own pill, of the same `testID`, is not the add under it.
+    expect((await record(section(''), 1, null))[0].add).equals(0)
+  })
+
+  it('reads a card of one person as one row', async () => {
+    const [frame] = await record(section(CARD), 1, null)
+    expect(frame.rows.map(({ name }) => name)).deep.equals(['Babe Ruth'])
+    expect(frame).deep.include({ card: 86, add: 0 })
+  })
+
+  it('reads the card and the add as one takes the other’s place', async () => {
+    const [frame] = await record(section(CARD + ADD), 1, null)
+    expect(frame).deep.include({ card: 86, add: 62 })
   })
 })

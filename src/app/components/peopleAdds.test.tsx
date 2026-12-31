@@ -102,10 +102,12 @@ function header(title: string): HTMLElement {
   return leaf!.parentElement!
 }
 
-/** The header's pills and count, in the order they are drawn. */
+/** The header's pills and count, in the order they are drawn, without its strut. */
 function headerParts(title: string): string[] {
   const right = header(title).children[1] as HTMLElement
-  return [...right.children].map(node => node.textContent ?? '')
+  return [...right.children]
+    .filter(node => !node.matches('[data-testid="section-header-strut"]'))
+    .map(node => node.textContent ?? '')
 }
 
 describe('the adds on people lists', function () {
