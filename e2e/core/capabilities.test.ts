@@ -122,6 +122,23 @@ describe('capabilities', function () {
     )
   })
 
+  it('knows apple-music as a feature only a real phone has', function () {
+    expect(isCapability('apple-music')).equals(true)
+    expect(REAL_ONLY).to.include('apple-music')
+    const need = {
+      role: 'device',
+      needs: ['ios-phone', 'apple-music'],
+      simulator: 'allowed' as const
+    }
+    expect(simulatorFor(need)).equals('never')
+    expect(deviceNeedProblems(need)).deep.equals([
+      'role "device": simulator: \'allowed\' with apple-music, which only a real device has'
+    ])
+    expect(
+      deviceNeedProblems({ ...need, simulator: 'never' as const })
+    ).deep.equals([])
+  })
+
   it('knows tv-picture and memory-profiling as features only a real device has', function () {
     for (const feature of ['tv-picture', 'memory-profiling']) {
       expect(isCapability(feature), feature).equals(true)
