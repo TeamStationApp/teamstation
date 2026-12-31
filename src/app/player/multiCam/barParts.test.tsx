@@ -1,3 +1,5 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
@@ -8,19 +10,22 @@ import { defaultScoreboardSettings } from '../../../common/nodeSettings'
 import {
   type FrameClock,
   installFrameClock,
-  runFrames
+  runFrames,
+  translationOf
 } from '../../../test/frameClock'
 import { FADE_IN_MS, FADE_OUT_MS } from '../../components/presenceMotion'
 import { getTheme, ThemeProvider, useTheme } from '../../theme/ThemeContext'
 import { MultiCamBar } from '../MultiCamBar'
 import {
   clock,
+  ControlsSlide,
   ExitButton,
   exitClearance,
   exitTopClear,
   fractionOf,
   gridControls,
   TrackStrips,
+  useControlsDrawn,
   WEB_CONTROLS_FADE
 } from './barParts'
 import { playerLayout } from './playerLayout'
@@ -498,5 +503,121 @@ describe('the way out, coming and going', function () {
         transitionTimingFunction
       }).deep.equals(WEB_CONTROLS_FADE)
     }
+  })
+})
+
+describe('what stands beside a control, and slides with it (ControlsSlide)', function () {
+  const platform = Platform.OS
+  let frames: FrameClock
+
+  beforeEach(function () {
+    frames = installFrameClock()
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+  })
+
+  afterEach(async function () {
+    // Off the page before the clock its slide runs on.
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    frames.restore()
+    Platform.OS = platform
+  })
+
+  async function stand(left: number): Promise<HTMLElement> {
+    await act(async () => {
+      root!.render(<ControlsSlide left={left} testID="slide" />)
+    })
+    return host!.querySelector<HTMLElement>('[data-testid="slide"]')!
+  }
+
+  it('slides across on a phone, slowing to a stop, never in one step', async function () {
+    Platform.OS = 'ios'
+    expect(translationOf(await stand(0)).x).closeTo(0, 0.01)
+    const label = await stand(60)
+    const seen: number[] = []
+    for (let passed = 0; passed < FADE_IN_MS + 48; passed += 16) {
+      await runFrames(frames, 16)
+      seen.push(translationOf(label).x)
+    }
+    expect(seen.filter(x => x < 0 && x > -60)).length.at.least(5)
+    expect(seen, 'never back').deep.equals([...seen].sort((a, b) => b - a))
+    expect(seen.at(-1)).equals(-60)
+  })
+
+  it("slides by the page's own transition in a browser", async function () {
+    const label = await stand(60)
+    expect(translationOf(label).x).equals(-60)
+    const style = getComputedStyle(label)
+    expect(style.transitionProperty).equals('transform')
+    expect(style.transitionDuration).equals(
+      WEB_CONTROLS_FADE.transitionDuration
+    )
+  })
+})
+
+describe('while a part of the controls is drawn (useControlsDrawn)', function () {
+  const platform = Platform.OS
+
+  beforeEach(function () {
+    mock.timers.enable({ apis: ['setTimeout'] })
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+  })
+
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    mock.timers.reset()
+    Platform.OS = platform
+  })
+
+  function Probe(props: { shown: boolean }): React.ReactElement {
+    return <>{useControlsDrawn(props.shown) ? 'drawn' : 'gone'}</>
+  }
+
+  async function show(shown: boolean): Promise<void> {
+    await act(async () => {
+      root!.render(<Probe shown={shown} />)
+    })
+  }
+
+  async function pass(ms: number): Promise<void> {
+    await act(async () => {
+      mock.timers.tick(ms)
+    })
+  }
+
+  for (const [os, fadeMs] of [
+    ['web', parseInt(WEB_CONTROLS_FADE.transitionDuration, 10)],
+    ['ios', FADE_OUT_MS]
+  ] as const) {
+    it(`stays until it has faded out (${os})`, async function () {
+      Platform.OS = os
+      await show(false)
+      expect(host!.textContent).equals('gone')
+      await show(true)
+      expect(host!.textContent).equals('drawn')
+      await show(false)
+      await pass(fadeMs)
+      expect(host!.textContent, 'still fading').equals('drawn')
+      await pass(34)
+      expect(host!.textContent).equals('gone')
+    })
+  }
+
+  it('stays when called up again as it goes', async function () {
+    await show(true)
+    await show(false)
+    await pass(100)
+    await show(true)
+    await pass(1000)
+    expect(host!.textContent).equals('drawn')
   })
 })
