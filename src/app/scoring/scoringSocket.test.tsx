@@ -46,6 +46,7 @@ import { testCachingClient } from '../../test/testCachingClient'
 import type { BaseballScreen } from '../field/BaseballScreen'
 import { lstrings } from '../locales/strings'
 import { CachingClient } from '../sync/cachingClient'
+import type { OutboxSummary } from '../sync/outbox'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { startingSetup, teamsOf } from './developmentSession'
 import { gameFixture } from './isUnscoredGame.test'
@@ -3606,6 +3607,8 @@ describe('a game swapped under the scoring screen on the socket', function () {
       swapOnReset?: boolean
       /** A phone, whose outbox holds this many writes per chain. */
       phone?: Record<string, number>
+      /** What else the phone's queue says of itself. */
+      queue?: Pick<OutboxSummary, 'games' | 'swaps'>
       /** How long the swap notice stays up once drawn. */
       swapNoticeMs?: number
       /** A test can hold the reads of the replacement game until it is ready. */
@@ -3780,7 +3783,8 @@ describe('a game swapped under the scoring screen on the socket', function () {
                 count: Object.values(queued).reduce((sum, n) => sum + n, 0),
                 chains: discarded.length > 0 ? {} : queued,
                 games: {},
-                teams: {}
+                teams: {},
+                ...options.queue
               }),
               discardGame: async (gameId: string) => {
                 discarded.push(gameId)
@@ -4085,6 +4089,22 @@ describe('a game swapped under the scoring screen on the socket', function () {
         ?.getAttribute('aria-label')
     ).includes('changes not yet saved before the swap were not kept')
   })
+
+  for (const cause of ['noSource', undefined] as const)
+    it(`on a phone with its own swap waiting, ${cause == null ? 'takes other sides for another device’s behind a write the server refused' : 'gives up nothing while it has no secure source to go on'}`, async function () {
+      const screen = await swappable({
+        phone: { 'game:g1': 3 },
+        queue: {
+          games: { g1: { state: 'dead', message: 'Why', cause } },
+          swaps: { g1: 1 }
+        }
+      })
+      // The server's notice of the save it took, on the sides before the swap.
+      await screen.notice({ homeTeamId: 'away', awayTeamId: 'home' })
+      await settle()
+      expect(screen.discarded).deep.equals(cause == null ? ['g1'] : [])
+      expect(screen.opens()).equals(cause == null ? 2 : 1)
+    })
 
   it('on a phone with nothing queued, gives up nothing on another device’s swap', async function () {
     const screen = await swappable({ phone: {} })

@@ -12,6 +12,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { withSecureSource } from '../../test/secureSource'
 import { TimezonePicker } from './EventScheduleFields'
 
 const city = {
@@ -87,6 +88,49 @@ describe('timezone city selection', () => {
     expect(chosen).deep.equals([])
     await press(`Use city ${city.primary}, ${city.secondary}`)
     expect(chosen).deep.equals(['America/Chicago'])
+  })
+  it('keeps one session over all its lookups, a version 4 UUID from the secure source', async () => {
+    const sessions: string[] = []
+    const chosen: string[] = []
+    let drawn = 0
+    await withSecureSource(
+      piece => piece.fill(++drawn),
+      async () => {
+        await open(
+          {
+            citySuggestions: async (_query, session) => {
+              sessions.push(session)
+              return result
+            },
+            location: async (_id, session) => {
+              sessions.push(session)
+              return location
+            }
+          },
+          chosen
+        )
+        await fill('Find time zone', 'Springfiel')
+        await settle(300)
+        await press(`Use city ${city.primary}, ${city.secondary}`)
+      }
+    )
+    expect(chosen).deep.equals(['America/Chicago'])
+    expect(sessions).deep.equals(
+      Array(3).fill('01010101-0101-4101-8101-010101010101')
+    )
+  })
+  it('says the lookup is unavailable with no secure source, and finds the city on Retry once there is one', async () => {
+    const client: Client = {
+      citySuggestions: async () => result,
+      location: async () => location
+    }
+    await withSecureSource(undefined, async () => {
+      await open(client, [])
+    })
+    expect(text()).includes('City lookup is unavailable. Try again.')
+    await press('Retry city search')
+    await settle(300)
+    expect(text()).includes(city.secondary)
   })
   it('ignores late search responses and resolves only the latest query', async () => {
     let complete!: (value: typeof result) => void
