@@ -137,6 +137,7 @@ import {
 } from '../player/wallMapping'
 import { LatestPlaysButton } from '../plays/LatestPlaysButton'
 import { PlaysTab } from '../plays/PlaysTab'
+import { REREAD_FIRST_MS, REREAD_MAX_MS } from '../plays/usePlays'
 import { HeldGameNotice } from '../scoring/HeldGameNotice'
 import { usePageTailFollow } from '../scoring/tailFollow'
 import type { GameRecording } from '../stream/gameRecording'
@@ -531,6 +532,11 @@ function highlightOpensFullScreen(): boolean {
   return Platform.OS !== 'web'
 }
 
+/** A drawn view that can say its size at once: the web's, and most phones'. */
+interface Measured {
+  getBoundingClientRect?: () => { width: number }
+}
+
 /**
  * One game: its videos, the highlights under them, and the box score.
  *
@@ -623,6 +629,23 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [game, setGame] = useState<GameDetail | undefined>(undefined)
   const [clockNow, setClockNow] = useState(Date.now)
   const [heroRowWidth, setHeroRowWidth] = useState<number>()
+  // A browser's layout event rounds the width just measured: less than a pixel
+  // is no change, and would draw the whole page again.
+  const holdHeroRowWidth = useCallback((width: number): void => {
+    setHeroRowWidth(held =>
+      held != null && Math.abs(held - width) < 1 ? held : width
+    )
+  }, [])
+  // Measured in the commit that draws the row, so that it comes with its
+  // buttons at their size. One not laid out yet has its layout come later.
+  const measureHeroRow = useCallback(
+    (row: React.ComponentRef<typeof View> | null): void => {
+      const node = row as unknown as Measured | null
+      const width = node?.getBoundingClientRect?.().width ?? 0
+      if (width > 0) holdHeroRowWidth(width)
+    },
+    [holdHeroRowWidth]
+  )
   const [localTimezone, setLocalTimezone] = useState(viewerTimezone)
   const live = useRef(true)
   const currentGameId = useRef(gameId)
@@ -788,11 +811,22 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const readLatest = useRef(readGame)
   readLatest.current = readGame
   useNoticedRead(readGame)
+  /** The section on show, for a frame heard between renders. */
+  const latestTab = useRef<Tab>('info')
+  /** The game whose first section has been set. */
+  const sectionSet = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (game == null) return
-    if (game.eventKind === 'event') setTab('info')
-    else if (!explicitSelection.current)
-      setTab(current => sectionFor(game, current, false, clockNow))
+    if (game.eventKind === 'event') {
+      setTab('info')
+      return
+    }
+    const first = sectionSet.current !== game.id
+    sectionSet.current = game.id
+    if (explicitSelection.current) return
+    // The clock is a render behind when a mark passes during the first read.
+    const now = first ? Math.max(clockNow, Date.now()) : clockNow
+    setTab(current => sectionFor(game, current, false, now))
   }, [game, clockNow, requestedTab])
   useEffect(() => {
     if (game == null) return
@@ -824,6 +858,11 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // taking it again would leave a gap no frame covers, and a post in it would be
   // skipped once the subscription is held again.
   const isEvent = game?.eventKind === 'event'
+  const [box, setBox] = useState<BoxScoreData | undefined>(undefined)
+  /** How many frames have said the box may have changed. */
+  const boxNews = useRef(0)
+  /** Changes when the box may have to be read again. */
+  const [boxTurn, setBoxTurn] = useState(0)
   useEffect(() => {
     if (props.socket == null || isEvent) return
     gameHeld.current = 'asked'
@@ -860,7 +899,10 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               await refreshGame(event.type === 'resync')
             })
             .catch(() => undefined)
-          setBox(undefined)
+          // The box on show stays until the next answer (below).
+          boxNews.current++
+          boxWaits.current = 0
+          if (latestTab.current === 'boxScore') setBoxTurn(turn => turn + 1)
         }
       })
     } catch {
@@ -940,7 +982,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [highlightsFor, setHighlightsFor] = useState<string>()
   const [withheld, setWithheld] = useState<string | null>(null)
   const [dropped, setDropped] = useState(0)
-  const [box, setBox] = useState<BoxScoreData | undefined>(undefined)
   // A coach of both teams, choosing which to coach.
   const [choosingCoach, setChoosingCoach] = useState(false)
   /**
@@ -1126,6 +1167,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       (heldTab === 'recap' &&
         (!hasRecapPill(game) || recap.state === 'absent')))
   const tab: Tab = sectionGone ? defaultEventTab(game, clockNow) : heldTab
+  latestTab.current = tab
   // The pills as last drawn: one that goes still counts in which way the
   // section that takes over from it slides in.
   const pillsNow = useRef<GameTabPill[]>([])
@@ -1148,17 +1190,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     pinned: pinnedRef,
     enabled: followPlays
   })
-  const { pinned, selectTab } = usePinnedTabs({
-    head: { headerHeight, handoff: pinnedHandoff },
-    ready: game != null,
-    tab,
-    anchorOnRow: false,
-    // Asked only while it is followed: every other tab scrolls untold.
-    onPosition: followPlays ? playsTail.onPosition : undefined,
-    followEnd: playsTail.followEnd,
-    followsEnd: playsTail.followsEnd
-  })
-  pinnedRef.current = pinned
   // Opening Plays on a live game starts at its end, following, once its
   // stream has first laid out; after that the head keeps a followed page at
   // its end as the stream grows (`followEnd`). Which game's plays opened so:
@@ -1171,6 +1202,39 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     pause: handlePlaysDrag,
     stop: stopPlays
   } = playsTail
+  /** The last of them has faded out, and Plays holds only a word. */
+  const [playsGone, setPlaysGone] = useState(false)
+  // A game reopened while its Plays are on show becomes one to follow, and
+  // the viewer stays where they are reading: the button to the newest play,
+  // or reaching the end, starts the following. Stopped before the head's own
+  // effects run: the hero can change height in the same commit, and a page
+  // still followed would be sent to its end. With no play left there is
+  // nothing to be reading at the page's end: a page there follows, and one
+  // above it stays.
+  const wasFinal = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    const was = wasFinal.current
+    wasFinal.current =
+      tab === 'plays' && game?.status === 'final' ? gameId : undefined
+    if (!followPlays || was !== gameId) return
+    playsOpened.current = gameId
+    stopPlays()
+    if (playsGone) pinnedRef.current?.tellPosition()
+  }, [followPlays, game?.status, gameId, playsGone, stopPlays, tab])
+  /** Plays has no play to show, so none to go to. */
+  const [playsEmpty, setPlaysEmpty] = useState(false)
+  const { pinned, selectTab } = usePinnedTabs({
+    head: { headerHeight, handoff: pinnedHandoff },
+    ready: game != null,
+    tab,
+    anchorOnRow: false,
+    // Asked only while it is followed: every other tab scrolls untold.
+    onPosition: followPlays ? playsTail.onPosition : undefined,
+    followEnd: playsTail.followEnd,
+    followsEnd: playsTail.followsEnd,
+    letsGo: () => tab === 'plays' && playsGone
+  })
+  pinnedRef.current = pinned
   const onPlaysLayout = useCallback((): void => {
     if (!followPlays || playsOpened.current === gameId) return
     playsOpened.current = gameId
@@ -1574,32 +1638,90 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // tables are kept for members.
   const gameLoaded = game != null
   const reveals = useSceneReveals()
-  const boxRead = useRef(reveals)
+  /** What the last read was asked for: the return and the frame before it. */
+  const boxRead = useRef<string | undefined>(undefined)
+  /** The read that is out, if one is. */
+  const boxOut = useRef<object | undefined>(undefined)
+  /**
+   * After a read that failed, or whose figures are still being worked out: the
+   * wait for the next, and how many so far.
+   */
+  const boxWait = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const boxWaits = useRef(0)
+  // One asked for another game, or by somebody else, answers nothing here.
+  useEffect(
+    () => () => {
+      if (boxOut.current != null || boxWait.current != null)
+        boxRead.current = undefined
+      boxOut.current = undefined
+      clearTimeout(boxWait.current)
+      boxWait.current = undefined
+      boxWaits.current = 0
+    },
+    [client, gameId, nonMemberView, props.signedIn]
+  )
+  // Left and chosen again, the section reads at once what it waited for.
+  useEffect(() => {
+    if (boxWait.current == null) return
+    clearTimeout(boxWait.current)
+    boxWait.current = undefined
+    boxRead.current = undefined
+  }, [tab])
   useEffect(() => {
     if (
       tab !== 'boxScore' ||
       !gameLoaded ||
       nonMemberView ||
-      props.signedIn !== true
+      props.signedIn !== true ||
+      // One at a time: what is heard meanwhile is read once it has answered.
+      boxOut.current != null
     )
       return
-    // Kept, but for a name corrected on a screen pushed over this one.
-    if (box != null && boxRead.current === reveals) return
-    boxRead.current = reveals
-    let live = true
+    // Kept, but for a name corrected on a screen pushed over this one, or a
+    // play heard since. It stays on show while it is read again, so that what
+    // changed in it eases.
+    const wanted = `${reveals} ${boxNews.current}`
+    if (box != null && boxRead.current === wanted) return
+    boxRead.current = wanted
+    clearTimeout(boxWait.current)
+    boxWait.current = undefined
+    const read = {}
+    boxOut.current = read
+    // What it shows may be out of date, and nothing more may be heard.
+    const readAgain = (): void => {
+      boxWait.current = setTimeout(
+        () => {
+          boxWait.current = undefined
+          boxRead.current = undefined
+          setBoxTurn(turn => turn + 1)
+        },
+        Math.min(REREAD_FIRST_MS * 2 ** boxWaits.current, REREAD_MAX_MS)
+      )
+      boxWaits.current++
+    }
     client
       .boxScore(gameId)
       .then(rows => {
-        if (live) setBox(rows)
+        if (boxOut.current !== read) return
+        setBox(rows)
+        // The server works the figures out after the plays change, and says
+        // nothing once it has: until then these are of the plays before.
+        if (rows.stats?.status === 'pending') readAgain()
+        else boxWaits.current = 0
       })
       .catch(() => {
-        if (live) setBox({ batting: [], pitching: [], stats: undefined })
+        if (boxOut.current !== read) return
+        setBox(held => held ?? { batting: [], pitching: [], stats: undefined })
+        readAgain()
       })
-    return () => {
-      live = false
-    }
+      .finally(() => {
+        if (boxOut.current !== read) return
+        boxOut.current = undefined
+        setBoxTurn(turn => turn + 1)
+      })
   }, [
     box,
+    boxTurn,
     client,
     nonMemberView,
     gameId,
@@ -2674,6 +2796,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       </View>
     )
   }
+
   if (game == null) {
     return (
       <View style={styles.centre}>
@@ -2803,6 +2926,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const actionButtons =
     heroActions.length === 0 ? undefined : (
       <View
+        ref={measureHeroRow}
         testID="game-hero-actions"
         style={[
           styles.heroActions,
@@ -2813,7 +2937,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           }
         ]}
         onLayout={event => {
-          setHeroRowWidth(event.nativeEvent.layout.width)
+          holdHeroRowWidth(event.nativeEvent.layout.width)
         }}
       >
         {heroActions.map(action => (
@@ -3565,6 +3689,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           socket={props.socket}
           onLayout={onPlaysLayout}
           onToggleLine={onPlaysLineToggle}
+          onEmpty={setPlaysEmpty}
+          onGone={setPlaysGone}
         />
       ) : (
         <BoxScore
@@ -3711,7 +3837,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               )}
             </TabPages>
             <LatestPlaysButton
-              shown={followPlays && !playsTail.following}
+              shown={followPlays && !playsTail.following && !playsEmpty}
               bottom={screenBottom + theme.rem(1)}
               right={theme.rem(1)}
               onPress={resumePlays}
