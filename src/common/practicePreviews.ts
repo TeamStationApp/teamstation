@@ -4,8 +4,7 @@ import {
   asNumber,
   asObject,
   asOptional,
-  asString,
-  asUnknown
+  asString
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
@@ -106,11 +105,6 @@ export interface PracticeBookedOver {
   kind: 'game' | 'practice'
 }
 
-/** The input comes from this league's authorized calendar, as for a game preparation. */
-export const asPracticePreparation = asObject({
-  id: asString,
-  input: (raw: unknown): PracticeInput => asUnknown(raw) as PracticeInput
-})
 const previewInfo = asObject({
   id: asString,
   leagueId: asString,

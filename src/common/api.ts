@@ -158,11 +158,7 @@ import type {
 } from './playerSettings'
 import { asStatSplit, asStatSplitBy } from './playerStatSplits'
 import { asPlayingTimeRules, type PlayingTimeRules } from './playingTimeRules'
-import {
-  asPracticePreparation,
-  asPracticePreview,
-  type PracticePreview
-} from './practicePreviews'
+import { asPracticePreview, type PracticePreview } from './practicePreviews'
 import { asPracticeSettings, type PracticeSettings } from './practiceSettings'
 import {
   asEditableGroup,
@@ -191,10 +187,10 @@ import {
   type GameToReschedule,
   type LatestPreview,
   type PreviewRequest,
+  type PreviewResult,
   type Publication,
   type SchedulePreview
 } from './schedulePreviews'
-import { EngineFailureError } from './scheduler/wire'
 import { asScoreboardState, type ScoreboardState } from './scoreboard'
 import {
   cleanAction,
@@ -6782,83 +6778,7 @@ export class TeamStationClient {
     ).items
   }
 
-  /**
-   * Prepare the league calendar, place practices on this device, then save
-   * the proposed times. The session hears each step, answers a time limit
-   * and aborts the build, as for a game build.
-   */
-  async buildPracticePreview(
-    leagueId: string,
-    divisionIds: string[],
-    session: BuildSession = {}
-  ): Promise<PracticePreview> {
-    const { onProgress, signal } = session
-    const checkAbort = (): void => {
-      if (signal?.aborted === true)
-        throw new EngineFailureError('canceled', 'The build was canceled')
-    }
-    checkAbort()
-    onProgress?.({ kind: 'phase-start', phase: 'preparing' })
-    let started = Date.now()
-    const prepared = await this.request(
-      'POST',
-      '/leagues/' +
-        encodeURIComponent(leagueId) +
-        '/practice-previews/preparations',
-      asPracticePreparation,
-      { divisionIds, supportsRunInput: true }
-    )
-    const path = '/practice-previews/' + encodeURIComponent(prepared.id)
-    let sent = false
-    try {
-      onProgress?.({
-        kind: 'phase',
-        phase: 'preparing',
-        ms: Date.now() - started
-      })
-      checkAbort()
-      const { buildDevicePractices } =
-        await import('./practiceScheduler/device')
-      onProgress?.({ kind: 'phase-start', phase: 'practices' })
-      started = Date.now()
-      const result = await buildDevicePractices(prepared.input, session)
-      checkAbort()
-      onProgress?.({
-        kind: 'phase',
-        phase: 'practices',
-        ms: Date.now() - started
-      })
-      onProgress?.({ kind: 'phase-start', phase: 'upload' })
-      started = Date.now()
-      sent = true
-      const preview = await this.request(
-        'PUT',
-        path + '/result',
-        asPracticePreview,
-        result
-      )
-      onProgress?.({ kind: 'phase', phase: 'upload', ms: Date.now() - started })
-      return preview
-    } catch (error) {
-      try {
-        await this.request('DELETE', path + '/preparation', asUnknown)
-      } catch (discard) {
-        // A response may be lost after the preview has already been stored.
-        if (
-          sent &&
-          discard instanceof HttpError &&
-          discard.code === 'conflict'
-        ) {
-          const saved = await this.practicePreview(prepared.id)
-          if (saved.status === 'open' || saved.status === 'published')
-            return saved
-        }
-      }
-      checkAbort()
-      throw error
-    }
-  }
-
+  /** A preview an installed app built of practices alone. */
   async practicePreview(id: string): Promise<PracticePreview> {
     return await this.request(
       'GET',
@@ -6943,7 +6863,11 @@ export class TeamStationClient {
 
   /**
    * Builds a preview on this device: the server prepares the run, this
-   * platform's engine builds it, and the result is stored. The session
+   * platform's engine builds its games, the practices are then placed around
+   * each option's games where the preparation has any, and the result is
+   * stored whole. A run whose divisions play no games has one option, of its
+   * practices alone. Practices that break leave the games to be stored,
+   * unless there are none (`buildOptionPractices`). The session
    * hears each step with its time and the engine's progress, answers each
    * time limit, and aborts the build, which discards the preparation and
    * rejects with the `canceled` failure, until the result is stored. A
@@ -7010,23 +6934,57 @@ export class TeamStationClient {
       throw failure
     }
     if (aborted()) return await discard()
-    let built: Awaited<ReturnType<typeof engine.buildSchedule>>
-    try {
-      built = await engine.buildSchedule(
-        { input: prepared.input, limitMs: prepared.solverLimitMs },
-        { onProgress, onLimit: session.onLimit, signal }
+    const { practices = [] } = prepared
+    let result: PreviewResult
+    if (practices.length > 0 && prepared.input.divisions.length === 0)
+      result = {
+        options: [
+          { games: [], fairness: [], reasons: [], unmet: [], score: [] }
+        ],
+        blocking: null
+      }
+    else {
+      let built: Awaited<ReturnType<typeof engine.buildSchedule>>
+      try {
+        built = await engine.buildSchedule(
+          { input: prepared.input, limitMs: prepared.solverLimitMs },
+          { onProgress, onLimit: session.onLimit, signal }
+        )
+      } catch (error) {
+        return await discard(error)
+      }
+      if (
+        aborted() ||
+        (built.kind === 'failure' && built.failure === 'canceled')
       )
-    } catch (error) {
-      return await discard(error)
+        return await discard()
+      if (built.kind === 'failure')
+        return await discard(
+          new engine.EngineFailureError(built.failure, built.message)
+        )
+      // The options are stored as built, summaries and all.
+      result = engine.engineResult(built)
     }
-    if (aborted() || (built.kind === 'failure' && built.failure === 'canceled'))
-      return await discard()
-    if (built.kind === 'failure')
-      return await discard(
-        new engine.EngineFailureError(built.failure, built.message)
-      )
-    // The options are stored as built, summaries and all.
-    const result = engine.engineResult(built)
+    // With no option, no game fits, and that is all there is to say.
+    if (practices.length > 0 && result.options.length > 0)
+      try {
+        const [{ buildOptionPractices }, { buildDevicePractices }] =
+          await Promise.all([
+            import('./practiceScheduler/optionPractices'),
+            import('./practiceScheduler/device')
+          ])
+        result = {
+          ...result,
+          practices: await buildOptionPractices(
+            prepared,
+            result.options,
+            buildDevicePractices,
+            session
+          )
+        }
+      } catch (error) {
+        return await discard(error)
+      }
     // A build can take minutes, so while the device is offline or the
     // server fails (a deploy, a proxy, a fault) the same result is sent
     // again, which the server accepts once. A refusal of the result itself
@@ -7126,7 +7084,7 @@ export class TeamStationClient {
       'POST',
       `/schedule-previews/${encodeURIComponent(previewId)}/publications`,
       asPublication,
-      { option, supportsScheduleSend: true }
+      { option, supportsScheduleSend: true, supportsPractices: true }
     )
   }
 

@@ -505,6 +505,69 @@ describe('the schedule build log', () => {
       ).deep.equals(['0:02  Placing practices, week 2 of 9 — stopped (2.5 s)'])
     })
 
+    it('has a line for each option’s practices, naming each league in place, and says when they broke', () => {
+      const place = (
+        at: number,
+        option: number,
+        league: string,
+        n?: number
+      ): BuildLogAction =>
+        event(at, {
+          kind: 'phase-start',
+          phase: 'practices',
+          option,
+          league,
+          ...(n != null && { detail: { week: n, weeks: 9 } })
+        })
+      const second = logAfter(
+        place(0, 1, 'Eastside'),
+        place(100, 1, 'Eastside', 9),
+        place(1000, 1, 'Westside', 1),
+        event(2000, {
+          kind: 'phase',
+          phase: 'practices',
+          option: 1,
+          ms: 2000
+        }),
+        place(2000, 2, 'Eastside', 2)
+      )
+      expect(shown(second)).deep.equals([
+        '0:02  Practices placed for Option 1 (2.0 s)',
+        '0:02  Placing practices for Option 2, Eastside, week 2 of 9…'
+      ])
+      expect(logged(second).slice(0, 3)).deep.equals([
+        '0:00  Placing practices for Option 1, Eastside…',
+        '0:00  Placing practices for Option 1, Eastside, week 9 of 9…',
+        '0:01  Placing practices for Option 1, Westside, week 1 of 9…'
+      ])
+      const broken = logReducer(
+        second,
+        event(3000, {
+          kind: 'phase',
+          phase: 'practices',
+          option: 2,
+          ms: 1000,
+          failed: true
+        })
+      )
+      expect(shown(broken)[1]).equals(
+        '0:03  The practices could not be built. The games are kept.'
+      )
+      expect(ticking(broken)).equals(false)
+      // With one option or one league, only the other is named.
+      expect(
+        runningText({
+          kind: 'phase-start',
+          phase: 'practices',
+          league: 'Eastside',
+          detail: { week: 1, weeks: 2 }
+        })
+      ).equals('Placing practices for Eastside, week 1 of 2…')
+      expect(
+        runningText({ kind: 'phase-start', phase: 'practices', option: 3 })
+      ).equals('Placing practices for Option 3…')
+    })
+
     it('adds a finished step it never saw start, as before', () => {
       expect(
         shown(

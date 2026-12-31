@@ -200,17 +200,11 @@ const ADD_FIELD_NAME = 'Add a practice field from the registry'
 export function DivisionPracticesScreen({
   client,
   leagueId,
-  runLeagueId,
   divisionId,
   onNotice
 }: {
   client: TeamStationClient
   leagueId: string
-  /**
-   * The league whose Auto-Scheduler opened this, when it is another one: a
-   * save here has it read this league's setup again.
-   */
-  runLeagueId?: string
   divisionId: string
   /** What a paste left out: the shell's notice over the page. */
   onNotice?: (message: string, tone?: 'error') => void
@@ -358,7 +352,9 @@ export function DivisionPracticesScreen({
     savePracticeDraft(client, target.divisionId, sent, addedFieldIds).then(
       saved => {
         count(-1)
-        if (runLeagueId != null) markLeagueChanged(client, leagueId)
+        // From wherever this was opened: a run that added the league reads its
+        // setup again.
+        markLeagueChanged(client, leagueId)
         target.added = target.added.filter(id => !saved.fieldIds.includes(id))
         target.saved = keepUnchanged(target.draft, saved)
         if (session.current === target && target.draft === next) {
