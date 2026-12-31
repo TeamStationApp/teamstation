@@ -16,8 +16,10 @@
 - changed: Tests: the tab bar's dark appearance test sets an iPhone that is on a fixed light or dark appearance through Mason, and fails unless it is back as the test found it
 - changed: On the Roster tab of a game's rosters, the players' cards stand as far apart as on the Lineup tab beside it, with the same margins at the sides
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
+- changed: Tests: the app's unit tests no longer keep the timing of everything they draw, so a long test file takes a fraction of the memory
 - changed: Tests: the tests of watching several cameras together move their own clock instead of waiting on the machine's, so the longest unit test file takes seconds instead of twelve minutes
 - changed: Tests: the tests of watching several cameras together also catch seven faults they used to miss, such as every angle stopping when another app pauses one
+- fixed: While scoring, Save Rosters changes only the team you edited, so a lineup someone else has just saved for the other team is kept
 - fixed: On Android, tapping back into Add People's Search users with a name still in it shows the accounts found again, under the field, without typing another letter
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost
 - fixed: On an Android phone with a hardware keyboard, tapping the field you are already typing in has the page follow the cursor again, as it did before the page was touched

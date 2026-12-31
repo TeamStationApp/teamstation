@@ -1,3 +1,8 @@
+// React's development build times every render with `performance.measure`, each
+// with the props that changed, where a console can show them (`timeStamp`).
+// Node keeps them all: over a million, and most of the heap, by the end of a
+// long file. Nobody reads them here, and React looks once, as it loads.
+console.timeStamp = undefined
 const { JSDOM } = require('jsdom')
 const dom = new JSDOM(
   '<!doctype html><html><head></head><body></body></html>',
@@ -59,6 +64,12 @@ globalThis.MediaSource = {
 // scroll viewport as filling the window at first, then every layout a test
 // delivers to an element, to the border-box observers of that element.
 const borderBoxObservers = new Map()
+/** Forgets an element nothing observes: it would keep its whole page. */
+function stopObserving(target, observer) {
+  const observers = borderBoxObservers.get(target)
+  observers?.delete(observer)
+  if (observers?.size === 0) borderBoxObservers.delete(target)
+}
 function reportBorderBox(target, size) {
   for (const observer of borderBoxObservers.get(target) ?? [])
     observer.callback(
@@ -100,11 +111,11 @@ globalThis.ResizeObserver = class {
   }
 
   unobserve(target) {
-    borderBoxObservers.get(target)?.delete(this)
+    stopObserving(target, this)
   }
 
   disconnect() {
-    for (const observers of borderBoxObservers.values()) observers.delete(this)
+    for (const target of borderBoxObservers.keys()) stopObserving(target, this)
   }
 }
 window.ResizeObserver = globalThis.ResizeObserver
