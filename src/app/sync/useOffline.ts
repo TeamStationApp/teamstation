@@ -127,10 +127,9 @@ export function heldEditText(edit: HeldEdit): string {
 /** What a game's screen says of its held queue, if it is held. */
 export function heldGameText(held: HeldChain | undefined): string | undefined {
   if (held == null) return undefined
-  // A stale lineup says the server's copy moved on; a park behind a player
-  // says why that player was not saved.
-  if (held.state === 'parked' && held.cause !== 'player')
-    return PARKED_GAME_MESSAGE
+  // A stale lineup says the server's copy moved on; a park with a cause
+  // (behind a player, or a team this phone stopped) says why.
+  if (held.state === 'parked' && held.cause == null) return PARKED_GAME_MESSAGE
   return `Not sent: ${held.message ?? DEAD_GAME_FALLBACK}`
 }
 
