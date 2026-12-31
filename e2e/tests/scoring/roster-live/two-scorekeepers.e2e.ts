@@ -742,6 +742,8 @@ interface Watching {
   /** Before the page watched makes its first change. */
   start: (scorer: Scorer) => Promise<void>
   step: Watch
+  /** However the walk ends, before it closes the browser of the page watched. */
+  end: () => Promise<void>
 }
 
 /**
@@ -804,7 +806,8 @@ async function judgedThenFilmed(
           `${label}: ${square.was} faded out over ${square.now}`
         ).equals(true)
       expect(check.strip, `${label}: ${check.stripError}`).a('string')
-    }
+    },
+    end: async () => undefined
   })
   await (await strips)?.close()
   expect(
@@ -814,20 +817,19 @@ async function judgedThenFilmed(
     'flagged motion'
   ).deep.equals([])
   let stop = async (): Promise<void> => undefined
-  try {
-    await walk({
-      start: async scorer => {
-        stop = await startFilm(ctx, scorer.m, film)
-        await rest()
-      },
-      step: async (_label, act) => {
-        await act()
-        await rest(1200)
-      }
-    })
-  } finally {
-    await stop()
-  }
+  await walk({
+    start: async scorer => {
+      stop = await startFilm(ctx, scorer.m, film)
+      await rest()
+    },
+    step: async (_label, act) => {
+      await act()
+      await rest(1200)
+    },
+    end: async () => {
+      await stop()
+    }
+  })
 }
 
 /** A game-only player on the hosts, through the API. */
@@ -860,7 +862,7 @@ async function hostGuest(ctx: HarnessContext, game: Game): Promise<void> {
  */
 async function otherTeamWalk(
   ctx: HarnessContext,
-  { start, step }: Watching
+  { start, step, end }: Watching
 ): Promise<void> {
   const game = await lineupGame(ctx)
   await hostGuest(ctx, game)
@@ -1072,8 +1074,10 @@ async function otherTeamWalk(
     expect(stored.away).deep.equals(away)
     expect(stored.home).deep.equals(both)
   } finally {
-    await a.session.close()
-    await b.session.close()
+    await end().finally(async () => {
+      await a.session.close()
+      await b.session.close()
+    })
   }
 }
 
@@ -1084,7 +1088,7 @@ async function otherTeamWalk(
  */
 async function nextBatterWalk(
   ctx: HarnessContext,
-  { start, step }: Watching
+  { start, step, end }: Watching
 ): Promise<void> {
   const game = await lineupGame(ctx)
   const [a, b] = await scorers(ctx, 'bodies')
@@ -1175,8 +1179,10 @@ async function nextBatterWalk(
     expect(stored).deep.equals({ away: mine, home: hosts })
     expect(await b.scoreboard()).includes('Bregman')
   } finally {
-    await a.session.close()
-    await b.session.close()
+    await end().finally(async () => {
+      await a.session.close()
+      await b.session.close()
+    })
   }
 }
 
@@ -1187,7 +1193,7 @@ async function nextBatterWalk(
  */
 async function sameTeamWalk(
   ctx: HarnessContext,
-  { start, step }: Watching
+  { start, step, end }: Watching
 ): Promise<void> {
   const fixture = await lineupGame(ctx)
   const [a, b] = await scorers(ctx)
@@ -1258,8 +1264,10 @@ async function sameTeamWalk(
     expect(await a.banner()).equals(null)
     await a.tap('Back')
   } finally {
-    await a.session.close()
-    await b.session.close()
+    await end().finally(async () => {
+      await a.session.close()
+      await b.session.close()
+    })
   }
 }
 
