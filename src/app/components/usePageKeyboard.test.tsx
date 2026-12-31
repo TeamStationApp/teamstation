@@ -1704,12 +1704,15 @@ describe('a page’s side of Android’s keyboard', function () {
       })
       const take = columnProp('onFocus') as (event: object) => void
       // A late frame could take the button behind the header before its focus:
-      // here each is 4 ms of the move, however long it was in coming.
+      // here each is 4 ms of the move, however long it was in coming, and the
+      // move's time stands still from the page's start to the next move's.
       const frame = globalThis.requestAnimationFrame
       let real = performance.now()
       let slow = real
+      const next = { begun: false }
       globalThis.requestAnimationFrame = callback =>
         frame(now => {
+          if (scroller().scrollTop >= 901 && !next.begun) real = now
           if (now !== real) slow += 4
           real = now
           callback(slow)
@@ -1720,9 +1723,17 @@ describe('a page’s side of Android’s keyboard', function () {
         })
         while (scroller().scrollTop < 901) await run(4)
         expect(top()).greaterThan(HEADER)
+        // The next move begins with a scroll command.
+        const page = scroller()
+        const command = page.scrollTo.bind(page)
+        page.scrollTo = ((...to: Parameters<typeof command>) => {
+          next.begun = true
+          command(...to)
+        }) as typeof page.scrollTo
         await act(async () => {
           take({ target: byId('held') })
         })
+        while (!next.begun) await run(4)
         await rest(300)
       } finally {
         globalThis.requestAnimationFrame = frame
