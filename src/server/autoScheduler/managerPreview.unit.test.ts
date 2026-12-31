@@ -576,10 +576,9 @@ describe('manager-aware preview decisions without a database', () => {
           ['from "league_field_windows"', []],
           ['from "venue_claims"', []],
           ...(!overlap
-            ? ([
-                ['update "schedule_previews"', []],
-                ['from "schedule_previews"', [preview]]
-              ] as Array<[string, unknown[]]>)
+            ? ([['update "schedule_previews"', []]] as Array<
+                [string, unknown[]]
+              >)
             : [])
         ],
         async db => {
@@ -717,8 +716,7 @@ describe('manager-aware preview decisions without a database', () => {
     await withQueryReplies(
       [
         ['from "schedule_previews"', [published]],
-        ['pg_advisory_xact_lock', []],
-        ['from "schedule_previews"', [published]]
+        ['pg_advisory_xact_lock', []]
       ],
       async db => {
         const result = await editPreview(

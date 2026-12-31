@@ -8,9 +8,14 @@ import { Pool } from 'pg'
 import type { PlannedGame } from '../../common/autoScheduler/types'
 import { addDays } from '../../common/calendarDates'
 import { makeId } from '../../common/ids'
+import { practiceConflicts } from '../../common/practiceScheduler/buildPractices'
 import { withPlanned } from '../../common/practiceScheduler/planned'
-import type { PlannedPractice } from '../../common/practiceScheduler/types'
 import type {
+  PlannedPractice,
+  PracticeInput
+} from '../../common/practiceScheduler/types'
+import type {
+  AddedGame,
   PreparedPreview,
   PreviewRequest,
   PreviewResult,
@@ -46,6 +51,7 @@ import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import type { LeaguePractices } from './practiceView'
 import {
   completePreview,
+  editPreview,
   latestPreview,
   preparePreview,
   previewFor,
@@ -221,11 +227,15 @@ describe('practices prepared, checked and stored with a schedule', function () {
       { mode: 'full', practices: true, ...request },
       clock
     )
-  /** Places a prepared build as a device does: the games, then practices. */
+  /**
+   * Places a prepared build as a device does: the games, then practices, those
+   * it keeps first, where they still fit.
+   */
   async function place({
     input,
     solverLimitMs,
-    practices = []
+    practices = [],
+    keep = { games: [], practices: [] }
   }: PreparedPreview): Promise<PreviewResult> {
     const result: PreviewResult =
       input.divisions.length === 0
@@ -246,17 +256,17 @@ describe('practices prepared, checked and stored with a schedule', function () {
     )
     return {
       ...result,
-      practices: result.options.map(({ games }) => {
+      practices: result.options.map(option => {
+        const games = [...keep.games, ...option.games]
         const placed: PlannedPractice[] = []
         const shortfalls = practices.flatMap(league => {
-          const built = buildPractices(
-            withPlanned(league.input, {
-              games,
-              practices: placed,
-              buffers,
-              zones
-            })
-          )
+          const over = (practices: PlannedPractice[]): PracticeInput =>
+            withPlanned(league.input, { games, practices, buffers, zones })
+          const own = new Set(league.input.divisions.map(({ id }) => id))
+          const kept = keep.practices.filter(each => own.has(each.divisionId))
+          const dropped = new Set(practiceConflicts(over(placed), kept))
+          placed.push(...kept.filter(({ key }) => !dropped.has(key)))
+          const built = buildPractices(over(placed))
           placed.push(...built.practices)
           return built.shortfalls
         })
@@ -1609,6 +1619,502 @@ describe('practices prepared, checked and stored with a schedule', function () {
         await change({ blackouts: [], deleted_at: null })
       }
       expect((await publish(prepared.id)).practices?.scheduled).equals(10)
+    })
+  })
+
+  describe('edited and recalculated', () => {
+    const majors = (): string => ids.westsideCurrentMajors
+    const run = (): PreviewRun => runOf([['westside', 'Majors']])
+    const added = (
+      day: string,
+      start: string,
+      changes: Partial<AddedGame> = {}
+    ): AddedGame => {
+      const at = wallInstant(day, start, TIMEZONE)
+      return {
+        divisionId: majors(),
+        homeTeamId: ids.westsideTeamHawks,
+        awayTeamId: ids.westsideTeamOwls,
+        exhibition: false,
+        size: '46/60',
+        fieldId: ids.westsideField1,
+        startAt: new Date(at).toISOString(),
+        endAt: new Date(at + 90 * 60_000).toISOString(),
+        ...changes
+      }
+    }
+    const edit = async (
+      id: string,
+      change: { add?: AddedGame[]; reject?: string[]; option?: number },
+      on = the()
+    ): Promise<SchedulePreview> =>
+      await editPreview(
+        on,
+        actor,
+        id,
+        {
+          option: change.option ?? 0,
+          addedGames: change.add ?? [],
+          rejectedGameKeys: change.reject ?? []
+        },
+        clock
+      )
+    const recalculate = async (
+      id: string,
+      request: Partial<PreviewRequest> = {}
+    ): Promise<PreparedPreview> =>
+      await prepare({
+        mode: 'partial',
+        run: undefined,
+        fromPreviewId: id,
+        option: 0,
+        ...request
+      })
+    const practicesOf = (
+      view: SchedulePreview,
+      teams: string[],
+      option = 0
+    ): PlannedPractice[] =>
+      view.options[option].practices!.filter(
+        ({ teamId, startAt }) =>
+          teams.includes(teamId) && local(startAt).startsWith(monday)
+      )
+    const displaced = (view: SchedulePreview): string[] =>
+      [...(view.edits.displacedPracticeKeys ?? [])].sort()
+    const keysOf = (practices: PlannedPractice[]): string[] =>
+      practices.map(({ key }) => key).sort()
+    const hawksAndOwls = (): string[] => [
+      ids.westsideTeamHawks,
+      ids.westsideTeamOwls
+    ]
+
+    it('gives an added game the place of the practices it meets, and gives it back', async () => {
+      await practicesOn(majors(), [ids.westsideField2])
+      await headCoach(ids.westsideTeamHawks, ids.westsideTeamFoxes)
+      const { prepared, view } = await build({
+        run: run(),
+        existing: 'workAround'
+      })
+      const [foxes] = practicesOf(view, [ids.westsideTeamFoxes])
+      const at = local(foxes.startAt).slice(11, 16)
+      // Beside the Foxes' practice, which has the Hawks' head coach.
+      const edited = await edit(prepared.id, { add: [added(monday, at)] })
+      expect(displaced(edited)).deep.equals(
+        keysOf([foxes, ...practicesOf(view, hawksAndOwls())])
+      )
+      for (const option of edited.options)
+        expect(option).not.any.keys(
+          'practices',
+          'shortfalls',
+          'joinedTeamIds',
+          'bookedOver'
+        )
+      const [game] = edited.edits.addedGames
+      expect(
+        displaced(await edit(prepared.id, { reject: [game.key] }))
+      ).deep.equals([])
+      // On the practices' own field, it takes every team's at that time.
+      const over = await edit(prepared.id, {
+        add: [added(monday, at, { fieldId: foxes.fieldId })]
+      })
+      expect(displaced(over)).include.members(
+        keysOf(
+          view.options[0].practices!.filter(practice => meet(practice, foxes))
+        )
+      )
+    })
+
+    it('answers an edit and a publication with what is stored, whatever has been set since the build', async () => {
+      await practicesOn(majors(), [ids.westsideField2])
+      const { prepared, view } = await build({
+        run: run(),
+        existing: 'workAround'
+      })
+      const stored = async (): Promise<SchedulePreview> =>
+        await previewView(
+          the(),
+          await previewFor(the(), actor, prepared.id),
+          clock,
+          { practices: false }
+        )
+      // The division now starts a day later than the preview's weeks do.
+      const starts = async (day: string): Promise<void> => {
+        await the()
+          .updateTable('division_schedule_settings')
+          .set({ starts_on: day })
+          .where('division_id', '=', majors())
+          .execute()
+      }
+      const { starts_on: was } = await the()
+        .selectFrom('division_schedule_settings')
+        .select('starts_on')
+        .where('division_id', '=', majors())
+        .executeTakeFirstOrThrow()
+      await starts(addDays(monday, 1))
+      try {
+        const edited = await edit(prepared.id, {
+          add: [added(addDays(monday, 2), '17:00')]
+        })
+        expect(edited).deep.equals(await stored())
+        expect(edited.divisions).deep.equals(view.divisions)
+        const rejected = await edit(prepared.id, {
+          reject: view.options[0].games.map(({ key }) => key)
+        })
+        expect(rejected).deep.equals(await stored())
+        expect((await publish(prepared.id)).preview).deep.equals(await stored())
+        const later = await edit(prepared.id, {
+          add: [added(addDays(monday, 9), '17:00')]
+        })
+        expect(later).deep.equals(await stored())
+      } finally {
+        await starts(was as string)
+      }
+    })
+
+    it('publishes an edited option without the displaced practices, and another with all its own', async () => {
+      await practicesOn(majors(), [ids.westsideField2])
+      const two = async (): Promise<SchedulePreview> => {
+        const prepared = await prepare({ run: run(), existing: 'workAround' })
+        const result = await place(prepared)
+        const twice = <T>([first]: T[]): T[] => [first, first]
+        return await complete(prepared, {
+          ...result,
+          options: twice(result.options),
+          practices: twice(result.practices!)
+        })
+      }
+      const first = await two()
+      const gone = practicesOf(first, hawksAndOwls())
+      const edited = await edit(first.id, { add: [added(monday, '19:30')] })
+      expect(displaced(edited)).deep.equals(keysOf(gone))
+      const answer = await publish(first.id)
+      expect(answer.scheduled + answer.awaiting).equals(
+        first.options[0].games.length + 1
+      )
+      expect(answer.practices).deep.equals({ scheduled: 8, removed: 0 })
+      const made = (await onCalendar()).map(row =>
+        [row.team_id, row.start_at.getTime()].join(' ')
+      )
+      expect(made).length(8)
+      for (const { teamId, startAt } of gone)
+        expect(made).not.include([teamId, Date.parse(startAt)].join(' '))
+      expect(await publish(first.id)).deep.equals(answer)
+
+      await the().deleteFrom('team_events').execute()
+      await clearGames()
+      const second = await two()
+      await edit(second.id, { add: [added(monday, '19:30')] })
+      expect((await publish(second.id, { option: 1 })).practices).deep.equals({
+        scheduled: 10,
+        removed: 0
+      })
+    })
+
+    it('recalculates the displaced practices alone: they move, or find no time, and Fairness counts the game', async () => {
+      const slots = (days: number[]): object => ({
+        until: addDays(monday, 6),
+        hours: days.map(day => weekday(day, '17:00', '18:30'))
+      })
+      for (const days of [[1, 2], [1]]) {
+        await the().deleteFrom('division_practice_settings').execute()
+        await practicesOn(majors(), [ids.westsideField2], {
+          ...slots(days),
+          sameSlot: false
+        })
+        const { prepared, view } = await build({
+          run: run(),
+          existing: 'workAround'
+        })
+        const [{ practices = [] }] = view.options
+        const [hawks] = practices.filter(
+          ({ teamId }) => teamId === ids.westsideTeamHawks
+        )
+        const day = local(hawks.startAt).slice(0, 10)
+        const edited = await edit(prepared.id, { add: [added(day, '19:00')] })
+        const gone = displaced(edited)
+        expect(gone).include(hawks.key)
+        const again = await recalculate(prepared.id)
+        expect(keysOf(again.keep!.practices)).deep.equals(
+          keysOf(practices.filter(({ key }) => !gone.includes(key)))
+        )
+        expect(again.keep!.games).length(view.options[0].games.length + 1)
+        const result = await place(again)
+        const next = await complete(again, result)
+        const [option] = next.options
+        const [sentOption] = result.practices as Array<{
+          practices: PlannedPractice[]
+        }>
+        expect(option.practices!.map(slotOf)).deep.equals(
+          sentOption.practices.map(slotOf)
+        )
+        expect(new Set(option.practices!.map(slotOf)).size).equals(
+          option.practices!.length
+        )
+        const missing = days.length === 1 ? gone.length : 0
+        expect(option.practices).length(5 - missing)
+        expect(option.shortfalls).length(missing)
+        const games = (of: SchedulePreview): number | undefined =>
+          of.options[0].fairness.find(
+            ({ teamId }) => teamId === ids.westsideTeamHawks
+          )?.regularGames
+        expect(games(next)).equals(games(view)! + 1)
+        expect(next.edits.displacedPracticeKeys).equals(undefined)
+      }
+    })
+
+    it('takes a kept practice the upload leaves out as gone, and refuses one that meets a game', async () => {
+      await practicesOn(majors(), [ids.westsideField2])
+      const { prepared, view } = await build({
+        run: run(),
+        existing: 'workAround'
+      })
+      await edit(prepared.id, {
+        add: [added(addDays(monday, 2), '17:00')]
+      })
+      const again = await recalculate(prepared.id)
+      expect(again.keep!.practices).length(10)
+      const result = await place(again)
+      const [{ practices, shortfalls }] = result.practices as Array<{
+        practices: PlannedPractice[]
+        shortfalls: []
+      }>
+      const [left] = practices
+      const game: PlannedGame = {
+        ...added(local(left.startAt).slice(0, 10), '17:00', {
+          fieldId: left.fieldId
+        }),
+        startAt: left.startAt,
+        endAt: left.endAt,
+        key: 'over'
+      }
+      const options = [{ ...result.options[0], games: [game] }]
+      await assert.rejects(complete(again, { ...result, options }), {
+        status: 400
+      })
+      const clear = practices.filter(
+        practice =>
+          !meet(practice, left) &&
+          !(
+            hawksAndOwls().includes(practice.teamId) &&
+            local(practice.startAt).slice(0, 10) ===
+              local(left.startAt).slice(0, 10)
+          )
+      )
+      const next = await complete(again, {
+        ...result,
+        options,
+        practices: [{ practices: clear, shortfalls }]
+      })
+      expect(next.options[0].practices!.map(slotOf)).deep.equals(
+        clear.map(slotOf)
+      )
+      expect(next.options[0].games).length(view.options[0].games.length + 2)
+    })
+
+    it('places no practice of a head coach during a kept game of a team of theirs that left the division', async () => {
+      const [left, other] = hawksAndOwls()
+      await practicesOn(majors(), [ids.westsideField2])
+      await headCoach(left, other)
+      const { prepared } = await build({ run: run(), existing: 'workAround' })
+      // At the time the division's first practices share.
+      await edit(prepared.id, {
+        add: [added(monday, '17:00', { awayTeamId: ids.westsideTeamComets })]
+      })
+      const member = the()
+        .updateTable('division_teams')
+        .where('division_id', '=', majors())
+        .where('team_id', '=', left)
+      await member.set({ active: false }).execute()
+      try {
+        const again = await recalculate(prepared.id)
+        const kept = again.keep!.games.filter(({ homeTeamId, awayTeamId }) =>
+          [homeTeamId, awayTeamId].includes(left)
+        )
+        expect(kept).not.deep.equals([])
+        const [{ input }] = again.practices!
+        expect(input.divisions[0].teamIds).not.include(left)
+        expect(input.headCoaches[left]).equals(input.headCoaches[other])
+        // The server, which knows the team, takes what the device placed.
+        const view = await complete(again, await place(again))
+        const ofOther = view.options[0].practices!.filter(
+          ({ teamId }) => teamId === other
+        )
+        for (const practice of ofOther)
+          expect(kept.some(game => meet(game, practice))).equals(false)
+      } finally {
+        await member.set({ active: true }).execute()
+      }
+    })
+
+    it('still has the input of a league that has lost its practice dates or its last field', async () => {
+      await practicesOn(majors(), [ids.westsideField2])
+      await practicesOn(ids.eastsideCurrentMajors, [ids.eastsideField2])
+      const both = runOf([
+        ['westside', 'Majors'],
+        ['eastside', 'Majors']
+      ])
+      for (const lost of [{ blocks: '[]' }, { field_ids: [] }]) {
+        const { prepared, view } = await build({
+          run: both,
+          existing: 'workAround'
+        })
+        await the()
+          .updateTable('division_practice_settings')
+          .set(lost)
+          .where('division_id', '=', ids.eastsideCurrentMajors)
+          .execute()
+        await edit(prepared.id, {
+          reject: [view.options[0].games[0].key]
+        })
+        const again = await recalculate(prepared.id)
+        expect(again.practices?.map(({ leagueId }) => leagueId)).deep.equals([
+          ids.westsideLeague,
+          ids.eastsideLeague
+        ])
+        expect(again.keep?.practices).length(20)
+        const next = await complete(again, await place(again))
+        expect(
+          next.options[0].practices!.map(({ divisionId }) => divisionId)
+        ).deep.equals(new Array(10).fill(majors()))
+        await the()
+          .deleteFrom('division_practice_settings')
+          .where('division_id', '=', ids.eastsideCurrentMajors)
+          .execute()
+        await practicesOn(ids.eastsideCurrentMajors, [ids.eastsideField2])
+      }
+    })
+
+    it('refuses a game over a published practice that stays, and adds one over a practice it replaces', async () => {
+      await practicesOn(majors(), [ids.westsideField2])
+      const day = addDays(monday, 2)
+      const old = async (marker: Marker): Promise<string> =>
+        await published(
+          ids.westsideTeamHawks,
+          majors(),
+          ids.westsideField1,
+          day,
+          '17:00',
+          {},
+          marker
+        )
+      await old('practice')
+      const { prepared } = await build({ run: run(), existing: 'replace' })
+      const games = [added(day, '17:00')]
+      expect((await edit(prepared.id, { add: games })).edits.addedGames).length(
+        1
+      )
+      await the().deleteFrom('team_events').execute()
+      await old('none')
+      const stays = await build({ run: run(), existing: 'replace' })
+      await assert.rejects(edit(stays.prepared.id, { add: games }), {
+        status: 400
+      })
+    })
+
+    it('makes no practices for a preview of games alone or of just some teams, and only the first replaces old ones', async () => {
+      const { prepared, view } = await build({
+        run: run(),
+        existing: 'replace'
+      })
+      expect(view.options[0].practices).deep.equals([])
+      // It has practices to make since, and one on the calendar.
+      await practicesOn(majors(), [ids.westsideField2])
+      const old = async (): Promise<string> =>
+        await published(
+          ids.westsideTeamHawks,
+          majors(),
+          ids.westsideField2,
+          addDays(monday, 3),
+          '17:00'
+        )
+      await old()
+      const edited = await edit(prepared.id, { add: [added(monday, '17:00')] })
+      expect(displaced(edited)).deep.equals([])
+      // An app from before practices recalculates it as it always did.
+      expect(
+        await recalculate(prepared.id, { practices: undefined })
+      ).not.any.keys('practices', 'keep')
+      const again = await recalculate(prepared.id)
+      expect(again.practices).deep.equals([])
+      const next = await complete(again, await place(again))
+      expect(next.replacingPractices).equals(1)
+      await assert.rejects(publish(next.id, { supportsPractices: false }), {
+        status: 410
+      })
+      const answer = await publish(next.id)
+      expect(answer.practices).deep.equals({ scheduled: 0, removed: 1 })
+      expect(answer.scheduled + answer.awaiting).equals(
+        view.options[0].games.length + 1
+      )
+      expect(await onCalendar()).deep.equals([])
+
+      const stays = await old()
+      const some = await prepare({
+        mode: 'partial',
+        run: run(),
+        existing: 'replace',
+        teamIds: view.divisions[0].participants
+      })
+      expect(some).not.have.property('practices')
+      const { practices: _none, ...result } = await place(some)
+      const placed = await complete(some, result)
+      await edit(some.id, { reject: [placed.options[0].games[0].key] })
+      const more = await recalculate(some.id)
+      expect(more).not.any.keys('practices', 'keep')
+      const { practices: _still, ...rest } = await place(more)
+      await publish((await complete(more, rest)).id)
+      expect((await onCalendar()).map(({ id }) => id)).deep.equals([stays])
+    })
+
+    it('refuses an app that places no practices, and prepares nothing', async () => {
+      await practicesOn(majors(), [ids.westsideField2])
+      const { prepared } = await build({ run: run(), existing: 'workAround' })
+      await assert.rejects(recalculate(prepared.id, { practices: undefined }), {
+        status: 410
+      })
+      expect(
+        (
+          await the().selectFrom('schedule_previews').select('id').execute()
+        ).map(({ id }) => id)
+      ).deep.equals([prepared.id])
+    })
+
+    it('is edited in no more statements with eight leagues than with one or two', async () => {
+      const taken: number[] = []
+      const all = [ids, more].flatMap(world =>
+        LEAGUES.map(league => {
+          const key = league[0].toLowerCase() + league.slice(1)
+          return {
+            leagueId: world[`${key}League`],
+            seasonId: world[`${key}CurrentSeason`],
+            divisionIds: [world[`${key}CurrentMajors`]],
+            field: world[`${key}Field2`]
+          }
+        })
+      )
+      for (const { divisionIds, field } of all)
+        await practicesOn(divisionIds[0], [field])
+      for (const count of [1, 2, 8]) {
+        const { prepared } = await build({
+          run: {
+            leagues: all
+              .slice(0, count)
+              .map(({ field: _field, ...each }) => each),
+            groups: [],
+            countInBoth: true
+          },
+          existing: 'workAround'
+        })
+        taken.push(
+          await counted(
+            async on =>
+              await edit(prepared.id, { add: [added(monday, '19:30')] }, on)
+          )
+        )
+      }
+      // One league's administrators are read apart, in more statements.
+      expect(taken[1]).equals(taken[2])
+      expect(taken[2]).at.most(taken[0])
     })
   })
 

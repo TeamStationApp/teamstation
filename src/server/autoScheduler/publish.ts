@@ -21,6 +21,7 @@ import { checkedOf, runLeagueIds } from './placementChecks'
 import { lockReplaceable, practiceInputs } from './practiceInput'
 import { deletePractices, insertPractices } from './practices'
 import {
+  asRead,
   buildsPractices,
   currentHoldings,
   editsOf,
@@ -31,7 +32,6 @@ import {
   optionsOf,
   practiceLeaguesOf,
   practicesOf,
-  PREVIEW_COLUMNS,
   previewFor,
   type PreviewRow,
   previewView,
@@ -389,12 +389,7 @@ export async function publishPreview(
       editedPractices(practicesOf(of)?.options[index] ?? {}, editsOf(of), index)
     // One publication of each of its leagues at a time, so each sees the last.
     await lockLeaguesForWrite(trx, actor, leagueIds)
-    const counts = async (): Promise<Publication> => {
-      const current = await trx
-        .selectFrom('schedule_previews')
-        .select(PREVIEW_COLUMNS)
-        .where('id', '=', row.id)
-        .executeTakeFirstOrThrow()
+    const counts = async (current: PreviewRow): Promise<Publication> => {
       const preview = await previewView(trx, current, clock, {
         practices: false
       })
@@ -414,7 +409,10 @@ export async function publishPreview(
         })
       }
     }
-    if (row.status === 'published') return await counts()
+    if (row.status === 'published') return await counts(row)
+    // The answer is made from it: a row's practices can be megabytes, and it
+    // is held until the write ends.
+    const read = asRead(row)
     if (row.status === 'building')
       throw conflict('The device has not finished this schedule')
     if (row.status === 'discarded')
@@ -456,7 +454,7 @@ export async function publishPreview(
     // Every game checks the same people's rights, and reads the same teams,
     // divisions, fields and accounts, none of which a publication changes: each
     // is read once.
-    await withRolesRead(trx, async () => {
+    const published = await withRolesRead(trx, async () => {
       const tallies: Tallies = new Map()
       // Only the games still scheduled are replaced; a rainout since is not.
       const removed = await cancelAsRescheduled(
@@ -515,15 +513,16 @@ export async function publishPreview(
             )
           : await placedAgain(trx, snap.reschedules, games)
       await resolveListed(trx, resolve, clock)
+      const changes = {
+        status: 'published' as const,
+        published_option: optionIndex,
+        published_at: clock.now(),
+        removed_games: removed.length,
+        ...(withPractices && { removed_practices: replaced.length })
+      }
       await trx
         .updateTable('schedule_previews')
-        .set({
-          status: 'published',
-          published_option: optionIndex,
-          published_at: clock.now(),
-          removed_games: removed.length,
-          ...(withPractices && { removed_practices: replaced.length })
-        })
+        .set(changes)
         .where('id', '=', row.id)
         .execute()
       await markSchedulesChanged(
@@ -535,7 +534,8 @@ export async function publishPreview(
         ],
         clock.now()
       )
+      return changes
     })
-    return await counts()
+    return await counts({ ...read, ...published })
   })
 }
