@@ -19,6 +19,7 @@ import {
   type SeasonSummary
 } from '../../common/seasons'
 import { TEAM_TINTS } from '../../common/teamTints'
+import { everyPracticeSettingsSettled } from '../screens/practiceSettingsWrites'
 
 /** A league added to another league's run. */
 export interface RunLeague {
@@ -482,13 +483,18 @@ async function readLeague(
   entry.kept.set(id, [])
   entry.changed.delete(id)
   const current = (): boolean => entry.reads.get(id) === token
+  // Practice settings on their way land first, for the setup says who has
+  // practice dates. What marked the league until then is in the answer.
+  const readSetup = async (seasonId: string): Promise<ScheduleSetup> => {
+    await everyPracticeSettingsSettled(client)
+    if (!current()) throw new Error('Another read took its place')
+    entry.changed.delete(id)
+    return await client.scheduleSetup(id, { seasonId })
+  }
   try {
     // Its season as the run holds it, read beside the rest.
     const asked = league.seasonId
-    const early =
-      asked === undefined
-        ? undefined
-        : client.scheduleSetup(id, { seasonId: asked })
+    const early = asked === undefined ? undefined : readSetup(asked)
     early?.catch(() => undefined)
     // Nothing but what is said of it waits for its name: without one it is
     // still scheduled.
@@ -518,7 +524,7 @@ async function readLeague(
     const setup =
       early != null && seasonId === asked
         ? await early
-        : await client.scheduleSetup(id, { seasonId })
+        : await readSetup(seasonId)
     if (!current()) return
     showLeague(entry, id, {
       setup: (entry.kept.get(id) ?? []).reduce(

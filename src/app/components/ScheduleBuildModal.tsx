@@ -20,7 +20,6 @@ import {
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
-import type { PracticePreview } from '../../common/practicePreviews'
 import type {
   BuildLimit,
   BuildSession,
@@ -69,8 +68,8 @@ export type ScheduleBuildState =
       awaitingFirst?: boolean
     }
   /**
-   * The build's time limit passed: before the solver proved its best
-   * schedule, or before every week's practices were placed.
+   * A time limit passed: the games', before the solver proved its best
+   * schedule, or the practices', before every week's were placed.
    */
   | ({ kind: 'limit' } & (GamesReached | PracticeReached))
   | { kind: 'noSolver'; reason: string }
@@ -656,7 +655,6 @@ export function useScheduleBuild(
     request: PreviewRequest,
     over?: { leagues: number; groups: number }
   ) => Promise<SchedulePreview | undefined>
-  runPractices: (divisionIds: string[]) => Promise<PracticePreview | undefined>
   running: boolean
   modal: React.ReactElement
 } {
@@ -682,12 +680,11 @@ export function useScheduleBuild(
       record.handleDrawn()
     }
   }, [answer, record])
-  const runBuild = useCallback(
-    async <T,>(
-      invoke: (session: BuildSession) => Promise<T>,
-      /** The log's first line, before any step's. */
-      note?: string
-    ): Promise<T | undefined> => {
+  const run = useCallback(
+    async (
+      request: PreviewRequest,
+      over?: { leagues: number; groups: number }
+    ): Promise<SchedulePreview | undefined> => {
       if (controller.current != null) return undefined
       const abort = new AbortController()
       controller.current = abort
@@ -697,14 +694,20 @@ export function useScheduleBuild(
       record.show({
         state: { kind: 'building' },
         log:
-          note == null ? log : logReducer(log, { type: 'note', text: note, at })
+          over != null && over.leagues > 1
+            ? logReducer(log, {
+                type: 'note',
+                text: leaguesText(over.leagues, over.groups),
+                at
+              })
+            : log
       })
       const show = (state: ScheduleBuildState): void => {
         if (!abort.signal.aborted && mounted.current)
           record.log({ type: 'stop', at: Date.now() }, () => state)
       }
       try {
-        const preview = await invoke({
+        const session: BuildSession = {
           signal: abort.signal,
           onProgress: event => {
             if (abort.signal.aborted) return
@@ -727,7 +730,12 @@ export function useScheduleBuild(
                 ...reachedAt(limit)
               }))
             })
-        })
+        }
+        const preview = await client.buildSchedulePreview(
+          leagueId,
+          request,
+          session
+        )
         // The upload's end is logged as the preview returns, so closing at
         // once would batch it away unseen: the modal closes a render later.
         // Only Cancel, which aborts, closes it before then.
@@ -774,29 +782,7 @@ export function useScheduleBuild(
         if (mounted.current) setRunning(false)
       }
     },
-    [record]
-  )
-  const run = useCallback(
-    async (
-      request: PreviewRequest,
-      over?: { leagues: number; groups: number }
-    ) =>
-      await runBuild(
-        async session =>
-          await client.buildSchedulePreview(leagueId, request, session),
-        over != null && over.leagues > 1
-          ? leaguesText(over.leagues, over.groups)
-          : undefined
-      ),
-    [client, leagueId, runBuild]
-  )
-  const runPractices = useCallback(
-    async (divisionIds: string[]) =>
-      await runBuild(
-        async session =>
-          await client.buildPracticePreview(leagueId, divisionIds, session)
-      ),
-    [client, leagueId, runBuild]
+    [client, leagueId, record]
   )
   const modal = useMemo(
     () => (
@@ -837,7 +823,7 @@ export function useScheduleBuild(
     ),
     [answer, record]
   )
-  return { run, runPractices, running, modal }
+  return { run, running, modal }
 }
 
 /** The space between the card's parts, in rem. */

@@ -588,7 +588,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(document.body.textContent).not.includes('Auto-Scheduler')
   })
 
-  it('builds and discards a practice preview from the league scheduler', async () => {
+  it('opens and discards an old practice preview from its link', async () => {
     signedIn()
     const preview = {
       id: 'ppv_b',
@@ -603,16 +603,11 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     }
     const discarded: string[] = []
     proto.practicePreview = async () => preview
-    proto.buildPracticePreview = async () => preview
     proto.discardPracticePreview = async id => {
       discarded.push(id)
     }
-    await open('/groups/league/lea_a/scheduler')
-    await press('Build practices')
+    await open('/groups/league/lea_a/scheduler/practice-previews/ppv_b')
     await settle(200)
-    expect(window.location.pathname).equals(
-      '/groups/league/lea_a/scheduler/practice-previews/ppv_b'
-    )
     expect(document.body.textContent).includes('0 practices')
     await press('Discard preview')
     await settle(200)

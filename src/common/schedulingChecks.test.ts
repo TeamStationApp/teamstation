@@ -112,6 +112,39 @@ describe('schedulingChecks', () => {
     ).deep.equals(['noWindows'])
   })
 
+  it('asks games, practices or both of a division, and blocks one with neither', () => {
+    const none = { regularGames: 0, windows: [], fieldIds: [] }
+    const scheduled = { practices: { scheduled: true } }
+    // Practices alone: nothing its games would need is asked.
+    expect(
+      kinds([
+        division(
+          { ...none, maxGamesOnWeekdays: 0, maxGamesOnWeekend: 0 },
+          { ...scheduled, participants: 7 }
+        )
+      ])
+    ).deep.equals([])
+    for (const practices of [undefined, {}, { scheduled: false }]) {
+      const checks = schedulingChecks(
+        [division({ regularGames: 0 }, { practices })],
+        [FIELD]
+      )
+      expect(checks).deep.equals([
+        {
+          kind: 'noGames',
+          divisionId: 'sea_one',
+          message: 'Demo Regular has no games or practices to schedule.',
+          blocking: true
+        }
+      ])
+    }
+    // Games, with practices or without, are checked as ever.
+    for (const more of [scheduled, {}])
+      expect(kinds([division({ windows: [] }, more)])).deep.equals([
+        'noWindows'
+      ])
+  })
+
   it('blocks a division whose weekly maxima are both 0, and only then', () => {
     expect(kinds([division({ maxGamesOnWeekdays: 0 })])).deep.equals([])
     expect(kinds([division({ maxGamesOnWeekend: 0 })])).deep.equals([])

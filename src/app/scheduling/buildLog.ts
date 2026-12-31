@@ -198,6 +198,8 @@ export function eventText(event: BuildEvent): string {
     return event.bestGames == null
       ? `Time limit reached: no schedule yet; at most ${some(event.boundGames, 'game')} possible`
       : `Time limit reached: best ${some(event.bestGames, 'game')}; at most ${count(event.boundGames)} possible`
+  if (event.phase === 'practices' && event.failed === true)
+    return PRACTICES_FAILED
   const label =
     (event.phase === 'bookedOver' || event.phase === 'fieldPriority') &&
     event.detail?.unfinished === true
@@ -208,8 +210,14 @@ export function eventText(event: BuildEvent): string {
     return `${label}: ${some(event.detail.columns, 'possible game')}, ${some(event.detail.rows ?? 0, 'rule')} (${took})`
   if (event.phase === 'cause' && event.detail?.divisionName != null)
     return `${label}: ${event.detail.divisionName} (${took})`
+  if (event.phase === 'practices' && event.option != null)
+    return `${label} for Option ${event.option} (${took})`
   return `${label} (${took})`
 }
+
+/** What stands in for the practices' finished line when they broke. */
+export const PRACTICES_FAILED =
+  'The practices could not be built. The games are kept.'
 
 /**
  * A step's line once the build ended before its end was heard:
@@ -231,23 +239,34 @@ function divisionOf(event: StepEvent): string | undefined {
   return event.phase === 'cause' ? event.detail?.divisionName : undefined
 }
 
-/** Which step an event is of: its phase, and a cause's division. */
+/**
+ * Which step an event is of: its phase, and a cause's division or the option
+ * practices are placed for. An option's leagues are one step, whose line
+ * names each as it comes to it.
+ */
 function stepOf(event: StepEvent): string {
+  if (event.phase === 'practices' && event.option != null)
+    return `practices ${event.option}`
   const division = divisionOf(event)
   return division == null ? event.phase : `${event.phase} ${division}`
 }
 
 /**
  * What a step says while it runs: `Explaining S5’s shortfall…`, `Placing
- * practices, week 2 of 9…`.
+ * practices, week 2 of 9…`, `Placing practices for Option 2, Eastside, week 2
+ * of 9…`.
  */
 export function runningText(event: StepEvent): string {
-  if (
-    event.phase === 'practices' &&
-    event.kind === 'phase-start' &&
-    event.detail != null
-  )
-    return `Placing practices, week ${event.detail.week} of ${event.detail.weeks}…`
+  if (event.phase === 'practices' && event.kind === 'phase-start') {
+    const { option, league, detail } = event
+    const whose = [
+      ...(option == null ? [] : [`Option ${option}`]),
+      ...(league == null ? [] : [league])
+    ].join(', ')
+    return `Placing practices${whose === '' ? '' : ` for ${whose}`}${
+      detail == null ? '' : `, week ${detail.week} of ${detail.weeks}`
+    }…`
+  }
   const division = divisionOf(event)
   return event.phase === 'cause' && division != null
     ? `Explaining ${division}’s shortfall…`
@@ -430,7 +449,8 @@ export function logReducer(log: BuildLog, action: BuildLogAction): BuildLog {
   if (event.kind === 'phase-start') {
     const step = stepOf(event)
     const text = runningText(event)
-    // The practices' next week: the running line says it, where it is.
+    // The practices' next week or league: the running line says it, where it
+    // is.
     if (
       event.phase === 'practices' &&
       log.lines.some(shown => shown.step === step)
