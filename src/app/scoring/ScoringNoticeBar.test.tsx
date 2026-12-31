@@ -4,6 +4,10 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform, Text } from 'react-native'
 
+import {
+  MOVE_NOT_RECORDED,
+  STEAL_NOT_RECORDED
+} from '../../common/scoring/session'
 import { endModalAnimations } from '../../test/heldSheets'
 import { onSteadyClock } from '../../test/steadyClock'
 import {
@@ -330,6 +334,30 @@ describe('the scoring notice bar', function () {
       Object.defineProperty(Platform, 'OS', { configurable: true, value: os })
     }
   })
+  for (const text of [STEAL_NOT_RECORDED, MOVE_NOT_RECORDED])
+    it(`shows "${text}" whole at 320 points wide (U14)`, async () => {
+      // The bar's two lines of a 304-point label, at the widest a letter of
+      // its face runs on average: seven tenths of its size.
+      const prototype = HTMLElement.prototype
+      const old = Object.getOwnPropertyDescriptor(prototype, 'scrollHeight')
+      Object.defineProperty(prototype, 'scrollHeight', {
+        configurable: true,
+        get(this: HTMLElement) {
+          const size = parseFloat(this.style.fontSize)
+          const wide = (this.textContent ?? '').length * size * 0.7
+          return Math.ceil(wide / 304) * 16
+        }
+      })
+      try {
+        await draw(report(text))
+        expect(label().textContent).equals(text)
+        expect(label().getAttribute('aria-label')).equals(text)
+        expect(label().style.fontSize).equals('13px')
+      } finally {
+        if (old != null) Object.defineProperty(prototype, 'scrollHeight', old)
+        else Reflect.deleteProperty(prototype, 'scrollHeight')
+      }
+    })
   it('displays concise counts while announcing the complete replacement report', async () => {
     for (const [lost, unsure, summary] of [
       [0, 0, 'Home and away were swapped and the game was reset.'],

@@ -70223,6 +70223,154 @@
       "file": "e2e/tests/scoring/concurrent/two-browsers.e2e.ts"
     },
     {
+      "id": "scoring/concurrent/two-browsers#steal-offline-joins",
+      "title": "Two scorers and a coach score one game at once and agree",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/common/scoring/session.ts",
+        "src/server/scoring/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "concurrent-scoring"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/concurrent/two-browsers",
+      "file": "e2e/tests/scoring/concurrent/two-browsers.e2e.ts"
+    },
+    {
+      "id": "scoring/concurrent/two-browsers#steal-offline-late",
+      "title": "Two scorers and a coach score one game at once and agree",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/common/scoring/session.ts",
+        "src/server/scoring/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "concurrent-scoring"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/concurrent/two-browsers",
+      "file": "e2e/tests/scoring/concurrent/two-browsers.e2e.ts"
+    },
+    {
+      "id": "scoring/concurrent/two-browsers#steal-recorded",
+      "title": "Two scorers and a coach score one game at once and agree",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/common/scoring/session.ts",
+        "src/server/scoring/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "concurrent-scoring"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/concurrent/two-browsers",
+      "file": "e2e/tests/scoring/concurrent/two-browsers.e2e.ts"
+    },
+    {
+      "id": "scoring/concurrent/two-browsers#steal-told",
+      "title": "Two scorers and a coach score one game at once and agree",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/common/scoring/session.ts",
+        "src/server/scoring/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "concurrent-scoring"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/concurrent/two-browsers",
+      "file": "e2e/tests/scoring/concurrent/two-browsers.e2e.ts"
+    },
+    {
       "id": "scoring/concurrent/two-browsers#updates",
       "title": "Two scorers and a coach score one game at once and agree",
       "kind": "e2e",
