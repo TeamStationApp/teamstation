@@ -2247,11 +2247,14 @@ function ScoringPanel(props: {
       // The session holds every change the screen drew before the tap: its
       // last goes on the queue, then the swap behind it. Neither is sent
       // from here, and neither is waited on: a save already on its way
-      // holds its place, and the swap goes behind it.
-      await props.game.handedOff().catch(() => undefined)
+      // holds its place, and the swap goes behind it. What a reset may
+      // delete is what the scorer sees now, not what a read brings in while
+      // the last change is handed over.
+      const seen = await props.game.handedOffShown()
       const { answer, swapped } = await props.client.queueSwap(
         props.gameId,
-        effect
+        effect,
+        seen
       )
       if (!swapMounted.current) return
       const replacing = await props.onSwapped(answer, swapped)

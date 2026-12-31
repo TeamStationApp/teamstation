@@ -112,6 +112,8 @@ export function fieldServer(stored: {
   // Home and away, as a swap leaves them, and the play generation.
   let swapped = false
   let generation = 0
+  // The last scored change taken, as the server names it with every read.
+  let scoringMutation: unknown = null
   // The game's teams by side as they stand: records are kept by team and
   // carried by side under these, as the server keeps and carries them.
   const teams = (): Record<'away' | 'home', { id: string }> => {
@@ -146,6 +148,7 @@ export function fieldServer(stored: {
         gumbo: playForWire(gumbo, teams())
       })),
     currentPlay: playForWire(currentPlay, teams()),
+    ...(scoringMutation == null ? {} : { scoringMutation }),
     playsDigest: `plays-${revision}`,
     lineupsDigest: swapped ? 'lineups-swapped' : 'lineups-1',
     generation
@@ -365,6 +368,7 @@ export function fieldServer(stored: {
             })
           plays.clear()
           currentPlay = null
+          scoringMutation = null
           generation++
         }
         swapped = !swapped
@@ -523,6 +527,7 @@ export function fieldServer(stored: {
             plays.set(play.about.atBatIndex, playFromWire(play, teams()))
           if ('currentPlay' in body)
             currentPlay = playFromWire(body.currentPlay, teams())
+          scoringMutation = body.scoringMutation ?? scoringMutation
           return json(200, eventsBody())
         }
         return json(404, { code: 'notFound', message: 'Not found' })

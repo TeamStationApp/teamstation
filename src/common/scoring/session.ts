@@ -669,6 +669,29 @@ export class ScoringSession {
     return this.knownMutation == null ? undefined : { ...this.knownMutation }
   }
 
+  /**
+   * The last scored change in what this session shows: its own while the
+   * server has not answered it, else the one the server last answered with.
+   * An own change since undone, which leaves nothing to save, is none: with
+   * a save on its way that covers all there is, the last is that save's.
+   */
+  get shownScoringMutation(): ScoringMutation | undefined {
+    if (!this.mutationPending || this.authoredMutation == null)
+      return this.observedScoringMutation
+    const sent = this.attemptedSave
+    if (sent != null && this.covers(sent))
+      return sent.mutation == null
+        ? this.observedScoringMutation
+        : { ...sent.mutation }
+    const { plays, remove, currentPlay } = this.change()
+    return sent != null ||
+      plays.length > 0 ||
+      remove.length > 0 ||
+      currentPlay !== undefined
+      ? { ...this.authoredMutation }
+      : this.observedScoringMutation
+  }
+
   /** Capture the calibrated time of input before rendering or animation runs. */
   captureScoringAction(at = this.now().getTime()): ScoringMutation {
     // Calibration may move wall time backwards. Keep local action identities
@@ -2477,6 +2500,24 @@ export class ScoringSession {
         new Promise<void>(resolve => this.handoffWaiters.push(resolve))
       ])
     }
+  }
+
+  /**
+   * Hands over the session's changes (`handedOff`), and answers the last
+   * scored change it showed when asked, as the store then holds it. A save
+   * put back on a newer lineup meanwhile goes under a later revision; a
+   * session keeps its own change so only while nobody else scored. One that
+   * could not be handed over is in nobody's hands: the last is then the one
+   * the server had answered with.
+   */
+  async handedOffShown(): Promise<ScoringMutation | undefined> {
+    const answered = this.observedScoringMutation
+    const shown = this.shownScoringMutation
+    await this.handedOff().catch(() => undefined)
+    const now = this.shownScoringMutation
+    return this.unhanded === 0 && now?.id === shown?.id && now?.at === shown?.at
+      ? now
+      : answered
   }
 
   /**
