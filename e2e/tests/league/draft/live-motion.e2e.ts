@@ -750,7 +750,7 @@ async function acrossTopEdge(run: MotionRun, id: string): Promise<void> {
 /**
  * The pick that ends the draft takes Pause and Finish away while they are on
  * the screen, a pick after the Next team block gave up its height above them:
- * each fades where it stands in its row, beside Undo, which stays.
+ * each fades where it stands in its row.
  */
 async function endingCommands(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
@@ -788,10 +788,10 @@ async function endingCommands(ctx: HarnessContext): Promise<void> {
         ): Array<
           [number, number, number, number, number, number] | undefined
         > => [...tracksLabelled(samples, name => name === id).values()][0]
-        const undoRow = track('draft-command-undo')
+        const row = track('draft-commands')
         for (const id of leaving) {
           const beside = track(id).flatMap((box, at) => {
-            const by = undoRow[at]
+            const by = row[at]
             return box === undefined || by === undefined || box[4] <= 0.02
               ? []
               : [[box[0] - by[0], box[1] - by[1]]]
