@@ -20,6 +20,18 @@ export interface GoldenOptions {
    * other surfaces compare the whole screen.
    */
   excludeIosStatusBar?: boolean
+  /**
+   * Leaves an Android phone's status bar out of the comparison, as
+   * `excludeIosStatusBar` does an iPhone's: its height is read from the
+   * phone's tree. The other surfaces compare the whole screen.
+   */
+  excludeAndroidStatusBar?: boolean
+  /**
+   * Boxes left out of the comparison, in the capture's pixels: for what
+   * differs from run to run where no `mask` reaches, such as a person's tint
+   * on the page under an app's open dialog, whose tree holds the dialog alone.
+   */
+  exclude?: PixelBox[]
 }
 
 /** A box in a screenshot's own pixels. */
@@ -69,6 +81,50 @@ export function iosStatusBarBox(
     )
   const scale = width / Number(size[1])
   return { x: 0, y: 0, width, height: Math.round(points * scale) }
+}
+
+/** A node of a phone's tree, as far as its status bar goes. */
+interface BarNode {
+  id?: string
+  bounds?: PixelBox
+  children?: BarNode[]
+}
+
+/** The first of Android's own status bar nodes in a tree that has a size. */
+function statusBarOf(node: BarNode): PixelBox | undefined {
+  const { id = '', bounds } = node
+  if (
+    /^com\.android\.systemui:id\/status_bar(_container)?$/.test(id) &&
+    bounds != null &&
+    bounds.width > 0 &&
+    bounds.height > 0
+  )
+    return bounds
+  for (const child of node.children ?? []) {
+    const found = statusBarOf(child)
+    if (found != null) return found
+  }
+  return undefined
+}
+
+/**
+ * The status bar's box in the screen of an Android phone of `deviceClass`,
+ * from its `tree`, whose bounds are the capture's pixels. Undefined off
+ * Android. A tree with no status bar is a harness error: the comparison would
+ * otherwise count the phone's clock without a word.
+ */
+export function androidStatusBarBox(
+  deviceClass: string,
+  tree: unknown
+): PixelBox | undefined {
+  if (!deviceClass.startsWith('android-')) return undefined
+  const bar = statusBarOf(tree as BarNode)
+  if (bar == null)
+    throw new HarnessError(
+      `excludeAndroidStatusBar: no status bar in the tree of ${deviceClass}`
+    )
+  const { x, y, width, height } = bar
+  return { x, y, width, height }
 }
 
 export type VisualVerdictName = 'pass' | 'fail' | 'unbaselined'

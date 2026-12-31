@@ -81,6 +81,7 @@
 - changed: Test infrastructure: a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation
 - changed: A single notice eases as it changes: from loading to its words, an answer's buttons going, an error opening and closing, its status word and a device approval's code and buttons; a button on its way out takes no press
 - changed: Notifications fades from one list to another, and from Loading to the first page, and eases a device approval's actions and the pressed Pending, Sent or History pill; a card's pressed button keeps its width while it works, so the one beside it stays where it was
+- changed: Test infrastructure: a picture check can leave out an Android phone's status bar, and boxes of the picture that no mask reaches, such as what stands under an app's open dialog
 - changed: In a team's and a division's settings, Leave, End and Cancel dim and brighten smoothly while a request is out, the button that confirms leaving a parent fades to its spinner and back, and a row on its way out takes no press
 - fixed: Notifications says its title once: on the page, and in the header only after the page has scrolled past it
 - fixed: Notifications stays where it is scrolled to when Pending, Sent or History is pressed, and eases to its place when the new list is too short for it, instead of jumping to the top
