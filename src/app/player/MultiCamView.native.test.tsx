@@ -25,7 +25,9 @@ import {
 } from '../../test/overlayFixtures'
 import { steadily } from '../../test/steadyClock'
 import { lstrings } from '../locales/strings'
-import { ThemeProvider } from '../theme/ThemeContext'
+import { getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { CARD_HIDE_MS } from './cardScrub'
+import { exitClearance } from './multiCam/barParts'
 import { PHONE_START_SEC, TILE_BUFFER } from './multiCam/buffering'
 import { tileRects } from './multiCam/layout'
 import { GAP, playerLayout } from './multiCam/playerLayout'
@@ -954,6 +956,47 @@ describe('a press on either grid: a tap, a scrub, a hold that picks a tile up (U
       await press(tileLayer(0), 'move', from[0], from[1] + jump)
       await press(tileLayer(0), 'up', from[0], from[1] + jump)
       expect(orders).deep.equals([['b', 'a']])
+    })
+
+    it(`in the ${name}'s, a crawl is named beside the ✕, and in its corner once that has gone`, async function () {
+      // jsdom's own media plays nothing, and answers nothing.
+      const { prototype } = window.HTMLMediaElement
+      const own = Object.getOwnPropertyDescriptor(prototype, 'play')!
+      Object.defineProperty(prototype, 'play', {
+        configurable: true,
+        value: async () => undefined
+      })
+      try {
+        const [width, height] = [402, 874]
+        await grid({ Grid, width, height })
+        const layer = document.querySelector(
+          name === 'browser'
+            ? 'div[style*="z-index: 0"]'
+            : '[data-testid="grid-touches"]'
+        )!
+        // Half way down the stack of tiles, on its right.
+        await press(layer, 'down', width * 0.9, height / 2)
+        await wait(600)
+        const exit = document.querySelector<HTMLElement>(
+          '[aria-label="Close"]'
+        )!.parentElement!
+        const pill = [...document.querySelectorAll<HTMLElement>('div')].find(
+          node =>
+            node.childElementCount === 0 &&
+            node.textContent === lstrings.player_slow_mo
+        )!.parentElement!
+        expect(exit.style.opacity).equals('1')
+        expect(translateOf(pill).x).equals(-exitClearance(getTheme()))
+        // The ✕ is on its way out, then gone.
+        await wait(CARD_HIDE_MS)
+        expect(exit.style.opacity).equals('0')
+        expect(translateOf(pill).x).equals(-exitClearance(getTheme()))
+        await wait(400)
+        expect(translateOf(pill).x).equals(0)
+        await press(layer, 'up', width * 0.9, height / 2)
+      } finally {
+        Object.defineProperty(prototype, 'play', own)
+      }
     })
   }
 })
