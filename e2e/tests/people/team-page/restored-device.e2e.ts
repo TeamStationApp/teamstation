@@ -25,6 +25,12 @@ import {
   viewportOf
 } from '../../../rigs/people/restoredDeviceLogic'
 import { signOutFromAccount } from '../../../rigs/people/signOutPhone'
+import {
+  keepScreen,
+  pictureInPlace,
+  pinToPixel
+} from '../../../rigs/platform/pinnedPage'
+import { seedGolden } from '../../../rigs/platform/seedMasks'
 
 /**
  * The restored team page in the phone app: Home's team row opening the
@@ -53,6 +59,13 @@ async function keyboardAway(
 }
 
 const WORLD = 'team-restoration'
+/** Team Management's rows. */
+const MANAGEMENT = [
+  'Add Person to Team',
+  'Create Invite Link',
+  'Add Player',
+  'Create Player'
+].map(text => ({ text }))
 /** The most a badge's middle may sit off its row's, in the tree's own unit. */
 const BADGE_OFF = 2
 /** What a visitor's Stats says in place of its players' figures. */
@@ -385,7 +398,7 @@ async function homeShell(ctx: HarnessContext): Promise<void> {
  */
 async function gearManagement(ctx: HarnessContext): Promise<void> {
   const p = await signedIn(ctx)
-  const { m, ids, hawks } = p
+  const { m, ids } = p
   await p.visit(`teams/${ids.teamA}?tab=schedule`)
   await p.tap('Manage')
   // The management section can start below the fold on a short screen, and
@@ -403,18 +416,56 @@ async function gearManagement(ctx: HarnessContext): Promise<void> {
     timeout: 15000
   })
   await m.waitForAnimationToEnd()
-  await ctx.checkpoint(
-    'team-management',
-    {
-      expect: [
-        { text: 'Add Person to Team' },
-        { text: 'Create Invite Link' },
-        { text: 'Add Player' },
-        { text: 'Create Player' }
-      ]
+  if (ctx.surface === 'android-app') {
+    await ctx.checkpoint('team-management', { expect: MANAGEMENT }, m)
+    await renameHawks(ctx, p)
+    return
+  }
+  await ctx.checkpoint('management-rows', { expect: MANAGEMENT }, m)
+  // The card's last row and, whole between it and the tab bar, a division's
+  // row with its Leave, on the same pixel every run.
+  await pictureInPlace({
+    pin: async () => {
+      await pinToPixel(m, 'Create Player', { header: ['Back'], drawnAt: 150 })
     },
-    m
-  )
+    compare: async () => {
+      const varying = await seedGolden(m, {
+        nonce: p.world.nonce,
+        ids: ['emblem'],
+        // The initials on a tile, whose tint comes from its group's id, and
+        // the proposed game's day, which follows the seed's week. Anchored:
+        // the iPhone's driver finds a pattern anywhere in a text, so two bare
+        // capitals are in MANAGE PLAYERS too.
+        patterns: [/^[A-Z]{2}$/, /[0-9/]{8,10}, .*/]
+      })
+      await ctx.checkpoint(
+        'team-management',
+        {
+          expect: [{ text: 'Create Player' }, { text: 'Leave division .*' }],
+          golden: {
+            ...varying,
+            // The division's tile once more, the first of the three emblems
+            // on the screen, counted from the last: for an id at index 0 the
+            // iPhone's driver answers with the account's picture instead.
+            mask: [...(varying.mask ?? []), { id: 'emblem', index: '-3' }],
+            excludeIosStatusBar: true
+          }
+        },
+        m
+      )
+    },
+    keep: async () => {
+      await keepScreen(m, ctx.artifact('team-management-out-of-place'))
+    },
+    rest: async () => {
+      await renameHawks(ctx, p)
+    }
+  })
+}
+
+/** N2 from Team Management on: the names typed there, and the page after. */
+async function renameHawks(ctx: HarnessContext, p: Phone): Promise<void> {
+  const { m, ids, hawks } = p
   await p.input('Name', 'Demo Preview Name')
   await keyboardAway(m)
   await p.back()
