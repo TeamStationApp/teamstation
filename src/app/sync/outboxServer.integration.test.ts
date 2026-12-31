@@ -37,7 +37,7 @@ import { listenScreenScopes } from '../../test/screenScopeNotices'
 import { seedSettingsCleanup3 } from '../../test/settingsCleanup3Fixture'
 import { cacheFileName, openCacheStore } from './cacheStore'
 import { CachingClient } from './cachingClient'
-import { PLAYS_CHANGED } from './outbox'
+import { PLAYS_CHANGED, TEAMS_CHANGED } from './outbox'
 
 /**
  * The phone's outbox against the real server: a `CachingClient` on
@@ -2697,24 +2697,34 @@ describe('home and away swapped on a phone with no signal', function () {
     await at.phone.client.sessionRefused()
   }
 
-  /** Closes the phone, runs `change` on its reset's row, and opens it again. */
+  /**
+   * Closes the phone, runs `change` on the body of the row that goes to
+   * `path`, its reset unless told, and opens it again. With `refused` the
+   * row was stopped by the server with those words.
+   */
   async function reopened(
     at: Offline,
-    change: (body: Record<string, unknown>) => Record<string, unknown>
+    change: (body: Record<string, unknown>) => Record<string, unknown>,
+    path = '%/swap-sides',
+    refused?: string
   ): Promise<Offline> {
     await at.phone.client.sessionRefused()
     const file = nodeSqliteExecutor(
       join(at.ownDir, cacheFileName(userIdOfGumbo(101), f.h.origin))
     )
     const row = file.db
-      .prepare("SELECT id, body FROM outbox WHERE path LIKE '%/swap-sides'")
-      .get() as { id: string; body: string }
+      .prepare('SELECT id, body FROM outbox WHERE path LIKE ?')
+      .get(path) as { id: string; body: string }
     file.db
       .prepare('UPDATE outbox SET body = ? WHERE id = ?')
       .run(
         JSON.stringify(change(JSON.parse(row.body) as Record<string, unknown>)),
         row.id
       )
+    if (refused != null)
+      file.db
+        .prepare("UPDATE outbox SET state = 'dead', message = ? WHERE id = ?")
+        .run(refused, row.id)
     await file.close()
     const phone = phoneOn(f, at.ownDir)
     phone.transport.held = true
@@ -2752,6 +2762,29 @@ describe('home and away swapped on a phone with no signal', function () {
 
   it('says of plays changed since what the server says', function () {
     expect(PLAYS_CHANGED).equals(SERVER_PLAYS_CHANGED)
+  })
+
+  it('knows the refusal of a side that has not the team named by the server’s words', async function () {
+    const at = await offline('none', 'none')
+    const answer = await f.h.request(
+      'POST',
+      `/games/${at.gameId}/guest-players`,
+      {
+        side: 'away',
+        teamId: at.home,
+        firstName: 'Mookie',
+        lastName: 'Betts',
+        jersey: null,
+        positions: [],
+        bats: 'right',
+        throws: 'right'
+      }
+    )
+    expect([answer.status, await answer.json()]).deep.equals([
+      409,
+      { code: 'conflict', message: TEAMS_CHANGED }
+    ])
+    await at.phone.client.sessionRefused()
   })
 
   for (const first of [undefined, 'begun', 'lineup'] as const)
@@ -2968,5 +3001,75 @@ describe('home and away swapped on a phone with no signal', function () {
       (row.currentPlay as { count: Record<string, number> }).count
     ).deep.include({ balls: 1, strikes: 1 })
     await at.phone.client.sessionRefused()
+  })
+
+  /** The placeholder as the app before this build left it: for the side after the swap. */
+  async function stuckAt(
+    add: 'held' | 'refused',
+    swap: 'swap' | 'reset',
+    refused = true
+  ): Promise<Offline> {
+    const at = await offline(add, swap)
+    // The add's answer comes, and nothing after it.
+    at.phone.transport.holdAfterPosts = 1
+    await drain(at.phone)
+    return await reopened(
+      at,
+      body => ({ ...body, side: 'away' }),
+      '%/guest-players',
+      refused ? TEAMS_CHANGED : undefined
+    )
+  }
+  const guestsSent = (at: Offline): unknown[] =>
+    at.phone.transport.posts
+      .filter(post => post.path.endsWith('/guest-players'))
+      .map(post => [post.status, post.request.side])
+
+  for (const add of ['held', 'refused'] as const)
+    for (const swap of ['swap', 'reset'] as const)
+      it(`sends what the app before this build left stuck behind a placeholder for the wrong side, its add ${add}, with a ${swap === 'swap' ? 'swap' : 'Reset and Swap'} waiting`, async function () {
+        const at = await stuckAt(add, swap)
+        await drain(at.phone)
+        expect(await waiting(at)).deep.equals([0, undefined])
+        expect(guestsSent(at)).deep.equals([[201, 'home']])
+        expect(await counted(at)).deep.equals({ home: at.away, count: [1, 1] })
+        await at.phone.client.sessionRefused()
+      })
+
+  it('leaves a placeholder whose answer never came as it was until the server refuses it', async function () {
+    const at = await stuckAt('held', 'reset', false)
+    await drain(at.phone)
+    expect(await waiting(at)).deep.equals([0, undefined])
+    expect(guestsSent(at)).deep.equals([
+      [409, 'away'],
+      [201, 'home']
+    ])
+    await at.phone.client.sessionRefused()
+  })
+
+  it('keeps another scorer’s strikes once a stuck placeholder is put right', async function () {
+    const at = await stuckAt('held', 'reset')
+    await at.other(['C', 'C'])
+    await drain(at.phone)
+    expect((await waiting(at))[1]).equals(PLAYS_CHANGED)
+    expect(await counted(at)).deep.equals({ home: at.home, count: [0, 2] })
+    expect(await asStored(at)).deep.include({ archives: 0 })
+    await at.phone.client.sessionRefused()
+  })
+
+  it('keeps a placeholder refused with no swap of its own behind it, however often the app opens', async function () {
+    const at = await offline('held', 'none')
+    at.phone.transport.holdAfterPosts = 1
+    await drain(at.phone)
+    await otherSwaps(at)
+    at.phone.transport.holdAfterPosts = undefined
+    await drain(at.phone)
+    const [count, why] = await waiting(at)
+    expect(why).equals(TEAMS_CHANGED)
+    const again = await reopened(at, body => body, '%/guest-players')
+    await drain(again.phone)
+    expect(await waiting(again)).deep.equals([count, TEAMS_CHANGED])
+    expect(guestsSent(again)).deep.equals([])
+    await again.phone.client.sessionRefused()
   })
 })
