@@ -22,18 +22,22 @@ import {
 } from '../../common/scoring/actions'
 import { baseIds } from '../../common/scoring/lineup'
 import { nextDecision } from '../../common/scoring/rules'
+import type { ScoringMutation } from '../../common/scoring/scoringMutation'
 import { ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { SCORING_FEATURE_HEADER } from '../../common/scoring/teamRecord'
 import { userIdOfGumbo } from '../../common/userId'
+import { PLAYS_CHANGED as SERVER_PLAYS_CHANGED } from '../../server/games/resetSwap'
 import { startingContext } from '../../server/routes/lineups'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { addGame, addScorableTeams } from '../../test/scoreboardKit'
 import { listenScreenScopes } from '../../test/screenScopeNotices'
 import { seedSettingsCleanup3 } from '../../test/settingsCleanup3Fixture'
 import { cacheFileName, openCacheStore } from './cacheStore'
 import { CachingClient } from './cachingClient'
+import { PLAYS_CHANGED } from './outbox'
 
 /**
  * The phone's outbox against the real server: a `CachingClient` on
@@ -79,8 +83,12 @@ interface Transport {
     key: string | undefined
     status: number
     body: Record<string, unknown>
+    /** What the phone sent. */
+    request: Record<string, unknown>
   }>
   dropRecovered?: 'waiting' | 'armed'
+  /** Run once as a swap leaves the phone, before the server has it. */
+  onSwap?: () => Promise<void>
   /** Nothing leaves the phone after this many more POSTs. */
   holdAfterPosts?: number
   dropRecoveryRead?: 'waiting' | 'armed'
@@ -94,6 +102,11 @@ function phoneOn(
   const transport: Transport = { held: false, dropNext: false, posts: [] }
   const fetchThrough = (async (url: string, init: RequestInit) => {
     if (transport.held) throw new TypeError('Load failed')
+    if (url.endsWith('/swap-sides')) {
+      const run = transport.onSwap
+      transport.onSwap = undefined
+      await run?.()
+    }
     if (transport.features != null)
       init = {
         ...init,
@@ -126,7 +139,8 @@ function phoneOn(
         path: url.replace(`${f.h.origin}/api/v1`, ''),
         key: (init.headers as Record<string, string>)['idempotency-key'],
         status: response.status,
-        body: (await response.clone().json()) as Record<string, unknown>
+        body: (await response.clone().json()) as Record<string, unknown>,
+        request: JSON.parse(init.body as string) as Record<string, unknown>
       })
     if (
       init.method === 'POST' &&
@@ -2304,4 +2318,525 @@ describe('S8: a stale game parks, and the other chain still lands', function () 
     note(`phone still shows its play: ${kept.plays.length === 1}`)
     expect(kept.plays).length(1)
   })
+})
+
+describe('home and away swapped on a phone with no signal', function () {
+  this.timeout(60000)
+  let f: GroupFixture
+  let dir: string
+  let made = 0
+
+  before(async () => {
+    f = await groupFixture()
+    dir = mkdtempSync(join(tmpdir(), 'teamstation-outbox-placeholder-'))
+    // A coach, and no administrator of the service, who knows everybody.
+    await f.h.db
+      .updateTable('users')
+      .set({ is_admin: false })
+      .where('id', 'in', [101, 102].map(userIdOfGumbo))
+      .execute()
+  })
+  after(async () => {
+    rmSync(dir, { recursive: true, force: true })
+    await f?.h.close()
+  })
+
+  type Phone = ReturnType<typeof phoneOn>
+  interface Offline {
+    phone: Phone
+    ownDir: string
+    gameId: string
+    home: string
+    away: string
+    /** Another scorer's pitches, on the game as the server has it. */
+    other: (calls: ReadonlyArray<'B' | 'C'>) => Promise<void>
+  }
+
+  /**
+   * With no signal: somebody who exists is added to the home team, saved in
+   * its lineup in the last place, a pitch is scored (but for a plain swap),
+   * home and away are swapped as `swap` says, and two pitches are scored. The
+   * server has not heard of any of it, and will hold his add for approval
+   * or refuse it. With `none` nobody is added.
+   */
+  async function offline(
+    add: 'held' | 'refused' | 'none',
+    /**
+     * `reset` after a pitch, `swap` before the first one, as the app asks;
+     * `twice` resets and swaps again after two more pitches.
+     */
+    swap: 'none' | 'swap' | 'reset' | 'twice',
+    /**
+     * `begun`: the server took the pitch before the signal went. `lineup`:
+     * it did, and the home batting order is changed after it, unsent.
+     */
+    first?: 'begun' | 'lineup'
+  ): Promise<Offline> {
+    const context = await addScorableTeams(f.h.db, {
+      home: `Hawks ${++made}`,
+      away: `Owls ${made}`
+    })
+    const { home, away } = context.teams
+    for (const side of ['home', 'away'] as const)
+      for (const id of context.setup.sides[side].players)
+        await f.h.db
+          .insertInto('memberships')
+          .values({
+            id: makeId('membership'),
+            user_id: userIdOfGumbo(context.setup.players[id].id),
+            team_id: context.teams[side].id,
+            is_player: true
+          })
+          .execute()
+    for (const user of [101, 102])
+      for (const role of ['coach', 'scorekeeper'] as const)
+        await f.h.db
+          .insertInto('scope_roles')
+          .values({
+            id: makeId('scopeRole'),
+            user_id: userIdOfGumbo(user),
+            scope_type: 'team',
+            scope_id: home.id,
+            role
+          })
+          .execute()
+    // Mookie Betts signs in himself and plays for a team this coach has
+    // nothing to do with: the add asks him first.
+    const betts = 7000 + made
+    await insertFixtureUsers(f.h.db, {
+      id: userIdOfGumbo(betts),
+      legacyId: `usr_placeholder_${made}`,
+      display_name: 'Mookie Betts',
+      first_name: 'Mookie',
+      last_name: 'Betts',
+      login_enabled: true
+    })
+    await f.h.db
+      .insertInto('memberships')
+      .values({
+        id: makeId('membership'),
+        user_id: userIdOfGumbo(betts),
+        team_id: f.standaloneTeam,
+        is_player: true
+      })
+      .execute()
+    const gameId = await addGame(f.h.db, {
+      homeTeamId: home.id,
+      awayTeamId: away.id,
+      startAt: new Date()
+    })
+    const ownDir = mkdtempSync(join(dir, `phone-${made}-`))
+    const phone = phoneOn(f, ownDir)
+    const { client, transport } = phone
+    await client.game(gameId)
+    await client.gameEvents(gameId)
+    const read = await client.gameLineups(gameId)
+    for (const team of [home.id, away.id]) {
+      await client.roster(team)
+      await client
+        .roster(team, { includeFullNames: true })
+        .catch(() => undefined)
+    }
+
+    transport.held = first == null
+    if (add === 'refused')
+      // Meanwhile he joined the other team of this game.
+      await f.h.db
+        .insertInto('memberships')
+        .values({
+          id: makeId('membership'),
+          user_id: userIdOfGumbo(betts),
+          team_id: away.id,
+          is_player: true
+        })
+        .execute()
+    const setup = JSON.parse(
+      JSON.stringify(context.setup)
+    ) as typeof context.setup
+    if (add !== 'none') {
+      const userId = userIdOfGumbo(betts)
+      const answer = await client.addExistingRosterPlayer(
+        home.id,
+        { userId, jersey: '50', positions: [] },
+        { background: true, deviceNames: { [userId]: 'Mookie B' } }
+      )
+      const localId = (answer as { entry: { gumboId: number } }).entry.gumboId
+
+      // He joins the home lineup, batting last; the server takes no lineup that
+      // leaves out somebody available.
+      setup.players[localId] = {
+        ...setup.players[setup.sides.home.players[8]],
+        id: localId,
+        fullName: 'Mookie Betts',
+        jersey: '50'
+      }
+      setup.sides.home.players.push(localId)
+      setup.sides.home.battingOrder.push(localId)
+      setup.tagOrder.push(localId)
+      const side = setup.sides.home
+      const index = (id: number): number => side.players.indexOf(id)
+      await client.saveLineups(
+        gameId,
+        {
+          side: 'home',
+          base: read.digest,
+          players: side.players.map(id => ({
+            gumboId: setup.players[id].id,
+            fullName: setup.players[id].fullName,
+            jersey: setup.players[id].jersey
+          })),
+          battingOrder: side.battingOrder.map(index),
+          defense: Object.fromEntries(
+            Object.entries(side.defense)
+              .filter(([, id]) => id != null)
+              .map(([position, id]) => [position, index(id!)])
+          )
+        },
+        { background: true }
+      )
+    }
+    const score = async (
+      calls: ReadonlyArray<'B' | 'C'>,
+      opened: Parameters<typeof ScoringSession.open>[2],
+      by: CachingClient = client
+    ): Promise<ScoringMutation | undefined> => {
+      const session = await ScoringSession.open(
+        {
+          load: async id => await by.gameEvents(id),
+          save: async (id, change) => await by.saveGameEvents(id, change)
+        },
+        gameId,
+        opened,
+        { setTimer: () => null, clearTimer: () => undefined }
+      )
+      try {
+        for (const call of calls) {
+          expect(session.apply({ type: 'pitch', call }).problems).deep.equals(
+            []
+          )
+          await session.flush()
+        }
+        return session.shownScoringMutation
+      } finally {
+        session.close()
+      }
+    }
+    const opened = { gamePk: gameId, teams: context.teams, setup }
+    let seen = swap === 'swap' ? undefined : await score(['B'], opened)
+    if (first != null) {
+      expect(transport.posts.map(post => post.status)).deep.equals([200])
+      transport.posts.length = 0
+      transport.held = true
+    }
+    if (first === 'lineup') {
+      const { players, battingOrder, defense } = setup.sides.home
+      const index = (id: number): number => players.indexOf(id)
+      await client.saveLineups(
+        gameId,
+        {
+          side: 'home',
+          base: (await client.gameLineups(gameId)).digest,
+          players: players.map(id => ({
+            gumboId: setup.players[id].id,
+            fullName: setup.players[id].fullName,
+            jersey: setup.players[id].jersey
+          })),
+          battingOrder: [...battingOrder.slice(1), battingOrder[0]].map(index),
+          defense: Object.fromEntries(
+            Object.entries(defense)
+              .filter(([, id]) => id != null)
+              .map(([position, id]) => [position, index(id!)])
+          )
+        },
+        { background: true }
+      )
+    }
+    if (swap !== 'none')
+      await client.queueSwap(gameId, swap === 'swap' ? 'swap' : 'reset', seen)
+    seen = await score(
+      ['C', 'B'],
+      swap !== 'none'
+        ? {
+            gamePk: gameId,
+            teams: { home: away, away: home },
+            setup: {
+              ...setup,
+              sides: { home: setup.sides.away, away: setup.sides.home }
+            }
+          }
+        : opened
+    )
+    if (swap === 'twice') {
+      await client.queueSwap(gameId, 'reset', seen)
+      await score(['B', 'B', 'C'], opened)
+    }
+    expect(transport.posts).deep.equals([])
+    const other: Offline['other'] = async calls => {
+      const second = phoneOn(f, mkdtempSync(join(dir, 'second-')), 102)
+      await second.client.game(gameId)
+      await second.client.gameLineups(gameId)
+      await score(
+        calls,
+        { gamePk: gameId, teams: context.teams, setup: context.setup },
+        second.client
+      )
+      await second.client.drainOutbox()
+      expect(second.transport.posts.map(post => post.status)).deep.equals(
+        calls.map(() => 200)
+      )
+      await second.client.sessionRefused()
+    }
+    return { phone, ownDir, gameId, home: home.id, away: away.id, other }
+  }
+
+  async function drain({ client, transport }: Phone): Promise<void> {
+    // What set out with no signal has failed first.
+    await client.drainOutbox()
+    transport.held = false
+    client.wakeOutbox(true)
+    for (let round = 0; round < 4; round++) await client.drainOutbox()
+  }
+
+  /** Another device swaps home and away, and resets the game's plays if asked. */
+  async function otherSwaps(at: Offline, reset = false): Promise<void> {
+    const game = await f.h.db
+      .selectFrom('games')
+      .select(['home_team_id', 'away_team_id'])
+      .where('id', '=', at.gameId)
+      .executeTakeFirstOrThrow()
+    const read = reset
+      ? ((await (
+          await f.h.request('GET', `/games/${at.gameId}/events`, undefined, 102)
+        ).json()) as { playsDigest: string; generation: number })
+      : undefined
+    const answer = await f.h.request(
+      'POST',
+      `/games/${at.gameId}/swap-sides`,
+      {
+        homeTeamId: game.home_team_id,
+        awayTeamId: game.away_team_id,
+        ...(read == null
+          ? {}
+          : { playsDigest: read.playsDigest, generation: read.generation })
+      },
+      102
+    )
+    expect(answer.status, await answer.text()).equals(200)
+  }
+
+  /** All a swap or a write of the phone's could change of the game. */
+  async function asStored(at: Offline): Promise<unknown> {
+    const game = await f.h.db
+      .selectFrom('games')
+      .select([
+        'home_team_id',
+        'away_team_id',
+        'currentPlay',
+        'guests',
+        'play_generation',
+        'scoring_mutation'
+      ])
+      .where('id', '=', at.gameId)
+      .executeTakeFirstOrThrow()
+    const plays = await f.h.db
+      .selectFrom('events')
+      .select('gumbo')
+      .where('gameId', '=', at.gameId)
+      .execute()
+    const archives = await f.h.db
+      .selectFrom('game_play_archives')
+      .select('id')
+      .where('game_id', '=', at.gameId)
+      .execute()
+    return { game, plays, archives: archives.length }
+  }
+
+  /** The phone's writes still waiting, and why its game is held. */
+  async function waiting(at: Offline): Promise<[number, string | undefined]> {
+    const { count, games } = await at.phone.client.outboxSummary()
+    return [count, games[at.gameId]?.message ?? undefined]
+  }
+
+  async function tryAgain(at: Offline): Promise<void> {
+    await at.phone.client.retryGame(at.gameId)
+    await drain(at.phone)
+  }
+
+  /** The count of the at-bat in progress, and the home team, as stored. */
+  async function counted(
+    at: Offline
+  ): Promise<{ home: string; count: unknown }> {
+    const row = await f.h.db
+      .selectFrom('games')
+      .select(['home_team_id', 'currentPlay'])
+      .where('id', '=', at.gameId)
+      .executeTakeFirstOrThrow()
+    const { balls, strikes } = (
+      row.currentPlay as { count: { balls: number; strikes: number } }
+    ).count
+    return { home: row.home_team_id, count: [balls, strikes] }
+  }
+
+  /** Another scorer's two strikes are the game's, and the phone's rows wait. */
+  async function expectStopped(at: Offline, rows: number): Promise<void> {
+    const stored = await asStored(at)
+    expect(stored).deep.include({ archives: 0 })
+    expect(await counted(at)).deep.equals({ home: at.home, count: [0, 2] })
+    expect(await waiting(at)).deep.equals([rows, PLAYS_CHANGED])
+    await tryAgain(at)
+    expect(await waiting(at)).deep.equals([rows, PLAYS_CHANGED])
+    expect(await asStored(at)).deep.equals(stored)
+    // Use Server's Copy: the phone shows the other scorer's game.
+    expect(await at.phone.client.discardGame(at.gameId)).equals(true)
+    expect((await waiting(at))[0]).equals(0)
+    const read = await at.phone.client.gameEvents(at.gameId)
+    expect(read.currentPlay?.count).deep.include({ balls: 0, strikes: 2 })
+    await at.phone.client.sessionRefused()
+  }
+
+  /** Closes the phone, runs `change` on its reset's row, and opens it again. */
+  async function reopened(
+    at: Offline,
+    change: (body: Record<string, unknown>) => Record<string, unknown>
+  ): Promise<Offline> {
+    await at.phone.client.sessionRefused()
+    const file = nodeSqliteExecutor(
+      join(at.ownDir, cacheFileName(userIdOfGumbo(101), f.h.origin))
+    )
+    const row = file.db
+      .prepare("SELECT id, body FROM outbox WHERE path LIKE '%/swap-sides'")
+      .get() as { id: string; body: string }
+    file.db
+      .prepare('UPDATE outbox SET body = ? WHERE id = ?')
+      .run(
+        JSON.stringify(change(JSON.parse(row.body) as Record<string, unknown>)),
+        row.id
+      )
+    await file.close()
+    const phone = phoneOn(f, at.ownDir)
+    phone.transport.held = true
+    await phone.client.game(at.gameId)
+    return { ...at, phone }
+  }
+  /** The row as the app before this build stored it. */
+  const asShipped = ({
+    seen: _seen,
+    ...body
+  }: Record<string, unknown>): Record<string, unknown> => body
+
+  /** `run` while the scorer of `at` may not score its game. */
+  async function withoutRight(
+    at: Offline,
+    run: () => Promise<void>
+  ): Promise<void> {
+    const roles = await f.h.db
+      .selectFrom('scope_roles')
+      .selectAll()
+      .where('user_id', '=', userIdOfGumbo(101))
+      .where('scope_id', '=', at.home)
+      .execute()
+    await f.h.db
+      .deleteFrom('scope_roles')
+      .where(
+        'id',
+        'in',
+        roles.map(role => role.id)
+      )
+      .execute()
+    await run()
+    await f.h.db.insertInto('scope_roles').values(roles).execute()
+  }
+
+  it('says of plays changed since what the server says', function () {
+    expect(PLAYS_CHANGED).equals(SERVER_PLAYS_CHANGED)
+  })
+
+  for (const first of [undefined, 'begun', 'lineup'] as const)
+    it(`resets and swaps a game nobody else scored, ${first == null ? 'its own pitch' : first === 'begun' ? 'nothing' : 'its own lineup'} landing just before`, async function () {
+      const at = await offline('none', 'reset', first)
+      await drain(at.phone)
+      expect(await waiting(at)).deep.equals([0, undefined])
+      expect(await counted(at)).deep.equals({ home: at.away, count: [1, 1] })
+      expect(at.phone.transport.posts.map(post => post.status)).satisfies(
+        (all: number[]) => all.every(status => status === 200)
+      )
+      await at.phone.client.sessionRefused()
+    })
+
+  for (const held of [false, true])
+    it(`keeps another scorer's strikes when its Reset and Swap waited ${held ? 'on a held game, tried again' : 'for the signal'}, and every change of its own from it on`, async function () {
+      const at = await offline('none', 'reset')
+      if (held)
+        await withoutRight(at, async () => {
+          await drain(at.phone)
+          expect((await waiting(at))[1]).is.a('string')
+        })
+      await at.other(['C', 'C'])
+      if (held) await tryAgain(at)
+      else await drain(at.phone)
+      // Its pitch lost to theirs, as any does; the reset and the two pitches
+      // behind it wait.
+      await expectStopped(at, 3)
+    })
+
+  it("keeps a strike made between the phone's read and its Reset and Swap: the server refuses it, in the same words and state", async function () {
+    const at = await offline('none', 'reset', 'begun')
+    at.phone.transport.onSwap = async () => {
+      await at.other(['C'])
+    }
+    await drain(at.phone)
+    expect(
+      at.phone.transport.posts.map(post => [post.status, post.body.message])
+    ).deep.equals([[409, PLAYS_CHANGED]])
+    expect(await waiting(at)).deep.equals([3, PLAYS_CHANGED])
+    const stored = await asStored(at)
+    expect(await counted(at)).deep.equals({ home: at.home, count: [1, 1] })
+    await tryAgain(at)
+    expect(await waiting(at)).deep.equals([3, PLAYS_CHANGED])
+    expect(await asStored(at)).deep.equals(stored)
+    await at.phone.client.sessionRefused()
+  })
+
+  for (const held of [false, true])
+    it(`sends its pitches where another device already made the same Reset and Swap, ${held ? 'on a held game, tried again' : 'after waiting for the signal'}`, async function () {
+      const at = await offline('none', 'reset', 'begun')
+      if (held)
+        await withoutRight(at, async () => {
+          await drain(at.phone)
+          expect((await waiting(at))[1]).is.a('string')
+        })
+      await otherSwaps(at, true)
+      if (held) await tryAgain(at)
+      else await drain(at.phone)
+      expect(await waiting(at)).deep.equals([0, undefined])
+      expect(await counted(at)).deep.equals({ home: at.away, count: [1, 1] })
+      await at.phone.client.sessionRefused()
+    })
+
+  for (const first of [undefined, 'begun'] as const)
+    for (const scored of [false, true])
+      it(`${scored ? "keeps another scorer's strikes from" : 'sends'} a Reset and Swap the app before this build stored, with ${first == null ? 'its own pitch' : 'nothing'} ahead of it`, async function () {
+        const at = await reopened(
+          await offline('none', 'reset', first),
+          asShipped
+        )
+        if (scored) await at.other(['C', 'C'])
+        await drain(at.phone)
+        if (!scored) {
+          expect(await waiting(at)).deep.equals([0, undefined])
+          expect(await counted(at)).deep.equals({
+            home: at.away,
+            count: [1, 1]
+          })
+          await at.phone.client.sessionRefused()
+        } else if (first == null) await expectStopped(at, 3)
+        else {
+          expect(await waiting(at)).deep.equals([3, PLAYS_CHANGED])
+          expect(await counted(at)).deep.equals({
+            home: at.home,
+            count: [1, 2]
+          })
+          await at.phone.client.sessionRefused()
+        }
+      })
 })

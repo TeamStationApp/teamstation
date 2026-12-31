@@ -2244,6 +2244,9 @@ function ScoringPanel(props: {
       // A screen that saves nothing (the field preview) swaps nothing.
       if (!(props.client instanceof CachingClient))
         throw new Error(PERSISTENT_NEEDS_QUEUE)
+      // What a reset may delete is what the scorer sees now, not what a read
+      // brings in while the last change is handed over.
+      const seen = props.game.shownScoringMutation
       // The session holds every change the screen drew before the tap: its
       // last goes on the queue, then the swap behind it. Neither is sent
       // from here, and neither is waited on: a save already on its way
@@ -2251,7 +2254,8 @@ function ScoringPanel(props: {
       await props.game.handedOff().catch(() => undefined)
       const { answer, swapped } = await props.client.queueSwap(
         props.gameId,
-        effect
+        effect,
+        seen
       )
       if (!swapMounted.current) return
       const replacing = await props.onSwapped(answer, swapped)
