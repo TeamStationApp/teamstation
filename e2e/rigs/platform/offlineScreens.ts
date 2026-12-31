@@ -751,19 +751,23 @@ export const CLOCK_TEXTS = [
  * An offline screen's golden, read off the phone just before the
  * checkpoint: a mask for each node it draws that names the world's
  * `nonce`, each emblem (tinted from its person's id) and each text that
- * follows the run's clock, and none for what it does not draw; and the
- * phone's own status bar, which no selector reaches, inside its allowance.
+ * follows the run's clock, and none for what it does not draw; `moving`, the
+ * ids of what is never still there; and the phone's own status bar, which no
+ * selector reaches, left out on an iPhone, whose Dynamic Island alone can
+ * fill more than the allowance, and inside the allowance elsewhere.
  */
 export async function offlineGolden(
   phone: Pick<OfflinePhone, 'm'>,
-  nonce: string
+  nonce: string,
+  moving: string[] = []
 ): Promise<GoldenOptions> {
   return {
     ...(await seedGolden(phone.m, {
       nonce,
-      ids: ['emblem'],
+      ids: ['emblem', ...moving],
       patterns: CLOCK_TEXTS
     })),
+    excludeIosStatusBar: true,
     ...STATUS_BAR_VARIES
   }
 }

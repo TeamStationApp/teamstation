@@ -261,9 +261,21 @@ describe('the offline screens rig', function () {
           { text: CLOCK_TEXTS[0].source, index: '0' },
           { id: 'emblem', index: '0' }
         ],
+        excludeIosStatusBar: true,
         maxDifferingPercent: 0.5,
         reason: STATUS_BAR_VARIES.reason
       })
+    })
+
+    it('masks what the caller says is never still, where it is drawn', async function () {
+      const still = [{ text: 'Box score' }]
+      const live = [...still, { id: 'game-hero-replay' }]
+      const masks = async (children: unknown[]): Promise<unknown> =>
+        (await offlineGolden(tree(children), nonce, ['game-hero-replay'])).mask
+      expect(await masks(live)).deep.equals([
+        { id: 'game-hero-replay', index: '0' }
+      ])
+      expect(await masks(still)).deep.equals([])
     })
 
     it('asks for no mask on a screen that draws nothing varying (G2)', async function () {
@@ -271,7 +283,11 @@ describe('the offline screens rig', function () {
         tree([{ text: 'Ball' }, { text: 'Open scoring menu' }]),
         nonce
       )
-      expect(golden).deep.equals({ mask: [], ...STATUS_BAR_VARIES })
+      expect(golden).deep.equals({
+        mask: [],
+        excludeIosStatusBar: true,
+        ...STATUS_BAR_VARIES
+      })
     })
 
     it("keeps cached-screens' three clock patterns, unchanged (G3)", function () {

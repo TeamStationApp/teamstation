@@ -2,6 +2,8 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import { REQUEST_DEADLINE_MS } from '../../../../src/common/api'
+import { HarnessError } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
 import { filmForReview } from '../../../core/video'
 import { withReduceMotion } from '../../../rigs/app/tabBarMotion'
@@ -10,7 +12,7 @@ import {
   label,
   type Node,
   OFFLINE_LINE,
-  OFFLINE_MASK,
+  offlineGolden,
   offlineLineLit,
   type OfflinePhone,
   openOfflinePhone,
@@ -52,7 +54,7 @@ import {
   PLAYER_CARD,
   tapForOtherTeam
 } from '../../../rigs/platform/rosterSwitch'
-import { recordedSwap } from '../../../rigs/platform/swapTiming'
+import { recordedSwap, swapPlaces } from '../../../rigs/platform/swapTiming'
 import {
   DRAIN_MS,
   EXIT_MS,
@@ -74,7 +76,6 @@ import { tapPoint } from '../../../rigs/tapPoint'
  * upcoming game online first, and clears the link whatever happens.
  */
 
-const golden = { mask: OFFLINE_MASK }
 const names = { opened: NAMES.opened, opponent: NAMES.opponent }
 
 /** The player roster-status-line creates under Reduce Motion. */
@@ -334,7 +335,7 @@ export default offlineSpec({
   },
   scenarios: {
     'stall-deadline': async ctx => {
-      await offlineWorld(ctx)
+      const { manifest: world } = await offlineWorld(ctx)
       const phone = await openOfflinePhone(ctx, 'scorer')
       await whileShaped(phone.m, async () => {
         await scoringOnline(phone)
@@ -389,7 +390,7 @@ export default offlineSpec({
                 undefined
               )
             },
-            golden
+            golden: await offlineGolden(phone, world.nonce)
           },
           phone.m
         )
@@ -397,63 +398,153 @@ export default offlineSpec({
     },
 
     'swap-stalled': async ctx => {
-      await offlineWorld(ctx)
+      const { manifest: world, upcomingGame } = await offlineWorld(ctx)
       const phone = await openOfflinePhone(ctx, 'scorer')
       await whileShaped(phone.m, async () => {
+        const since = Date.now()
         await scoringOnline(phone)
-        await stall(phone.m)
         // The measured swap puts the opened team up to bat: bring the
         // opponent onto the field first when it is not there.
         if ((await phone.battingFirst(names)) === NAMES.opened) {
           await phone.pitch()
-          const first = await recordedSwap(phone, 'swap-stalled-first')
+          await swapSides(phone)
           expect(
-            first?.exchanged,
-            'the first stalled swap exchanged the sides'
-          ).equals(true)
+            await phone.battingFirst(names),
+            'the first swap exchanged the sides'
+          ).equals(NAMES.opponent)
         }
+        // All that takes the phone time is done before the link stalls, and
+        // nothing is in flight then: a request that was would reach its own
+        // deadline first.
         await phone.pitch()
-        const read = await recordedSwap(phone, 'swap-stalled', async () => {
-          await ctx.checkpoint('swap-stalled-midway', { golden }, phone.m)
-        })
-        const after = await phone.battingFirst(names)
-        await ctx.checkpoint(
-          'swap-stalled',
-          {
-            expect: [{ text: 'Open scoring menu' }],
-            readBack: async () => {
-              expect(read, 'the sheet offers Confirm Swap').not.equals(
-                undefined
+        const places = await swapPlaces(phone)
+        // Taken back, so that nothing but a counted stalled pitch can send
+        // one: a tap that finds Undo has nothing to undo.
+        await phone.tap(/^Undo /)
+        expect(
+          await phone.waitFor(/^Nothing to undo$/),
+          'the pitch before the link stalls is taken back'
+        ).not.equals(undefined)
+        expect(
+          await untilQuiet(ctx, since),
+          'the phone is quiet before the link stalls'
+        ).equals(true)
+        const stalledAt = Date.now()
+        await stall(phone.m)
+        let failure: Error | undefined
+        try {
+          const read = await recordedSwap(phone, 'swap-stalled', {
+            places,
+            midway: async () => {
+              await ctx.checkpoint(
+                'swap-stalled-midway',
+                { golden: await offlineGolden(phone, world.nonce) },
+                phone.m
               )
-              expect(
-                withinBudget(read?.timing.ms, SWAP_MS),
-                `the swap is drawn without waiting on the link (within ${SWAP_MS} ms of the tap): ${read?.timing.detail}`
-              ).equals(true)
-              expect(
-                read?.sheetOpenMidway,
-                'the sheet is closed 2 s after the tap'
-              ).equals(false)
-              expect(
-                read?.painted,
-                'the scorer stays drawn, not "Loading game"'
-              ).equals(true)
-              expect(
-                read?.exchanged,
-                `the other side is fielding: ${read?.before.join(', ')} -> ${read?.after.join(', ')}`
-              ).equals(true)
-              expect(after, `${NAMES.opened} bat first after the swap`).equals(
-                NAMES.opened
-              )
+            }
+          })
+          // The swap is to be made while the pitch's save still waits on the
+          // link: past its deadline the phone has taken it as offline.
+          const waited =
+            read?.pitchedAtMs == null ? 0 : read.tappedAtMs - read.pitchedAtMs
+          const drawnBy =
+            read?.pitchedAtMs == null || read.drawnByMs == null
+              ? undefined
+              : read.drawnByMs - read.pitchedAtMs
+          writeFileSync(
+            ctx.artifact('swap-stalled-wait.txt'),
+            `Confirm Swap tapped ${waited} ms after the stalled pitch was begun, the swap drawn ${read?.timing.ms} ms later or more, and by ${drawnBy} ms after the pitch\n`
+          )
+          if (waited >= REQUEST_DEADLINE_MS)
+            throw new HarnessError(
+              `Confirm Swap was tapped ${waited} ms after the stalled pitch, past the ${REQUEST_DEADLINE_MS} ms its save may wait`
+            )
+          // One that waited for the pitch's save is drawn once that gives up.
+          if (
+            withinBudget(read?.timing.ms, SWAP_MS) &&
+            (drawnBy == null || drawnBy >= REQUEST_DEADLINE_MS)
+          )
+            throw new HarnessError(
+              `the swap may have waited for the stalled pitch: drawn by ${drawnBy} ms after it, not surely before the ${REQUEST_DEADLINE_MS} ms its save may wait`
+            )
+          const after = await phone.battingFirst(names)
+          await ctx.checkpoint(
+            'swap-stalled',
+            {
+              expect: [{ text: 'Open scoring menu' }],
+              readBack: async () => {
+                expect(read, 'the sheet offers Confirm Swap').not.equals(
+                  undefined
+                )
+                expect(
+                  withinBudget(read?.timing.ms, SWAP_MS),
+                  `the swap is drawn without waiting on the link (within ${SWAP_MS} ms of the tap): ${read?.timing.detail}`
+                ).equals(true)
+                expect(
+                  read?.sheetOpenMidway,
+                  'the sheet is closed 2 s after the tap'
+                ).equals(false)
+                expect(
+                  read?.painted,
+                  'the scorer stays drawn, not "Loading game"'
+                ).equals(true)
+                expect(
+                  read?.exchanged,
+                  `the other side is fielding: ${read?.before.join(', ')} -> ${read?.after.join(', ')}`
+                ).equals(true)
+                expect(
+                  after,
+                  `${NAMES.opened} bat first after the swap`
+                ).equals(NAMES.opened)
+              },
+              golden: await offlineGolden(phone, world.nonce)
             },
-            golden
-          },
-          phone.m
+            phone.m
+          )
+        } catch (error) {
+          if (error instanceof HarnessError) throw error
+          failure = error instanceof Error ? error : new Error(String(error))
+        }
+        // The app gone, or its scorer: its own failure, whatever was tapped.
+        if (
+          failure != null &&
+          !(await phone.nodes().then(
+            nodes => phone.scorerPainted(nodes),
+            () => false
+          ))
         )
+          throw failure
+        // The pitch and the swap were tapped by their places, with nothing
+        // read after them: the stack's own log says that they were made, and
+        // only then is what failed the app's. With the link back the phone
+        // sends what it holds, the pitch before the swap.
+        let sent: WriteKind[] = []
+        try {
+          await clear(phone.m)
+          for (
+            const end = Date.now() + 90000;
+            Date.now() < end && !sent.includes('swap');
+          ) {
+            await pauseMs(3000)
+            sent = gameWrites(await apiRequests(ctx, stalledAt), upcomingGame)
+              .map(row => row.kind)
+              .filter((kind): kind is WriteKind => kind !== 'other')
+          }
+        } catch (error) {
+          throw failure ?? error
+        }
+        const order = writeOrder(['pitch', 'swap'], sent)
+        if (!order.ok)
+          throw new HarnessError(
+            `the stalled pitch and the swap after it did not both reach the stack: ${order.detail}${failure == null ? '' : `; before that: ${failure.message}`}`,
+            { cause: failure }
+          )
+        if (failure != null) throw failure
       })
     },
 
     'refresh-stalled': async ctx => {
-      await offlineWorld(ctx)
+      const { manifest: world } = await offlineWorld(ctx)
       const phone = await openOfflinePhone(ctx, 'scorer')
       await whileShaped(phone.m, async () => {
         await scoringOnline(phone)
@@ -523,7 +614,7 @@ export default offlineSpec({
               )
               expect(create, 'Create Player is there').not.equals(undefined)
             },
-            golden
+            golden: await offlineGolden(phone, world.nonce)
           },
           phone.m
         )
@@ -531,7 +622,7 @@ export default offlineSpec({
     },
 
     'exit-stalled': async ctx => {
-      await offlineWorld(ctx)
+      const { manifest: world } = await offlineWorld(ctx)
       const phone = await openOfflinePhone(ctx, 'scorer')
       await whileShaped(phone.m, async () => {
         await scoringOnline(phone)
@@ -554,7 +645,7 @@ export default offlineSpec({
                 `the event screen shows at once, painted from the phone (${leftMs} ms)`
               ).equals(true)
             },
-            golden
+            golden: await offlineGolden(phone, world.nonce)
           },
           phone.m
         )
@@ -585,7 +676,7 @@ export default offlineSpec({
                 false
               )
             },
-            golden
+            golden: await offlineGolden(phone, world.nonce)
           },
           phone.m
         )
