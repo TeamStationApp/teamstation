@@ -99,6 +99,24 @@ export function swipeUpFromRow(
   }
 }
 
+/**
+ * The row to start `swipeUpFromRow` on: the first under the top one with a
+ * run of at least three tenths of the panel above it. From a row scrolled up
+ * to the panel's head the swipe is so short that a phone takes it for a tap,
+ * which chooses the account.
+ */
+export function rowToSwipe(panel: ViewNode | undefined): Bounds | undefined {
+  const box = panel?.bounds
+  if (box == null) return undefined
+  const rows = resultRows(panel).map(row => row.bounds!)
+  return (
+    rows.slice(1).find(row => {
+      const { startY, endY } = swipeUpFromRow(row, box)
+      return startY - endY >= box.height * 0.3
+    }) ?? rows.at(-1)
+  )
+}
+
 /** Whether the row labelled `label` lies wholly inside the panel's box. */
 export function rowInside(panel: ViewNode | undefined, label: string): boolean {
   const box = panel?.bounds

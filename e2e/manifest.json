@@ -6479,7 +6479,9 @@
         "src/app/components/usePinnedHead.native.ts",
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx"
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -6535,7 +6537,9 @@
         "src/app/components/usePinnedHead.native.ts",
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx"
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -6591,7 +6595,9 @@
         "src/app/components/usePinnedHead.native.ts",
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx"
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -6647,7 +6653,9 @@
         "src/app/components/usePinnedHead.native.ts",
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx"
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -6703,7 +6711,9 @@
         "src/app/components/usePinnedHead.native.ts",
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx"
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -6759,7 +6769,9 @@
         "src/app/components/usePinnedHead.native.ts",
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx"
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -6815,7 +6827,67 @@
         "src/app/components/usePinnedHead.native.ts",
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx"
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "team-with-roster",
+        "umpire-league",
+        "guardians",
+        "add-people"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved",
+        "app-crash"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/keyboard/page-fields",
+      "file": "e2e/tests/app-shell/keyboard/page-fields.e2e.ts"
+    },
+    {
+      "id": "app-shell/keyboard/page-fields#search-results",
+      "title": "On an Android phone a page’s focused field stands above the keyboard, and the page returns to its end when the keyboard goes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/usePageKeyboard.tsx",
+        "src/app/components/keyboardGap.ts",
+        "src/app/components/fieldPlace.ts",
+        "src/app/components/pageFade.ts",
+        "src/app/components/Screen.tsx",
+        "src/app/components/StickySectionLayout.native.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/pinnedGlass.ts",
+        "src/app/components/pinnedHead.ts",
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -6871,7 +6943,9 @@
         "src/app/components/usePinnedHead.native.ts",
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx"
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -6927,7 +7001,9 @@
         "src/app/components/usePinnedHead.native.ts",
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx"
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -6983,7 +7059,9 @@
         "src/app/components/usePinnedHead.native.ts",
         "src/app/components/pinnedGlass.ts",
         "src/app/components/pinnedHead.ts",
-        "src/app/umpires/UmpireScheduleScreen.tsx"
+        "src/app/umpires/UmpireScheduleScreen.tsx",
+        "src/app/screens/AddPeopleScreen.tsx",
+        "src/app/screens/PeopleAccountSearch.tsx"
       ],
       "stack": "isolated",
       "fixtures": [

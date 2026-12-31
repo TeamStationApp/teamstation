@@ -4,6 +4,9 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import type { RoleFlag } from '../../common/roles'
+import { layOutAll, pass } from '../../test/easedIn'
+import { preferMotion } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { RolesModal, type RolesModalProps } from './RolesModal'
 
@@ -57,6 +60,19 @@ function saveButton(): HTMLElement {
     .find(node => node.textContent === 'Save')
   expect(found).not.equals(undefined)
   return found!
+}
+
+/** Each line saying `words`, those on their way out too. */
+const linesOf = (words: string): HTMLElement[] =>
+  [...document.querySelectorAll<HTMLElement>('*')].filter(
+    node => node.children.length === 0 && node.textContent === words
+  )
+/** The height of what eases around `node`, or undefined while nothing does. */
+function easing(node: HTMLElement | undefined): string | undefined {
+  let box: HTMLElement | null | undefined = node
+  while (box != null && !box.style.height.endsWith('px'))
+    box = box.parentElement
+  return box?.style.height
 }
 
 const LABELS = [
@@ -127,6 +143,7 @@ describe('the roles of one person on one level', function () {
     await flip('Scorekeeper')
     expect(toggle('Songkeeper').checked).equals(false)
     expect(toggle('Songkeeper').disabled).equals(false)
+    await pass(400)
     expect(document.body.textContent).not.includes('Scorekeepers can do this')
     await flip('Scorekeeper')
     await act(async () => {
@@ -134,6 +151,53 @@ describe('the roles of one person on one level', function () {
     })
     expect(saved).deep.equals([{ admin: false, flags: ['scorekeeper'] }])
   })
+
+  // U7
+  it(
+    'eases a fixed role’s line in and out, and to other words in place',
+    steadily(async () => {
+      const restore = layOutAll(20)
+      const undo = preferMotion(false)
+      const words = 'Admins can do all of this'
+      const heights = async (): Promise<number[]> => {
+        const drawn: number[] = []
+        for (let turn = 0; turn < 30; turn++) {
+          await pass(16)
+          const height = easing(linesOf(words).at(-1))
+          if (height != null) drawn.push(parseFloat(height))
+        }
+        return drawn
+      }
+      const between = (drawn: number[]): void => {
+        expect(
+          drawn.filter(height => height > 0 && height < 20).length,
+          drawn.join(' ')
+        ).greaterThan(1)
+      }
+      try {
+        await mount({ inherited: { coach: 'Spring league' } })
+        await pass(100)
+        expect(document.body.textContent).includes('From Spring league')
+        await flip('Team admin')
+        between(await heights())
+        expect(document.body.textContent).not.includes('From Spring league')
+        expect(linesOf(words)).lengthOf(LABELS.length - 1)
+        await flip('Team admin')
+        // The line that stays takes its old words back over the ones leaving.
+        await pass(48)
+        expect(document.body.textContent).includes('From Spring league')
+        expect(document.body.textContent).includes(words)
+        await flip('Team admin')
+        await pass(400)
+        await flip('Team admin')
+        between(await heights())
+        expect(document.body.textContent).not.includes(words)
+      } finally {
+        undo()
+        restore()
+      }
+    })
+  )
 
   it('keeps a Songkeeper set here when Scorekeeper goes off', async function () {
     const saved = await mount({ held: ['scorekeeper', 'songkeeper'] })

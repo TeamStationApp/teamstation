@@ -1,12 +1,14 @@
-import React from 'react'
+import React, { memo } from 'react'
 import { Switch, Text, View } from 'react-native'
 
 import { type Role, ROLE_FLAGS, type RoleFlag } from '../../common/roles'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { Reveal } from './Reveal'
 import { adminLabel, flagDetail, flagLabel } from './roleLabels'
+import { Swapped } from './Swapped'
 
-export function RoleSwitches({
+export const RoleSwitches = memo(function RoleSwitches({
   scopeKind,
   scopeName,
   admin,
@@ -81,9 +83,11 @@ export function RoleSwitches({
           <View style={styles.words}>
             <Text style={styles.label}>{row.label}</Text>
             <Text style={styles.detail}>{row.detail}</Text>
-            {row.fixedBy != null && (
-              <Text style={styles.fixed}>{row.fixedBy}</Text>
-            )}
+            <Reveal shown={row.fixedBy != null}>
+              <Swapped swapKey={row.fixedBy ?? ''}>
+                <Text style={styles.fixed}>{row.fixedBy}</Text>
+              </Swapped>
+            </Reveal>
           </View>
           <Switch
             accessibilityLabel={row.label}
@@ -106,7 +110,7 @@ export function RoleSwitches({
       )}
     </View>
   )
-}
+})
 const getStyles = cacheStyles((theme: Theme) => ({
   choice: {
     flexDirection: 'row' as const,

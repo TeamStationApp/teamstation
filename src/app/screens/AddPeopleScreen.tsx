@@ -1,5 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
+import {
+  useAnimatedScrollHandler,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import { parseEmailList } from '../../common/emailList'
@@ -7,6 +11,8 @@ import type { GroupRef } from '../../common/groupCreation'
 import type { RoleFlag } from '../../common/roles'
 import { Button, Card, Screen, TextField } from '../components'
 import { CancelAction } from '../components/CancelAction'
+import { DisabledFade } from '../components/DisabledFade'
+import { Reveal } from '../components/Reveal'
 import { RoleSwitches } from '../components/RoleSwitches'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { lstrings } from '../locales/strings'
@@ -15,6 +21,13 @@ import {
   PeopleAccountSearch,
   type SelectedAccount
 } from './PeopleAccountSearch'
+
+interface Failure {
+  /** Whose it is: two accounts can have one name. */
+  key: string
+  email: string
+  message: string
+}
 
 export function AddPeopleScreen({
   client,
@@ -32,7 +45,9 @@ export function AddPeopleScreen({
   onDone: (notice?: string) => void
   onCancel: () => void
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const gap = theme.rem(1)
   const [addresses, setAddresses] = useState('')
   const [selected, setSelected] = useState<SelectedAccount[]>([])
   const [roles, setRoles] = useState<{ admin: boolean; flags: RoleFlag[] }>({
@@ -40,36 +55,37 @@ export function AddPeopleScreen({
     flags: []
   })
   const [busy, setBusy] = useState(false)
-  const [errors, setErrors] = useState<
-    Array<{ email: string; message: string }>
-  >([])
+  const [errors, setErrors] = useState<Failure[]>([])
   const [notice, setNotice] = useState('')
   const keys = useRef(new Map<string, string>())
   const working = useRef(false)
   const begin = useLatestRequest()
-  const [dismissSearch, setDismissSearch] = useState(0)
+  // Read by the account results alone, on the UI thread: a scroll draws nothing.
+  const scrolled = useSharedValue(0)
+  const handleScroll = useAnimatedScrollHandler(event => {
+    scrolled.value = event.contentOffset.y
+  })
   useEffect(() => {
     begin()
     setSelected([])
   }, [group.kind, group.id, begin])
   const parsed = parseEmailList(addresses)
+  const unready =
+    (parsed.valid.length === 0 && selected.length === 0) ||
+    parsed.invalid.length > 0
   const send = async (): Promise<void> => {
-    if (
-      working.current ||
-      (parsed.valid.length === 0 && selected.length === 0) ||
-      parsed.invalid.length > 0
-    )
-      return
+    if (working.current || unready) return
     working.current = true
     setBusy(true)
     setErrors([])
+    setNotice('')
     const current = begin()
     let added = 0
     let invited = 0
     const failedAccounts: SelectedAccount[] = []
     const counted = new Set<string>()
     const labels = new Map<string, string>()
-    const failed: Array<{ email: string; message: string }> = []
+    const failed: Failure[] = []
     try {
       for (const account of selected) {
         if (!current()) return
@@ -90,6 +106,7 @@ export function AddPeopleScreen({
         } catch (error) {
           failedAccounts.push(account)
           failed.push({
+            key: account.userId,
             email: account.displayName,
             message:
               error instanceof Error
@@ -124,6 +141,7 @@ export function AddPeopleScreen({
         } catch (error) {
           failedAddresses.push(email)
           failed.push({
+            key: email,
             email,
             message:
               error instanceof Error
@@ -148,12 +166,21 @@ export function AddPeopleScreen({
       if (current()) setBusy(false)
     }
   }
+  // Kept through the keys typed to correct them.
+  const failures = useMemo(
+    () => (
+      <View style={styles.page}>
+        {errors.map(({ key, email, message }) => (
+          <Text key={key} accessibilityRole="alert" style={styles.error}>
+            {email}: {message}
+          </Text>
+        ))}
+      </View>
+    ),
+    [errors, styles]
+  )
   return (
-    <Screen
-      onScroll={() => {
-        setDismissSearch(value => value + 1)
-      }}
-    >
+    <Screen onScroll={handleScroll}>
       <View style={styles.page}>
         <Text accessibilityRole="header" style={styles.title}>
           Add People
@@ -163,7 +190,7 @@ export function AddPeopleScreen({
           <View style={styles.accountSearch}>
             <PeopleAccountSearch
               client={client}
-              dismissKey={dismissSearch}
+              scrolled={scrolled}
               group={group}
               selected={selected}
               onChange={setSelected}
@@ -183,11 +210,11 @@ export function AddPeopleScreen({
             gets the roles below. Somebody with an account is added at once;
             anybody else receives an invitation lasting seven days.
           </Text>
-          {parsed.invalid.length > 0 && (
+          <Reveal shown={parsed.invalid.length > 0} resizes>
             <Text accessibilityRole="alert" style={styles.error}>
               Invalid addresses: {parsed.invalid.join(', ')}
             </Text>
-          )}
+          </Reveal>
           <RoleSwitches
             scopeKind={group.kind}
             scopeName={scopeName}
@@ -204,30 +231,36 @@ export function AddPeopleScreen({
             }
           />
         </Card>
-        {errors.map(row => (
-          <Text key={row.email} accessibilityRole="alert" style={styles.error}>
-            {row.email}: {row.message}
-          </Text>
-        ))}
-        {notice !== '' && <Text style={styles.hint}>{notice}</Text>}
-        <Button
-          label="Add people"
-          testID="add-people-submit"
-          block
-          busy={busy}
-          disabled={
-            (parsed.valid.length === 0 && selected.length === 0) ||
-            parsed.invalid.length > 0
-          }
-          onPress={() => {
-            send().catch(() => undefined)
-          }}
-        />
-        <CancelAction label="Cancel" disabled={busy} onPress={onCancel} />
+        {/* One for them all: a lost connection fails every address of a list. */}
+        <Reveal shown={errors.length > 0} gapBefore={gap}>
+          {failures}
+        </Reveal>
+        <Reveal shown={notice !== ''} gapBefore={gap}>
+          <Text style={styles.hint}>{notice}</Text>
+        </Reveal>
+        <DisabledFade disabled={busy || unready}>
+          <Button
+            label="Add people"
+            testID="add-people-submit"
+            block
+            busy={busy}
+            disabled={unready}
+            style={LIT}
+            onPress={() => {
+              send().catch(() => undefined)
+            }}
+          />
+        </DisabledFade>
+        <DisabledFade disabled={busy}>
+          <CancelAction label="Cancel" disabled={busy} lit onPress={onCancel} />
+        </DisabledFade>
       </View>
     </Screen>
   )
 }
+// Its `DisabledFade` owns its opacity.
+const LIT = { opacity: 1 }
+
 const getStyles = cacheStyles((theme: Theme) => ({
   page: { gap: theme.rem(1) },
   accountSearch: { paddingBottom: theme.rem(1) },

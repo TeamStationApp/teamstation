@@ -367,7 +367,10 @@ export function Screen(props: ScreenProps): React.ReactElement {
       onContentSizeChange={keyboard.handleContentSize}
       scrollsChildToFocus={keyboard.scrollsChildToFocus}
       scrollEnabled={scrollEnabled}
-      scrollEventThrottle={16}
+      // What an animated handler moves goes with the page at every frame. A
+      // browser drops an event sooner than this after the last, and its
+      // frames are as often a little under 16 ms apart as over.
+      scrollEventThrottle={animatedScroll ? 1 : 16}
       // Without this the first tap on a button while a field has focus only
       // dismisses the keyboard and the button is never pressed — so `Sign in`,
       // `Join` and every `Save` on the manage page take two taps on a phone

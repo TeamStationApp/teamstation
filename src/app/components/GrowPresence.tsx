@@ -7,6 +7,7 @@ import {
   type ViewStyle
 } from 'react-native'
 import Animated, {
+  type AnimatedStyle,
   Easing,
   ReduceMotion,
   useAnimatedStyle,
@@ -47,7 +48,7 @@ export interface GrowPresenceProps {
   /** Where it floats: its place and size, which the motion never changes. */
   style?: StyleProp<ViewStyle>
   /** The look that grows and shrinks: background, border and padding. */
-  contentStyle?: StyleProp<ViewStyle>
+  contentStyle?: StyleProp<AnimatedStyle<ViewStyle>>
   /** The view that stays at the settled place and size, to measure. */
   viewRef?: React.Ref<React.ComponentRef<typeof View>>
   onLayout?: (event: LayoutChangeEvent) => void

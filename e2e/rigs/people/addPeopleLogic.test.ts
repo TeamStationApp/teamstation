@@ -9,6 +9,7 @@ import {
   missingPeople,
   resultRows,
   rowInside,
+  rowToSwipe,
   secondLinePoint,
   swipeUpFromRow,
   textFields,
@@ -106,6 +107,24 @@ describe('addPeopleLogic', function () {
         'Select A'
       )
     ).equals(false)
+  })
+
+  it('swipes from a row with a run above it, never from one at the head', function () {
+    const box = { x: 0, y: 296, width: 300, height: 243 }
+    const scrolledBy = (by: number, count = 5): ViewNode => ({
+      bounds: box,
+      children: Array.from({ length: count }, (_, n) => ({
+        text: `Select ${n}`,
+        bounds: { x: 0, y: 299 + n * 72 - by, width: 300, height: 72 }
+      }))
+    })
+    expect(rowToSwipe(scrolledBy(0))?.y).equals(371)
+    // The second row's middle is 10 under the head: the third is taken.
+    expect(rowToSwipe(scrolledBy(89))?.y).equals(354)
+    // None has the run: the last, which has the longest.
+    expect(rowToSwipe(scrolledBy(89, 2))?.y).equals(282)
+    expect(rowToSwipe({ bounds: box })).equals(undefined)
+    expect(rowToSwipe(undefined)).equals(undefined)
   })
 
   it('writes the notice as a regex', function () {

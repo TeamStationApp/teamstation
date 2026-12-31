@@ -13,6 +13,7 @@ import {
   TextInput,
   View
 } from 'react-native'
+import { makeMutable } from 'react-native-reanimated'
 
 import { transitionOf } from '../../test/handbackTransition'
 import { hearPlaces, standInLayout } from '../../test/placedPage'
@@ -22,7 +23,7 @@ import { HeaderSlotProvider } from './headerSlot'
 import { KEYBOARD_GAP } from './keyboardGap'
 import { PillBand } from './PinnedBands'
 import { markPinned } from './pinnedGlass'
-import type { PinnedHead } from './pinnedHead'
+import { markCard, type PinnedHead, scrolled } from './pinnedHead'
 import { Screen, type ScreenProps } from './Screen'
 import { StickySectionLayout } from './StickySectionLayout.native'
 import { TabPages, useActiveRef } from './TabPages'
@@ -54,8 +55,6 @@ interface Field {
   h: number
   /** The test id of the band it is in, which a transform pins. */
   band?: string
-  /** How far a scroller in the page, around it, has scrolled. */
-  scrolled?: number
 }
 
 type Listener = () => void
@@ -142,6 +141,17 @@ describe('a page’s side of Android’s keyboard', function () {
   const shift = (id: string): number =>
     Number(/translateY\(([^p]+)px/.exec(byId(id)?.style.transform)?.[1] ?? 0)
   const scroller = (): HTMLElement => columnNode().parentElement!.parentElement!
+  /** How far the scrollers between `node` and the page have scrolled. */
+  const scrolledIn = (node: HTMLElement): number => {
+    let sum = 0
+    for (
+      let at = node.parentElement;
+      at != null && at !== columnNode();
+      at = at.parentElement
+    )
+      sum += at.scrollTop
+    return sum
+  }
   const opacity = (): number => {
     const value = columnNode().style.opacity
     return value === '' ? 1 : Number(value)
@@ -227,7 +237,7 @@ describe('a page’s side of Android’s keyboard', function () {
             top:
               field.y +
               (committed[field.band ?? ''] ?? 0) -
-              (field.scrolled ?? 0) -
+              scrolledIn(this) -
               scroller().scrollTop,
             left: 0,
             width: 300,
@@ -1574,22 +1584,341 @@ describe('a page’s side of Android’s keyboard', function () {
       await leavesPinned(band)
     })
 
-    it('leaves the page for a button that shows in a scroller of its own', async () => {
-      // The second stands a fraction of a point under the header's foot.
-      fields = {
-        photo: { y: 1300, h: 48, scrolled: 900 },
-        edge: { y: 1300, h: 48, scrolled: 1300 - HEADER + 0.4 }
-      }
+    /** A scroller of its own in the page, `to` down, and what it holds. */
+    const drawInner = async (
+      to: number,
+      children: React.ReactNode
+    ): Promise<HTMLElement> => {
       await draw(
         <Screen>
-          <View testID="photo" />
-          <View testID="edge" />
+          <View testID="inner">{children}</View>
         </Screen>
       )
+      const inner = byId('inner')
+      Object.defineProperties(inner, {
+        scrollHeight: { configurable: true, value: 3000 },
+        clientHeight: { configurable: true, value: 390 }
+      })
+      inner.scrollTop = to
+      return inner
+    }
+
+    it('leaves the page for a button that shows in a scroller of its own', async () => {
+      fields = { photo: { y: 1300, h: 48 } }
+      const inner = await drawInner(900, <View testID="photo" />)
       await takeButton('photo')
-      await takeButton('edge')
+      // A fraction of a point under the header's foot.
+      inner.scrollTop = 1300 - HEADER + 0.4
+      await takeButton('photo')
       expect(asked).deep.equals([])
       expect(scroller().scrollTop).equals(0)
+    })
+
+    /**
+     * A page 900 down, its card held where a page at `collapse` has it. Tells
+     * where the held button is drawn. While `deaf`, the head hears of no
+     * scroll, and then of each in turn.
+     */
+    let deaf = false
+    let told: KeyboardRoom
+    const drawHeld = async (
+      rows: Record<string, Field>,
+      collapse = 0
+    ): Promise<() => number> => {
+      deaf = false
+      fields = rows
+      const shared = <T,>(value: T): { value: T } => ({ value })
+      told = {
+        held: shared(0),
+        shrinking: shared(false),
+        pinned: shared(0),
+        lead: shared(undefined)
+      } as unknown as KeyboardRoom
+      const head = { y: makeMutable(900), collapse: makeMutable(collapse) }
+      await draw(
+        <Screen keyboardRoom={told}>
+          <View
+            ref={node => {
+              if (node != null) markCard(node, head)
+            }}
+          >
+            <View testID="held" />
+          </View>
+          <View testID="row" />
+        </Screen>
+      )
+      await act(async () => {
+        scrollTo(900)
+      })
+      await run(60)
+      forget()
+      let unheard: number[] = []
+      scroller().addEventListener('scroll', () => {
+        unheard.push(scroller().scrollTop)
+        if (deaf) return
+        for (const y of unheard) {
+          const now = scrolled(
+            { y: head.y.value, collapse: head.collapse.value },
+            y
+          )
+          head.y.value = now.y
+          head.collapse.value = now.collapse
+        }
+        unheard = []
+      })
+      return () => fields.held.y - head.collapse.value
+    }
+    const below = { y: 900 + VIEWPORT - 20, h: 48 }
+
+    it('leaves the page for a button that a pinned head holds in sight', async () => {
+      await drawHeld({ held: { y: 300, h: 48 }, row: below })
+      await takeButton('held')
+      expect(asked).deep.equals([])
+      expect(scroller().scrollTop).equals(900)
+    })
+
+    it('goes on to a row for a held button focused on the way there', async () => {
+      await drawHeld({ held: { y: 300, h: 48 }, row: below })
+      const take = columnProp('onFocus') as (event: object) => void
+      await act(async () => {
+        take({ target: byId('row') })
+      })
+      await run(50)
+      await act(async () => {
+        take({ target: byId('held') })
+      })
+      await rest(300)
+      expect(foot('row')).closeTo(barTop(), 1)
+      expect(offsets).deep.equals([...offsets].sort((a, b) => a - b))
+    })
+
+    it('brings a held button clear of the bar though the page was on its way back', async () => {
+      const top = await drawHeld(
+        { held: { y: 600, h: 48 }, row: { y: 700 + HEADER, h: 48 } },
+        300
+      )
+      // 50 under the bar, as the head holds it.
+      fields.held.y = 350 + barTop() - 48
+      const take = columnProp('onFocus') as (event: object) => void
+      await act(async () => {
+        take({ target: byId('row') })
+      })
+      await run(50)
+      await act(async () => {
+        take({ target: byId('held') })
+      })
+      await rest(300)
+      expect(top() + 48).closeTo(barTop(), 1)
+    })
+
+    it('stops a page on its way on where a held button is clear of the header', async () => {
+      const top = await drawHeld({
+        held: { y: 200, h: 48 },
+        row: { y: 900 + 250 + VIEWPORT, h: 48 }
+      })
+      const take = columnProp('onFocus') as (event: object) => void
+      // A late frame could take the button behind the header before its focus:
+      // here each is 4 ms of the move, however long it was in coming.
+      const frame = globalThis.requestAnimationFrame
+      let real = performance.now()
+      let slow = real
+      globalThis.requestAnimationFrame = callback =>
+        frame(now => {
+          if (now !== real) slow += 4
+          real = now
+          callback(slow)
+        })
+      try {
+        await act(async () => {
+          take({ target: byId('row') })
+        })
+        while (scroller().scrollTop < 901) await run(4)
+        expect(top()).greaterThan(HEADER)
+        await act(async () => {
+          take({ target: byId('held') })
+        })
+        await rest(300)
+      } finally {
+        globalThis.requestAnimationFrame = frame
+      }
+      expect(top()).within(HEADER - 1, 200)
+      expect(scroller().scrollTop).greaterThan(800)
+    })
+
+    it('goes by where the page was sent, and not by what the head has heard of it', async () => {
+      const top = await drawHeld({
+        held: { y: 200, h: 48 },
+        row: { y: 900 + 250 + VIEWPORT, h: 48 }
+      })
+      const take = columnProp('onFocus') as (event: object) => void
+      await act(async () => {
+        take({ target: byId('row') })
+      })
+      while (scroller().scrollTop < 901) await run(4)
+      deaf = true
+      const heard = 200 - top()
+      while (scroller().scrollTop < 900 + heard + 40) await run(4)
+      // Behind the header by now, though not as far as the head knows.
+      fields.held.y = HEADER + heard + 10
+      await act(async () => {
+        take({ target: byId('held') })
+      })
+      await run(60)
+      deaf = false
+      await rest(300)
+      expect(top()).within(HEADER - 1, HEADER + 1)
+    })
+
+    it('judges a held button by where a closing room has sent the page', async () => {
+      await drawHeld({ held: { y: 500, h: 48 }, row: below }, 200)
+      // Its foot is 15 behind the bar as it is drawn.
+      fields.held.y = barTop() + 15 - 48 + 200
+      // Sent 30 back by the room, which the page has yet to hear of.
+      told.lead.value = 870
+      await takeButton('held')
+      expect(asked).not.deep.equals([])
+      expect(scroller().scrollTop).closeTo(870 + 15, 1)
+    })
+
+    it('takes a held card on by what its button lacks, and back to its place for one gone up', async () => {
+      await drawHeld({ held: { y: VIEWPORT - 20, h: 48 }, row: below })
+      await takeButton('held')
+      // The card goes up with the page.
+      expect(scroller().scrollTop).closeTo(900 + VIEWPORT + 28 - barTop(), 1)
+      await act(async () => {
+        root!.unmount()
+      })
+      root = undefined
+      await drawHeld({ held: { y: 150, h: 48 }, row: below }, 100)
+      await takeButton('held')
+      expect(scroller().scrollTop).equals(150 - HEADER)
+    })
+
+    // U10
+    for (const down of [0, 540, 1140])
+      it(`brings a button partly behind the bar just clear of it, in a scroller ${down} down`, async () => {
+        fields = { part: { y: 760 + down, h: 48 } }
+        await drawInner(down, <View testID="part" />)
+        await takeButton('part')
+        const { top } = byId('part').getBoundingClientRect()
+        expect(top + 48).closeTo(barTop(), 1)
+        expect(scroller().scrollTop).closeTo(760 + 48 - barTop(), 1)
+      })
+
+    // U11
+    it('brings a button behind the header to its foot, in a scroller of its own', async () => {
+      fields = { part: { y: 1340, h: 48 } }
+      await drawInner(1000, <View testID="part" />)
+      await act(async () => {
+        scrollTo(300)
+      })
+      await takeButton('part')
+      expect(byId('part').getBoundingClientRect().top).equals(HEADER)
+    })
+
+    // U12
+    it('counts what a scroller of its own has scrolled since its field took the focus', async () => {
+      fields = { note: { y: 700, h: 48 } }
+      const inner = await drawInner(0, <TextInput testID="note" />)
+      await focus('note')
+      await show(500)
+      expect(asked).deep.equals([296])
+      forget()
+      inner.scrollTop = 100
+      await grow('note', 24)
+      expect(asked, 'clear still, 100 higher').deep.equals([])
+      await grow('note', 100)
+      expect(asked).deep.equals([320])
+      expect(foot('note') - 100).equals(500 - GAP)
+    })
+
+    // U13
+    for (const nearY of [560, 690])
+      for (const gap of [10, 50, 90, 150, 250])
+        it(`ends with a control at ${nearY} in view, focused ${gap} ms after one far below`, async () => {
+          fields = { near: { y: nearY, h: 48 }, far: { y: 1300, h: 48 } }
+          await draw(
+            <Screen>
+              <View testID="near" />
+              <View testID="far" />
+            </Screen>
+          )
+          const take = async (id: string): Promise<void> => {
+            await act(async () => {
+              ;(columnProp('onFocus') as (event: object) => void)({
+                target: byId(id)
+              })
+            })
+          }
+          await take('far')
+          await run(gap)
+          await take('near')
+          await rest(400)
+          const top = fields.near.y - scroller().scrollTop
+          expect(top).within(HEADER - 1, barTop() - 47)
+        })
+
+    // U14
+    it('starts no second move for a control that will show where the page is going', async () => {
+      fields = { near: { y: 1200, h: 48 }, far: { y: 1300, h: 48 } }
+      await draw(
+        <Screen>
+          <View testID="near" />
+          <View testID="far" />
+        </Screen>
+      )
+      const take = columnProp('onFocus') as (event: object) => void
+      await act(async () => {
+        take({ target: byId('far') })
+      })
+      await run(50)
+      await act(async () => {
+        take({ target: byId('near') })
+      })
+      await rest(300)
+      expect(foot('far')).closeTo(barTop(), 1)
+      expect(offsets).deep.equals([...offsets].sort((a, b) => a - b))
+    })
+
+    // U8
+    it('leaves the cursor to Android again after a tap in the field in focus', async () => {
+      await mount({ clear: { y: 500, h: 48 }, other: { y: 300, h: 48 } })
+      await focus('clear', 700)
+      expect(follows()).equals(true)
+      await touch()
+      expect(follows()).equals(false)
+      await tap('clear', 10)
+      expect(follows()).equals(true)
+      // A tap that ends elsewhere, and a touch that never ends, leave it off.
+      await touch()
+      await act(async () => {
+        ;(columnProp('onTouchEnd') as (event: object) => void)({
+          target: byId('other'),
+          nativeEvent: { locationY: 10 }
+        })
+      })
+      await run(20)
+      expect(follows()).equals(false)
+    })
+
+    // U9
+    it('goes by what the keyboard covers for a tap in the field in focus', async () => {
+      await mount({ clear: { y: 200, h: 48 }, note: { y: 100, h: 700 } }, {}, [
+        'note'
+      ])
+      await focus('clear')
+      await show(VIEWPORT)
+      await touch()
+      await tap('clear', 10)
+      expect(follows(), 'one that covers nothing').equals(true)
+      await show(500)
+      await touch()
+      await tap('clear', 10)
+      expect(follows(), 'a field that fits').equals(false)
+      await focus('note')
+      await touch()
+      await tap('note', 200)
+      expect(follows(), 'a field too tall').equals(true)
     })
 
     it('brings a button above the keyboard that is still up from a field', async () => {
@@ -2067,6 +2396,50 @@ describe('a page’s side of Android’s keyboard', function () {
       expect(asked).length(1)
       expect(own).equals(0)
     })
+
+    // U12
+    for (const down of [900, 0])
+      it(`is brought there with its field, and kept there, ${down === 0 ? 'reading no scroll where nothing scrolls around it' : 'in a scroller 900 down'}`, async () => {
+        fields = { [END]: { y: 700 + down, h: 48 }, message: { y: 0, h: TALL } }
+        await draw(
+          <Screen>
+            <View testID="inner">
+              <WeekScheduleBlocks
+                value={[{ weekday: 1, start: '09:00', end: '17:00' }]}
+                onChange={() => undefined}
+                scrollToKeyboard={() => undefined}
+              />
+            </View>
+          </Screen>
+        )
+        let reads = 0
+        Object.defineProperties(byId('inner'), {
+          scrollHeight: { configurable: true, value: down === 0 ? 390 : 3000 },
+          clientHeight: { configurable: true, value: 390 },
+          scrollTop: {
+            configurable: true,
+            get: () => {
+              reads++
+              return down
+            }
+          }
+        })
+        await focus(END)
+        await show(500)
+        expect(foot(END) - down).equals(500 - GAP)
+        await refuse(END, '25')
+        expect(foot('message') - down).equals(500 - KEYBOARD_GAP)
+        // What is above it eases taller: one look for each layout.
+        for (let time = 0; time < 5; time++) {
+          reads = 0
+          fields[END] = { ...fields[END], y: fields[END].y + 10 }
+          under(END)
+          content += 10
+          await rest()
+          expect(reads).equals(down === 0 ? 0 : 1)
+          expect(foot('message') - down).equals(500 - KEYBOARD_GAP)
+        }
+      })
 
     it('is brought above the keyboard with its field each time, and no more once it goes', async () => {
       await week({ [END]: { y: 700, h: 48 } }, TALL)

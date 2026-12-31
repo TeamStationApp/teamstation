@@ -40,7 +40,13 @@ import { type Aim, partOf, placeFor } from './fieldPlace'
 import { useHeaderSlot } from './headerSlot'
 import { FIELD_ROOM_REM, KEYBOARD_GAP } from './keyboardGap'
 import { ARRIVE_LATEST_MS, type FadeWith, pageFade, timing } from './pageFade'
-import { inPinnedBand } from './pinnedHead'
+import {
+  headAround,
+  type HeadNow,
+  inPinnedBand,
+  leading,
+  scrolled as headAt
+} from './pinnedHead'
 import { EASE_OUT } from './presenceMotion'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -92,6 +98,9 @@ type Scroller = React.ComponentRef<typeof ScrollView>
 interface HostNode {
   parentElement: HostNode | null
   nodeName: string
+  scrollTop: number
+  scrollHeight: number
+  clientHeight: number
 }
 
 /**
@@ -503,12 +512,32 @@ function belongsTo(input: Host | Input, column: HostNode | null): boolean {
 }
 
 /**
+ * The scrollers of their own between `view` and the page's column, wherever
+ * each is scrolled to now: the nodes with more in them than they show.
+ */
+function scrollersAround(
+  view: Host | Input,
+  column: HostNode | null
+): HostNode[] {
+  const found: HostNode[] = []
+  if (column == null) return found
+  let node = (view as unknown as HostNode).parentElement
+  while (node != null && node !== column) {
+    if (node.scrollHeight > node.clientHeight) found.push(node)
+    node = node.parentElement
+  }
+  return found
+}
+
+/**
  * How the page goes there. With Reduce Motion it fades, or, where the text
  * being typed would blink, is there by a step. A step is made at once, or in
  * what is left of a move that is on its way.
  */
 interface Way {
   by: 'motion' | 'fade' | 'step'
+  /** The head whose card it is in, which can hold that as the page goes on. */
+  head?: HeadNow
 }
 
 /** One page's keyboard: what it holds between events, and what each does. */
@@ -554,6 +583,9 @@ function pageKeys(parts: Parts): {
   let line: number | undefined
   /** The last tap in a field, until a focus takes it or the keyboard goes. */
   let tap: { field: unknown; y: number } | undefined
+
+  /** What was last looked at since a focus, and the scrollers around it. */
+  let around: { view: Host | Input; scrollers: HostNode[] } | undefined
 
   /** The message that must show with a field, while it has one. */
   let below: { field: Input; message: Parameters<ShowWith>[1] } | undefined
@@ -886,13 +918,41 @@ function pageKeys(parts: Parts): {
     out: () => void
   ): void => {
     'worklet'
-    const to = placeFor(aim, going.value ?? offset.value)
-    if (to == null) return
+    // As drawn: a move, or the closing room, has sent the page on before the
+    // head or `offset` hears of it.
+    const head =
+      aim.head == null
+        ? undefined
+        : leading(
+            { y: aim.head.y.value, collapse: aim.head.collapse.value },
+            lead?.value
+          )
+    const here = going.value ?? lead?.value ?? offset.value
+    // With the page there, a head draws its card as a page at `at` would.
+    const at = head == null ? here : headAt(head, here).collapse
+    const place = placeFor(aim, at)
+    if (place == null) return
+    // The card goes up only as the page goes on from where it is now, and
+    // back down only with a page above where the head has it.
+    const to =
+      head == null || place <= head.collapse
+        ? place
+        : Math.min(aim.end, head.y + place - head.collapse)
     if (aim.by === 'fade') scheduleOnRN(out)
     // What is above the field grows frame by frame, and a new move for each
     // would never get under way.
     else if (aim.by === 'step' && going.value != null) going.value = to
     else ride(to, aim.by === 'step', lead)
+  }
+
+  /**
+   * How far the scrollers around `view` have scrolled. They are found once
+   * for a focus: a look at each frame reads only those, and most have none.
+   */
+  const scrolledAround = (view: Host | Input): number => {
+    if (around?.view !== view)
+      around = { view, scrollers: scrollersAround(view, page.column) }
+    return around.scrollers.reduce((sum, node) => sum + node.scrollTop, 0)
   }
 
   /**
@@ -923,11 +983,14 @@ function pageKeys(parts: Parts): {
             if (!attached || !still()) return
             if (view === input) stood = y
             const aim = aimed(tall, hangs)
+            // A layout's place leaves out what a scroller has scrolled.
+            const past = scrolledAround(view)
             scheduleOnUI(
               seek,
               {
                 ...aim,
-                y,
+                y: y - past,
+                was: aim.was == null ? undefined : aim.was - past,
                 pageTop,
                 limit: Math.min(aim.limit, pageTop + tallness),
                 end: Math.max(0, content - tallness)
@@ -1012,9 +1075,7 @@ function pageKeys(parts: Parts): {
           reveal(change, undefined, true)
         }
       )
-      // Only Android knows where the keyboard's arrows take a cursor. In a
-      // field that fits, its own scroll would be against this one.
-      follow((tall ?? 0) + room > limit - under())
+      followHeld()
     }
     stay()
   }
@@ -1031,45 +1092,39 @@ function pageKeys(parts: Parts): {
     const over = mine ? under() : headerHeight
     // Scrolled past, a pinned band is drawn under the header, though its place
     // in the page is above it: nothing in one is ever to be brought down.
-    const pinned = inPinnedBand((view as unknown as HostNode).parentElement)
+    const { parentElement } = view as unknown as HostNode
+    const pinned = inPinnedBand(parentElement)
+    // Held in sight, a card is not where its place in the page says it is.
+    const head = headAround(parentElement)
     page.scroller.current?.measureInWindow((_x, y, _wide, tallness) => {
       // Here and not before: the content measures for its own move first.
       flush()
       // A key can take the focus from a field with its keyboard still up.
       const keyboard = Keyboard.metrics()?.screenY ?? Infinity
       const limit = Math.min(y + tallness - bottom, keyboard)
-      const bring = (): void => {
-        look(
-          view,
-          whole => {
-            const space = limit - over
-            return {
-              ...(whole <= space || (mine && line != null)
-                ? part(whole, space)
-                : { top: 0, foot: Math.min(whole, latest.current.line) }),
-              gap: 0,
-              under: pinned ? -Infinity : over,
-              limit,
-              nearest: true,
-              by: out ? 'step' : reduced ? 'fade' : 'motion'
-            }
-          },
-          still,
-          () => {
-            show(view, still, true)
+      // Judged by where the page is going (`seek`): another control focused a
+      // moment ago may have it on its way.
+      look(
+        view,
+        whole => {
+          const space = limit - over
+          return {
+            ...(whole <= space || (mine && line != null)
+              ? part(whole, space)
+              : { top: 0, foot: Math.min(whole, latest.current.line) }),
+            gap: 0,
+            under: pinned ? -Infinity : over,
+            limit,
+            nearest: true,
+            head,
+            by: out ? 'step' : reduced ? 'fade' : 'motion'
           }
-        )
-      }
-      if (pinned) {
-        bring()
-        return
-      }
-      view.measureInWindow((_left, at, _width, high) => {
-        // One that shows whole stays, whatever a scroller between it and the
-        // page has scrolled: its place in the page does not count that. A
-        // point of rounding is not a cover.
-        if (at < over - 1 || at + high > limit + 1) bring()
-      })
+        },
+        still,
+        () => {
+          show(view, still, true)
+        }
+      )
     })
   }
   /** No keyboard came for the field: a hardware one types in it. */
@@ -1099,6 +1154,19 @@ function pageKeys(parts: Parts): {
     })
   }
 
+  /**
+   * Whether Android follows the held field's cursor. It does while the
+   * keyboard covers nothing: a hardware one may be typing. Under one that
+   * covers the page it does only in a field too tall for the space, where
+   * Android alone knows the line the keyboard's arrows go to; in a field that
+   * fits, its own scroll would be against this page's.
+   */
+  function followHeld(): void {
+    const limit = Keyboard.metrics()?.screenY
+    const room = latest.current.rem(FIELD_ROOM_REM)
+    follow(want === 0 || limit == null || (tall ?? 0) + room > limit - under())
+  }
+
   /** The room has a new place: the field may have a new height, or place. */
   const grown = (): void => {
     const field = held()
@@ -1126,6 +1194,7 @@ function pageKeys(parts: Parts): {
   }
 
   const focus = (event?: NativeSyntheticEvent<unknown>): void => {
+    around = undefined
     const field = TextInput.State.currentlyFocusedInput() as Input | null
     const target = event?.target as unknown as Partial<Host> | undefined
     if (field == null) {
@@ -1183,11 +1252,10 @@ function pageKeys(parts: Parts): {
     // Kept for a field that reads as focused too: a press focuses its field
     // as the touch ends, before the focus itself is told.
     tap = { field, y }
-    if (
-      field === held() &&
-      (tall ?? 0) > latest.current.rem(MULTILINE_MIN_REM) + 1
-    )
-      line = y
+    if (field !== held()) return
+    if ((tall ?? 0) > latest.current.rem(MULTILINE_MIN_REM) + 1) line = y
+    // The press ended it, and no focus follows a tap in the field in focus.
+    followHeld()
   }
 
   const hide = (): void => {

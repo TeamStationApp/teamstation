@@ -35,6 +35,7 @@ import {
 } from '../../../rigs/app/pageKeyboard'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import { endFacts } from '../../../rigs/app-shell/listEndLogic'
+import { findById } from '../../../rigs/people/addPeopleLogic'
 import { barScale } from '../../../rigs/people/pinnedHeadLogic'
 import { tapAboveTabBar } from '../../../rigs/platform/existingPlayerNative'
 import {
@@ -904,6 +905,17 @@ interface Emails {
   pastTop: () => Promise<Box>
 }
 
+/** The header's foot: just under the account button at its right. */
+function headerFoot(stage: Stage, nodes: Node[]): number {
+  const account = boxOf(
+    nodes.find(node =>
+      (node.accessibilityText ?? node.text ?? '').startsWith('Account, ')
+    )
+  )
+  if (account == null) throw new Error('no account button in the header')
+  return account.y + account.height + 2 * stage.dp
+}
+
 /** Add People, its E-mail addresses field in the middle of the screen. */
 async function openEmails(stage: Stage): Promise<Emails> {
   const { ctx, m } = stage
@@ -916,13 +928,7 @@ async function openEmails(stage: Stage): Promise<Emails> {
     direction: 'DOWN',
     centerElement: true
   })
-  // The header's foot: just under the account button at its right.
-  const account = boxOf(
-    (await nodesOf(m)).find(node =>
-      (node.accessibilityText ?? node.text ?? '').startsWith('Account, ')
-    )
-  )
-  if (account == null) throw new Error('no account button in the header')
+  const under = headerFoot(stage, await nodesOf(m))
   let line = 0
   const field = async (): Promise<Box> =>
     fieldsOf(await settled(m)).reduce((a, b) => (b.height > a.height ? b : a))
@@ -938,7 +944,7 @@ async function openEmails(stage: Stage): Promise<Emails> {
     await pause(600)
   }
   return {
-    under: account.y + account.height + 2 * stage.dp,
+    under,
     field,
     lines,
     last: () => line,
@@ -948,6 +954,205 @@ async function openEmails(stage: Stage): Promise<Emails> {
       await lines(1)
       return await field()
     }
+  }
+}
+
+/** The results' panel, or undefined while there is none. */
+async function resultsBox(m: any): Promise<Box | undefined> {
+  const panel = findById(await m.hierarchy(), 'account-search-results')
+  return panel == null ? undefined : boxOf(panel)
+}
+
+/** Whether a node says `words`, or starts with them. */
+const says = (node: Node, words: string): boolean =>
+  (node.accessibilityText ?? '').startsWith(words) ||
+  (node.text ?? '').startsWith(words)
+
+/**
+ * What Add People brings and takes away as it is filled in: a chosen
+ * account, the line of an invalid address, the lines of roles that Admin
+ * fixes, and the error and notice of a send the stack refuses. The
+ * recordings show each easing in and out.
+ */
+async function chosenAndSent(
+  stage: Stage,
+  world: FixtureManifest,
+  first: string,
+  search: () => Promise<Box>
+): Promise<void> {
+  const { ctx, m, dp } = stage
+  const pill = { text: `Remove ${world.ids.member0Name}` }
+  const gone = async (selector: object): Promise<void> => {
+    await m.extendedWaitUntil({ notVisible: selector, timeout: 10000 })
+  }
+  await record(stage, 'chosen-account', async () => {
+    await m.tapOn({ text: first })
+    await m.assertVisible({ ...pill, timeout: 10000 })
+    // The panel keeps its id while it shrinks.
+    await gone({ id: 'account-search-results' })
+    await pause(REST_MS)
+    await prove(ctx, m, 'chosen-account.png')
+    const under = boxOf((await nodesOf(m)).find(node => says(node, pill.text)))
+    const box = await search()
+    expect(under!.y, 'the account stands under the field').gte(
+      box.y + box.height
+    )
+    await m.tapOn(pill)
+    await gone(pill)
+  })
+
+  const invalid = { text: '.*Invalid addresses: invalid-address.*' }
+  const fixed = { text: 'Admins can do all of this' }
+  const submit = { id: 'add-people-submit' }
+  const address = `refused-${world.nonce}@example.test`
+  const refused = { text: `${address}: .*` }
+  const notice = { text: 'Added 0, invited 0, 1 failed' }
+  const fail = `fail_invite_${world.nonce}`
+  const sql = stackSql(ctx)
+  // Of this scenario's own address alone.
+  await sql(
+    `create function ${fail}() returns trigger language plpgsql as $$begin if new.for_email='${address}' then perform pg_sleep(2); raise exception 'Synthetic invitation write failure'; end if; return new; end$$`
+  )
+  try {
+    await sql(
+      `create trigger ${fail} before insert on invites for each row execute function ${fail}()`
+    )
+    await record(stage, 'add-people-messages', async () => {
+      const emails = async (): Promise<Box> =>
+        fieldsOf(await settled(m)).reduce((a, b) =>
+          b.height > a.height ? b : a
+        )
+      // Near the header first: the line stands under the field and its hint,
+      // all of which then show above the keyboard.
+      const under = headerFoot(stage, await settled(m))
+      for (let turn = 0; turn < 6; turn++) {
+        const by = (under + 40 * dp - (await emails()).y) / dp
+        if (Math.abs(by) <= 12) break
+        await drag(stage, Math.max(-250, Math.min(250, by)), { from: 0.5 })
+      }
+      await tapBox(m, await emails())
+      await keyboardFrame(m)
+      await type(m, 'invalid-address')
+      await m.assertVisible({ ...invalid, timeout: 10000 })
+      await pause(REST_MS)
+      await prove(ctx, m, 'invalid-address.png')
+      await m.eraseText({ characters: 'invalid-address'.length })
+      await gone(invalid)
+      await type(m, address)
+      await m.back()
+      await keyboardGone(m)
+
+      await m.scrollUntilVisible({
+        element: { text: 'Team admin' },
+        direction: 'DOWN',
+        centerElement: true
+      })
+      await m.tapOn({ text: 'Team admin' })
+      await m.assertVisible({ ...fixed, timeout: 10000 })
+      await pause(REST_MS)
+      await prove(ctx, m, 'roles-fixed.png')
+      await m.tapOn({ text: 'Team admin' })
+      await gone(fixed)
+
+      await m.scrollUntilVisible({ element: submit, direction: 'DOWN' })
+      await toPageEnd(stage)
+      await m.tapOn(submit)
+      await m.assertVisible({ ...refused, timeout: 15000 })
+      await m.assertVisible(notice)
+      await pause(REST_MS)
+      await prove(ctx, m, 'send-refused.png')
+      await toPageEnd(stage)
+      await m.tapOn(submit)
+      // Gone while the stack still holds its answer back.
+      await pause(700)
+      const waiting = await nodesOf(m)
+      for (const text of [notice.text, `${address}: `])
+        expect(
+          waiting.some(node => says(node, text)),
+          `${text} while the next send runs`
+        ).equals(false)
+      await m.assertVisible({ ...refused, timeout: 15000 })
+      await m.assertVisible(notice)
+      // No checkpoint here: it fails on any 500, and both sends got one.
+      await m.assertVisible(submit)
+    })
+  } finally {
+    await sql(`drop trigger if exists ${fail} on invites`)
+    await sql(`drop function ${fail}()`)
+  }
+}
+
+/**
+ * Add People's results come up at their field's foot for a tap in the field
+ * with text in it: with the page moving the field clear of the header, and
+ * with the keyboard put away by Back, which leaves the field in focus.
+ */
+async function searchResults(ctx: HarnessContext): Promise<void> {
+  const stage = await stageOf(ctx)
+  const { m } = stage
+  const world = await ctx.fixture('add-people')
+  const first = `Select ${world.ids.member0Name}`
+  await ctx.signIn('leagueAdmin', m)
+  await openPage(stage, `groups/team/${world.ids.teamA}/settings/people`)
+  await m.assertVisible({ text: 'Add People', timeout: 30000 })
+  const { dp } = stage
+  const under = headerFoot(stage, await settled(m))
+  /** The search is the page's first field. */
+  const field = async (): Promise<Box> => fieldsOf(await settled(m))[0]
+  const expectAtFoot = async (what: string, shot: string): Promise<void> => {
+    const keyboard = await keyboardFrame(m)
+    await pause(REST_MS)
+    await prove(ctx, m, shot)
+    const box = await field()
+    const panel = await resultsBox(m)
+    stage.log.push(
+      `${what}: field ${JSON.stringify(box)}, results ${JSON.stringify(panel)}, keyboard ${JSON.stringify(keyboard)}`
+    )
+    expect(box.y, `${what}: the field is under the header`).gte(under - 4 * dp)
+    expect(panel, `${what}: the results are up`).not.equals(undefined)
+    expect(
+      Math.abs(panel!.y - box.y - box.height),
+      `${what}: the results stand at the field's foot`
+    ).lessThanOrEqual(3 * dp)
+    expect(clearOf(panel!, keyboard), `${what}: and over the keyboard`).equals(
+      true
+    )
+    await m.assertVisible({ text: first, timeout: 15000 })
+  }
+  try {
+    await record(stage, 'search-results', async () => {
+      await tapBox(m, await field())
+      await keyboardFrame(m)
+      await type(m, world.ids.memberSearch)
+      await m.assertVisible({ text: first, timeout: 15000 })
+      await m.tapOn({ text: 'Close account results' })
+      // Half of the field behind the header, the drag having taken the focus.
+      let box = await field()
+      for (let turn = 0; turn < 8; turn++) {
+        const by = (under - 24 * dp - box.y) / dp
+        if (Math.abs(by) <= 8) break
+        await drag(stage, Math.max(-250, Math.min(250, by)), { from: 0.5 })
+        box = await field()
+      }
+      expect(box.y, 'the field is partly behind the header').lessThan(under)
+      const foot = box.y + box.height
+      expect(foot, 'and partly in sight').greaterThan(under + 12 * dp)
+      await m.tapOn({ point: at(box.x + 100 * dp, (under + foot) / 2) })
+      await expectAtFoot('a tap that moves the page', 'search-results.png')
+
+      await m.back()
+      await keyboardGone(m)
+      await pause(REST_MS)
+      expect(await resultsBox(m), 'gone with the keyboard').equals(undefined)
+      await tapBox(m, await field())
+      await expectAtFoot('a tap after Back', 'search-results-back.png')
+    })
+    await ctx.checkpoint('results-at-field', {
+      expect: [{ text: first }, { id: 'account-search-results' }]
+    })
+    await chosenAndSent(stage, world, first, field)
+  } finally {
+    keep(stage, 'search-results')
   }
 }
 
@@ -1385,7 +1590,9 @@ export default defineHarness({
     'src/app/components/usePinnedHead.native.ts',
     'src/app/components/pinnedGlass.ts',
     'src/app/components/pinnedHead.ts',
-    'src/app/umpires/UmpireScheduleScreen.tsx'
+    'src/app/umpires/UmpireScheduleScreen.tsx',
+    'src/app/screens/AddPeopleScreen.tsx',
+    'src/app/screens/PeopleAccountSearch.tsx'
   ],
   stack: 'isolated',
   fixtures: ['team-with-roster', 'umpire-league', 'guardians', 'add-people'],
@@ -1412,6 +1619,7 @@ export default defineHarness({
     'keyboard-height': keyboardHeight,
     'growing-field': growingField,
     'tall-field': tallField,
+    'search-results': searchResults,
     'remove-animations': async ctx => {
       await withoutAnimations(ctx, removeAnimations)
     },
