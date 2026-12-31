@@ -17,16 +17,18 @@ export interface HeroDevice {
 export const WEB_DEVICE: HeroDevice = { canRecord: false, canDj: false }
 
 /**
- * The actions a person holding `roles` on the game's team is offered, on a
- * game that can be scored: Score for a scorekeeper, Record for a
+ * The actions a person holding `roles` on the game's team is offered: none
+ * on a final game, and on one that can be scored Score for a scorekeeper, Record for a
  * videographer where the device records, Coach for a coach or assistant, DJ
  * for a songkeeper where the device plays music. An administrator alone is
  * offered nothing: administration is not a role the hero acts on.
  */
 export function heroLabels(
   roles: readonly string[],
-  device: HeroDevice
+  device: HeroDevice,
+  status: 'scheduled' | 'inProgress' | 'final' = 'scheduled'
 ): string[] {
+  if (status === 'final') return []
   const labels: string[] = []
   if (roles.includes('scorekeeper')) labels.push('Score')
   if (device.canRecord && roles.includes('videographer')) labels.push('Record')
