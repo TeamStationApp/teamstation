@@ -113,6 +113,7 @@ export function LineupShareSheet({
   scannerSupported = platformScannerSupported,
   devBuild = developmentBuild,
   onCreateGuest,
+  onReading,
   onImport,
   onClose
 }: {
@@ -138,6 +139,12 @@ export function LineupShareSheet({
   devBuild?: boolean
   /** Makes each scanned player who is not on the team a game-only guest. */
   onCreateGuest?: CreateGuest
+  /**
+   * A code is being read into the draft, and its players made, until the
+   * function answered is called: after `onImport`, or once it is not loaded.
+   * It can outlast the sheet.
+   */
+  onReading?: () => () => void
   onImport: (result: LineupQrResult) => void
   onClose: () => void
 }): React.ReactElement {
@@ -193,8 +200,16 @@ export function LineupShareSheet({
           : order.find(id => !onBase.includes(id))
     return rulesRefusal(current, setupOf(candidate), next)
   }
-  const read = async (code: string): Promise<void> => {
+  const scan = async (code: string): Promise<void> => {
     if (!held || warning != null || imported.current || reading.current) return
+    const ended = onReading?.()
+    try {
+      await read(code)
+    } finally {
+      ended?.()
+    }
+  }
+  const read = async (code: string): Promise<void> => {
     reading.current = true
     let result: LineupQrResult
     try {
@@ -369,7 +384,7 @@ export function LineupShareSheet({
                   scanner={Scanner}
                   active={held && warning == null}
                   onCode={code => {
-                    read(code).catch(captureException)
+                    scan(code).catch(captureException)
                   }}
                   onStatus={next => {
                     setStatus(next)
@@ -425,7 +440,7 @@ export function LineupShareSheet({
                 label={lstrings.lineupQr_inject}
                 disabled={payload.trim() === ''}
                 onPress={() => {
-                  read(payload).catch(captureException)
+                  scan(payload).catch(captureException)
                 }}
               />
             </DisabledFade>

@@ -1,20 +1,23 @@
 import type { RosterEntry } from '../../common/api'
 import { shortName } from '../../common/names'
 import { gamePlayerNames } from '../../common/replay/replayNames'
+import type { StagedRunner } from '../../common/scoring/rosterCommands'
 import { awaitingResult, battingLineupKey } from '../../common/scoring/rules'
+import { samePlayAction } from '../../common/scoring/session'
 import {
   type DefaultLineups,
   withVisibleDefaults
 } from '../../common/scoring/startingSetup'
 import {
   copyState,
+  deferredFor,
   isPosition,
   lineupSideKey,
   type Side
 } from '../../common/scoring/state'
 import { createPlayers, type FieldPlayer } from '../field/fieldModel'
 import { sameValue } from './rosterDirty'
-import { fieldingSide } from './scoringSelectors'
+import { battingSide, fieldingSide } from './scoringSelectors'
 import {
   type FielderRef,
   type Position,
@@ -117,6 +120,226 @@ export function changedSides(
 }
 
 /**
+ * The sides an open roster edit holds: those it changed, and the side at bat
+ * when a pinch runner or a next batter is staged for it. Any other side
+ * follows the game.
+ */
+export function heldSides(
+  opened: ScoringSessionState,
+  draft: ScoringSessionState,
+  runners: readonly StagedRunner[] = [],
+  nextBatter?: number
+): Side[] {
+  const changed = changedSides(opened, draft)
+  const staged = runners.length > 0 || nextBatter != null
+  const atBat = battingSide(opened)
+  return SIDES.filter(
+    side => changed.includes(side) || (staged && side === atBat)
+  )
+}
+
+/**
+ * The pinch runners a team has had who keep the batting order as it is, each
+ * by who he is and whom he runs for. The two name the base as well: the man
+ * he runs for stood on one.
+ */
+function courtesyRunners(session: ScoringSessionState, side: Side): string[] {
+  const { allPlays, currentPlay } = session.liveData.plays
+  return [...allPlays, ...(currentPlay == null ? [] : [currentPlay])]
+    .filter(play => (play.about.halfInning === 'top') === (side === 'away'))
+    .flatMap(play =>
+      play.playEvents
+        .filter(event => event.details.code === 'ts_courtesy_runner')
+        .map(event => `${event.player.id}>${event.replacedPlayer?.id ?? ''}`)
+    )
+    .sort()
+}
+
+/**
+ * Whether somebody else has changed a side since `base`, the game a roster
+ * edit was opened over: `base` against the game as read `now`. The two reads
+ * can word one player differently, so people are told apart by id alone, and
+ * a name never counts. Nor does a player only added to the side: a save that
+ * leaves him out loses nothing, as every read lists him again
+ * (`reconcileRoster`). Pitches and plays change no side.
+ */
+export function sideChangedSince(
+  base: ScoringSessionState,
+  now: ScoringSessionState,
+  side: Side
+): boolean {
+  const was = base.liveData.boxscore.teams[side]
+  const is = now.liveData.boxscore.teams[side]
+  if (
+    !sameValue(was.battingOrder, is.battingOrder) ||
+    POSITIONS.some(
+      position =>
+        (was.defense[position] ?? null) !== (is.defense[position] ?? null)
+    )
+  )
+    return true
+  for (const id of was.players) {
+    if (!is.players.includes(id)) return true
+    const before = base.gameData.players[id]
+    const after = now.gameData.players[id]
+    // A roster player's details are his team's roster's, not the game's.
+    if (
+      before?.local &&
+      after?.local &&
+      (before.jersey !== after.jersey ||
+        before.bats !== after.bats ||
+        before.throws !== after.throws ||
+        !sameValue([...before.positions].sort(), [...after.positions].sort()))
+    )
+      return true
+  }
+  if (!sameValue(courtesyRunners(base, side), courtesyRunners(now, side)))
+    return true
+  if (
+    base.awaitingBatter?.teamId === base.gameData.teams[side].id &&
+    now.awaitingBatter == null
+  )
+    return true
+  const held = deferredFor(base, side)
+  const holds = deferredFor(now, side)
+  return (
+    held.length !== holds.length ||
+    held.some((action, at) => !samePlayAction(action, holds[at]))
+  )
+}
+
+type Team = ScoringSessionState['liveData']['boxscore']['teams'][Side]
+type Players = ScoringSessionState['gameData']['players']
+
+/**
+ * One side as the game has it `now`, and everybody in the game with that team
+ * as the game names it. `kept` stay on the side, as `session` has them.
+ */
+function sideIn(
+  session: ScoringSessionState,
+  now: ScoringSessionState,
+  side: Side,
+  kept: readonly number[] = []
+): { team: Team; players: Players } {
+  const teamId = now.gameData.teams[side].id
+  const held = now.liveData.boxscore.teams[side]
+  const team = {
+    ...held,
+    players: [...new Set([...held.players, ...kept])]
+  }
+  // Everyone of this team as the game names him, on its roster or not.
+  const players = Object.fromEntries(
+    [
+      ...Object.values(session.gameData.players).filter(
+        player => player.teamId !== teamId || kept.includes(player.id)
+      ),
+      ...Object.values(now.gameData.players).filter(
+        player => player.teamId === teamId && !kept.includes(player.id)
+      )
+    ].map(player => [player.id, player])
+  )
+  return { team, players }
+}
+
+/**
+ * `session` with one side whole as the game has it `now`: its players, order
+ * and defense, everybody of that team as the game names him, and any
+ * `tagOrder` id it lacks. `kept` stay on the side, as `session` has them.
+ * The plays, which no roster edit changes, are shared and not copied: late in
+ * a game they are nearly the whole of it.
+ */
+function takingSide(
+  session: ScoringSessionState,
+  now: ScoringSessionState,
+  side: Side,
+  kept: readonly number[] = []
+): ScoringSessionState {
+  const { team, players } = sideIn(session, now, side, kept)
+  const { boxscore } = session.liveData
+  return {
+    ...session,
+    gameData: { ...session.gameData, players: copyState(players) },
+    liveData: {
+      ...session.liveData,
+      boxscore: {
+        ...boxscore,
+        teams: { ...boxscore.teams, [side]: copyState(team) }
+      }
+    },
+    meta: {
+      ...session.meta,
+      tagOrder: [
+        ...new Set([...session.meta.tagOrder, ...now.meta.tagOrder])
+      ].filter(id => players[id] != null)
+    }
+  }
+}
+
+/** `takingSide`, or `session` itself when that changes nothing. */
+function withSideFrom(
+  session: ScoringSessionState,
+  now: ScoringSessionState,
+  side: Side,
+  kept: readonly number[] = []
+): ScoringSessionState {
+  const { team, players } = sideIn(session, now, side, kept)
+  return sameValue(team, session.liveData.boxscore.teams[side]) &&
+    sameValue(players, session.gameData.players)
+    ? session
+    : takingSide(session, now, side, kept)
+}
+
+/**
+ * `draft` with the lineup a scan put on one side of `scanned`, a copy of the
+ * draft as it was when the scan began. The other side, which may have followed
+ * the game since, stays the draft's, and so does anybody put on the scanned
+ * side meanwhile.
+ */
+export function withScannedSide(
+  draft: ScoringSessionState,
+  scanned: ScoringSessionState,
+  side: Side
+): ScoringSessionState {
+  return takingSide(
+    draft,
+    scanned,
+    side,
+    draft.liveData.boxscore.teams[side].players
+  )
+}
+
+/**
+ * An open roster edit's draft and the game it is compared with, each with
+ * every side but the `held` ones as the game has it `now`. None when both
+ * have them already. The pitches a team has thrown are not its lineup, and a
+ * save takes the game's own count, so a pitch gives nothing to follow. Both
+ * take a side or neither does: taken by one alone, its count would read as an
+ * edit.
+ */
+export function followedSides(
+  draft: ScoringSessionState,
+  base: ScoringSessionState,
+  now: ScoringSessionState,
+  held: readonly Side[]
+): { draft: ScoringSessionState; base: ScoringSessionState } | undefined {
+  const lacks = (session: ScoringSessionState, side: Side): boolean => {
+    const { team, players } = sideIn(session, now, side)
+    const has = session.liveData.boxscore.teams[side]
+    return (
+      !sameValue({ ...team, pitchCounts: has.pitchCounts }, has) ||
+      !sameValue(players, session.gameData.players)
+    )
+  }
+  const sides = SIDES.filter(
+    side => !held.includes(side) && (lacks(draft, side) || lacks(base, side))
+  )
+  if (sides.length === 0) return undefined
+  const followed = (session: ScoringSessionState): ScoringSessionState =>
+    sides.reduce((next, side) => takingSide(next, now, side), session)
+  return { draft: followed(draft), base: followed(base) }
+}
+
+/**
  * `draft`, a roster edit opened over `opened`, with each side it left alone
  * as the game has it `now`, so that saving a change to one team puts back
  * nothing another device has since saved for the other. A side that was
@@ -143,32 +366,12 @@ export function withUnchangedSidesFrom(
       )
     )
       continue
-    const teamId = now.gameData.teams[side].id
-    const team = copyState(now.liveData.boxscore.teams[side])
-    const his = edited ? draft.liveData.boxscore.teams[side].players : []
-    team.players = [...new Set([...team.players, ...his])]
-    // Everyone of this team as the game names him, on its roster or not.
-    const players = Object.fromEntries(
-      [
-        ...Object.values(next.gameData.players).filter(
-          player => player.teamId !== teamId || his.includes(player.id)
-        ),
-        ...Object.values(now.gameData.players).filter(
-          player => player.teamId === teamId && !his.includes(player.id)
-        )
-      ].map(player => [player.id, player])
+    next = withSideFrom(
+      next,
+      now,
+      side,
+      edited ? draft.liveData.boxscore.teams[side].players : []
     )
-    if (
-      sameValue(team, draft.liveData.boxscore.teams[side]) &&
-      sameValue(players, next.gameData.players)
-    )
-      continue
-    if (next === draft) next = copyState(draft)
-    next.liveData.boxscore.teams[side] = team
-    next.gameData.players = copyState(players)
-    next.meta.tagOrder = [
-      ...new Set([...next.meta.tagOrder, ...now.meta.tagOrder])
-    ].filter(id => players[id] != null)
   }
   return next
 }
