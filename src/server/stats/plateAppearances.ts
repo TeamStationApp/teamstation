@@ -1,4 +1,4 @@
-import type { GumboPlay } from '../../common/gumboPlay'
+import { type GumboPlay, isCarriedScore } from '../../common/gumboPlay'
 import { isRecordedPitch, pitchCall } from '../../common/pitchStrike'
 import type { GameTeams } from '../events/eventWrite'
 import {
@@ -229,31 +229,45 @@ function placedRunners(play: GumboPlay): GumboPlay {
  * the list: a placed runner already on. Null for the half the recorded
  * plays begin in, when they do not begin at the game's first plate
  * appearance: who was on base then is not known, nor how many were out.
+ * Null too for the half a game's carried score opened it in, unless that is
+ * the top of the 1st with no run in: what was played of it is not known.
  */
 export function basesBefore(
   plays: GumboPlay[]
 ): Array<Map<Base, string> | null> {
   const before: Array<Map<Base, string> | null> = []
-  const historyKnown = plays[0]?.about.atBatIndex === 0
-  const firstHalf =
+  const halfOf = ({ about }: GumboPlay): string =>
+    `${String(about.inning)}:${String(about.halfInning)}`
+  const opened = plays.findLast(isCarriedScore)
+  const unknownHalf =
     plays[0] == null
       ? null
-      : `${String(plays[0].about.inning)}:${String(plays[0].about.halfInning)}`
+      : plays[0].about.atBatIndex !== 0
+        ? halfOf(plays[0])
+        : opened == null || opensTheGame(opened)
+          ? null
+          : halfOf(opened)
   let half: string | null = null
   let bases = new Map<Base, string>()
   for (const play of plays) {
-    const { inning, halfInning } = play.about
-    const key = `${String(inning)}:${String(halfInning)}`
+    const key = halfOf(play)
     if (key !== half) {
       half = key
       bases = new Map()
     }
     const placed = basesAfter(bases, placedRunners(play))
-    before.push(!historyKnown && key === firstHalf ? null : placed)
+    before.push(key === unknownHalf ? null : placed)
     bases = basesAfter(bases, play)
   }
   return before
 }
+
+/** Whether a carried score is that of a game nothing was played of. */
+const opensTheGame = ({ about, result }: GumboPlay): boolean =>
+  about.inning === 1 &&
+  about.halfInning === 'top' &&
+  (result.awayScore ?? 0) === 0 &&
+  (result.homeScore ?? 0) === 0
 
 /** A game's plate appearances, and its rows of outs alone, in order. */
 export function plateAppearances(

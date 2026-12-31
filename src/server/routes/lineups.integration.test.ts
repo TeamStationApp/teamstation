@@ -31,6 +31,7 @@ import {
   type Lineup,
   type LineupPerson
 } from '../../common/scoring/lineupHistory'
+import { carriedScore } from '../../common/scoring/reopenEffect'
 import {
   appearedIn,
   reconcileRoster
@@ -1013,7 +1014,8 @@ describe("saving a side's lineup (U8)", function () {
     fastClock: makeId('game'),
     lateSync: makeId('game'),
     afterSub: makeId('game'),
-    halfEnd: makeId('game')
+    halfEnd: makeId('game'),
+    reopened: makeId('game')
   }
   const TEAMS = {
     away: { id: away, name: 'Visitors' },
@@ -1832,6 +1834,62 @@ describe("saving a side's lineup (U8)", function () {
       (await save(games.unheld, COACH, bodyOf(opened.state, 'home'))).status
     ).equals(200)
     expect(written).lengthOf(writes)
+  })
+
+  it('takes his side on a game reopened with its score alone, and keeps the default of the side he cannot see', async function () {
+    await postGamePlays(
+      db!,
+      games.reopened,
+      asPostEventsBody({
+        mode: 'live',
+        source: { system: 'teamstation' },
+        plays: carriedScore({ linescore: null, awayScore: 2, homeScore: 6 }),
+        currentPlay: null
+      })
+    )
+    const stored = {
+      lineup: { batters: [], defense: {} },
+      fromGameId: games.live,
+      setAt: new Date().toISOString()
+    }
+    const defaultOf = async (teamId: string): Promise<unknown> =>
+      (
+        await db!
+          .selectFrom('teams')
+          .select('default_lineup')
+          .where('id', '=', teamId)
+          .executeTakeFirstOrThrow()
+      ).default_lineup
+    await db!
+      .updateTable('teams')
+      .set({ default_lineup: null })
+      .where('id', '=', home)
+      .execute()
+    await db!
+      .updateTable('teams')
+      .set({ default_lineup: stored })
+      .where('id', '=', away)
+      .execute()
+    try {
+      const opened = await scoring(games.reopened)
+      const side = bodyOf(opened.state, 'home')
+      opened.close()
+      const before = await ask('GET', `/games/${games.reopened}/lineups`, FAN)
+      expect(asGameLineupsResponse(before.body).home.current).equals(null)
+      // Accepted as it stands, it is the game's.
+      const saved = await save(games.reopened, COACH, side)
+      expect(saved.status, JSON.stringify(saved.body)).equals(200)
+      expect(asGameLineupsResponse(saved.body).home.current).not.equals(null)
+      await score(games.reopened, [{ type: 'pitch', call: 'B' }])
+      expect(await defaultOf(away)).deep.equals(stored)
+      expect(await defaultOf(home)).deep.include({ fromGameId: games.reopened })
+    } finally {
+      await db!
+        .updateTable('teams')
+        .set({ default_lineup: null })
+        .where('id', 'in', [away, home])
+        .execute()
+    }
   })
 
   it('arranges the other side from its default only for somebody who may see that team', async function () {

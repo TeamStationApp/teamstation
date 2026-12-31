@@ -1,6 +1,6 @@
 import { STRIKES_FOR_OUT } from '../../common/gameRules/play'
 import { normalizeEventType } from '../../common/gumboEventTypes'
-import type { GumboPlay } from '../../common/gumboPlay'
+import { type GumboPlay, isCarriedScore } from '../../common/gumboPlay'
 import { battingTeamForHalf, type GameTeams } from '../events/eventWrite'
 
 // How each event type counts, after `normalizeEventType`, so a legacy
@@ -492,6 +492,7 @@ export function gameStatLines(
   }
   let awayRuns = 0
   let homeRuns = 0
+  let counted = false
   let outsHalfKey: string | null = null
   let outsBefore = 0
   /** The pitcher each half's last play ended with: who begins the next. */
@@ -508,7 +509,16 @@ export function gameStatLines(
     )
 
     const counts = eventTypeCounts(eventType)
-    if (counts == null) continue
+    if (counts == null) {
+      // The score a game was reopened with (`carriedScore`) comes before
+      // anything counted: runs already in, which no runner here scored.
+      if (!counted && isCarriedScore(play)) {
+        awayRuns = play.result?.awayScore ?? awayRuns
+        homeRuns = play.result?.homeScore ?? homeRuns
+      }
+      continue
+    }
+    counted = true
     const isPa = counts.pa
 
     if (about.inning == null) return missing(atBatIndex, 'about.inning')
