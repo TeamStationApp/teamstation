@@ -26,6 +26,7 @@ import {
   BASEBALL_GAME_RULES,
   type GameRulesForGame
 } from '../../common/scoring/gameRules'
+import { carriesScore } from '../../common/scoring/lineup'
 import { gameRosterEntries } from '../../common/scoring/rosterAvailability'
 import {
   type EventStore,
@@ -177,13 +178,13 @@ export interface OpenOptions {
 export const DEFAULT_LINEUP_WAIT_MS = 1500
 
 /**
- * Whether a game, as it was read, has begun (`begun`, of a stored one): its
- * record gives the lineups then, whatever the teams' defaults say.
+ * Whether a game, as it was read, has been scored (`scoredOn`, of a stored
+ * one): its record gives the lineups then, whatever the teams' defaults say.
  */
 function hasBegun({ plays, currentPlay }: StoredGame): boolean {
   const events: unknown = currentPlay?.playEvents
   return (
-    plays.length > 0 ||
+    plays.some(play => !carriesScore(play)) ||
     (Array.isArray(events) &&
       events.some(
         (event: { isSubstitution?: unknown } | null) =>
@@ -694,7 +695,7 @@ export class ServerScoringSource implements ScoringSource {
         const begun = hasBegun(stored)
         const mayFill = (): boolean =>
           !held.filled ||
-          stored.plays.length > 0 ||
+          begun ||
           stored.currentPlay != null ||
           made.session == null ||
           made.session.actions.length === 0

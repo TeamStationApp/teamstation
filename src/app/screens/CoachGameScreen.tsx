@@ -34,7 +34,7 @@ import {
 import { planDocumentInfo } from '../../common/planPdf'
 import { planWarnings, warningSummary } from '../../common/planWarnings'
 import { rulesOf } from '../../common/scoring/gameRules'
-import { begun } from '../../common/scoring/lineup'
+import { begun, scoredOn } from '../../common/scoring/lineup'
 import type { Lineup } from '../../common/scoring/lineupHistory'
 import type { StagedRunner } from '../../common/scoring/rosterCommands'
 import type { ScoringSession } from '../../common/scoring/session'
@@ -249,7 +249,7 @@ function presented(
   lineup: Lineup | null
 ): ScoringState {
   const next = scoringStateOf(session)
-  if (begun(next.session)) return next
+  if (scoredOn(next.session)) return next
   return {
     ...next,
     session: shownWithDefault(next.session, next.log, side, lineup)
@@ -553,7 +553,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     setDefaultWaiting(
       ownLineup.current == null &&
         resumed != null &&
-        !begun(resumed.state) &&
+        !scoredOn(resumed.state) &&
         defaultPending(resumed.state, resumed.actions, of, ownDefault.current)
     )
   }, [])
@@ -1144,8 +1144,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     const first =
       plan != null &&
       planHasPositions(plan, rulesOf(edited).rules) &&
-      !begun(edited) &&
-      !begun(state.session)
+      !scoredOn(edited) &&
+      !scoredOn(state.session)
         ? inningDefense(
             plan,
             1,
