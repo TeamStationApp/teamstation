@@ -212,6 +212,29 @@ export function defaultPending(
 }
 
 /**
+ * The lineups a side of `game`, which nobody has saved yet, may be given by
+ * the game's first save: the one it opened with, or the roster order, which
+ * a save leaves on a team whose default lineup its saver may not read.
+ */
+export function unsavedLineups(game: GameState, side: Side): Lineup[] {
+  const { teams, players } = game.gameData
+  const roster = game.liveData.boxscore.teams[side].players
+    .map(id => players[id])
+    .filter(player => !player.local)
+    .map(player => ({
+      gumboId: player.id,
+      shortName: player.fullName,
+      jersey: player.jersey,
+      positions: player.positions
+    }))
+  const inOrder = newSetup(teams, { away: [], home: [], [side]: roster })
+  return [
+    lineupOf(lineupsOf(game), side, players),
+    lineupOf(inOrder.sides, side, inOrder.players)
+  ]
+}
+
+/**
  * The game a scorer who can read these defaults is shown, before the first
  * pitch. A side still held as the roster order a save left, because that
  * save could not see the team, is shown from the default he may read.

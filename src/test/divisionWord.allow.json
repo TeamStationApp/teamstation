@@ -1462,7 +1462,7 @@
   "src/common/autoScheduler/score.ts:145",
   "src/common/chatCrypto/safetyWordList.ts:1577",
   "src/common/gameSocket.ts:124",
-  "src/common/gameSocket.ts:358",
+  "src/common/gameSocket.ts:364",
   "src/common/gumbo/reference/feed776258.json",
   "src/common/namedPlayer.ts:8",
   "src/common/observability/contract.test.ts:102",
