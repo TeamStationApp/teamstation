@@ -332,6 +332,29 @@ export function joinLeadSec(options: {
   return Math.max(0, Math.min(leadSec, room))
 }
 
+/**
+ * Whether joining a tile again brings it closer to the moment, given how long
+ * its last join took to load (`tookSec`): that one was passed by the game and
+ * started more than `NUDGE_MAX_SEC` behind.
+ *
+ * A join starts its tile as far behind as its seek outlasts its lead. Where
+ * the footage allows no longer lead (`leadSec`, the most it does), joining
+ * again would stop the picture for a start as late as the one it has, at
+ * every look: it plays on and speed closes the gap. It is joined again once
+ * its footage gives it the lead, or when it is further out than such a start
+ * by more than speed closes.
+ */
+export function joinBrings(options: {
+  errorSec: number
+  tookSec: number
+  leadSec: number
+}): boolean {
+  const behindSec = options.tookSec - options.leadSec
+  return (
+    behindSec <= 0 || Math.abs(options.errorSec) - behindSec > NUDGE_MAX_SEC
+  )
+}
+
 export type Correction =
   | { kind: 'hold' }
   | { kind: 'seek'; toSec: number }
@@ -497,6 +520,23 @@ export function hasStalled(state: {
  */
 export function holdExpired(heldForMs: number): boolean {
   return heldForMs >= HOLD_MS
+}
+
+/**
+ * The live cameras that are still sending, by each one's newest footage on
+ * the wall; null for one that cannot say, which stays.
+ *
+ * One stopped falls behind the newest by a second every second, so one more
+ * than `LIVE_DELAY_SEC` behind it has stopped: it has no picture even where
+ * the newest camera's viewers watch, and a grid held to its last picture
+ * could never be moved past it. One only a few segments slower is within it.
+ */
+export function stillSending(at: Array<number | null>): Array<number | null> {
+  const newest = at.reduce<number>(
+    (most, one) => Math.max(most, one ?? most),
+    Number.NEGATIVE_INFINITY
+  )
+  return at.filter(one => one == null || newest - one <= LIVE_DELAY_SEC * 1000)
 }
 
 /** How long a live grid waits for its slower tiles before opening without them. */
