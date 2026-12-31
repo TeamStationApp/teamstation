@@ -665,6 +665,9 @@ export interface OutboxOptions {
 export const OLDER_SAVE_HELD =
   'These plays were saved on an older version of TeamStation, and the game has been scored on a newer one since. They cannot be saved as they are.'
 
+/** What the server says of a game player whose side has not their team. */
+export const TEAMS_CHANGED = "This game's teams changed. Open it again."
+
 /** What the server says of a reset that would delete plays not confirmed. */
 export const PLAYS_CHANGED = "This game's plays changed. Open it again."
 
@@ -3953,6 +3956,7 @@ export class Outbox {
     let leaseEnds: number | undefined
     const ready: OutboxRow[] = []
     for (const head of heads.values()) {
+      if (await this.putRight(tx, rows, head)) changed = true
       if (
         isHeld(head.state) ||
         this.outdated.has(head.chain) ||
@@ -4381,6 +4385,44 @@ export class Outbox {
     } finally {
       read.end()
     }
+  }
+
+  /**
+   * Puts right a placeholder an older build queued for the side its team has
+   * after a swap that waits behind it, once the server refused it for that:
+   * it takes the side at its own place in the queue, and goes again under
+   * its key, which a refusal never claims. With no swap behind it another
+   * device changed the sides, and it stays held, as it does when it already
+   * names that side.
+   */
+  private async putRight(
+    tx: CacheTransaction,
+    rows: OutboxRow[],
+    head: OutboxRow
+  ): Promise<boolean> {
+    if (head.state !== 'dead' || head.message !== TEAMS_CHANGED) return false
+    const call = callOfRow(head)
+    if (call.kind !== 'guestPlayer') return false
+    const body = parsed(head.body)
+    const sides = sidesAt(rows, {}, call.gameId, head.seq)
+    const side =
+      body.teamId == null
+        ? undefined
+        : body.teamId === sides.homeTeamId
+          ? 'home'
+          : body.teamId === sides.awayTeamId
+            ? 'away'
+            : undefined
+    if (side == null || side === body.side) return false
+    head.body = JSON.stringify({ ...body, side })
+    head.state = 'pending'
+    head.message = null
+    await tx.update(head.id, {
+      body: head.body,
+      state: 'pending',
+      message: null
+    })
+    return true
   }
 
   /**
