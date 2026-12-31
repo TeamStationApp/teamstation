@@ -280,4 +280,152 @@ describe('chat identity presentation', function () {
       )
     ).equals(true)
   })
+
+  /** The list drawn with `list`, and one row's parts as they are nested. */
+  async function drawRows(list: ConversationListItem[]): Promise<
+    (id: string) => {
+      container: HTMLElement
+      column: HTMLElement
+      line: HTMLElement
+      name: HTMLElement
+      pill: HTMLElement | null
+    }
+  > {
+    const node = await render(
+      <ChatListScreen
+        embedded
+        narrow={false}
+        engine={{
+          refresh: async () => list,
+          conversations: () => list,
+          subscribe: () => () => {},
+          loadPreview: async () => {}
+        }}
+        onOpen={() => {}}
+        onNewMessage={() => {}}
+      />
+    )
+    return id => {
+      const row = node.querySelector<HTMLElement>(
+        `[data-testid="chat-conversation-${id}"]`
+      )!
+      const column = row.children[1] as HTMLElement
+      const line = column.children[0] as HTMLElement
+      return {
+        container: row.parentElement!,
+        column,
+        line,
+        name: line.children[0] as HTMLElement,
+        pill: row.querySelector<HTMLElement>('[data-testid="chat-kind-pill"]')
+      }
+    }
+  }
+
+  it('stands the kind pill at the top right of its row, beside a name that is cut short before it', async function () {
+    const parts = (
+      await drawRows([
+        chat({
+          id: 'announcements',
+          kind: 'divisionAnnouncements',
+          scope: { type: 'division', id: 'sea_autumn' },
+          scopeName: 'Autumn Ball',
+          lastSeq: 0
+        })
+      ])
+    )('announcements')
+    const pill = parts.pill!
+    expect(pill.textContent).equals('Division Announcements')
+    // The column is as tall as the row's content and the line takes what
+    // height is to spare, so the line's top is the row's.
+    expect(getComputedStyle(parts.column).alignSelf).equals('stretch')
+    const line = getComputedStyle(parts.line)
+    expect(line.flexDirection).equals('row')
+    expect(line.flexWrap).not.equals('wrap')
+    expect(line.flexGrow).equals('1')
+    expect(line.alignItems).equals('center')
+    expect([...parts.line.children]).deep.equals([parts.name, pill])
+    // The name fills the line up to the pill, which stands at its right end.
+    const name = getComputedStyle(parts.name)
+    expect(name.flexGrow).equals('1')
+    expect(Number.parseFloat(name.flexBasis)).equals(0)
+    expect(name.whiteSpace).equals('nowrap')
+    expect(name.textOverflow).equals('ellipsis')
+    const box = getComputedStyle(pill)
+    expect(box.alignSelf).equals('flex-start')
+    // A name with no width of its own to give is held to its least one, and
+    // only then does the pill, on one line, give way.
+    expect(name.minWidth).equals('60px')
+    expect(box.flexShrink).equals('1')
+    expect(Number.parseFloat(box.minWidth)).equals(0)
+    const words = getComputedStyle(pill.firstElementChild!)
+    expect(words.whiteSpace).equals('nowrap')
+    expect(words.textOverflow).equals('ellipsis')
+  })
+
+  it('keeps the time, the count, the badges, Retry and the three dots out of the name and pill’s line', async function () {
+    const everything = {
+      lastSeq: 7,
+      lastPostAt: '2027-04-01T17:00:00.000Z',
+      unread: 3,
+      closed: true,
+      preferences: {
+        pinned: false,
+        muted: true,
+        manualUnread: false,
+        manualUnreadRevision: 0
+      }
+    }
+    // A locked chat has no Retry, so two rows hold all of it between them.
+    const row = await drawRows([
+      chat({ id: 'locked', locked: true, ...everything }),
+      chat({ id: 'failed', previewFailed: true, ...everything })
+    ])
+    for (const [id, badges] of [
+      ['locked', ['Locked', 'Closed', 'Muted']],
+      ['failed', ['Closed', 'Muted']]
+    ] as const) {
+      const { container, column, line, name, pill } = row(id)
+      expect([...line.children], id).deep.equals([name, pill])
+      const [, latest, below] = [...column.children] as HTMLElement[]
+      const [time, count] = [...latest.children[1].children]
+      expect(time.textContent, id).not.equals('')
+      expect(count.getAttribute('aria-label'), id).equals('3 unread')
+      expect(
+        [...below.children].map(badge => badge.textContent),
+        id
+      ).deep.equals(badges)
+      const dots = container.querySelector(
+        '[aria-label^="Conversation actions:"]'
+      )!
+      expect(dots.parentElement, id).equals(container)
+      const retry = container.querySelector(
+        `[data-testid="chat-preview-retry-${id}"]`
+      )
+      if (id === 'failed') expect(retry!.parentElement).equals(container)
+      else expect(retry).equals(null)
+    }
+  })
+
+  it('gives a direct chat no kind pill, beside a team chat that has one', async function () {
+    const row = await drawRows([
+      chat({ id: 'team' }),
+      chat({
+        id: 'direct',
+        kind: 'dm',
+        scope: null,
+        title: 'Aaron Judge',
+        people: [
+          asChatDmPerson({
+            userId: userIdOfGumbo(1),
+            shortName: 'Aaron Judge',
+            left: false
+          })
+        ]
+      })
+    ])
+    expect(row('team').pill!.textContent).equals('Team Members')
+    const { line, name, pill } = row('direct')
+    expect(pill).equals(null)
+    expect([...line.children]).deep.equals([name])
+  })
 })
