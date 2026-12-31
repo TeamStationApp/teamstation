@@ -213,7 +213,7 @@ export async function readHeroCard(web: Web): Promise<HeroCard | null> {
       .map(node => {
         const rect = node.getBoundingClientRect()
         return {
-          text: String(node.textContent),
+          text: String(node.textContent).trim(),
           x: rect.x,
           y: rect.y,
           right: rect.right,
