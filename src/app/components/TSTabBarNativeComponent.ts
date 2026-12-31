@@ -19,6 +19,8 @@ export interface NativeProps extends ViewProps {
   items: readonly NativeTab[]
   selectedId: string
   compact: boolean
+  /** Whether the bar changes size at once: the app's answer, `useMotionPreference`. */
+  reducesMotion: boolean
   activeColor: ColorValue
   inactiveColor: ColorValue
   opaqueBackgroundColor?: ColorValue
