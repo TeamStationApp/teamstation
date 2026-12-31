@@ -772,7 +772,6 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
       s => s.teamId === ids.team('Kestrels') && s.cause === 'noFieldTime'
     )
   ).equals(true)
-  await api(web, 'DELETE', '/schedule-previews/' + held.id)
   await acceptMove(later)
   const second = await practiceOn(date)
   // An agreed manual move back into the practice produces the field warning.

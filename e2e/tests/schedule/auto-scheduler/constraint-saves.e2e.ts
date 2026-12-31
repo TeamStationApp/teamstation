@@ -229,9 +229,9 @@ async function datedWindowsBuild(ctx: HarnessContext): Promise<void> {
     { since: publishing, timeout: 60000 }
   )
   expect(publication.status).equals(200)
-  await pageHolds(web, 'games scheduled')
+  await pageHolds(web, 'Choose Send notifications')
   await ctx.checkpoint('published', {
-    expect: [{ text: '.*games scheduled.*' }]
+    expect: [{ text: '.*Choose Send notifications.*' }]
   })
 }
 

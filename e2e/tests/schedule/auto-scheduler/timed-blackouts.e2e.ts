@@ -171,7 +171,7 @@ async function venueFieldDivision(ctx: HarnessContext): Promise<void> {
   await tapText(web, 'Work around them')
   const previewId = await openedPreview(web)
   await tapText(web, 'Publish this option')
-  await pageHolds(web, 'games scheduled')
+  await pageHolds(web, 'Choose Send notifications')
   await ctx.checkpoint('published-outside-closures', {
     readBack: async () => {
       const games = await sqlRows(

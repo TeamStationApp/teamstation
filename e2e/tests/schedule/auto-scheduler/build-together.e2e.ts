@@ -7,6 +7,7 @@ import type { ScheduleSettings } from '../../../../src/common/divisionScheduling
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { filmed, type Session } from '../../../rigs/motionSession'
+import { LIMIT_REACHED } from '../../../rigs/schedule/autoScheduler'
 import {
   bookedGame,
   bookedPractice,
@@ -69,6 +70,8 @@ import {
  *   of either kind, and what each of its answers does.
  * - `short-and-broken`: a week with room for a few of sixty teams' practices,
  *   and a practice step that fails, which keeps the games.
+ * - `practice-limit`: the practices stop at their time limit, go on, stop
+ *   again and are used as they are.
  * - `practices-only`: a division that plays no games and has practice dates,
  *   and then neither.
  * - `game-over-practice`: a game added in the place of a practice, taken off,
@@ -297,21 +300,37 @@ const plural = (count: number, one: string): string =>
 
 /**
  * What the build window's page is told to do with the practices' step, which
- * runs in a worker of its own: break it, or hold it so that the build is in
- * its practices until it is canceled. It lasts until the page loads again.
+ * runs in a worker of its own: break it, hold it so that the build is in its
+ * practices until it is canceled, or give it a millisecond, so that it stops
+ * at its time limit until it is told to use what it has. It lasts until the
+ * page loads again.
  */
 async function practiceStep(
   s: Session,
-  what: 'fails' | 'waits'
+  what: 'fails' | 'waits' | 'stops'
 ): Promise<void> {
-  await s.web.web.evaluate((fails: boolean) => {
+  await s.web.web.evaluate((does: string) => {
     const Own = window.Worker
     window.Worker = function (url: string) {
       const worker = new Own(url)
       const post = worker.postMessage.bind(worker)
-      worker.postMessage = (message: { type?: string }) => {
-        if (message.type !== 'build-practices') post(message)
-        else if (fails)
+      worker.postMessage = (message: {
+        type?: string
+        input?: { solverLeftMs?: number }
+      }) => {
+        const { type, input } = message
+        if (type !== 'build-practices') post(message)
+        else if (does === 'stops')
+          // One left no time has had its answer: it solves nothing more.
+          post(
+            input === undefined || input.solverLeftMs === 0
+              ? message
+              : {
+                  ...message,
+                  input: { ...input, solverLimitMs: 1, solverLeftMs: 1 }
+                }
+          )
+        else if (does === 'fails')
           setTimeout(() => {
             worker.dispatchEvent(
               new MessageEvent('message', {
@@ -322,7 +341,7 @@ async function practiceStep(
       }
       return worker
     } as unknown as typeof Worker
-  }, what === 'fails')
+  }, what)
 }
 
 /** Keeps every wording of the build log's lines, from now on. */
@@ -681,6 +700,64 @@ async function shortAndBroken(ctx: HarnessContext): Promise<void> {
       const now = await calendar(ctx, teams)
       expect(now.practices).deep.equals([])
       expect(now.games.length).greaterThan(0)
+    }
+  })
+}
+
+/** What the build window says at the practices' limit, once it asks. */
+async function limitAsked(s: Session): Promise<string> {
+  await s.web.web.waitFor(
+    (title: string) => {
+      const modal = document.querySelector<HTMLElement>(
+        '[data-testid="schedule-build-modal"]'
+      )
+      return (
+        modal !== null &&
+        modal.innerText.startsWith(title) &&
+        /Placed [\d,]+ practices? through week \d+ of \d+\./.test(
+          modal.innerText
+        )
+      )
+    },
+    { timeout: 240_000 },
+    LIMIT_REACHED
+  )
+  await s.web.m.waitForAnimationToEnd()
+  return await textAt(s, 'schedule-build-modal')
+}
+
+async function practiceLimit(ctx: HarnessContext): Promise<void> {
+  const world: World = await ctx.fixture(WORLD)
+  const s = await signedIn(ctx, DESKTOP)
+  const divisions = divisionsOf(world, ['westside'])
+  await sixtyTeams(ctx, world)
+  for (const id of divisions) await saveSettings(s.web, id, { regularGames: 1 })
+  await keepPractices(ctx, divisions)
+  await openScheduler(s, world)
+  await practiceStep(s, 'stops')
+  await waitForBuild(s)
+  let id = ''
+  await filmed(s, 'practice-limit-pause.mp4', async () => {
+    await tapText(s.web, 'Build Schedule')
+    const asked = await limitAsked(s)
+    expect(asked).includes('Use this schedule')
+    await tapText(s.web, 'Continue processing')
+    // It goes on from where it stopped, and has a millisecond again.
+    await limitAsked(s)
+    await tapText(s.web, 'Use this schedule')
+    id = await openedPreview(s.web, 240_000)
+  })
+  await pageHolds(s.web, 'Schedule preview', 30_000)
+  await scrollTo(s.web.m, { css: SHORT })
+  await ctx.checkpoint('limit-used', {
+    expect: [{ text: '.*stopped at the build’s time limit.*' }],
+    readBack: async () => {
+      const { options } = await preview(s, id)
+      // The games are kept, and the weeks not reached say why.
+      expect(options[0].games.length).greaterThan(0)
+      const late = options[0].shortfalls!.filter(line => line.timeLimit)
+      expect(late.length).greaterThan(0)
+      expect(late.every(line => line.cause === 'noFieldTime')).equals(true)
     }
   })
 }
@@ -1386,6 +1463,7 @@ export default defineHarness({
     'games-and-practices': gamesAndPractices,
     'replace-and-work-around': replaceAndWorkAround,
     'short-and-broken': shortAndBroken,
+    'practice-limit': practiceLimit,
     'practices-only': practicesOnly,
     'game-over-practice': gameOverPractice,
     'cancel-and-stale': cancelAndStale,

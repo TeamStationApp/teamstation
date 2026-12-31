@@ -400,7 +400,7 @@ function Page(): React.ReactElement {
   )
 }
 
-// The season's first day is today, whenever this runs: a date picker opens on it.
+// The schedule's first day is today, whenever this runs: a date picker opens on it.
 const RealDate = Date
 const ahead = RealDate.parse('2027-03-01T12:00:00.000Z') - RealDate.now()
 window.Date = new Proxy(RealDate, {

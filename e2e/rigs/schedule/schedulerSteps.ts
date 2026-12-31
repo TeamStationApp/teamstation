@@ -420,16 +420,36 @@ export async function disabled(page: Reader, text: string): Promise<boolean> {
 }
 
 /**
- * The text of each game box the preview's calendar draws. The games shown
- * before them fade out over them, hidden from a screen reader, and are left
- * out.
+ * The text of each game box of the preview's calendar, which draws the rows
+ * near the screen alone: week by week, each brought into view until it is
+ * whole, and then the first again. The games shown before them fade out over
+ * them, hidden from a screen reader, and are left out.
  */
 export async function boxTexts(page: Reader): Promise<string[]> {
-  return (await page.evaluate(
-    `[...document.querySelectorAll('[data-testid="preview-game"]')]
-      .filter(box => box.closest('[aria-hidden="true"]') === null)
-      .map(box => box.innerText)`
-  )) as string[]
+  const shownIn = (part: string, css: string): string =>
+    `[...${part}.querySelectorAll(${scriptLiteral(css)})]
+      .filter(node => node.closest('[aria-hidden="true"]') === null)`
+  const weeks = shownIn('document', '[data-testid="preview-week"]')
+  const count = Number(await page.evaluate(`${weeks}.length`))
+  const texts: string[] = []
+  for (let i = 0; i < count; i++) {
+    const week = `${weeks}[${i}]`
+    await page.evaluate(`${week}.scrollIntoView({ block: 'center' })`)
+    await until(
+      page,
+      `${week}.querySelector('[data-testid^="preview-rows-"]') === null`,
+      STEP_MS,
+      `week ${i + 1} of the preview whole`
+    )
+    texts.push(
+      ...((await page.evaluate(
+        `${shownIn(week, '[data-testid="preview-game"]')}.map(box => box.innerText)`
+      )) as string[])
+    )
+  }
+  if (count > 0)
+    await page.evaluate(`${weeks}[0].scrollIntoView({ block: 'center' })`)
+  return texts
 }
 
 /**

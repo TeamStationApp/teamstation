@@ -32,6 +32,7 @@ import {
   refuseLocation,
   sqlRows
 } from '../../../rigs/schedule/divisionStages'
+import { revealCell } from '../../../rigs/schedule/gridOnPhone'
 import { previewPillsShow } from '../../../rigs/schedule/previewPills'
 import {
   divisionOf,
@@ -161,17 +162,21 @@ async function warningSwaps(
   const NONE = 'No early warnings.'
   const WARNS = '.*Minors has no games or practices to schedule\\..*'
   const { height: tall } = await screenOf(m)
+  const minors = divisionOf(world, 'westside', 'Minors')
+  const cell = `grid-cell-${minors}-regularGames`
   /** Types a number in Minors' Games, and shows the warnings, still typing. */
   const typed = async (from: number, to: number): Promise<void> => {
-    const cell = `.*Minors Games: ${from}`
     await m.scrollUntilVisible({
-      element: { text: cell },
+      element: { text: `Westside ${literal(world.nonce)} divisions` },
       direction: 'UP',
       timeout: 120_000,
       maxScrolls: 30,
       centerElement: true
     })
-    await m.tapOn({ text: cell })
+    // Its column is past a phone's edge, and each league has its own Minors.
+    await revealCell(m, cell)
+    await m.assertVisible({ id: cell, text: `Minors Games: ${from}` })
+    await m.tapOn({ id: cell, retryTapIfNoChange: false })
     await m.waitForAnimationToEnd()
     await m.inputText({ text: String(to) })
     for (let drags = 0; drags < 40; drags++) {
@@ -186,7 +191,7 @@ async function warningSwaps(
     await sqlRows(
       ctx,
       'select regular_games as "regularGames" from division_schedule_settings where division_id = $1',
-      [divisionOf(world, 'westside', 'Minors')]
+      [minors]
     )
   )[0] as { regularGames: number }
   const swap = async (

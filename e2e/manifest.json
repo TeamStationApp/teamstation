@@ -57116,6 +57116,47 @@
       "file": "e2e/tests/schedule/auto-scheduler/build-together.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/build-together#practice-limit",
+      "title": "One build makes a run’s whole schedule, and its preview takes changes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/scheduling/buildLog.ts",
+        "src/app/scheduling/practiceWords.ts",
+        "src/common/practiceScheduler/planned.ts",
+        "src/app/components/ChoiceScene.tsx",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/practiceView.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/build-together",
+      "file": "e2e/tests/schedule/auto-scheduler/build-together.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/build-together#practices-only",
       "title": "One build makes a run’s whole schedule, and its preview takes changes",
       "kind": "e2e",

@@ -102,7 +102,9 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   expect(planned.length).greaterThan(0)
   expect(planned.every(game => game.fieldId === diamond)).equals(true)
   await tapText(web, 'Publish this option')
-  await pageHolds(web, `${planned.length} games scheduled`)
+  // The division's practices are published with them.
+  await pageHolds(web, 'Choose Send notifications')
+  await pageHolds(web, `${planned.length} games`)
   // The division's games over the API: the two it had on Field 1, and every
   // new one on Harbor Diamond.
   await ctx.checkpoint('published-on-harbor', {
