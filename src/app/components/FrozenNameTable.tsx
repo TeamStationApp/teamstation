@@ -25,6 +25,7 @@ import {
 } from '../screens/statColumns'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { afterDrawn } from './afterDrawn'
+import { ChangingPart } from './ChangingPart'
 import { EASE_OUT, type RowMotion } from './presenceMotion'
 import { usePaneWidth } from './useBreakpoint'
 
@@ -60,6 +61,7 @@ export function FrozenNameTable<T>({
   namesGrow = true,
   nameMaxWidth,
   columnWidth,
+  eases = false,
   sideways,
   motion,
   later
@@ -98,6 +100,11 @@ export function FrozenNameTable<T>({
   nameMaxWidth?: number
   /** Every figure's width in rem, for columns that line up; measured otherwise. */
   columnWidth?: number
+  /**
+   * For a table that is read again while it shows: a figure that changes fades
+   * out in its cell as the new one fades in.
+   */
+  eases?: boolean
   /**
    * How far across its figures are scrolled, in points, kept here by the
    * table: another given the same ref opens where this one stood. A table
@@ -168,21 +175,36 @@ export function FrozenNameTable<T>({
     strong: boolean,
     who: string | undefined
   ): React.ReactElement[] =>
-    columns.map((column, index) => (
-      <Text
-        key={column.label}
-        style={[
-          compact ? styles.compactValue : styles.value,
-          styles.cell,
-          size(index),
-          (strong || column.strong === true) && styles.strong
-        ]}
-        numberOfLines={1}
-        accessibilityLabel={spoken(row, column, who)}
-      >
-        {column.value(row)}
-      </Text>
-    ))
+    columns.map((column, index) => {
+      const value = column.value(row)
+      const said = spoken(row, column, who)
+      const figure = (sized: boolean): React.ReactElement => (
+        <Text
+          key={column.label}
+          style={[
+            compact ? styles.compactValue : styles.value,
+            styles.cell,
+            sized && size(index),
+            (strong || column.strong === true) && styles.strong
+          ]}
+          numberOfLines={1}
+          accessibilityLabel={said}
+        >
+          {value}
+        </Text>
+      )
+      if (!eases) return figure(true)
+      return (
+        <ChangingPart
+          key={column.label}
+          id={value}
+          atRest={figure(true)}
+          style={[styles.easedCell, size(index)]}
+        >
+          {() => figure(false)}
+        </ChangingPart>
+      )
+    })
   const first = later?.from ?? rows.length
   const held = later?.drawn === false
   // Whether they were held back as the table was first drawn, or never were.
@@ -418,6 +440,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.secondaryTextColor
   },
   cell: { flexShrink: 0, textAlign: 'right' },
+  easedCell: { flexShrink: 0 },
   value: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.875),

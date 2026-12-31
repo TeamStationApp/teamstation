@@ -1,4 +1,4 @@
-import React, { useRef } from 'react'
+import React, { useMemo, useRef } from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -29,6 +29,7 @@ import { Reveal } from '../components/Reveal'
 import { TableRows } from '../components/TableRows'
 import { TickerText } from '../components/TickerText'
 import { usePaneWidth } from '../components/useBreakpoint'
+import { useManyChanged } from '../components/useManyChanged'
 import { lstrings } from '../locales/strings'
 import { cacheStyles } from '../theme/ThemeContext'
 import type { Theme } from '../theme/types'
@@ -141,9 +142,12 @@ function OfficialResultLine({
  * before the game an empty line score over "The game has not started", so
  * his first look is never a blank page.
  *
- * It stays on show while it is read again, and what changes in it eases. The
- * spinner of a first read fades out as the box fades in where it stood. A
- * line score, the words before a game and the key grow in and shrink out.
+ * It stays on show while it is read again, as the game is scored, reopened and
+ * ended, and what changes in it eases. The spinner of a first read fades out
+ * as the box fades in where it stood. A line score, the words before a game,
+ * each table and the key grow in and shrink out. A figure that changes fades
+ * in its cell; once many lines do, as on coming back to it after an inning
+ * away, the tables cross-fade as one.
  */
 export function BoxScore(props: BoxScoreProps): React.ReactElement {
   const { game, box, theme, first } = props
@@ -211,6 +215,12 @@ function BoxTables(
 ): React.ReactElement {
   const { game, box, theme, sideBySide, first, lineups, onOpenPlayer } = props
   const styles = getStyles(theme)
+  const many = useManyChanged(useMemo(() => wordsOf(box), [box]))
+  // How far each table is scrolled, kept as a cross-fade draws it again.
+  const sideways = {
+    away: { batting: useRef(0), pitching: useRef(0) },
+    home: { batting: useRef(0), pitching: useRef(0) }
+  }
 
   const flags = box.statFlags ?? BASEBALL_STAT_FLAGS
   const sides = [
@@ -298,6 +308,7 @@ function BoxTables(
                   flags={flags}
                   theme={theme}
                   motion={motion}
+                  sideways={sideways[side.key].batting}
                   onOpenPlayer={open}
                 />
               </View>
@@ -319,6 +330,7 @@ function BoxTables(
                 flags={flags}
                 theme={theme}
                 motion={motion}
+                sideways={sideways[side.key].pitching}
                 onOpenPlayer={open}
               />
             )}
@@ -334,32 +346,34 @@ function BoxTables(
       style={styles.boxScore}
       testID="box-tables"
     >
-      {first != null ? (
-        <View style={styles.boxSide}>
-          {[...sides]
-            .sort((a, b) => (a.key === first ? -1 : b.key === first ? 1 : 0))
-            .map(side => (
+      <InPlaceFade id={String(many)}>
+        {first != null ? (
+          <View style={styles.boxSide}>
+            {[...sides]
+              .sort((a, b) => (a.key === first ? -1 : b.key === first ? 1 : 0))
+              .map(side => (
+                <View key={side.key}>{tables(side)}</View>
+              ))}
+          </View>
+        ) : sideBySide ? (
+          <View style={styles.boxColumns}>
+            {sides.map(side => (
+              <View key={side.key} style={styles.boxColumn}>
+                {tables(side)}
+              </View>
+            ))}
+          </View>
+        ) : (
+          // One long column rather than a row of pills. Four tables of nine
+          // rows is a scroll, not a decision, and a pill for each is four
+          // taps to read what one thumb can.
+          <View style={styles.boxSide}>
+            {[...sides].reverse().map(side => (
               <View key={side.key}>{tables(side)}</View>
             ))}
-        </View>
-      ) : sideBySide ? (
-        <View style={styles.boxColumns}>
-          {sides.map(side => (
-            <View key={side.key} style={styles.boxColumn}>
-              {tables(side)}
-            </View>
-          ))}
-        </View>
-      ) : (
-        // One long column rather than a row of pills. Four tables of nine
-        // rows is a scroll, not a decision, and a pill for each is four
-        // taps to read what one thumb can.
-        <View style={styles.boxSide}>
-          {[...sides].reverse().map(side => (
-            <View key={side.key}>{tables(side)}</View>
-          ))}
-        </View>
-      )}
+          </View>
+        )}
+      </InPlaceFade>
       <Reveal
         shown={props.keyShown}
         gapBefore={theme.rem(theme.spaceMdRem)}
@@ -377,6 +391,26 @@ function BoxTables(
       </Reveal>
     </ReducedCrossFade>
   )
+}
+
+/** The figures of each line of the tables. */
+function wordsOf(box: BoxScoreData): ReadonlyMap<string, string> {
+  const words = new Map<string, string>()
+  const say = <T extends BattingLine | PitchingRow>(
+    table: string,
+    rows: readonly T[],
+    columns: ReadonlyArray<StatColumn<T>>
+  ): void => {
+    rows.forEach((row, index) => {
+      words.set(
+        [table, row.teamId, row.userId ?? index].join(' '),
+        columns.map(column => column.value(row)).join(' ')
+      )
+    })
+  }
+  say<BattingLine>('batting', box.batting, allBattingColumns)
+  say('pitching', box.pitching, allPitchingColumns)
+  return words
 }
 
 /**
@@ -551,6 +585,7 @@ function LineScore(props: {
           nameWidth={LINE_NAME_MIN_REM}
           nameMaxWidth={(LINE_NAME_MAX_SHARE * paneWidth) / theme.rem(1)}
           columnWidth={2}
+          eases
           headBackground={theme.cardBackgroundColor}
           nameBackground={theme.cardBackgroundColor}
           sideways={sideways}
@@ -667,9 +702,11 @@ function BattingTable(props: {
   flags: StatFlags
   theme: Theme
   motion: RowMotion
+  /** How far the table is scrolled (`FrozenNameTable`). */
+  sideways: React.RefObject<number>
   onOpenPlayer?: (userId: string, name: string) => void
 }): React.ReactElement | null {
-  const { name, rows, flags, theme, motion, onOpenPlayer } = props
+  const { name, rows, flags, theme, motion, sideways, onOpenPlayer } = props
   if (rows.length === 0) return null
   const styles = getStyles(theme)
   // The server preserves each side’s first plate-appearance order.
@@ -686,9 +723,11 @@ function BattingTable(props: {
         rowLabel={line => line.shortName ?? ''}
         compact
         nameWidth={PLAYER_NAME_REM}
+        eases
         headBackground={theme.backgroundColor}
         nameBackground={theme.backgroundColor}
         motion={motion}
+        sideways={sideways}
         total={{
           row: battingTotals(rows),
           label: lstrings.box_score_totals,
@@ -770,6 +809,8 @@ function PitchingTable(props: {
   flags: StatFlags
   theme: Theme
   motion: RowMotion
+  /** How far the table is scrolled (`FrozenNameTable`). */
+  sideways: React.RefObject<number>
   onOpenPlayer?: (userId: string, name: string) => void
 }): React.ReactElement | null {
   const {
@@ -779,6 +820,7 @@ function PitchingTable(props: {
     flags,
     theme,
     motion,
+    sideways,
     onOpenPlayer
   } = props
   if (pitchers.length === 0 && teamLine == null) return null
@@ -802,9 +844,11 @@ function PitchingTable(props: {
         rowLabel={line => line.shortName ?? ''}
         compact
         nameWidth={PLAYER_NAME_REM}
+        eases
         headBackground={theme.backgroundColor}
         nameBackground={theme.backgroundColor}
         motion={motion}
+        sideways={sideways}
         total={{
           // With no pitcher listed there is nothing to add up but the
           // Team line, and no figure but its own: a dash, as on it.
