@@ -4,6 +4,11 @@ import { Animated, Platform, Text, View } from 'react-native'
 import { Icon } from '../components/Icon'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import {
+  ControlsFade,
+  ControlsSlide,
+  useControlsDrawn
+} from './multiCam/barParts'
 
 /**
  * One tap to show: a ten-second jump, or the play or pause it just caused.
@@ -119,28 +124,44 @@ export function SeekFlashView(props: {
  * picture, which covers the bottom corner. `top` drops it below whatever
  * controls the player draws along the top edge, so the words do not sit on
  * the buttons.
+ *
+ * It fades in and out as the controls do. While the corner's button is on the
+ * screen it stands `clearance` left of the corner: it slides aside as the
+ * button comes, and back only once the button has faded out.
  */
 export function SlowMoBadge(props: {
   rate: number
   top?: number
-  /** How far in from the right edge, past whatever else is in the corner. */
+  /** How far in from the right edge its corner is. */
   right?: number
-}): React.ReactElement | null {
-  const { rate, top, right } = props
+  /** How far left of the corner clears the button there. */
+  clearance: number
+  /** Whether the corner's button is showing. */
+  buttonShown: boolean
+}): React.ReactElement {
+  const { rate, top, right, clearance, buttonShown } = props
   const theme = useTheme()
   const styles = getStyles(theme)
-  if (rate === 0) return null
+  const crawling = rate !== 0
+  const drawn = useControlsDrawn(crawling)
+  const buttonDrawn = useControlsDrawn(buttonShown)
   return (
-    <View
+    <ControlsFade
+      shown={crawling}
       pointerEvents="none"
       style={[
-        styles.slowMo,
+        styles.slowMoCorner,
         top != null ? { top } : null,
         right != null ? { right } : null
       ]}
     >
-      <Text style={styles.slowMoText}>{lstrings.player_slow_mo}</Text>
-    </View>
+      {/* Mounted each time it appears, so it starts where it belongs. */}
+      {drawn ? (
+        <ControlsSlide left={buttonDrawn ? clearance : 0} style={styles.slowMo}>
+          <Text style={styles.slowMoText}>{lstrings.player_slow_mo}</Text>
+        </ControlsSlide>
+      ) : null}
+    </ControlsFade>
   )
 }
 
@@ -186,11 +207,13 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderRadius: theme.rem(0.1),
     backgroundColor: GLYPH
   },
-  slowMo: {
+  slowMoCorner: {
     position: 'absolute',
     right: theme.rem(theme.spaceSmRem),
     top: theme.rem(theme.spaceSmRem),
-    zIndex: 6,
+    zIndex: 6
+  },
+  slowMo: {
     paddingHorizontal: theme.rem(theme.spaceSmRem),
     paddingVertical: theme.rem(0.125),
     borderRadius: theme.rem(1),

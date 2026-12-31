@@ -12,7 +12,7 @@
 - changed: Tests: the tests of watching several cameras together move their own clock instead of waiting on the machine's, so the longest unit test file takes seconds instead of twelve minutes
 - fixed: Watching several cameras together, every angle shows the same moment again within seconds of a drag along the bar, a skip or a jump to the live point; on an Android phone they could be left seconds apart
 - fixed: Dragging the bar of a live game past the live point stops the bar and its time there, instead of running on and jumping back when the finger lifts
-- fixed: A video's controls fade in and out together, in the iPhone and Android apps and in the browser: the bar, the round icons and the ✕, full screen and on a game's page, instead of some or all of them appearing and going in one step
+- fixed: A video's controls fade in and out together, in the iPhone and Android apps and in the browser: the bar, the round icons and the ✕, full screen and on a game's page, instead of some or all of them appearing and going in one step, and the Slow Mo label fades too and slides clear of the button beside it
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
 - fixed: In the Android app, the names on the field's nameplates draw whole, instead of losing the bottom of letters such as g and y
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit
