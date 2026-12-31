@@ -2357,7 +2357,8 @@ describe('home and away swapped on a phone with no signal', function () {
    * its lineup in the last place, a pitch is scored (but for a plain swap),
    * home and away are swapped as `swap` says, and two pitches are scored. The
    * server has not heard of any of it, and will hold his add for approval
-   * or refuse it. With `none` nobody is added.
+   * or refuse it. With `none` nobody is added. Left on the `bench`, whoever
+   * was added is in no lineup, and none is saved.
    */
   async function offline(
     add: 'held' | 'refused' | 'none',
@@ -2370,7 +2371,8 @@ describe('home and away swapped on a phone with no signal', function () {
      * `begun`: the server took the pitch before the signal went. `lineup`:
      * it did, and the home batting order is changed after it, unsent.
      */
-    first?: 'begun' | 'lineup'
+    first?: 'begun' | 'lineup',
+    bench = false
   ): Promise<Offline> {
     const context = await addScorableTeams(f.h.db, {
       home: `Hawks ${++made}`,
@@ -2471,29 +2473,30 @@ describe('home and away swapped on a phone with no signal', function () {
         jersey: '50'
       }
       setup.sides.home.players.push(localId)
-      setup.sides.home.battingOrder.push(localId)
       setup.tagOrder.push(localId)
       const side = setup.sides.home
+      if (!bench) side.battingOrder.push(localId)
       const index = (id: number): number => side.players.indexOf(id)
-      await client.saveLineups(
-        gameId,
-        {
-          side: 'home',
-          base: read.digest,
-          players: side.players.map(id => ({
-            gumboId: setup.players[id].id,
-            fullName: setup.players[id].fullName,
-            jersey: setup.players[id].jersey
-          })),
-          battingOrder: side.battingOrder.map(index),
-          defense: Object.fromEntries(
-            Object.entries(side.defense)
-              .filter(([, id]) => id != null)
-              .map(([position, id]) => [position, index(id!)])
-          )
-        },
-        { background: true }
-      )
+      if (!bench)
+        await client.saveLineups(
+          gameId,
+          {
+            side: 'home',
+            base: read.digest,
+            players: side.players.map(id => ({
+              gumboId: setup.players[id].id,
+              fullName: setup.players[id].fullName,
+              jersey: setup.players[id].jersey
+            })),
+            battingOrder: side.battingOrder.map(index),
+            defense: Object.fromEntries(
+              Object.entries(side.defense)
+                .filter(([, id]) => id != null)
+                .map(([position, id]) => [position, index(id!)])
+            )
+          },
+          { background: true }
+        )
     }
     const score = async (
       calls: ReadonlyArray<'B' | 'C'>,
@@ -2838,5 +2841,61 @@ describe('home and away swapped on a phone with no signal', function () {
           })
           await at.phone.client.sessionRefused()
         }
+      })
+
+  const SWAPS = {
+    none: 'with no swap (control)',
+    swap: 'with home and away swapped since',
+    reset: 'with the game reset and swapped since',
+    twice: 'with the game reset and swapped twice since'
+  } as const
+  for (const add of ['held', 'refused'] as const)
+    for (const [swap, bench] of [
+      ['none', false],
+      ['swap', false],
+      ['reset', false],
+      ['twice', false],
+      ['swap', true],
+      ['reset', true]
+    ] as const)
+      it(`sends everything scored after an add the server ${add === 'held' ? 'holds for approval' : 'refuses'}, ${bench ? 'left out of the lineup, ' : ''}${SWAPS[swap]}`, async function () {
+        const at = await offline(add, swap, undefined, bench)
+        await drain(at.phone)
+        const { posts } = at.phone.transport
+        expect(
+          posts
+            .filter(post => post.path.endsWith('/roster-players'))
+            .map(post => post.status)
+        ).deep.equals([add === 'held' ? 202 : 409])
+        expect(
+          posts
+            .filter(post => post.path.endsWith('/guest-players'))
+            .map(post => [
+              post.status,
+              post.request.side,
+              post.request.teamId,
+              post.request.firstName
+            ])
+        ).deep.equals([[201, 'home', at.home, `HAWKS ${made}`]])
+        expect((await at.phone.client.outboxSummary()).count).equals(0)
+        const row = await f.h.db
+          .selectFrom('games')
+          .select(['home_team_id', 'currentPlay', 'guests'])
+          .where('id', '=', at.gameId)
+          .executeTakeFirstOrThrow()
+        const swapped = swap === 'swap' || swap === 'reset'
+        expect(row.home_team_id).equals(swapped ? at.away : at.home)
+        const count = (
+          row.currentPlay as { count: { balls: number; strikes: number } }
+        ).count
+        expect([count.balls, count.strikes]).deep.equals(
+          swapped ? [1, 1] : [2, 1]
+        )
+        const guests = row.guests as Record<string, unknown[]>
+        expect([
+          guests[at.home].length,
+          (guests[at.away] ?? []).length
+        ]).deep.equals([1, 0])
+        await at.phone.client.sessionRefused()
       })
 })
