@@ -2,9 +2,14 @@ import type {
   CrossGroup,
   ScheduleSetup
 } from '../../../src/common/divisionScheduling'
+import {
+  type PracticeBlock,
+  WINDOW_PRACTICE
+} from '../../../src/common/practiceSettings'
 import type { SchedulePreview } from '../../../src/common/schedulePreviews'
+import type { HarnessContext } from '../../core/spec'
 import type { Session } from '../motionSession'
-import { api, openedPreview, tapText } from './divisionStages'
+import { api, openedPreview, sqlRows, tapText } from './divisionStages'
 import { scrollTo } from './schedulerSteps'
 
 /**
@@ -95,6 +100,49 @@ export async function savedGroups(
   throw new Error(`The saved groups are ${JSON.stringify(groups)}`)
 }
 
+/**
+ * Gives divisions a practice a week in the stack's database: an hour on a
+ * weekday evening, on their games' fields and from their games' first day to
+ * the last. `change` is laid over each one's date window.
+ */
+export async function keepPractices(
+  ctx: HarnessContext,
+  divisionIds: string[],
+  change: Partial<PracticeBlock> = {}
+): Promise<void> {
+  const rows = await sqlRows(
+    ctx,
+    `select division_id, field_ids, starts_on::text as starts_on,
+       ends_on::text as ends_on
+     from division_schedule_settings where division_id = any($1)`,
+    [divisionIds]
+  )
+  for (const { division_id: id, field_ids: fields, ...days } of rows) {
+    const block: PracticeBlock = {
+      from: String(days.starts_on),
+      until: String(days.ends_on),
+      hours: [1, 2, 3, 4, 5].map(weekday => ({
+        weekday,
+        start: '17:00',
+        end: '21:00'
+      })),
+      weekdayPractices: 1,
+      weekendPractices: 0,
+      ...WINDOW_PRACTICE,
+      practiceMinutes: 60,
+      ...change
+    }
+    await sqlRows(
+      ctx,
+      `insert into division_practice_settings (division_id, field_ids, blocks, blackouts)
+       values ($1, $2, $3, '{}')
+       on conflict (division_id) do update
+       set field_ids = excluded.field_ids, blocks = excluded.blocks`,
+      [id, fields, JSON.stringify([block])]
+    )
+  }
+}
+
 /** A Majors group of these leagues' first divisions, as the run saves one. */
 export function majorsGroup(
   world: World,
@@ -140,7 +188,7 @@ export async function waitForBuild(s: Session): Promise<void> {
     () => {
       const button = Array.from(
         document.querySelectorAll('[role="button"]')
-      ).find(node => node.textContent === 'Build schedule')
+      ).find(node => node.textContent === 'Build Schedule')
       return (
         button !== undefined && button.getAttribute('aria-disabled') !== 'true'
       )
@@ -162,6 +210,6 @@ export const preview = async (
 /** Builds from the scheduler, and reads the preview it opens. */
 export async function built(s: Session): Promise<SchedulePreview> {
   await waitForBuild(s)
-  await tapText(s.web, 'Build schedule')
+  await tapText(s.web, 'Build Schedule')
   return await preview(s, await openedPreview(s.web, 240_000))
 }

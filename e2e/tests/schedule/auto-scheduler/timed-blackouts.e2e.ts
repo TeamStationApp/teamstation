@@ -23,7 +23,8 @@ import { openPracticeWorld } from '../../../rigs/schedule/practiceRuns'
 import {
   calendarOpen,
   calendarTo,
-  readerOf
+  readerOf,
+  toPageEnd
 } from '../../../rigs/schedule/schedulerSteps'
 
 async function selectDay(web: WebSession, date: string): Promise<void> {
@@ -167,11 +168,12 @@ async function venueFieldDivision(ctx: HarnessContext): Promise<void> {
   })
 
   await visit(paths.scheduler)
-  await tapText(web, 'Build schedule')
+  await tapText(web, 'Build Schedule')
   await tapText(web, 'Work around them')
   const previewId = await openedPreview(web)
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
-  await pageHolds(web, 'games scheduled')
+  await pageHolds(web, 'Choose Send notifications')
   await ctx.checkpoint('published-outside-closures', {
     readBack: async () => {
       const games = await sqlRows(
