@@ -10,6 +10,7 @@ import {
 import { nearestFiveMinutes, viewerTimezone } from '../../common/eventTime'
 import timezones from '../../common/eventTimezones.json'
 import type { CitySuggestion } from '../../common/locality'
+import { secureUuid } from '../../common/secureRandom'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
@@ -699,12 +700,8 @@ export function TimezonePicker({
   const [retry, setRetry] = useState(0)
   const request = useRef(0)
   const selecting = useRef(false)
-  const [session] = useState(() =>
-    'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-      const n = Math.floor(Math.random() * 16)
-      return (c === 'x' ? n : (n & 3) | 8).toString(16)
-    })
-  )
+  /** One id for all the picker's lookups, from the first. */
+  const session = useRef<string | undefined>(undefined)
   const invalidate = (): void => {
     request.current++
     selecting.current = false
@@ -721,8 +718,15 @@ export function TimezonePicker({
     setLoading(client != null && query.trim().length >= 2)
     if (client == null || query.trim().length < 2) return
     const timer = setTimeout(() => {
-      client
-        .citySuggestions(query.trim(), session)
+      // Drawn inside, so that a failure to is told as a failed lookup.
+      Promise.resolve(query.trim())
+        .then(
+          async words =>
+            await client.citySuggestions(
+              words,
+              (session.current ??= secureUuid())
+            )
+        )
         .then(
           result => {
             if (request.current !== id) return
@@ -742,7 +746,7 @@ export function TimezonePicker({
       clearTimeout(timer)
       request.current++
     }
-  }, [client, query, retry, session])
+  }, [client, query, retry])
   useEffect(
     () => () => {
       request.current++
@@ -756,7 +760,10 @@ export function TimezonePicker({
     setLoading(true)
     setError('')
     try {
-      const location = await client.location(city.id, session)
+      const location = await client.location(
+        city.id,
+        (session.current ??= secureUuid())
+      )
       if (request.current !== id) return
       new Intl.DateTimeFormat('en', { timeZone: location.timezone }).format()
       chooseZone(location.timezone)
