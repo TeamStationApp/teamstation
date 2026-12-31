@@ -191,11 +191,6 @@ export interface PlayerSurfaceProps {
    * and the scrub line are dimmed and take no press.
    */
   seekWaits?: boolean
-  /**
-   * Told as the viewer moves the picture on this card, before it moves. True
-   * where the picture was on its way to a moment it was to play from.
-   */
-  onViewerSeek?: () => boolean
   /** Filled with the card's hold on the game clock (`CardHandle`). */
   handle?: React.RefObject<CardHandle | null>
   /**
@@ -249,7 +244,6 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     mapping,
     onClock,
     seekWaits = false,
-    onViewerSeek,
     handle,
     holdWall,
     children
@@ -377,9 +371,8 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     const game = onGameRef.current
     const video = videoRef.current
     if (game == null || video == null) return
-    const lands = onViewerSeek?.() === true
     const held = parkedRef.current
-    const plays = held != null ? held.playing : lands || !video.paused
+    const plays = held != null ? held.playing : !video.paused
     const target = placeOnAngle(
       game.angle,
       wallMs,
@@ -391,10 +384,8 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     }
     unpark()
     seekTo(video, target.sec, kind, kind !== 'scrub')
-    if (plays && video.paused) video.play().catch(() => undefined)
+    if (held?.playing === true) video.play().catch(() => undefined)
   }
-  const onViewerSeekRef = useRef(onViewerSeek)
-  onViewerSeekRef.current = onViewerSeek
   const seekWaitsRef = useRef(seekWaits)
   seekWaitsRef.current = seekWaits
   const goWallRef = useRef(goWall)
@@ -777,9 +768,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
         }
         const video = videoRef.current
         if (video == null) return
-        const lands = onViewerSeekRef.current?.() === true
         seekTo(video, at / 1000, 'scrub', false)
-        if (lands && video.paused) video.play().catch(() => undefined)
       }),
     [videoRef]
   )
@@ -825,17 +814,12 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       if (seekWaits) return
       const step = zone === 'seekBack' ? -STEP_SECONDS : STEP_SECONDS
       const game = onGameRef.current
-      // From the moment the label shows, which may still be on its way.
-      const from = holdWall?.() ?? wallOnScreen()
+      const from = wallOnScreen()
       // On the game clock the step moves the moment, kept in the window,
       // which the angle may have no pictures for.
       if (game != null && from != null)
         goWall(stepWall(from, step, game.window), 'seek_by')
-      else {
-        const lands = onViewerSeek?.() === true
-        seekBy(video, step)
-        if (lands && video.paused) video.play().catch(() => undefined)
-      }
+      else seekBy(video, step)
       return
     }
     // Parked, the play button runs and holds the cursor; the player stays

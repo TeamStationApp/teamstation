@@ -101,6 +101,7 @@ import {
   rereadGameClock
 } from '../player/gameClock'
 import { heldSource } from '../player/heldSource'
+import { LIVE_DELAY_SEC } from '../player/liveDelay'
 import { livePlaybackRetryDelay } from '../player/liveRejoin'
 import { multiAngleSupported } from '../player/multiCam/support'
 import { angleLabels, defaultAngles } from '../player/multiCam/takes'
@@ -184,6 +185,11 @@ const UNCOVER_MS = 6000
 
 /** How far past the seekable end a resume may still be sought to. */
 const SEEKABLE_SLACK_SEC = 0.25
+/**
+ * How long, from its attach, a picture whose footage is still short of the
+ * moment it is sent to is waited for. Then it goes to its live point.
+ */
+const FOOTAGE_WAIT_MS = 8000
 
 export interface GameScreenProps {
   client: TeamStationClient
@@ -344,11 +350,6 @@ interface Landing {
   opens?: 'start' | 'live'
   /** Looks again whether the source can say where its moment is. */
   look: () => void
-  /**
-   * Gives it up: the viewer has gone somewhere else since. Says whether it
-   * was to play.
-   */
-  drop?: () => boolean
 }
 
 /**
@@ -1502,7 +1503,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           : undefined
   /**
    * The picture is in: its source is loaded, and nothing is still taking it
-   * to a moment (or that has had its time).
+   * to a moment.
    */
   const [pictureIn, setPictureIn] = useState(false)
   /**
@@ -1673,14 +1674,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     if (goal.wallMs == null) return goal.sec ?? 0
     return landingSec(of, inlineMapping(of), goal.wallMs) ?? 0
   }
-  /**
-   * The viewer moves the picture: whatever was still landing is given up, and
-   * their move plays on if that was to play.
-   */
-  const viewerMoved = useCallback(
-    (): boolean => landing.current?.drop?.() === true,
-    []
-  )
   /** The wall time it is on its way to, for the card's label and line. */
   const holdWall = useCallback((): number | null => {
     // Nothing on its way in the player that is up: the picture's own.
@@ -1800,11 +1793,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       viewerWants.current = true
     }
     const onPause = (): void => {
-      if (suspended.current || recovering.current) return
-      viewerWants.current = false
-      // Paused on its way to a moment, it lands there paused.
-      const waits = landing.current
-      if (waits != null) waits.goal = { ...waits.goal, playing: false }
+      if (!suspended.current && !recovering.current) viewerWants.current = false
     }
     element.addEventListener('timeupdate', onTime)
     element.addEventListener('play', onPlay)
@@ -1998,8 +1987,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     // loading afresh it can be sent nowhere until it is in again.
     let metadata = element.readyState >= HAVE_METADATA
     const tellPicture = (): void => {
-      if (current)
-        setPictureIn(metadata && (landing.current == null || timelineDone))
+      if (current) setPictureIn(metadata && landing.current == null)
     }
     const loaded = (): void => {
       metadata = true
@@ -2023,8 +2011,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     const timelineTimer = setTimeout(() => {
       timelineDone = true
       landing.current?.look()
-      tellPicture()
     }, MAPPING_WAIT_MS)
+    /** And the footage of its moment. */
+    let footageDone = false
+    const footageTimer = setTimeout(() => {
+      footageDone = true
+      landing.current?.look()
+    }, FOOTAGE_WAIT_MS)
     const datesTimer = setTimeout(noDates, MAPPING_WAIT_MS)
     // A clock that failed is not waited for: the resume looks again.
     const unlistenMiss = onGameClockMiss(missedId => {
@@ -2086,6 +2079,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     const stop = (): void => {
       clearTimeout(datesTimer)
       clearTimeout(timelineTimer)
+      clearTimeout(footageTimer)
       unlistenMiss()
       landing.current = null
       tellPicture()
@@ -2118,9 +2112,10 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       // says how it maps onto the wall clock — as `inlineMapping`, the
       // server's wall timeline, or that it has none, then its stream's
       // dates, then its start — and it is sought only once the footage
-      // there can be sought to. The angle it came from was placed by its
-      // timeline, and a live stream's dates run seconds behind its frames:
-      // landing by them put a switch 4.5 s before the moment.
+      // there can be sought to, or that has had its time. The angle it came
+      // from was placed by its timeline, and a live stream's dates run
+      // seconds behind its frames: landing by them put a switch 4.5 s before
+      // the moment.
       const events = [
         'loadedmetadata',
         'progress',
@@ -2180,19 +2175,17 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           target = element.duration
         }
         const seekable = seekableEndOf(element)
-        if (seekable != null && target > seekable + SEEKABLE_SLACK_SEC) return
+        if (seekable != null && target > seekable + SEEKABLE_SLACK_SEC) {
+          if (!footageDone || seekable <= 0) return
+          target = Math.max(0, seekable - LIVE_DELAY_SEC)
+        }
         finish()
         // As the viewer's own seek, so nothing that joins a live stream at
         // its edge takes it back; reported as what it is.
         seekTo(element, target, 'restore')
         if (plays) play()
       }
-      const drop = (): boolean => {
-        const plays = landingPlays(waits)
-        finish()
-        return plays
-      }
-      const waits: Landing = { goal, look: land, drop }
+      const waits: Landing = { goal, look: land }
       landing.current = waits
       for (const name of events) element.addEventListener(name, land)
       unwait = () => {
@@ -2456,7 +2449,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     // in a browser because that is where it is watched. Where the angle has
     // no pictures of the play, the card parks there under its notice.
     const player = playerRef.current
-    viewerMoved()
     const parks =
       wallMs != null && cardRef.current?.parkAt(wallMs, true) === true
     if (player != null && !parks) seekTo(player, startSec)
@@ -3177,7 +3169,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           mapping={cardMapping}
           onClock={takeCardClock}
           seekWaits={!pictureIn}
-          onViewerSeek={viewerMoved}
           handle={cardRef}
           holdWall={holdWall}
           playable={playback?.url != null && playable}

@@ -2820,48 +2820,34 @@ describe('the videos page on the game clock (M4)', function () {
       return { video, reaches }
     }
 
-    it(`takes the viewer’s move over a moment a live picture has yet to reach, ${as}`, async function () {
+    it(`takes no move while a live picture waits for its moment’s footage, and lands as that comes, ${as}`, async function () {
       const { video, reaches } = await behind()
-      expect(video.currentTime).equals(0)
-      expect(held().highlight).equals(true)
-      // It has had its time: the picture is the viewer's to move.
       await pause(2200)
-      expect(held().highlight).equals(false)
-      // On from the moment the label shows, playing from there if the link
-      // was to.
+      expect(held().highlight).equals(true)
+      for (const move of [skip, scrub, highlight]) await move()
+      expect(video.currentTime).equals(0)
       expect(label()).equals('0:01:40')
-      const play = video.play.bind(video)
-      const playedFrom: number[] = []
-      video.play = async () => {
-        playedFrom.push(video.currentTime)
-        await play()
-      }
-      await skip()
-      at(video, 140)
-      expect(playedFrom).deep.equals(plays ? [140] : [])
       reaches.end = 300
       await loaded(video)
+      at(video, 130)
+      expect(held().highlight).equals(false)
+      await skip()
       at(video, 140)
     })
 
-    for (const skips of [true, false])
-      it(`leaves a picture the viewer paused on its way to a moment paused, ${as}, ${
-        skips ? 'as they skip' : 'as it lands'
-      }`, async function () {
-        const { video, reaches } = await behind()
-        await pause(2200)
-        await act(async () => {
-          await video.play()
-          video.dispatchEvent(new window.Event('play'))
-          video.pause()
-          video.dispatchEvent(new window.Event('pause'))
-        })
-        if (skips) await skip()
-        reaches.end = 300
-        await loaded(video)
-        expect(video.currentTime).closeTo(skips ? 140 : 130, 0.6)
-        expect(video.paused).equals(true)
-      })
+    it(`goes to the live point when a live picture’s footage of its moment does not come, ${as}`, async function () {
+      const { video, reaches } = await behind()
+      await pause(8200)
+      // 45 s behind its newest footage.
+      at(video, 15)
+      expect(held().highlight).equals(false)
+      // The viewer's own from here: footage that comes later takes nothing.
+      await skip()
+      at(video, 25)
+      reaches.end = 300
+      await loaded(video)
+      at(video, 25)
+    })
 
     it(`holds a highlight while its video’s address is asked for on a phone that counts as offline, opened ${as}`, async function () {
       let answer = (): void => undefined

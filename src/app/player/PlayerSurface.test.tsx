@@ -1670,8 +1670,6 @@ describe('the card on the game clock (M4)', function () {
     press: (x: number, y: number) => Promise<void>
     mouse: (type: string, x: number, y: number) => Promise<void>
     scrubTo: (fraction: number) => Promise<void>
-    /** How many times the card said the viewer moved the picture. */
-    moved: () => number
     select: (
       videoId: string,
       mapping: WallMapping,
@@ -1717,7 +1715,6 @@ describe('the card on the game clock (M4)', function () {
     let selected = { videoId: options.videoId, mapping: options.mapping }
     let hold: number | null = null
     let shown = true
-    let moves = 0
     const view = (): React.ReactElement => (
       <SceneShownProvider value={shown}>
         <ThemeProvider>
@@ -1740,10 +1737,6 @@ describe('the card on the game clock (M4)', function () {
               mapping={() => selected.mapping}
               handle={handle}
               seekWaits={options.waits?.()}
-              onViewerSeek={() => {
-                moves += 1
-                return false
-              }}
               holdWall={() => hold}
             >
               <div data-testid="picture" />
@@ -1804,7 +1797,6 @@ describe('the card on the game clock (M4)', function () {
         null,
       press,
       mouse,
-      moved: () => moves,
       scrubTo: async fraction => {
         // Up first, then the press on the bottom row.
         await press(W * 0.5, 10)
@@ -2151,7 +2143,6 @@ describe('the card on the game clock (M4)', function () {
     await card.scrubTo(along(Z + 75_000))
     await card.press(W * 0.85, H * 0.5)
     await card.press(W * 0.15, H * 0.5)
-    expect(card.moved()).equals(0)
     expect(card.notice()).equals(null)
     expect(card.video.currentTime).equals(100)
     waits = false
@@ -2162,7 +2153,6 @@ describe('the card on the game clock (M4)', function () {
     })
     expect(dimmed()).deep.equals([false, false, false])
     await card.press(W * 0.85, H * 0.5)
-    expect(card.moved()).equals(1)
     expect(card.video.currentTime).equals(110)
   })
 
@@ -2200,9 +2190,7 @@ describe('the card on the game clock (M4)', function () {
       duration: 210
     })
     await card.press(W * 0.5, H * 0.5)
-    expect(card.moved()).equals(0)
     await card.scrubTo(along(Z + 75_000))
-    expect(card.moved()).greaterThan(0)
     expect(card.notice()).equals(lstrings.angles_hole)
     // The tab was in the background: one tick, 20 s on, 5 s into the span.
     await clockHand.skip(20_000)
