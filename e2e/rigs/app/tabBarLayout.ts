@@ -81,23 +81,6 @@ export async function longHome(
   return handset
 }
 
-export async function windowBox(handset: any): Promise<Box> {
-  const root = await handset.hierarchy()
-  const frame = boxOf(root)
-  if (frame != null && frame.width > 0 && frame.height > 0) return frame
-  // Android can return an envelope with separate app and system-window roots.
-  const frames = flatten(root)
-    .map(boxOf)
-    .filter(box => box != null)
-  assert(frames.length > 0, 'The device hierarchy contains no window bounds')
-  return {
-    x: 0,
-    y: 0,
-    width: Math.max(...frames.map(b => b.x + b.width)),
-    height: Math.max(...frames.map(b => b.y + b.height))
-  }
-}
-
 export async function controlBox(handset: any, id: string): Promise<Box> {
   const node = flatten(await handset.hierarchy()).find(node => node.id === id)
   const box = boxOf(node)

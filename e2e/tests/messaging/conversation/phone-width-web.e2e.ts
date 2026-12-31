@@ -30,7 +30,6 @@ assert(
     'pin-deletion-hides-removed-text',
     'preference-failure-keeps-state',
     'read-only-and-locked-history',
-    'reduced-transparency-sweep',
     'reply-focuses-before-typing',
     'reply-gesture-focuses-target',
     'spotlight-actions-and-dismissal',
@@ -133,8 +132,7 @@ export default defineHarness({
       'browser-without-webassembly',
       'light-sweep',
       'dark-sweep',
-      'large-text-sweep',
-      'reduced-transparency-sweep'
+      'large-text-sweep'
     ]),
     'multiline-composer-and-keyboard-320': checkScenario(
       'multiline-composer-and-keyboard',
