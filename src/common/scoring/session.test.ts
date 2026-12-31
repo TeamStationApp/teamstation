@@ -5188,6 +5188,133 @@ describe('a scoring session handing its saves to a store that keeps them', funct
     expect(session.state.liveData.linescore.balls).equals(0)
   })
 
+  it('names the last scored change it shows: its own until the server answers it, none of one undone before it was saved, and the server’s after', async function () {
+    const { session, store } = await open(new HandingStore())
+    const held = store as HandingStore
+    const before = session.observedScoringMutation
+    expect(session.shownScoringMutation).deep.equals(before)
+    session.apply(ball)
+    const own = session.shownScoringMutation
+    expect(own).not.equals(undefined)
+    expect(own).not.deep.equals(before)
+    await session.handedOff()
+    expect(held.held[0].change.scoringMutation).deep.include({
+      at: own!.at,
+      id: own!.id,
+      revision: own!.revision
+    })
+    // Out, and not answered: still its own.
+    expect(session.observedScoringMutation).deep.equals(before)
+    expect(session.shownScoringMutation).deep.equals(own)
+    held.held[0].answer()
+    await session.flush()
+    const saved = session.shownScoringMutation
+    // A pitch undone at once leaves nothing to save.
+    session.apply(strike)
+    expect(session.shownScoringMutation).not.deep.equals(saved)
+    session.undo()
+    expect(session.shownScoringMutation).deep.equals(saved)
+    session.close()
+  })
+
+  it('names the change of a save on its way when one made behind it was undone', async function () {
+    const { session, store } = await open(new HandingStore())
+    const held = store as HandingStore
+    session.apply(ball)
+    const own = session.shownScoringMutation
+    const saving = session.flush()
+    await turn()
+    session.apply(strike)
+    expect(session.shownScoringMutation).not.deep.equals(own)
+    session.undo()
+    expect(session.shownScoringMutation).deep.equals(own)
+    expect(await session.handedOffShown()).deep.equals(own)
+    held.held[0].answer()
+    await saving
+    // Nothing else was ever sent.
+    expect(held.held).length(1)
+    expect(session.pending).equals(0)
+    session.close()
+  })
+
+  for (const [why, code] of [
+    ['cannot store', 'badRequest'],
+    ['turns away', 'forbidden'],
+    ['takes only once signed in again', 'unauthorized']
+  ] as const)
+    it(`answers the last change the server has when it hands over one the server ${why}`, async function () {
+      const { session, store } = await open()
+      session.apply(ball)
+      await session.flush()
+      const saved = session.shownScoringMutation
+      store.fail = new HttpError(code, 'Not taken')
+      session.apply(strike)
+      expect(session.shownScoringMutation).not.deep.equals(saved)
+      expect(await session.handedOffShown()).deep.equals(saved)
+      session.close()
+    })
+
+  for (const peer of [false, true])
+    it(`answers ${peer ? 'the change it was made on, never another scorer’s,' : 'its own change under the revision it went as'} when it is put back on a newer lineup while handed over`, async function () {
+      const clock = new Clock()
+      const at = 1_000
+      const first = { at, id: 'first', revision: 0, frontier: 0 }
+      let served: StoredGame = {
+        plays: [],
+        currentPlay: null,
+        lineupsDigest: 'd0',
+        scoringMutation: first
+      }
+      let release!: () => void
+      const reading = new Promise<void>(resolve => {
+        release = resolve
+      })
+      let reads = 0
+      const sent: SaveChange[] = []
+      const session = await ScoringSession.open(
+        {
+          load: async () => {
+            if (++reads > 1) await reading
+            return served
+          },
+          save: async (_id, change) => {
+            sent.push(change)
+            if (change.lineupsBase !== 'd1')
+              throw new HttpError('conflict', 'The lineups changed', {
+                stale: true
+              })
+            served = { ...served, scoringMutation: change.scoringMutation }
+            return served
+          }
+        },
+        'g1',
+        context,
+        clock.options
+      )
+      session.apply(ball)
+      const shown = session.shownScoringMutation
+      const saving = session.flush()
+      await turn()
+      expect(reads, 'the read of the newer lineup is out').equals(2)
+      const handed = session.handedOffShown()
+      const theirs = { at: at + 1, id: 'theirs', revision: 0, frontier: 0 }
+      served = {
+        ...served,
+        lineupsDigest: 'd1',
+        scoringMutation: peer ? theirs : first
+      }
+      release()
+      const seen = await handed
+      await saving
+      if (peer) expect(seen).deep.equals(first)
+      else {
+        expect(seen).deep.include({ at: shown!.at, id: shown!.id, revision: 1 })
+        expect(seen).deep.equals(served.scoringMutation)
+        expect(sent).length(2)
+      }
+      session.close()
+    })
+
   it('lets a save it holds go when changes are made behind it, so they are handed off at once too', async function () {
     const { session, store } = await open(new HandingStore())
     const held = store as HandingStore
