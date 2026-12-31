@@ -13,10 +13,11 @@ import {
   copyState,
   isPosition,
   SELF_PITCH_ID,
-  setupOf
+  type Side
 } from '../../common/scoring/state'
 import { createPlayers, type FieldPlayer } from '../field/fieldModel'
 import { lstrings, sprintf } from '../locales/strings'
+import { sameValue } from './rosterDirty'
 import { fieldingSide } from './scoringSelectors'
 import {
   ALL_POSITIONS,
@@ -85,43 +86,110 @@ export function withVisibleLineups(
   return session === state.session ? state : { ...state, session }
 }
 
+const SIDES: readonly Side[] = ['away', 'home']
+
+/** Whether a side has nobody in its batting order and nobody in the field. */
+function emptyLineup(session: ScoringSessionState, side: Side): boolean {
+  const { battingOrder, defense } = session.liveData.boxscore.teams[side]
+  return (
+    battingOrder.length === 0 &&
+    ALL_POSITIONS.every(position => defense[position] == null)
+  )
+}
+
+type Team = ScoringSessionState['liveData']['boxscore']['teams'][Side]
+
 /**
- * `draft`, a roster edit opened over `opened`, with each side that has been
- * filled in the game since (`now`), its roster having come late, and that the
- * scorer left as empty as he found it: saving the other side's change must
- * not empty it again. Players he added to that side stay on its roster.
+ * The sides a roster edit changed: `draft` against `opened`, the game it was
+ * opened over. A side is changed when its players, batting order or defense
+ * differ, or a detail of one of its players (a name, a jersey) does. Its
+ * place in the order is not a change: pitches move that.
  */
-export function withSidesFilledSince(
+export function changedSides(
+  opened: ScoringSessionState,
+  draft: ScoringSessionState
+): Side[] {
+  return SIDES.filter(side => {
+    const was = opened.liveData.boxscore.teams[side]
+    const is = draft.liveData.boxscore.teams[side]
+    return (
+      !sameValue(was.players, is.players) ||
+      !sameLineup(was, is) ||
+      is.players.some(
+        id =>
+          !sameValue(opened.gameData.players[id], draft.gameData.players[id])
+      )
+    )
+  })
+}
+
+/**
+ * The same batting order and fielders. A position nobody plays is the same
+ * named or not, as one filled and emptied again by hand is then named.
+ */
+function sameLineup(a: Team, b: Team): boolean {
+  return (
+    sameValue(a.battingOrder, b.battingOrder) &&
+    ALL_POSITIONS.every(
+      position =>
+        (a.defense[position] ?? null) === (b.defense[position] ?? null)
+    )
+  )
+}
+
+/**
+ * `draft`, a roster edit opened over `opened`, with each side it left alone
+ * as the game has it `now`, so that saving a change to one team puts back
+ * nothing another device has since saved for the other. A side that was
+ * empty when opened, its roster having come late, and is still empty in the
+ * draft takes the lineup it has been given since; players the scorer added
+ * to it stay on its roster. Any other side he changed is his. Answers
+ * `draft` itself when that changes nothing.
+ */
+export function withUnchangedSidesFrom(
   draft: ScoringSessionState,
   opened: ScoringSessionState,
   now: ScoringSessionState
 ): ScoringSessionState {
-  const lineup = (
-    session: ScoringSessionState,
-    side: 'away' | 'home'
-  ): unknown[] => {
-    const { battingOrder, defense } = session.liveData.boxscore.teams[side]
-    return [...battingOrder, ...ALL_POSITIONS.map(at => defense[at])].filter(
-      id => id != null
-    )
-  }
+  const changed = changedSides(opened, draft)
   let next = draft
-  for (const side of ['away', 'home'] as const) {
+  for (const side of SIDES) {
+    const edited = changed.includes(side)
     if (
-      [draft, opened].some(session => lineup(session, side).length > 0) ||
-      lineup(now, side).length === 0
+      edited &&
+      !(
+        emptyLineup(opened, side) &&
+        emptyLineup(draft, side) &&
+        !emptyLineup(now, side)
+      )
+    )
+      continue
+    const teamId = now.gameData.teams[side].id
+    const team = copyState(now.liveData.boxscore.teams[side])
+    const his = edited ? draft.liveData.boxscore.teams[side].players : []
+    team.players = [...new Set([...team.players, ...his])]
+    // Everyone of this team as the game names him, on its roster or not.
+    const players = Object.fromEntries(
+      [
+        ...Object.values(next.gameData.players).filter(
+          player => player.teamId !== teamId || his.includes(player.id)
+        ),
+        ...Object.values(now.gameData.players).filter(
+          player => player.teamId === teamId && !his.includes(player.id)
+        )
+      ].map(player => [player.id, player])
+    )
+    if (
+      sameValue(team, draft.liveData.boxscore.teams[side]) &&
+      sameValue(players, next.gameData.players)
     )
       continue
     if (next === draft) next = copyState(draft)
-    const filled = setupOf(now)
-    const { players } = next.liveData.boxscore.teams[side]
-    const team = filled.sides[side]
-    team.players = [...new Set([...team.players, ...players])]
     next.liveData.boxscore.teams[side] = team
-    next.gameData.players = { ...filled.players, ...next.gameData.players }
+    next.gameData.players = copyState(players)
     next.meta.tagOrder = [
-      ...new Set([...next.meta.tagOrder, ...filled.tagOrder])
-    ]
+      ...new Set([...next.meta.tagOrder, ...now.meta.tagOrder])
+    ].filter(id => players[id] != null)
   }
   return next
 }
