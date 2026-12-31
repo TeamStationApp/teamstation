@@ -73,6 +73,14 @@ const show = async (page: JobPage, text: string): Promise<void> => {
   await settled(page, 500)
 }
 
+/** Stands at the page's own foot, without the room the bundle keeps under it. */
+const toFoot = async (page: JobPage): Promise<void> => {
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-page-end', '')
+  })
+  await show(page, 'Publish this option')
+}
+
 const opened = async (page: JobPage, query: string): Promise<void> => {
   await page.goto(`${url}${query}`)
   await page.waitForFunction(
@@ -122,7 +130,7 @@ const WINDOW: Accepted[] = [
 const step = (
   label: string,
   name: string,
-  { before = [], query = '', at, ignore = [] }: Reached = {}
+  { before = [], query = '', at, foot = false, ignore = [] }: Reached = {}
 ): MotionStep => ({
   label,
   prepare: async page => {
@@ -132,6 +140,7 @@ const step = (
       await settled(page)
     }
     if (at !== undefined) await show(page, at)
+    if (foot) await toFoot(page)
   },
   act: async page => {
     await tap(page, name)
@@ -144,6 +153,8 @@ interface Reached {
   query?: string
   /** What is scrolled into view. */
   at?: string
+  /** At the page's foot. */
+  foot?: boolean
   ignore?: Accepted[]
 }
 
@@ -224,12 +235,12 @@ const job: MotionJob = {
     step('practice-leaves', 'Add this game', { before: TIMED }),
     step('recalculate-line', 'Add this game', {
       before: TIMED,
-      at: 'Publish this option',
+      foot: true,
       ignore: ['pinnedSpacer']
     }),
     step('publish', 'Publish this option', { ignore: PUBLISHING }),
     step('publish-foot', 'Publish this option', {
-      at: 'Publish this option',
+      foot: true,
       ignore: PUBLISHING
     }),
     step('question-comes', 'Build Schedule', {

@@ -243,6 +243,14 @@ const SETUP: ScheduleSetup = {
   }))
 }
 
+/** As a write answers: without the options' practices, which the page has. */
+const answered = (): SchedulePreview => ({
+  ...stored,
+  options: stored.options.map(
+    ({ practices, shortfalls, joinedTeamIds, bookedOver, ...rest }) => rest
+  )
+})
+
 const client = {
   schedulePreview: async () => stored,
   editSchedulePreview: async (
@@ -275,7 +283,7 @@ const client = {
         ...(displaced.length > 0 && { displacedPracticeKeys: displaced })
       }
     }
-    return stored
+    return answered()
   },
   publishSchedulePreview: async (_id: string, option: number) => {
     const { games, practices = [] } = stored.options[option]
@@ -291,7 +299,7 @@ const client = {
       }))
     }
     return {
-      preview: stored,
+      preview: answered(),
       scheduled: games.length,
       awaiting: 0,
       removed: 6,

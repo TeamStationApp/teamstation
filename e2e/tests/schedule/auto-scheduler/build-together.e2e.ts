@@ -419,6 +419,7 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
   await filmed(s, 'publish-motion.mp4', async () => {
     said = await publish(s)
   })
+  await boxesShown(s, { games: true, practices: true })
   const [option] = built.options
   expect(said).includes(
     `${plural(option.games.length, 'game')} and ${plural(option.practices!.length, 'practice')} scheduled.`
@@ -911,6 +912,8 @@ async function gameOverPractice(ctx: HarnessContext): Promise<void> {
     await s.web.m.waitForAnimationToEnd()
     await toPageEnd(s.web)
   })
+  // The other practices stay on the page, which the answer leaves out.
+  await boxesShown(s, { games: true, practices: true })
   await s.web.m.takeScreenshot(ctx.artifact('practices-left.png'))
   expect(await disabled(page, 'Recalculate')).equals(false)
   expect((await now()).edits.displacedPracticeKeys).deep.equals([
