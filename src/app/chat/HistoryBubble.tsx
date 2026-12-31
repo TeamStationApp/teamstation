@@ -1,5 +1,4 @@
 import React, { memo, useEffect, useRef, useState } from 'react'
-import { Platform } from 'react-native'
 
 import { RevealLife, type RowLife, useRevealAtRest } from '../components/Reveal'
 import { MessageBubble, type MessageBubbleProps } from './MessageBubble'
@@ -59,7 +58,6 @@ export function sameBubble(
 function RowBubble(props: MessageBubbleProps): React.ReactElement {
   const rest = useRevealAtRest()
   const [life, setLife] = useState<RowLife>(() =>
-    Platform.OS === 'web' ||
     props.message.attachments.length > 0 ||
     props.message.preview != null
       ? undefined
