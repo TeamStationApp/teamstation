@@ -1437,14 +1437,9 @@ describe('games on registry fields', function () {
           ownGames.push(`gam_groundsA${field}_${i}`)
         }
         const { sent } = await recordStatements(async () => {
-          await refreshFieldWarnings(
-            db,
-            [fieldId],
-            f.clock,
-            ownGames,
-            mode,
+          await refreshFieldWarnings(db, [fieldId], f.clock, ownGames, mode, [
             mode === 'record' ? f.leagueA : null
-          )
+          ])
         })
         const stored = await db
           .selectFrom('game_field_warnings')
