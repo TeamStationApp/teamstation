@@ -6209,10 +6209,13 @@ describe('the phone outbox', function () {
      * or refuses the add of somebody who exists, and takes a game-only player
      * only on the side that has the team named, as the real one does.
      */
-    async function addNotTaken(add: 'held' | 'refused'): Promise<{
+    async function addNotTaken(
+      add: 'held' | 'refused',
+      team: 'home' | 'away' = 'home'
+    ): Promise<{
       p: ReturnType<typeof phone>
       server: { online: boolean; swapped: boolean; guestsLost: boolean }
-      /** Adds Mookie Betts to the Hawks and saves him in their lineup. */
+      /** Adds Mookie Betts to `team` and saves him in its lineup. */
       addPlayer: () => Promise<number>
       /** The signal is back: everything that can goes. */
       drain: () => Promise<void>
@@ -6250,7 +6253,7 @@ describe('the phone outbox', function () {
             }),
             '/games/g1/events': events,
             '/games/g1/lineups': lineups,
-            '/teams/home/roster': () => homeRoster
+            [`/teams/${team}/roster`]: () => homeRoster
           }
           return sent.path in reads
             ? { body: reads[sent.path]() }
@@ -6258,7 +6261,7 @@ describe('the phone outbox', function () {
         }
         if (!server.online) return 'offline'
         const body = sent.body as Record<string, unknown>
-        if (sent.path === '/teams/home/roster-players')
+        if (sent.path === `/teams/${team}/roster-players`)
           return add === 'held'
             ? { status: 202, body: { pending: { requestId: 'req_1' } } }
             : refusal(409, 'conflict', 'He plays for the other team')
@@ -6302,22 +6305,24 @@ describe('the phone outbox', function () {
       await p.client.game('g1')
       await p.client.gameEvents('g1')
       await p.client.gameLineups('g1')
-      await p.client.roster('home')
+      await p.client.roster(team)
       return {
         p,
         server,
         addPlayer: async () => {
           const userId = userIdOfGumbo(777)
           const answer = await p.client.addExistingRosterPlayer(
-            'home',
+            team,
             { userId, jersey: '12', positions: [] },
             { background: true, deviceNames: { [userId]: 'Mookie B' } }
           )
           const localId = (answer as { entry: { gumboId: number } }).entry
             .gumboId
-          await p.client.saveLineups('g1', lineupSave('D0', [localId]), {
-            background: true
-          })
+          await p.client.saveLineups(
+            'g1',
+            { ...lineupSave('D0', [localId]), side: team },
+            { background: true }
+          )
           return localId
         },
         drain: async () => {
@@ -6510,6 +6515,15 @@ describe('the phone outbox', function () {
         expect(p.rows()).deep.equals(before)
         expect(posts()).deep.equals([])
       })
+    })
+
+    it('makes the placeholder of an add to the away team for its side, with a Reset and Swap behind it', async function () {
+      const { p, addPlayer, drain, posts } = await addNotTaken('held', 'away')
+      await addPlayer()
+      await p.client.queueSwap('g1', 'reset')
+      await drain()
+      expect(posts()[0].body).deep.include({ side: 'away', teamId: 'away' })
+      expect(p.rows()).deep.equals([])
     })
 
     it('names the placeholder of a pool player for his own team, on his side, with a swap queued behind the add', async function () {
