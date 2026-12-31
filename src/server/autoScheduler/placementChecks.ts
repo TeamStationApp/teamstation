@@ -239,6 +239,7 @@ export function ruleContext(
     headCoaches,
     limits,
     ...(role != null && { leagueId: role.leagueId, owners: role.owners }),
+    ...(role?.run != null && { runLeagues: role.run }),
     fields: new Map(
       snap.engine.fields.map(field => [
         field.id,

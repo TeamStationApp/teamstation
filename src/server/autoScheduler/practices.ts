@@ -7,20 +7,13 @@ import {
   practicesToPlace
 } from '../../common/autoScheduler/solverLimit'
 import { badRequest, conflict, notFound } from '../../common/errors'
-import { gameCalendarDay } from '../../common/gameTime'
 import { makeId } from '../../common/ids'
 import {
   asPracticeResult,
-  type PracticeBookedOver,
   type PracticePreparation,
-  type PracticePreview,
-  type PracticeResult
+  type PracticePreview
 } from '../../common/practicePreviews'
-import {
-  type PlannedPractice,
-  practiceConflicts,
-  type PracticeInput
-} from '../../common/practiceScheduler/buildPractices'
+import { practiceConflicts } from '../../common/practiceScheduler/buildPractices'
 import { asPracticeSettings } from '../../common/practiceSettings'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
@@ -36,6 +29,7 @@ import {
   practiceInput,
   type PracticeSnapshot
 } from './practiceInput'
+import { bookedOver, joinedTeamIds } from './practiceView'
 import { lockLeaguesForWrite, requireSeason, solverLimitFor } from './previews'
 import { markSchedulesChanged } from './scheduleChanges'
 
@@ -79,106 +73,6 @@ function snapshotOf(row: Row): PracticeSnapshot {
   }
 }
 
-/**
- * For each placed practice that joins a published practice of its division,
- * at the same field and start, the teams of the practices it joins, at most
- * as many as its date window shares a slot with. Those
- * published practices are the input's field holds that name their team.
- */
-function joinedTeamIds(
-  input: PracticeInput,
-  result: PracticeResult
-): Record<string, string[]> {
-  const published = new Map<string, string[]>()
-  for (const { divisionId, teamId, fieldId, start } of input.fieldBusy) {
-    if (divisionId === undefined || teamId === undefined) continue
-    const key = JSON.stringify([divisionId, fieldId, start])
-    const teams = published.get(key)
-    if (teams === undefined) published.set(key, [teamId])
-    else if (!teams.includes(teamId)) teams.push(teamId)
-  }
-  const divisions = new Map(
-    input.divisions.map(division => [division.id, division])
-  )
-  const shareOf = ({ divisionId, startAt }: PlannedPractice): number => {
-    const division = divisions.get(divisionId)
-    if (division == null) return 0
-    const day = gameCalendarDay(startAt, division.timezone)
-    const block = division.settings.blocks.find(
-      ({ from, until }) => from <= day && day <= until
-    )
-    return block?.shareTeams ?? 0
-  }
-  const joined: Record<string, string[]> = {}
-  for (const practice of result.practices) {
-    const holding = published.get(
-      JSON.stringify([
-        practice.divisionId,
-        practice.fieldId,
-        Date.parse(practice.startAt)
-      ])
-    )
-    if (holding === undefined) continue
-    const teams = holding
-      .filter(team => team !== practice.teamId)
-      .slice(0, shareOf(practice))
-    if (teams.length > 0) joined[practice.key] = teams
-  }
-  return joined
-}
-
-/**
- * For each placed practice that overlaps another league's booking on its
- * field, that league and what it booked, from the stored snapshot. Soft
- * busy times on a field overlap one another (leagues book over each other),
- * so each field's are sorted by start with a running maximum end, and a
- * practice bisects for the last one starting before it ends: that prefix's
- * longest reaches past its start exactly when one of them overlaps it.
- */
-function bookedOver(
-  snapshot: PracticeSnapshot,
-  result: PracticeResult
-): Record<string, PracticeBookedOver> {
-  const named = snapshot.softBookings ?? {}
-  const byField = new Map<
-    string,
-    Array<{ start: number; reach: number; ref: string }>
-  >()
-  for (const busy of snapshot.input.softFieldBusy ?? []) {
-    const list = byField.get(busy.fieldId) ?? []
-    list.push({ start: busy.start, reach: busy.end, ref: busy.ref })
-    byField.set(busy.fieldId, list)
-  }
-  for (const list of byField.values()) {
-    list.sort((a, b) => a.start - b.start)
-    // Each entry keeps the furthest end of its prefix and the time holding it.
-    for (let index = 1; index < list.length; index++)
-      if (list[index - 1].reach > list[index].reach) {
-        list[index].reach = list[index - 1].reach
-        list[index].ref = list[index - 1].ref
-      }
-  }
-  const over: Record<string, PracticeBookedOver> = {}
-  for (const practice of result.practices) {
-    const list = byField.get(practice.fieldId)
-    if (list == null) continue
-    const start = Date.parse(practice.startAt)
-    const end = Date.parse(practice.endAt)
-    let low = 0
-    let high = list.length
-    while (low < high) {
-      const middle = (low + high) >> 1
-      if (list[middle].start < end) low = middle + 1
-      else high = middle
-    }
-    const last = list[low - 1]
-    const booking = last == null ? undefined : named[last.ref]
-    if (last != null && last.reach > start && booking != null)
-      over[practice.key] = booking
-  }
-  return over
-}
-
 function view(row: Row): PracticePreview {
   if (row.status === 'building')
     throw conflict('The device has not finished building practices')
@@ -197,8 +91,8 @@ function view(row: Row): PracticePreview {
     timezones: Object.fromEntries(
       snapshot.input.divisions.map(s => [s.id, s.timezone])
     ),
-    joinedTeamIds: joinedTeamIds(snapshot.input, result),
-    bookedOver: bookedOver(snapshot, result)
+    joinedTeamIds: joinedTeamIds(snapshot.input, result.practices),
+    bookedOver: bookedOver(snapshot, result.practices)
   }
 }
 

@@ -66,6 +66,12 @@ export interface PracticeInput {
    * On the device's input alone.
    */
   solverLimitMs?: number
+  /**
+   * What is left of a limit that several runs share, which this run starts
+   * with; left out, the whole of `solverLimitMs`, which a continue gives
+   * again. At 0 the run places nothing and says so of every practice wanted.
+   */
+  solverLeftMs?: number
 }
 
 export interface PlannedPractice {

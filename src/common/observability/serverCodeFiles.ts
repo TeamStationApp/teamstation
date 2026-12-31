@@ -45,6 +45,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/autoScheduler/placementChecks.js',
   'server/autoScheduler/practiceInput.js',
   'server/autoScheduler/practicePreviewsOpenApi.js',
+  'server/autoScheduler/practiceView.js',
   'server/autoScheduler/practices.js',
   'server/autoScheduler/previews.js',
   'server/autoScheduler/propose.js',

@@ -166,6 +166,15 @@ const tsSuites = [
   // Fixes M2: a division is dates, scheduled in each field’s local time.
   'src/common/eventTime.test.ts',
   'src/common/timeRange.test.ts',
+  // Games and practices built together: what a run plans, and what a
+  // preview keeps of its practices.
+  'src/common/practiceScheduler/planned.test.ts',
+  'src/common/schedulePreviewPractices.test.ts',
+  'src/server/autoScheduler/practiceView.unit.test.ts',
+  'src/server/autoScheduler/schedulePractices.unit.test.ts',
+  'src/server/autoScheduler/schedulePractices.integration.test.ts',
+  'src/migrate/migrations/172schedulePractices.integration.test.ts',
+  'src/migrate/migrations/173schedulePracticeIndex.integration.test.ts',
   'src/common/divisionScheduling.test.ts',
   // A division's standings, with its crossovers' sides.
   'src/common/divisionStandings.test.ts',
