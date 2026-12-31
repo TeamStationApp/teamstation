@@ -172,8 +172,7 @@ async function drawnAtSettings(ctx: HarnessContext): Promise<void> {
             `single logo drawn ${logo!.drawn.map(n => n.toFixed(1)).join(' ')} expected (side 10%) ${logo!.expected.map(n => n.toFixed(1)).join(' ')}`
           )
         }, 60_000)
-      },
-      golden: { mask: [{ css: 'video' }] }
+      }
     })
     await viewer.m.openLink({ link: landscape1 })
     const after = await reelWidth(viewer)
@@ -185,8 +184,7 @@ async function drawnAtSettings(ctx: HarnessContext): Promise<void> {
           DESKTOP.width * 0.25 + 1
         )
         expect(after / before, 'a quarter against a third').closeTo(0.75, 0.03)
-      },
-      golden: { mask: [{ css: 'video' }] }
+      }
     })
 
     // Back at the defaults: the reel as wide as before.
@@ -222,8 +220,8 @@ export default defineHarness({
   surfaces: {
     'web-chromium': {
       devices: [],
-      // It plays the HEVC recording and the H.264 reel over it.
-      browser: { role: 'browser', needs: ['video'], codecs: ['hevc'] }
+      // It plays the recording and the reel over it, both H.264.
+      browser: { role: 'browser', needs: ['video'], codecs: ['h264'] }
     }
   },
   services: [],
