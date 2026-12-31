@@ -92021,7 +92021,8 @@
             {
               "role": "device",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "apple-music"
               ],
               "simulator": "never"
             }
@@ -92099,7 +92100,8 @@
             {
               "role": "device",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "apple-music"
               ],
               "simulator": "never"
             }
@@ -92295,7 +92297,8 @@
             {
               "role": "device",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "apple-music"
               ],
               "simulator": "never"
             }
