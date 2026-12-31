@@ -5456,6 +5456,52 @@ describe("the plays a game's rules turn off", function () {
       expect(sentenceRules(said, false, iPride), said).not.contains(
         'A FOUL HE IS OUT ON'
       )
+    // Nor one somebody fielded, or an out that is a later ball's or a runner's.
+    for (const said of [
+      'Foul out to the catcher.',
+      'Foul ball to the first baseman for the out.',
+      'Foul ball to Remy for the out.',
+      'Foul ball, then he grounds out to short.',
+      'Foul ball. Grounder to second, he is out.',
+      'Foul ball, the runner on first is out for leaving early.'
+    ])
+      expect(sentenceRules(said, false, iPride), said).not.contains(
+        'A FOUL HE IS OUT ON'
+      )
+  })
+
+  it('keeps the out of a softball runner who left early, whatever he was trying', async function () {
+    const said = "The runner on second left early trying to steal, he's out."
+    const { fetch } = provider([
+      call('c1', 'runnerMovement', {
+        runner: tagOf(3),
+        to: '3B',
+        out: true,
+        reason: 'Left Base Early'
+      })
+    ])
+    expect(
+      await new Interpretation(
+        config(fetch, { rules: iPride }),
+        runner,
+        said
+      ).start()
+    ).deep.equals({
+      kind: 'actions',
+      actions: [
+        {
+          type: 'runnerMovement',
+          runner: 3,
+          to: '3B',
+          out: true,
+          reason: 'Left Base Early'
+        }
+      ],
+      dropped: []
+    })
+    expect(sentenceRules(said, false, iPride)).contains(
+      'A runner called out for leaving his base early\n  is no steal'
+    )
   })
 
   it('says nothing of a dropped third strike nobody mentioned when the strikeout comes beside its pitch', async function () {

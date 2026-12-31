@@ -8,6 +8,7 @@ import {
   ALL_POSITIONS,
   fenceOf,
   type GameState,
+  isSelfPitch,
   type Position
 } from '../../common/scoring/state'
 import {
@@ -145,12 +146,26 @@ export function fielderSpot(
   return player == null ? { x: 0, z: 0 } : playsFrom(player)
 }
 
+/**
+ * Who stands at each position, as dictation reads it. A softball team that
+ * pitches to itself has nobody at P: its stand-in fields no ball, takes no
+ * credit and is no answer to who did.
+ */
+export function fieldersIn(
+  game: GameState
+): GameState['liveData']['linescore']['defense'] {
+  const { defense } = game.liveData.linescore
+  if (!isSelfPitch(defense.P?.id)) return defense
+  const { P: standIn, ...fielders } = defense
+  return fielders
+}
+
 /** A fielder's position in the field, from the game's defense. */
 export function positionOf(
   game: GameState,
   fielder: number
 ): Position | undefined {
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   return ALL_POSITIONS.find(position => defense[position]?.id === fielder)
 }
 
@@ -172,7 +187,7 @@ export function foulSide(game: GameState, fielder?: number): 1 | -1 {
 
 /** Who catches a foul nobody named: the corner infielder on its side. */
 export function foulFielder(game: GameState): number | undefined {
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   return (foulSide(game) === 1 ? defense['1B'] : defense['3B'])?.id
 }
 

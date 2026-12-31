@@ -851,6 +851,7 @@ export default defineHarness({
           expect(after.get(Eagles)!.l - before.get(Eagles)!.l).equals(1)
         }
       })
+      await admin.web.close()
       // One team's forfeit as it stands, on the game's page and in its settings.
       for (const [size, where] of [
         [PHONE, 'phone'],
@@ -869,15 +870,17 @@ export default defineHarness({
         await keep(s, web, `forfeit-recorded-${where}.png`)
         await web.close()
       }
-      await visit(ctx, admin.web, settings)
-      await scrollTo(admin.web, holding('forfeited'))
-      await settle(admin.web)
-      await asked(ctx, admin, 'undo-again', 'Undo forfeit', undo, 'Both teams')
-      await settle(admin.web)
-      await keep(s, admin.web, 'forfeit-undone.png')
+      // A checkpoint reads the browser opened last.
+      const again = await judged(ctx, 'admin')
+      await visit(ctx, again.web, settings)
+      await scrollTo(again.web, holding('forfeited'))
+      await settle(again.web)
+      await asked(ctx, again, 'undo-again', 'Undo forfeit', undo, 'Both teams')
+      await settle(again.web)
+      await keep(s, again.web, 'forfeit-undone.png')
       await asked(
         ctx,
-        admin,
+        again,
         'both-again',
         'Forfeit by both teams',
         bothYes,
@@ -893,7 +896,7 @@ export default defineHarness({
         }
       })
 
-      await admin.web.close()
+      await again.web.close()
 
       // The visitors' own admin schedules the team and forfeits nothing.
       const eagles = await signedIn(ctx, 'opponent', PHONE)

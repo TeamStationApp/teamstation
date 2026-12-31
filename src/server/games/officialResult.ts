@@ -21,6 +21,17 @@ export const officialScoreSql = (
         number | null
       >`(case when games.status = 'final' and games.official_result is not null then games.official_away_score else games.away_score end)`
 
+/**
+ * The status a game's plays give it, as `status`: under a forfeit, the one
+ * undoing it restores (a result no forfeit entered was held by a final
+ * game). Read from the row whole, so a migration older than these columns
+ * may run it: its games hold no official result.
+ */
+export const playedStatus =
+  sql<string>`(case when games.status = 'final' and to_jsonb(games) ->> 'official_result' is not null then coalesce(to_jsonb(games) ->> 'status_before_forfeit', 'final') else games.status end)`.as(
+    'status'
+  )
+
 /** The columns `officialResultOf` reads. */
 export const OFFICIAL_COLUMNS = [
   'games.official_result',

@@ -19,7 +19,10 @@ import {
   withoutBlankPlayers
 } from '../../common/scoring/actions'
 import { baseOutWordsSaid } from '../../common/scoring/baseOutWords'
-import { unplacedCaughtFoul } from '../../common/scoring/caughtFoul'
+import {
+  caughtFoulWords,
+  unplacedCaughtFoul
+} from '../../common/scoring/caughtFoul'
 import {
   fieldingIds,
   TAGGED_IDS,
@@ -558,7 +561,9 @@ export const SENTENCE_RULES: ReadonlyArray<{
     rule: `- Nobody steals in this game, and baseRunning has no kind for it. Still send
   what he said, as runnerMovement of that runner to the base named: the game
   refuses it and tells him why. Never a pitch he did not say, never
-  gameFlow, and no question.`
+  gameFlow, and no question. A runner called out for leaving his base early
+  is no steal, whatever he was trying: he is runnerMovement, out, with reason
+  Left Base Early.`
   },
   {
     name: 'A COURTESY FOUL',
@@ -574,6 +579,11 @@ export const SENTENCE_RULES: ReadonlyArray<{
     said: transcript =>
       /\bfoul(?: ball)?\b.*\bout\b/i.test(transcript) &&
       !/\b(?:caught|catch|catches|pop|pops|popped|popup|popout|fly|flies|flied|tip|tipped)\b/i.test(
+        transcript
+      ) &&
+      // Somebody fielded it, or the out is a later ball's or a runner's.
+      !caughtFoulWords(transcript).fielderNamed &&
+      !/\bfoul(?: ball)? to\b|\b(?:then|runners?|ground(?:s|ed|er)?|lin(?:es|ed|er)|line drive|roller|chopper|bunt(?:s|ed)?|dribbler)\b/i.test(
         transcript
       ),
     rule: `- In this game a foul with two strikes can be the out. "Foul ball, he's out",
@@ -2372,7 +2382,8 @@ const DROPPED_THIRD_SAID =
 
 /** The action puts a runner on another base with no play named. */
 const movesRunner = (action: ScoringAction): boolean =>
-  action.type === 'runnerMovement' ||
+  // Out for leaving early, he stole nothing: that out is a play of its own.
+  (action.type === 'runnerMovement' && action.reason !== 'Left Base Early') ||
   (action.type === 'gameFlow' && action.kind === 'placeRunner')
 
 /** How a play the rules turn off is named to the scorer. */

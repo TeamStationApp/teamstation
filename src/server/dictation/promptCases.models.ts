@@ -2201,5 +2201,59 @@ async function sayIpride(state: GameState, said: string): Promise<Turn> {
           dumped
         ).includes('Stealing is off in this game.')
     })
+
+    it('scores the runner out for leaving early when he was trying to steal', async function () {
+      const turn = await sayIpride(
+        iprideGame({ runnerOnFirst: true }),
+        "The runner on first left early trying to steal, he's out."
+      )
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      expect(
+        actions.some(
+          action =>
+            action.type === 'runnerMovement' &&
+            action.out === true &&
+            action.reason === 'Left Base Early'
+        ),
+        dumped
+      ).equals(true)
+    })
+
+    it('gives "Foul out to the catcher." to the catcher, not a foul the batter is out on', async function () {
+      const state = iprideGame({ strikes: 2 })
+      const turn = await sayIpride(state, 'Foul out to the catcher.')
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      const ball = actions.find(action => action.type === 'ballInPlay')
+      expect(ball?.type === 'ballInPlay' && ball.fielder, dumped).equals(
+        state.meta.tagOrder.indexOf(state.liveData.linescore.defense.C!.id)
+      )
+      expect(
+        actions.some(
+          action => action.type === 'result' && action.eventType === 'field_out'
+        ),
+        dumped
+      ).equals(true)
+    })
+
+    it('scores the ground out after a foul, not the foul as the out', async function () {
+      const turn = await sayIpride(
+        iprideGame({}),
+        'Foul ball, then he grounds out to short.'
+      )
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      expect(
+        actions.some(action => action.type === 'pitch' && action.call === 'F'),
+        dumped
+      ).equals(true)
+      expect(
+        actions.some(
+          action => action.type === 'result' && action.eventType === 'field_out'
+        ),
+        dumped
+      ).equals(true)
+    })
   }
 )

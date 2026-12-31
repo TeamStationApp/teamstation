@@ -7,6 +7,7 @@ import type {
   Direction
 } from '../../common/scoring/actions'
 import { nextDecision } from '../../common/scoring/rules'
+import { SELF_PITCH } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
 import { softballGame } from '../../test/softballRules'
 import {
@@ -6574,5 +6575,51 @@ describe('softball’s hit batter in a dictated sentence', function () {
       'hit_by_pitch',
       'pitch'
     ])
+  })
+})
+
+describe('a sentence while a softball team pitches to itself', function () {
+  const selfPitched = (): ScoringState => {
+    const state = game()
+    state.session.gameData.rules = softballGame({ fielders: 9 })
+    state.session.liveData.linescore.defense.P = SELF_PITCH
+    state.session.liveData.plays.currentPlay!.matchup.pitcher = SELF_PITCH
+    return state
+  }
+  const ball: ScoringAction = {
+    type: 'ballInPlay',
+    contact: 'swing',
+    trajectory: 'ground_ball'
+  }
+
+  it('scores the out on a grounder to the pitcher, whom nobody is', function () {
+    const state = settle(
+      sayAs('Grounder to the pitcher, out at first.', selfPitched(), ball, {
+        type: 'result',
+        eventType: 'field_out',
+        outBy: 'throw'
+      })
+    )
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(1)
+    expect(JSON.stringify(state.log)).not.contain('"fielder":0')
+    nothingToTap(state)
+  })
+
+  it('offers every fielder but the stand-in for an error and for a catch', function () {
+    const asked = (...actions: ScoringAction[]): string[] => {
+      const { dictationQuestion } = say(selfPitched(), ...actions)
+      return dictationQuestion!.options!.map(option =>
+        option.label.replace(/ .*/, '')
+      )
+    }
+    const fielders = ['C', '1B', '2B', 'SS', '3B', 'LF', 'CF', 'RF']
+    const batted: ScoringAction = { type: 'ballInPlay', contact: 'swing' }
+    expect(
+      asked(batted, { type: 'result', eventType: 'field_error' })
+    ).has.members(fielders)
+    expect(
+      asked(batted, { type: 'result', eventType: 'field_out', outBy: 'catch' })
+    ).has.members(fielders)
   })
 })

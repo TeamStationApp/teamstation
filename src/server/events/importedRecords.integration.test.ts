@@ -343,6 +343,72 @@ describe('records for an imported game', function () {
     expect(records(stored)).deep.equals(records(await storedPlays(whole)))
   })
 
+  it('ends no unfinished game in a rebuild under its forfeit, which is then undone', async function () {
+    const gameId = await game()
+    const plays = inventedPlays(people)
+    const live = async (to: string, ...sent: Json[]): Promise<void> => {
+      const posted = await send('POST', to, {
+        plays: sent,
+        mode: 'live',
+        source: { system: 'outsideScorer' }
+      })
+      expect(posted.status, JSON.stringify(posted.body)).equals(200)
+    }
+    const ends = async (): Promise<boolean[]> =>
+      (await storedPlays(gameId)).map(
+        play =>
+          storedRecordOf(play)?.actions.some(
+            action => action.type === 'gameFlow' && action.kind === 'endGame'
+          ) === true
+      )
+    await live(gameId, ...plays.slice(0, 3))
+    // The status its plays gave it, held under the forfeit.
+    const forfeit = async (held: 'inProgress' | null): Promise<void> => {
+      await db
+        .updateTable('games')
+        .set({
+          status: 'final',
+          official_result: 'doubleForfeit',
+          official_home_score: 0,
+          official_away_score: 0,
+          status_before_forfeit: held
+        })
+        .where('id', '=', gameId)
+        .execute()
+    }
+    await forfeit('inProgress')
+    const timed = await send('PATCH', gameId, {
+      plays: [{ atBatIndex: 0, playEvents: plays[0].playEvents }]
+    })
+    expect(timed.status, JSON.stringify(timed.body)).equals(200)
+    expect(await ends()).deep.equals([false, false, false])
+    const again = await convertImportedGames(db, {
+      gameIds: [gameId],
+      rebuild: true
+    })
+    expect(again.failed).deep.equals([])
+    expect(await ends()).deep.equals([false, false, false])
+    // The forfeit undone, the next play goes on from the last.
+    await db
+      .updateTable('games')
+      .set({ status: 'inProgress' })
+      .where('id', '=', gameId)
+      .execute()
+    await live(gameId, plays[3])
+    expect(await ends()).deep.equals([false, false, false, false])
+    // As in a game no forfeit touched.
+    const other = await game()
+    await live(other, ...plays.slice(0, 3))
+    await live(other, plays[3])
+    const last = async (id: string): Promise<unknown> =>
+      storedRecordOf((await storedPlays(id)).at(-1))?.actions
+    expect(await last(gameId)).deep.equals(await last(other))
+    // A result no forfeit entered was held by a final game, which ends.
+    await forfeit(null)
+    await convertImportedGames(db, { gameIds: [gameId], rebuild: true })
+    expect(await ends()).deep.equals([false, false, false, true])
+  })
+
   it('stores the plays with no records when the converter fails on them', async function () {
     const gameId = await game()
     // The converter, as a play shape it cannot read would make it throw.

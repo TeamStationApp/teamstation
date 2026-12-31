@@ -70,6 +70,7 @@ import {
   depthPoint,
   depthUnits,
   directionPoint,
+  fieldersIn,
   fielderSpot,
   FOUL_ANGLE,
   foulPoint,
@@ -237,7 +238,7 @@ function decide(
         (fielder == null
           ? undefined
           : namedAt(state, transcript, '1B', fielder)) ??
-        state.liveData.linescore.defense['1B']?.id
+        fieldersIn(state)['1B']?.id
       if (!thrown || fielder == null || first == null)
         return [out(batter, '1B', pending.outcome)]
       return [
@@ -312,7 +313,7 @@ function decide(
       const fielder = named?.type === 'ballInPlay' ? named.fielder : undefined
       if (fielder != null)
         return [{ type: 'fieldingPlay', fielders: [fielder], error: fielder }]
-      const defense = state.liveData.linescore.defense
+      const defense = fieldersIn(state)
       return {
         ask: {
           question: 'Who made the error?',
@@ -554,7 +555,7 @@ const HIT_TO =
  * runner went to ("tags up to third").
  */
 function catchersSaid(game: GameState, transcript: string): number[] {
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   return FIELDER_NOUNS.flatMap(([noun, position, base]) => {
     const said = new RegExp(
       [
@@ -621,7 +622,7 @@ export function sentenceDefaults(
   transcript = ''
 ): SentenceDefaults {
   const spoken = afterStrikeThree(game, said, transcript)
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   // A batted-ball result followed by its ball in play, with only runners'
   // moves between: the ball in play goes first. A caught foul with no ball
   // in play of its own since the last result gets one, for its fielder.
@@ -1277,7 +1278,7 @@ function baseOuts(
   const ball = actions[ballAt] as BallInPlayAction
   // The bases as the ball found them: a steal before it moved a runner.
   const atBall = gameAtBall(game, actions, ballAt)
-  const defense = atBall.liveData.linescore.defense
+  const defense = fieldersIn(atBall)
   const offense = atBall.liveData.linescore.offense
   const on = [offense.first?.id, offense.second?.id, offense.third?.id]
   const at = (position: Position): number | undefined => defense[position]?.id
@@ -1482,7 +1483,7 @@ function forceThenOverthrow(
   if (outAt < 0) return [...actions]
   const out = actions[outAt] as RunnerMovementAction
   const thrower = out.fielders!.at(-1)!
-  const first = game.liveData.linescore.defense['1B']?.id
+  const first = fieldersIn(game)['1B']?.id
   const sent = actions.find(
     (action, index) =>
       index > ballAt &&
@@ -1783,8 +1784,7 @@ function outsThird(
     batterOutSent?.fielders?.[0] ??
     (ball?.type === 'ballInPlay' ? ball.fielder : undefined)
   const batterReceiver =
-    batterOutSent?.fielders?.at(-1) ??
-    atBall.liveData.linescore.defense['1B']?.id
+    batterOutSent?.fielders?.at(-1) ?? fieldersIn(atBall)['1B']?.id
   const beforeBatter = (action: RunnerMovementAction): boolean =>
     batterThrower != null &&
     action.fielders?.at(-1) === batterThrower &&
@@ -2085,7 +2085,7 @@ function explicitChoice(
   )
     return actions
   const idOf = (position: Position): number | undefined =>
-    game.liveData.linescore.defense[position]?.id
+    fieldersIn(game)[position]?.id
   const route = chainOf([ball.fielder, ...receiversSaid(words).all.map(idOf)])
   let cursor = 0
   let uncertain = false
@@ -2219,7 +2219,7 @@ function choiceRelayLocations(
               : (positions.get(id) ?? BASES[0])
           if (hop === 0) return positions.get(id) ?? BASES[0]
           const position = ALL_POSITIONS.find(
-            p => game.liveData.linescore.defense[p]?.id === id
+            p => fieldersIn(game)[p]?.id === id
           )
           const base =
             position === '1B'
@@ -2312,7 +2312,7 @@ function namedFielder(
   id: number
 ): boolean {
   if (namesPlayer(game, id, transcript)) return true
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   const position = ALL_POSITIONS.find(place => defense[place]?.id === id)
   const noun = FIELDER_NOUNS.find(([, place]) => place === position)?.[0]
   return noun != null && new RegExp(`\\b(?:${noun})\\b`, 'i').test(transcript)
@@ -2329,7 +2329,7 @@ function namedAt(
   to: Destination,
   thrower: number
 ): number | undefined {
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   const idOf = (position: Position): number | undefined => defense[position]?.id
   const legal = (position: Position): boolean =>
     to === '2B'
@@ -2379,7 +2379,7 @@ function creditThrowOuts(
   actions: readonly ScoringAction[],
   transcript: string
 ): ScoringAction[] {
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   const idOf = (position: Position): number | undefined => defense[position]?.id
   const positions = new Map(
     scoringFieldPlayers({
@@ -3688,7 +3688,7 @@ function groundDoublePlay(
   const sentOut = runnerOuts.find(
     move => atNext(move) || (ahead(move) && named(move.to))
   )
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   const idOf = (position: Position): number | undefined => defense[position]?.id
   const first = idOf('1B')
   const saidPositions = chainSaid(transcript)
@@ -4010,7 +4010,7 @@ export function sentenceQuestion(
   sentence: readonly ScoringAction[],
   answered = false
 ): Question | undefined {
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   // Each caught out, with the ball in play since the result before it.
   let previous = -1
   for (let at = 0; at < sentence.length; at++) {
@@ -4200,7 +4200,7 @@ function pickoffBase(
   game: GameState,
   pickoff: Extract<ScoringAction, { type: 'baseRunning' }>
 ): Destination | undefined {
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   const receiver = pickoff.fielders?.at(-1)
   const position = ALL_POSITIONS.find(
     place => receiver != null && defense[place]?.id === receiver
@@ -4327,7 +4327,7 @@ function runningOutFielders(
   action: Extract<ScoringAction, { type: 'baseRunning' }>,
   transcript: string
 ): number[] | undefined {
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   const idOf = (position: Position): number | undefined => defense[position]?.id
   const said = throwerSaid(transcript)
   const to = action.to
