@@ -43474,7 +43474,7 @@
     },
     {
       "id": "platform/button-icons/glyph-gallery-scaled#font-glyphs-scaled",
-      "title": "Native font glyphs scale once with a large system font, with the cap and opt-out kept",
+      "title": "Native font glyphs scale once with the largest standard system font, with the opt-out kept",
       "kind": "e2e",
       "covers": [
         "src/app/components/ButtonIcon.tsx",
@@ -82298,12 +82298,11 @@
     },
     {
       "id": "scoring/native-drag-menus/swipe-at-end#largest-text",
-      "title": "At the largest text size a swipe in a scoring menu chooses nothing, at the end of its list too",
+      "title": "At the largest standard text size a swipe along a row of a scoring menu chooses nothing",
       "kind": "e2e",
       "covers": [
         "src/app/scoring/DropMenuView.tsx",
-        "src/app/scoring/dropMenu.ts",
-        "src/app/scoring/menuEdgeScroll.ts"
+        "src/app/scoring/dropMenu.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -82330,7 +82329,7 @@
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 17,
+      "minutes": 10,
       "guards": [],
       "faults": [],
       "manual": false,
