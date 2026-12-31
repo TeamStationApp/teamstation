@@ -191,6 +191,7 @@ const FadingCopy = React.memo(function FadingCopy({
  */
 export function InPlaceFade({
   id,
+  from,
   appear = false,
   anchor = 'stretch',
   hold = false,
@@ -201,6 +202,11 @@ export function InPlaceFade({
   children
 }: {
   id: string
+  /**
+   * What stood in its place, drawn by something else until now: it fades out
+   * over the first copy, which fades in. Read as it is first drawn.
+   */
+  from?: { id: string; node: React.ReactNode }
   /** Fades in as it is first drawn too, rather than standing there at once. */
   appear?: boolean
   /**
@@ -247,7 +253,11 @@ export function InPlaceFade({
     }
   }
   // The copy shown, then those leaving over it, the last to go first.
-  const [copies, setCopies] = useState<Copy[]>(() => [drawn(appear)])
+  const [copies, setCopies] = useState<Copy[]>(() =>
+    from == null
+      ? [drawn(appear)]
+      : [drawn(true), { ...from, enters: false, heldUntil: 0 }]
+  )
   const box = useRef<React.ComponentRef<typeof View>>(null)
   // Where the box stood before the swap this render draws.
   const stood = useRef<number | undefined>(undefined)
