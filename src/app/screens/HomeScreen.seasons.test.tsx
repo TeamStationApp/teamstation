@@ -22,6 +22,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { steadily } from '../../test/steadyClock'
 import { initialsOf } from '../components/initials'
 import { HOME_LIST_EXPANDED_KEY } from './homeListExpanded'
 import { HomeScreen } from './HomeScreen'
@@ -447,46 +448,49 @@ describe('Home Seasons section', () => {
     }
   })
 
-  it('grows a row a refresh adds in, and collapses one a refresh takes away before it leaves', async () => {
-    const restore = preferMotion(false)
-    try {
-      const page = await home({
-        divisions: [
-          member('sea_majors', 'Majors', {
-            season: { id: 'szn_spring', name: 'Spring 2027' }
-          })
-        ]
-      })
-      page.answer({
-        divisions: [
-          member('sea_majors', 'Majors', {
-            season: { id: 'szn_spring', name: 'Spring 2027' }
-          }),
-          member('sea_fall', 'Fall Majors', {
-            season: { id: 'szn_fall', name: 'Fall 2026' }
-          })
-        ]
-      })
-      await page.refresh()
-      expect(find('Fall 2026, 1 division')).not.equals(undefined)
-      await layOutAll()
-      page.answer({
-        divisions: [
-          member('sea_majors', 'Majors', {
-            season: { id: 'szn_spring', name: 'Spring 2027' }
-          })
-        ]
-      })
-      await page.refresh()
-      const going = find('Fall 2026, 1 division')
-      expect(going?.closest('[aria-hidden="true"]')).not.equals(null)
-      await settle(400)
-      expect(find('Fall 2026, 1 division')).equals(undefined)
-      expect(find('Spring 2027, 1 division')).not.equals(undefined)
-    } finally {
-      restore()
-    }
-  })
+  it(
+    'grows a row a refresh adds in, and collapses one a refresh takes away before it leaves',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        const page = await home({
+          divisions: [
+            member('sea_majors', 'Majors', {
+              season: { id: 'szn_spring', name: 'Spring 2027' }
+            })
+          ]
+        })
+        page.answer({
+          divisions: [
+            member('sea_majors', 'Majors', {
+              season: { id: 'szn_spring', name: 'Spring 2027' }
+            }),
+            member('sea_fall', 'Fall Majors', {
+              season: { id: 'szn_fall', name: 'Fall 2026' }
+            })
+          ]
+        })
+        await page.refresh()
+        expect(find('Fall 2026, 1 division')).not.equals(undefined)
+        await layOutAll()
+        page.answer({
+          divisions: [
+            member('sea_majors', 'Majors', {
+              season: { id: 'szn_spring', name: 'Spring 2027' }
+            })
+          ]
+        })
+        await page.refresh()
+        const going = find('Fall 2026, 1 division')
+        expect(going?.closest('[aria-hidden="true"]')).not.equals(null)
+        await settle(400)
+        expect(find('Fall 2026, 1 division')).equals(undefined)
+        expect(find('Spring 2027, 1 division')).not.equals(undefined)
+      } finally {
+        restore()
+      }
+    })
+  )
 
   it('grows a screenful of a long list with More, the rest standing below, and draws a kept choice whole', async () => {
     const restore = preferMotion(false)
