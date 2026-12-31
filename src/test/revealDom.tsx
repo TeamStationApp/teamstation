@@ -57,6 +57,39 @@ export function layOutEach(
   }
 }
 
+/**
+ * For `layOutEach`: a view as tall as its style has it, or else as what is in
+ * it needs, side by side in a row and one under another anywhere else.
+ */
+export function stackedHeight(node: Element): number {
+  const style = getComputedStyle(node)
+  const px = (value: string): number => {
+    const given = Number.parseFloat(value)
+    return Number.isNaN(given) ? 0 : given
+  }
+  const own = Number.parseFloat(style.height)
+  if (!Number.isNaN(own)) return own
+  const parts = [...node.children].flatMap(child => {
+    const { position, marginTop, marginBottom } = getComputedStyle(child)
+    return position === 'absolute'
+      ? []
+      : [stackedHeight(child) + px(marginTop) + px(marginBottom)]
+  })
+  const inside =
+    style.flexDirection === 'row'
+      ? Math.max(0, ...parts)
+      : parts.reduce((sum, part) => sum + part, 0) +
+        px(style.gap) * Math.max(0, parts.length - 1)
+  return Math.max(
+    px(style.minHeight),
+    inside + px(style.paddingTop) + px(style.paddingBottom)
+  )
+}
+
+/** The height a header that `easesHeight` is held at by its strut now, in px. */
+export const strutHeight = (header: Element): number =>
+  stackedHeight(header.querySelector('[data-testid="section-header-strut"]')!)
+
 /** Has the app run as on a phone; the function returned puts the web back. */
 export function onPhone(): () => void {
   const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!

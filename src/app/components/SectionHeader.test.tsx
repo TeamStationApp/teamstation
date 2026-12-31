@@ -1,12 +1,24 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { copyOf } from '../../test/fadingCopy'
 import { installFrameClock, runFrames } from '../../test/frameClock'
-import { layOutAll, mount, settle, unmount } from '../../test/gameFormDom'
-import { layOutEach } from '../../test/revealDom'
+import {
+  layOutAll,
+  mount,
+  preferMotion,
+  redraw,
+  settle,
+  unmount
+} from '../../test/gameFormDom'
+import {
+  layOutEach,
+  onPhone,
+  stackedHeight,
+  strutHeight
+} from '../../test/revealDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { InPlaceFade } from './InPlaceFade'
 import { SectionHeader, type SectionHeaderProps } from './SectionHeader'
@@ -187,6 +199,100 @@ describe('a section header’s pills', function () {
     expect(title('Add 2')).equals(undefined)
     expect(title('Add 3')).not.equals(undefined)
     await unmount()
+  })
+})
+
+describe('a section header that eases its height', function () {
+  const STRUT = '[data-testid="section-header-strut"]'
+  const ADD = [{ label: 'Add Staff', onPress: () => undefined }]
+  let undo: Array<() => void> = []
+  beforeEach(() => {
+    undo = [preferMotion(false), layOutEach(stackedHeight)]
+  })
+  afterEach(async () => {
+    await unmount()
+    for (const each of undo.reverse()) each()
+  })
+  const staff = (
+    noteActions: SectionHeaderProps['noteActions'],
+    note = '1'
+  ): React.ReactElement => (
+    <SectionHeader
+      easesHeight
+      title="Staff"
+      note={note}
+      noteActions={noteActions}
+    />
+  )
+  const held = (): number => strutHeight(document.body)
+  /** The box the header's pills are in, of the height they take of it. */
+  const pills = (): CSSStyleDeclaration =>
+    getComputedStyle(copyOf(title('Add Staff')).view.parentElement!)
+
+  for (const on of ['the web', 'a phone'])
+    it(`grows from its count's height to its first add's on ${on}`, async function () {
+      if (on === 'a phone') undo.push(onPhone())
+      await mount(staff([], '0'))
+      const clock = installFrameClock(performance.now())
+      undo.push(clock.restore)
+      expect(held()).equals(24)
+      await redraw(staff(ADD))
+      expect(held()).equals(24)
+      const seen: number[] = []
+      for (let i = 0; i < 30; i++) {
+        await runFrames(clock, 16)
+        seen.push(held())
+        // The pill takes the count's height of the row all the while, and is
+        // pressed over all of its own.
+        expect([pills().marginTop, pills().marginBottom]).deep.equals([
+          '-12px',
+          '-12px'
+        ])
+        expect(pills().minHeight).equals('48px')
+      }
+      expect(seen.filter(height => height > 25 && height < 47)).not.deep.equals(
+        []
+      )
+      expect(seen).deep.equals([...seen].sort((a, b) => a - b))
+      expect(seen.at(-1)).equals(48)
+      expect(
+        getComputedStyle(title('Add Staff').closest('[role="button"]')!)
+          .minHeight
+      ).equals('48px')
+    })
+
+  it('stands as tall as an add it is first drawn with, and stays so without it', async function () {
+    await mount(staff(ADD))
+    expect(held()).equals(48)
+    const clock = installFrameClock(performance.now())
+    undo.push(clock.restore)
+    await redraw(staff([], '0'))
+    expect(held()).equals(48)
+    await runFrames(clock, 400)
+    expect(title('Add Staff')).equals(undefined)
+    expect(held()).equals(48)
+  })
+
+  it('has a strut of no width that takes back its gap', async function () {
+    await mount(staff(ADD))
+    const strut = document.querySelector(STRUT)!
+    const { width, marginRight } = getComputedStyle(strut)
+    expect([width, marginRight]).deep.equals(['0px', '-8px'])
+    expect(getComputedStyle(strut.parentElement!).gap).equals('8px')
+    expect(strut.parentElement!.children[0]).equals(strut)
+  })
+
+  it('has no strut and no margin unless asked', async function () {
+    for (const props of [
+      { noteActions: ADD },
+      { actions: ADD },
+      { actions: ADD, awaitsActions: true }
+    ]) {
+      await mount(<SectionHeader title="Staff" note="1" {...props} />)
+      expect(document.querySelector(STRUT)).equals(null)
+      expect(pills().marginTop).oneOf(['', '0px'])
+      await unmount()
+    }
   })
 })
 

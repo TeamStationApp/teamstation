@@ -155,13 +155,18 @@ function expectBadgeBeside(found: BadgeRow): void {
 /** Longer than a row's slide, its change of height and its fade. */
 const SETTLED_MS = 900
 
+/** A section of the list by its heading, and the heading under it, if any. */
+type Watched = readonly [heading: string, below: string | null]
+const ADMINS: Watched = ['ADMINS', 'STAFF']
+
 /**
  * Has the list read again while it shows, and answers each frame it drew of
- * its Admins meanwhile: opens Babe Ruth's profile over it, makes `change`,
- * and goes back, until the Admins are `names`.
+ * a section meanwhile: opens Babe Ruth's profile over it, makes `change`, and
+ * goes back, until the section's people are `names`, who may be nobody.
  */
 async function readAgain(
   web: WebSession,
+  [heading, below]: Watched,
   names: readonly string[],
   change: () => Promise<void>
 ): Promise<RowsFrame[]> {
@@ -170,7 +175,7 @@ async function readAgain(
   await waitForLocation(web, at => at.pathname !== path, 'the profile opens')
   await web.m.waitForAnimationToEnd()
   await change()
-  const stop = await watchRows(web, 'ADMINS', 'STAFF')
+  const stop = await watchRows(web, heading, below)
   await web.m.back()
   try {
     await web.web.waitFor(
@@ -195,9 +200,27 @@ const heightProblems = (
   name: string
 ): Array<string | undefined> => [
   easeProblem(`${name}'s row height`, rowSeries(frames, name, 'height')),
+  belowProblem(frames)
+]
+
+/** What `frames` say of the heading under the section. */
+const belowProblem = (frames: readonly RowsFrame[]): string | undefined =>
   easeProblem(
     'the heading under the section',
-    frames.map(frame => frame.below)
+    frames.flatMap(({ below }) => (below == null ? [] : [below]))
+  )
+
+/** What they say of a section's card and add as one takes the other's place. */
+const exchangeProblems = (
+  frames: readonly RowsFrame[]
+): Array<string | undefined> => [
+  easeProblem(
+    'the card',
+    frames.map(frame => frame.card)
+  ),
+  easeProblem(
+    'the add',
+    frames.map(frame => frame.add)
   )
 ]
 
@@ -439,13 +462,15 @@ export default defineHarness({
      * SQL under a profile opened over the list, and every frame of the way
      * back recorded: a badge that goes from under a name to beside it, a row
      * that grows or shrinks as it moves up or down, and one that joins or
-     * leaves. The frames are kept as `row-frames.json`. Then the answer to a
+     * leaves. A section that loses its last person exchanges its card for its
+     * add, and one that gets its first grows its header too. The frames are
+     * kept as `row-frames.json`. Then the answer to a
      * read is held in the page, and comes with a row focused, or pressed.
      */
     'badge-moves-in-place': async ctx => {
       const { world } = await seed(ctx)
-      const { bystander, leagueAdmin, newcomer } = world.accounts
-      const { divisionA, leagueA } = world.ids
+      const { bystander, leagueAdmin, member, newcomer } = world.accounts
+      const { divisionA, leagueA, playoffs } = world.ids
       const size = { width: 402, height: 874 }
       const his = await signedInBrowser(ctx, 'bystander', size)
       await addPhoto(ctx, his)
@@ -466,9 +491,10 @@ export default defineHarness({
         what: string,
         names: string[],
         change: () => Promise<void>,
-        problems: (frames: RowsFrame[]) => Array<string | undefined>
+        problems: (frames: RowsFrame[]) => Array<string | undefined>,
+        section = ADMINS
       ): Promise<void> => {
-        const frames = await readAgain(web, names, change)
+        const frames = await readAgain(web, section, names, change)
         const wrong = problems(frames).filter(problem => problem != null)
         found.push(...wrong.map(problem => `${what}: ${problem}`))
         recorded[what] = {
@@ -623,6 +649,79 @@ export default defineHarness({
         throw error
       }
       await moves.stop()
+
+      const empties = await recordPage(web, ctx.artifact('section-empties.mp4'))
+      try {
+        await step(
+          'a section empties',
+          [],
+          async () => {
+            await stackSql(
+              ctx,
+              'delete from league_members where user_id = $1 and league_id = $2',
+              [member.userId, leagueA]
+            )
+          },
+          frames => [
+            ...exchangeProblems(frames),
+            steadyProblem(
+              "the header's height",
+              frames.map(frame => frame.header.height)
+            )
+          ],
+          ['SPECTATORS', null]
+        )
+      } catch (error) {
+        await empties.stopAfterFailure()
+        throw error
+      }
+      await empties.stop()
+
+      await openPath(ctx, web, peoplePath('division', playoffs))
+      await waitForText(web, 'SPECTATORS')
+      await waitForText(web, 'Babe Ruth')
+      await web.m.waitForAnimationToEnd()
+      const fills = await recordPage(web, ctx.artifact('section-fills.mp4'))
+      try {
+        await step(
+          'a section fills',
+          ['Mike Piazza'],
+          async () => {
+            await stackSql(
+              ctx,
+              `insert into scope_roles
+                (id, user_id, scope_type, scope_id, role, granted_by, granted_at)
+                values ($1, $2, 'division', $3, 'scorekeeper', $4, now())`,
+              [
+                makeId('scopeRole'),
+                newcomer.userId,
+                playoffs,
+                leagueAdmin.userId
+              ]
+            )
+          },
+          frames => [
+            ...exchangeProblems(frames),
+            easeProblem(
+              "the header's height",
+              frames.map(frame => frame.header.height)
+            ),
+            easeProblem(
+              "the header's title",
+              frames.map(frame => frame.header.titleTop)
+            ),
+            belowProblem(frames)
+          ],
+          ['STAFF', 'SPECTATORS']
+        )
+      } catch (error) {
+        await fills.stopAfterFailure()
+        throw error
+      }
+      await fills.stop()
+      expect(
+        await sectionCount(web, '[data-testid="people-add-staff"]')
+      ).equals('1')
 
       await ctx.checkpoint('people-eased', {
         expect: [{ text: 'Mike Piazza' }, { text: 'Babe Ruth' }],
