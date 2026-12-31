@@ -5,16 +5,20 @@ import { createRoot, type Root } from 'react-dom/client'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import {
+  asBattingRow,
   asGameDetail,
+  type BattingRow,
   type GameDetail,
   TeamStationClient
 } from '../../common/api'
 import type { GameSocket, GameSocketEvent } from '../../common/gameSocket'
 import type { StoredGame } from '../../common/scoring/session'
+import { userIdOfGumbo } from '../../common/userId'
 import { editsBetween, liveGames } from '../../test/playsLive'
 import { finalGame, inProgressGame } from '../../test/replayGameFixture'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { SHUT_MS } from '../plays/PlaysTab'
+import { REREAD_FIRST_MS } from '../plays/usePlays'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameScreen } from './GameScreen'
 
@@ -112,10 +116,11 @@ const selected = (): string | null =>
   document.querySelector('[role="tab"][aria-selected="true"]')?.textContent ??
   null
 
+/** The tabs on show, without a strip's that fades out as another takes its place. */
 const pills = (): string[] =>
-  [...document.querySelectorAll('[role="tab"]')].map(
-    tab => tab.textContent ?? ''
-  )
+  [
+    ...document.querySelectorAll('[role="tab"]:not([aria-hidden="true"] *)')
+  ].map(tab => tab.textContent ?? '')
 
 async function choose(label: string): Promise<void> {
   await act(async () => {
@@ -392,6 +397,8 @@ describe('the Plays tab of a game being scored', function () {
   const LINE = 100
   const PITCH = 80
   const VIEWPORT = 800
+  /** How far down the page the pills are, and so pin: at its top if 0. */
+  let pillsAt = 0
   let scrollTop = 0
   const original = {
     // eslint-disable-next-line @typescript-eslint/unbound-method -- restored onto the prototype it came from
@@ -408,6 +415,13 @@ describe('the Plays tab of a game being scored', function () {
   }
   const scrolls = (node: Element): boolean =>
     ['auto', 'scroll'].includes(getComputedStyle(node).overflowY)
+  /** The band of pills, in the column with the stream. */
+  const isPillBand = (node: Element): boolean =>
+    node.parentElement?.querySelector(
+      ':scope > * [data-testid="eventTabContent"]'
+    ) != null &&
+    node.querySelector('[role="tablist"]') != null &&
+    node.querySelector('[data-testid="eventTabContent"]') == null
   const streamHeight = (): number =>
     document.querySelectorAll('[data-testid^="plays-line-"]').length * LINE +
     document.querySelectorAll('[data-testid="plays-pitch"]').length * PITCH
@@ -466,6 +480,7 @@ describe('the Plays tab of a game being scored', function () {
 
   beforeEach(function () {
     scrollTop = 0
+    pillsAt = 0
     tail = 0
     smooth.length = 0
     resizeWatchers.clear()
@@ -484,6 +499,8 @@ describe('the Plays tab of a game being scored', function () {
           bottom: VIEWPORT,
           height: VIEWPORT
         } as unknown as DOMRect
+      if (pillsAt > 0 && isPillBand(this))
+        return { top: pillsAt } as unknown as DOMRect
       return original.rect.call(this)
     }
     Object.defineProperty(Element.prototype, 'scrollTop', {
@@ -707,6 +724,208 @@ describe('the Plays tab of a game being scored', function () {
     expect(button()).equals(null)
   })
 
+  it('does not scroll a page on Plays as its game is reopened, nor follow it until the viewer asks', async () => {
+    stored = await finalGame()
+    const { client, game } = fixture()
+    const { socket, send } = fakeSocket()
+    await render({ client, gameId: 'g1', initialTab: 'plays', socket })
+    await layOut()
+    const reading = Math.round(contentEnd() / 2)
+    await scrollTo(reading)
+    expect(button()).equals(null)
+    client.game = async () => ({ ...game, status: 'inProgress' })
+    await send({
+      type: 'change',
+      gameId: 'g1',
+      kind: 'game',
+      at: new Date().toISOString()
+    } as unknown as GameSocketEvent)
+    await layOut()
+    await settle(280)
+    expect(scrollTop).equals(reading)
+    expect(smooth).deep.equals([])
+    // The way to the newest play is offered instead, and starts it.
+    expect(button()).not.equals(null)
+    await act(async () => {
+      button()!.click()
+    })
+    await settle(280)
+    // The end, the screen's margin under the stream included.
+    expect(scrollTop - contentEnd()).within(0, 200)
+    expect(button()).equals(null)
+  })
+
+  /** The screen closed, and the next one opened at its top. */
+  async function leave(): Promise<void> {
+    await act(async () => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+    pillsAt = 0
+    scrollTop = 0
+  }
+
+  // A game reopened from what another service has keeps none of its plays, and
+  // the phone hears of the plays and of the status in either order.
+  for (const first of ['plays', 'status'] as const) {
+    /**
+     * A final game's Plays, scrolled to `at`, as the game is reopened, with
+     * its plays gone or kept; what it hears first is `first`.
+     */
+    const reopen = async (
+      at: () => number,
+      gone: boolean
+    ): Promise<{ play: () => Promise<void> }> => {
+      // The screen's margin under the stream (`tail`), from a page at its end.
+      tail = 0
+      await openLive(fakeSocket().socket)
+      await leave()
+      pillsAt = 300
+      stored = await finalGame()
+      const { client, game } = fixture()
+      const { socket, send } = fakeSocket()
+      await render({ client, gameId: 'g1', initialTab: 'plays', socket })
+      await layOut()
+      await scrollTo(at())
+      const steps = {
+        plays: async (): Promise<void> => {
+          if (gone)
+            stored = {
+              ...stored,
+              plays: [],
+              currentPlay: null,
+              playsDigest: 'none'
+            }
+          await send({ type: 'resync', gameId: 'g1' })
+        },
+        status: async (): Promise<void> => {
+          client.game = async () => ({ ...game, status: 'inProgress' })
+          await send({
+            type: 'change',
+            gameId: 'g1',
+            kind: 'game',
+            at: new Date().toISOString()
+          } as unknown as GameSocketEvent)
+        }
+      }
+      for (const step of first === 'plays'
+        ? [steps.plays, steps.status]
+        : [steps.status, steps.plays]) {
+        await step()
+        // The status alone lays out nothing again, to say where the page is.
+        if (step === steps.plays) await layOut()
+        await settle(280)
+      }
+      expect(shown('plays-none')).equals(gone)
+      return {
+        play: async () => {
+          stored = games.start
+          await send({ type: 'resync', gameId: 'g1' })
+          await layOut()
+          await settle(280)
+          expect(shown('plays-none')).equals(false)
+        }
+      }
+    }
+
+    it(`follows a game reopened with no play left from the page's end, its ${first} heard of first`, async () => {
+      for (const at of [contentEnd, () => 300]) {
+        const { play } = await reopen(at, true)
+        // As far up as the pills pin: where a page with no play ends.
+        expect(scrollTop).equals(300)
+        expect(button()).equals(null)
+        await play()
+        expect(contentEnd()).greaterThan(300)
+        expect(scrollTop).equals(contentEnd())
+        expect(button()).equals(null)
+        await leave()
+      }
+    })
+
+    it(`leaves the page of a game reopened with no play left where it is above its end, its ${first} heard of first`, async () => {
+      const { play } = await reopen(() => 100, true)
+      expect(scrollTop).equals(100)
+      await play()
+      expect(scrollTop).equals(100)
+      expect(button()).not.equals(null)
+    })
+
+    it(`leaves the page of a game reopened with its plays where it is, its ${first} heard of first`, async () => {
+      let reading = 0
+      const { play } = await reopen(() => {
+        reading = Math.round(contentEnd() / 2)
+        return reading
+      }, false)
+      expect(reading).greaterThan(300)
+      expect(scrollTop).equals(reading)
+      expect(button()).not.equals(null)
+      await play()
+      expect(scrollTop).equals(reading)
+      expect(button()).not.equals(null)
+    })
+  }
+
+  it('does not send a page on Plays to its end when the hero changes height in the commit that reopens its game', async () => {
+    const height = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'offsetHeight'
+    )!
+    // The hero is a row taller while the game is under way.
+    let taller = 0
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get: () => {
+        const under = /in progress/i.test(document.body.textContent ?? '')
+        if (under) taller++
+        return under ? 264 : 200
+      }
+    })
+    try {
+      stored = await finalGame()
+      const { client, game } = fixture()
+      const { socket, send } = fakeSocket()
+      await render({ client, gameId: 'g1', initialTab: 'plays', socket })
+      await layOut()
+      const reading = Math.round(contentEnd() / 2)
+      await scrollTo(reading)
+      expect(taller).equals(0)
+      client.game = async () => ({ ...game, status: 'inProgress' })
+      await send({
+        type: 'change',
+        gameId: 'g1',
+        kind: 'game',
+        at: new Date().toISOString()
+      } as unknown as GameSocketEvent)
+      await settle(280)
+      expect(taller).above(0)
+      expect(scrollTop).equals(reading)
+      expect(button()).not.equals(null)
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', height)
+    }
+  })
+
+  it('offers no way to the newest play while there is none, and does once one comes', async () => {
+    const { socket, send } = fakeSocket()
+    stored = {
+      ...games.start,
+      plays: [],
+      currentPlay: null,
+      playsDigest: 'none'
+    }
+    const { client } = fixture({ status: 'inProgress', homeScore: 0 })
+    await render({ client, gameId: 'g1', initialTab: 'plays', socket })
+    await layOut()
+    expect(shown('plays-none')).equals(true)
+    await scrollTo(0)
+    expect(button()).equals(null)
+    stored = games.start
+    await send({ type: 'resync', gameId: 'g1' })
+    await layOut()
+    await scrollTo(0)
+    expect(shown('plays-none')).equals(false)
+    expect(button()).not.equals(null)
+  })
+
   it('moves a viewer on Plays to the default tab when an undo takes the last pitch away, and back to the pill on the next', async () => {
     const { socket, send } = fakeSocket()
     const { tabs, client, game } = await openLive(socket)
@@ -723,5 +942,178 @@ describe('the Plays tab of a game being scored', function () {
     // Back with the pill; the viewer stays on the game's default section.
     expect(pills()).includes('Plays')
     expect(selected()).not.equals('Plays')
+  })
+})
+
+describe('the Box score section of a game that changes', function () {
+  const batter = (name: string, h: number): BattingRow =>
+    asBattingRow({
+      userId: userIdOfGumbo(1),
+      gumboId: 1,
+      shortName: name,
+      teamId: 'away',
+      pa: 3,
+      ab: 3,
+      h,
+      singles: h,
+      doubles: 0,
+      triples: 0,
+      hr: 0,
+      bb: 0,
+      k: 0,
+      hbp: 0,
+      rbi: 0,
+      rates: {}
+    })
+  /** Box reads held until the test answers each. */
+  function heldBoxes(client: TeamStationClient): {
+    asked: string[]
+    /** `pending` while the server still works its figures out. */
+    answer: (h: number | Error, pending?: boolean) => Promise<void>
+  } {
+    const asked: string[] = []
+    const waiting: Array<(h: number | Error, pending: boolean) => void> = []
+    client.boxScore = async gameId => {
+      asked.push(gameId)
+      return await new Promise((resolve, reject) => {
+        waiting.push((h, pending) => {
+          if (typeof h === 'number')
+            resolve({
+              batting: [batter('Alex L', h)],
+              pitching: [],
+              stats: {
+                status: pending ? 'pending' : 'built',
+                detail: null,
+                builtAt: null
+              }
+            })
+          else reject(h)
+        })
+      })
+    }
+    return {
+      asked,
+      answer: async (h, pending = false) => {
+        await act(async () => {
+          waiting.shift()!(h, pending)
+        })
+        await settle(250)
+      }
+    }
+  }
+  const play: GameSocketEvent = {
+    type: 'change',
+    gameId: 'g1',
+    kind: 'game',
+    at: new Date().toISOString()
+  } as unknown as GameSocketEvent
+  const table = (): HTMLElement | null =>
+    [
+      ...document.querySelectorAll<HTMLElement>('[data-testid="frozen-names"]')
+    ].find(node => node.textContent!.includes('Alex L')) ?? null
+  const figures = (): string =>
+    table()!.parentElement!.querySelector('[data-testid="frozen-figures"]')!
+      .textContent ?? ''
+
+  it('keeps its tables while it reads again, one read at a time, and one more for what it heard meanwhile', async () => {
+    const { client } = fixture()
+    const boxes = heldBoxes(client)
+    const { socket, send } = fakeSocket()
+    await render({ client, gameId: 'g1', initialTab: 'boxScore', socket })
+    expect(boxes.asked).length(1)
+    await boxes.answer(1)
+    const drawn = table()
+    expect(drawn).not.equals(null)
+    const before = figures()
+    await send(play)
+    expect(boxes.asked).length(2)
+    expect(table()).equals(drawn)
+    // Two more while that one is out ask nothing, then one read for both.
+    await send(play)
+    await send(play)
+    expect(boxes.asked).length(2)
+    await boxes.answer(2)
+    expect(table()).equals(drawn)
+    expect(figures()).not.equals(before)
+    expect(boxes.asked).length(3)
+    await boxes.answer(3)
+    expect(table()).equals(drawn)
+    expect(boxes.asked).length(3)
+  })
+
+  it('keeps what it shows through a read that fails, and asks again after a wait, or as the section is chosen again', async () => {
+    const { client } = fixture()
+    const boxes = heldBoxes(client)
+    const { socket, send } = fakeSocket()
+    await render({ client, gameId: 'g1', initialTab: 'boxScore', socket })
+    await boxes.answer(2)
+    const drawn = table()
+    const before = figures()
+    await send(play)
+    await boxes.answer(new Error('offline'))
+    expect(table()).equals(drawn)
+    expect(figures()).equals(before)
+    // Not at once, and then with nothing more heard.
+    expect(boxes.asked).length(2)
+    await settle(REREAD_FIRST_MS)
+    expect(boxes.asked).length(3)
+    await boxes.answer(new Error('offline'))
+    // The next wait is longer; the section left and chosen again has none.
+    await settle(REREAD_FIRST_MS)
+    expect(boxes.asked).length(3)
+    await choose('Info')
+    await choose('Box Score')
+    expect(boxes.asked).length(4)
+    await boxes.answer(3)
+    expect(figures()).not.equals(before)
+    await settle(REREAD_FIRST_MS * 2)
+    expect(boxes.asked).length(4)
+  })
+
+  it('reads again while the server still works its figures out, which it does not say when it has', async () => {
+    const { client } = fixture()
+    const boxes = heldBoxes(client)
+    const { socket, send } = fakeSocket()
+    await render({ client, gameId: 'g1', initialTab: 'boxScore', socket })
+    await boxes.answer(3)
+    const before = figures()
+    // The figures of plays a reopen has taken out, and then those without.
+    await send(play)
+    await boxes.answer(3, true)
+    expect(figures()).equals(before)
+    expect(boxes.asked).length(2)
+    await settle(REREAD_FIRST_MS)
+    expect(boxes.asked).length(3)
+    await boxes.answer(3, true)
+    // The next wait is longer, but not after something new is heard.
+    await settle(REREAD_FIRST_MS)
+    expect(boxes.asked).length(3)
+    await send(play)
+    expect(boxes.asked).length(4)
+    await boxes.answer(3, true)
+    await settle(REREAD_FIRST_MS)
+    expect(boxes.asked).length(5)
+    await boxes.answer(1)
+    expect(figures()).not.equals(before)
+    await settle(REREAD_FIRST_MS * 2)
+    expect(boxes.asked).length(5)
+  })
+
+  it('clears for another game, whose own read is the one that lands', async () => {
+    const { client, game } = fixture()
+    client.game = async id => ({ ...game, id })
+    const boxes = heldBoxes(client)
+    const { socket, send } = fakeSocket()
+    await render({ client, gameId: 'g1', initialTab: 'boxScore', socket })
+    await boxes.answer(2)
+    await send(play)
+    await rerender({ client, gameId: 'g2', initialTab: 'boxScore', socket })
+    expect(table()).equals(null)
+    expect(boxes.asked).deep.equals(['g1', 'g1', 'g2'])
+    // The first game's answer, late, is not this one's.
+    await boxes.answer(2)
+    expect(table()).equals(null)
+    await boxes.answer(1)
+    expect(table()).not.equals(null)
   })
 })

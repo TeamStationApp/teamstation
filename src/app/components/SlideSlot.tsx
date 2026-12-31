@@ -32,6 +32,8 @@ export interface SlideSlotProps {
   gapBefore?: number
   /** Where it sits across its row, for a child that sits at the row's top. */
   alignSelf?: 'flex-start' | 'center'
+  /** Told that it stands open. Give one that does not change. */
+  onOpened?: () => void
   children: React.ReactNode
 }
 
@@ -48,6 +50,7 @@ export function SlideSlot({
   width,
   gapBefore = 0,
   alignSelf,
+  onOpened,
   children
 }: SlideSlotProps): React.ReactElement {
   const reduced = useMotionPreference(true)
@@ -65,7 +68,9 @@ export function SlideSlot({
     }
     const done = (finished?: boolean): void => {
       'worklet'
-      if (finished === true && !shown) scheduleOnRN(setDrawn, false)
+      if (finished !== true) return
+      if (!shown) scheduleOnRN(setDrawn, false)
+      else if (onOpened != null) scheduleOnRN(onOpened)
     }
     if (reduced) {
       progress.value = target
@@ -74,7 +79,7 @@ export function SlideSlot({
     }
     progress.value = withTiming(target, timing, done)
     opacity.value = withTiming(target, timing)
-  }, [shown, reduced, progress, opacity])
+  }, [shown, reduced, progress, opacity, onOpened])
   const outOfReach = useLeavingCopy(!shown)
   const style = useAnimatedStyle(() => ({
     width: width == null ? 'auto' : width * progress.value,
