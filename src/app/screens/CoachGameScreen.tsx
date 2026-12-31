@@ -34,7 +34,7 @@ import {
 import { planDocumentInfo } from '../../common/planPdf'
 import { planWarnings, warningSummary } from '../../common/planWarnings'
 import { rulesOf } from '../../common/scoring/gameRules'
-import { begun } from '../../common/scoring/lineup'
+import { begun, scoredOn } from '../../common/scoring/lineup'
 import type { Lineup } from '../../common/scoring/lineupHistory'
 import type { StagedRunner } from '../../common/scoring/rosterCommands'
 import type { ScoringSession } from '../../common/scoring/session'
@@ -249,7 +249,7 @@ function presented(
   lineup: Lineup | null
 ): ScoringState {
   const next = scoringStateOf(session)
-  if (begun(next.session)) return next
+  if (scoredOn(next.session)) return next
   return {
     ...next,
     session: shownWithDefault(next.session, next.log, side, lineup)
@@ -553,7 +553,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     setDefaultWaiting(
       ownLineup.current == null &&
         resumed != null &&
-        !begun(resumed.state) &&
+        !scoredOn(resumed.state) &&
         defaultPending(resumed.state, resumed.actions, of, ownDefault.current)
     )
   }, [])
@@ -1140,7 +1140,9 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     // changes who plays any position from the Defense tab's, by putting
     // someone else there or by benching its fielder (a blank is the bench).
     // Later innings are the scorekeeper's, at each inning's end.
-    // The game may have begun since the editor was drawn from it.
+    // The game may have begun since the editor was drawn from it. One
+    // reopened with its score goes on in the inning that was made in, so its
+    // defence is the Defense tab's.
     const first =
       plan != null &&
       planHasPositions(plan, rulesOf(edited).rules) &&
