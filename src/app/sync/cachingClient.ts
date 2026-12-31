@@ -1326,14 +1326,20 @@ export class CachingClient extends TeamStationClient {
         fromServer: true
       })
       asked
-        .then(async () => {
+        .then(async raw => {
           // Told only of an answer the open did not wait for and take.
           await decided
           if (!waited || this.owned !== opened) return
-          const now = await this.readFrom(opened.store, key)
-          if (now == null) return
+          // With no store to keep it, the answer is news all the same: the
+          // screen reads the server again.
+          let news: unknown = raw
+          if ((await opened.store) != null) {
+            const now = await this.readFrom(opened.store, key)
+            if (now == null) return
+            news = JSON.parse(now.body)
+          }
           // Only an answer the screen can read is news.
-          cleaner(JSON.parse(now.body))
+          cleaner(news)
           this.tellStored(alone.gameId, 'details')
         })
         .catch(() => undefined)
