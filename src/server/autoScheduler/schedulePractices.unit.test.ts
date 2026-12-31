@@ -389,7 +389,10 @@ describe('preparing practices with a schedule', () => {
 
   it('asks what to do with the practices already there, alone or beside games', async () => {
     mock.method(snapshots, 'divisionKinds', async () => kinds)
-    mock.method(calendars, 'schedulerPractices', async () => ['one', 'two'])
+    const old = mock.method(calendars, 'schedulerPractices', async () => [
+      'one',
+      'two'
+    ])
     const ahead: unknown[] = []
     const read = mock.method(snapshots, 'runGames', async () => ahead)
     const ask = { mode: 'full', practices: true } as const
@@ -398,8 +401,9 @@ describe('preparing practices with a schedule', () => {
       message: 'These divisions already have upcoming practices',
       details: { existingGames: 0, existingPractices: 2 }
     })
-    // An old game of a division that plays none in this build asks nothing.
-    expect(read.mock.calls[0].arguments[1]).deep.equals(['majors', 'tee'])
+    // Every division's, whichever kind it is now set up for.
+    for (const { arguments: asked } of [read.mock.calls[0], old.mock.calls[0]])
+      expect(asked[1]).deep.equals(['majors', 'minors', 'tee'])
     ahead.push({ status: 'scheduled', start_at: new Date('2027-04-01') })
     await assert.rejects(prepare(ask), {
       message: 'These divisions already have upcoming games and practices',
