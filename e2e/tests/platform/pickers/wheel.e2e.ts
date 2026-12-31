@@ -22,6 +22,9 @@ import {
   type WheelNode,
   wheelValue
 } from '../../../rigs/iosWheel'
+import { overlayScrollbars } from '../../../rigs/motionSession'
+import { phoneScreen } from '../../../rigs/platform/existingPlayerNative'
+import { pinToPixel } from '../../../rigs/platform/pinnedPage'
 import { seedGolden } from '../../../rigs/platform/seedMasks'
 
 /**
@@ -130,12 +133,14 @@ async function signedIn(
     web,
     teamId: world.ids.team,
     // The team is `Sox <nonce>`: its tile reads S and the nonce's first.
+    // A new game's date is the day of the run.
     golden: async () => {
       const masks = await seedGolden(
         m,
         {
           nonce: world.nonce,
-          texts: [`S${world.nonce.slice(0, 1).toUpperCase()}`]
+          texts: [`S${world.nonce.slice(0, 1).toUpperCase()}`],
+          patterns: [/[0-9]{4}-[0-9]{2}-[0-9]{2}/]
         },
         web
       )
@@ -144,12 +149,16 @@ async function signedIn(
       // window, so nothing under it can be masked by a selector (maestro-d
       // masks only elements). The scenario has kept the seed's names out of
       // view (`clearOfSeed`, `dragToQuarter`); what still differs is the coach's avatar in the
-      // header, tinted from his id, and the status bar's clock.
+      // header, tinted from his id, and on Android the status bar's clock: an
+      // iPhone's status bar is not compared.
       return {
         ...masks,
+        excludeIosStatusBar: true,
         maxDifferingPercent: 0.5,
         reason:
-          "the dimmed page under the picker keeps the coach's avatar, tinted from his id, and the phone's clock, which no selector reaches while the picker is up"
+          ctx.surface === 'ios-app'
+            ? "the dimmed page under the picker keeps the coach's avatar, tinted from his id, which no selector reaches while the picker is up"
+            : "the dimmed page under the picker keeps the coach's avatar, tinted from his id, and the phone's clock, which no selector reaches while the picker is up"
       }
     },
     dragToQuarter: async label => {
@@ -246,6 +255,19 @@ async function signedIn(
       await m.assertVisible({ text, timeout })
     }
   }
+}
+
+/**
+ * Takes a picture, its masks measured inside `act` too. A browser's is taken
+ * with its scrollbars over the page: one host's Chromium gives them a column
+ * of their own, and another's does not.
+ */
+async function onItsLayout(
+  { web }: Picker,
+  act: () => Promise<void>
+): Promise<void> {
+  if (web == null) await act()
+  else await overlayScrollbars(web, act)
 }
 
 /** How far past "Use" the nearest box around it that cuts what it holds is. */
@@ -345,6 +367,22 @@ export default defineHarness({
       }
       await p.open(`groups/team/${p.teamId}/settings`, 'Player Name Privacy')
       await p.dragToQuarter(/^Player Name Privacy/)
+      // The drag ends some pixels off from run to run, and the page dimmed
+      // under the picker is in the picture: the same place every run, with
+      // all of the team's name under the header. With no players the page ends
+      // with the row's text 238 down an iPhone, so it can go no further up.
+      if (ctx.surface === 'ios-app')
+        await pinToPixel(p.m, 'Player Name Privacy.*', {
+          header: ['Back'],
+          drawnAt: 245
+        })
+      else if (ctx.surface === 'android-app')
+        await pinToPixel(p.m, 'Player Name Privacy.*', {
+          header: ['Back'],
+          // Where the pinned pictures have it, in pixels: 676 on the cloud
+          // phone's taller screen.
+          drawnAt: phoneScreen(await p.nodes())?.height === 2424 ? 676 : 578
+        })
       await p.tap('Player Name Privacy.*')
       await p.show('Show players as')
       const chosen = privacyLabels[2]
@@ -510,9 +548,11 @@ export default defineHarness({
       for (let minute = 5; minute <= 35; minute += 5)
         await p.tapId(`event-time-minute-${minute}`)
       await p.tapId('event-time-period-1')
-      await ctx.checkpoint('time-chosen', {
-        expect: [{ text: 'Choose time' }, { text: 'Use time' }],
-        golden: await p.golden()
+      await onItsLayout(p, async () => {
+        await ctx.checkpoint('time-chosen', {
+          expect: [{ text: 'Choose time' }, { text: 'Use time' }],
+          golden: await p.golden()
+        })
       })
       await p.tap('Use time')
       await ctx.checkpoint('time-used', { expect: [{ text: '.*7:35 PM.*' }] })

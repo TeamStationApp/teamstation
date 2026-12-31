@@ -483,6 +483,78 @@ describe('a pinned page', function () {
     )
   })
 
+  describe("on an Android phone, whose tree counts in the picture's pixels", function () {
+    /**
+     * A page with the anchor's text 10 under its box's top, 1000 down the
+     * page. Slow drags up the screen lose `losses` pixels, in turn.
+     */
+    const android = (
+      losses: number[],
+      end = Infinity
+    ): { m: any; swipes: any[]; textAt: () => number } => {
+      const screen = { x: 0, y: 0, width: 1080, height: 2340 }
+      const swipes: any[] = []
+      const drawn = new Map<number, Buffer>()
+      let offset = 0
+      let drag = 0
+      const m = {
+        waitForAnimationToEnd: async () => undefined,
+        hierarchy: async () => ({
+          bounds: screen,
+          children: [
+            { text: 'Back', bounds: { x: 36, y: 97, width: 144, height: 144 } },
+            {
+              text: 'Throws',
+              bounds: { x: 100, y: 990 - offset, width: 800, height: 70 }
+            }
+          ]
+        }),
+        screenshot: async () => {
+          const before = drawn.get(offset)
+          if (before != null) return before
+          const png = PNG.sync.write(
+            picture(1080, 2340, [
+              { x: 400, y: 1000 - offset, width: 90, height: 40, color: 0 }
+            ]),
+            { filterType: 0, deflateLevel: 0 }
+          )
+          drawn.set(offset, png)
+          return png
+        },
+        swipe: async (swipe: any) => {
+          swipes.push(swipe)
+          const far = swipe.startY - swipe.endY
+          const slow = swipe.duration >= 500
+          const lost = slow && far > 0 ? losses[drag++ % losses.length] : 27
+          offset = Math.min(
+            end,
+            offset + Math.sign(far) * Math.max(0, Math.abs(far) - lost)
+          )
+        }
+      }
+      return { m, swipes, textAt: () => 1000 - offset }
+    }
+    const place = { header: ['Back'], drawnAt: 578 }
+
+    it('goes on past drags a pixel or two off, at the pace of an iPhone', async function () {
+      // The first brings it near. Each after that is off by what it loses
+      // more or fewer than the one before.
+      const { m, swipes, textAt } = android([27, 28, 27, 29, 28, 30, 30])
+      await pinToPixel(m, 'Throws', place)
+      expect(textAt()).equals(578)
+      expect(quick(swipes)).to.have.length(12)
+      const { startY, endY, duration } = swipes[swipes.length - 1]
+      expect(duration).equals((startY - endY) * 20)
+    })
+
+    it('fails where the page ends points short', async function () {
+      const { m } = android([27], 1000 - 578 - 9)
+      expect(await failure(pinToPixel(m, 'Throws', place))).includes(
+        'Throws rests 9 pixels from its place, the tab bar none where none is wanted, after 3 moves'
+      )
+    })
+  })
+
   it("keeps the screen's picture and tree under the name it is given", async function () {
     const dir = mkdtempSync(join(tmpdir(), 'pinned-page-'))
     try {
