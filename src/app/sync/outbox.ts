@@ -4761,18 +4761,25 @@ export class Outbox {
         })
       })
       let document = read.events as Json
-      const pending = (await tx.outbox()).filter(
-        other => other.chain === row.chain && callOfRow(other).kind === 'events'
-      )
-      for (const other of pending)
-        document = appliedEvents(document, parsed(other.body), {
-          gameId: call.gameId,
-          plays: `local-${other.id}`,
-          lineups: winner.lineupsDigest ?? null,
-          newPlayId: () => this.makeId(),
-          names: namesOfRow(other)
-        })
-      await tx.write(eventsKey(call.gameId), {
+      // Every write of the plays still waiting goes back on the answer, a
+      // swap too: the stored game is already on its sides.
+      const own = eventsKey(call.gameId)
+      for (const other of await tx.outbox()) {
+        if (other.chain !== row.chain) continue
+        const write = callOfRow(other)
+        if (!documentsOf(write).some(doc => doc.key === own)) continue
+        document =
+          write.kind === 'events'
+            ? appliedEvents(document, parsed(other.body), {
+                gameId: call.gameId,
+                plays: `local-${other.id}`,
+                lineups: winner.lineupsDigest ?? null,
+                newPlayId: () => this.makeId(),
+                names: namesOfRow(other)
+              })
+            : await this.reapplied(tx, write, own, document, parsed(other.body))
+      }
+      await tx.write(own, {
         body: JSON.stringify(document),
         revision: '0',
         serverDigest: winner.lineupsDigest ?? null,
