@@ -1,17 +1,29 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { afterEach, describe, it } from 'mocha'
 
 import { buildPractices } from '../../test/practiceSolver'
-import type { SharedCoaches } from '../schedulePreviews'
+import * as gameTime from '../gameTime'
+import type {
+  BuildEvent,
+  BuildSession,
+  OptionPractices,
+  PracticeLimit,
+  SharedCoaches
+} from '../schedulePreviews'
+import { EngineFailureError } from '../scheduler/wire'
 import { wallInstant } from '../weeklyHours'
 import { practiceConflicts } from './buildPractices'
+import { buildDevicePractices } from './device'
+import { buildOptionPractices } from './optionPractices'
 import {
   displacedBy,
   type DisplacementCause,
   type Planned,
   withPlanned
 } from './planned'
-import type { PlannedPractice, PracticeInput } from './types'
+import type { PlannedPractice, PracticeInput, PracticeResult } from './types'
 
 const monday = '2027-03-01'
 const tuesday = '2027-03-02'
@@ -414,5 +426,573 @@ describe('the practices a game takes the place of', () => {
         sharedCoaches: []
       }).map(({ cause }) => cause)
     ).deep.equals(['sameDay'])
+  })
+})
+
+describe('the days of what is planned', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+
+  it('are read once for each start and zone, however many practices share it', () => {
+    const reads = mock.method(gameTime, 'gameCalendarDay')
+    const teams = Array.from({ length: 50 }, (_, index) => `team${index}`)
+    const planned = (teamIds: string[]): PracticeInput =>
+      withPlanned(input({ divisions: [division('spring', { teamIds })] }), {
+        ...nothing,
+        practices: teamIds.flatMap(team => [
+          practice(team),
+          // Another league's, whose zone is another.
+          practice(`${team}b`, '16:00', 'far', monday, 'summer')
+        ]),
+        zones: { summer: 'America/Los_Angeles' }
+      })
+    const { practiceDates } = planned(teams).divisions[0]
+    expect(practiceDates).deep.equals(
+      Object.fromEntries(teams.map(team => [team, [monday]]))
+    )
+    expect(reads.mock.callCount()).equals(2)
+  })
+})
+
+describe('the practices of a build’s options', () => {
+  type Build = Parameters<typeof buildOptionPractices>[2]
+  const east = { leagueId: 'lea_e', name: 'Eastside', input: input() }
+  const west = {
+    leagueId: 'lea_w',
+    name: 'Westside',
+    input: input({
+      divisions: [division('summer', { teamIds: ['rays', 'cubs'] })]
+    })
+  }
+  const engine = {
+    divisions: [{ id: 'games', settings: { bufferMinutes: 30 } }]
+  }
+  const limit: PracticeLimit = {
+    kind: 'limit',
+    stage: 'practices',
+    placed: 1,
+    week: 1,
+    weeks: 2,
+    solvedMs: 1
+  }
+  const none: PracticeResult = { practices: [], shortfalls: [] }
+  /** The option's practices, which did not fail. */
+  const placedOf = (option: OptionPractices): PracticeResult => {
+    if ('failed' in option) throw new Error('Its practices failed')
+    return option
+  }
+  /** Checks a result as the server does before it stores it. */
+  function accepted(
+    leagues: Array<typeof east>,
+    games: Game[],
+    { practices }: PracticeResult
+  ): void {
+    const before: PlannedPractice[] = []
+    for (const { input } of leagues) {
+      const ids = input.divisions.map(({ id }) => id)
+      const own = practices.filter(item => ids.includes(item.divisionId))
+      expect(
+        practiceConflicts(
+          withPlanned(input, {
+            games,
+            practices: before,
+            buffers: { games: 30 },
+            zones: {}
+          }),
+          own
+        )
+      ).deep.equals([])
+      before.push(...own)
+    }
+  }
+
+  it('places option by option and league by league, each around its option’s games and the leagues before it', async () => {
+    const first = game(['hawks', 'mets'], 'east', '16:00', '17:30')
+    const second = game(['hawks', 'mets'], 'west', '09:00', '10:00')
+    const given: PracticeInput[] = []
+    const heard: BuildEvent[] = []
+    const build: Build = async (sent, { onProgress }) => {
+      given.push(sent)
+      onProgress?.({
+        kind: 'phase-start',
+        phase: 'practices',
+        detail: { week: 1, weeks: 2 }
+      })
+      onProgress?.(limit)
+      const spring = sent.divisions[0].id === 'spring'
+      return {
+        practices: [
+          spring
+            ? practice('hawks', '12:00')
+            : practice('rays', '12:00', 'west', monday, 'summer')
+        ],
+        shortfalls: []
+      }
+    }
+    const options = await buildOptionPractices(
+      { input: engine, practices: [east, west], practiceLimitMs: 5000 },
+      [{ games: [first] }, { games: [second] }],
+      build,
+      { onProgress: event => heard.push(event) }
+    )
+    const planned = (games: Game[], practices: PlannedPractice[]): Planned => ({
+      games,
+      practices,
+      buffers: { games: 30 },
+      zones: { spring: 'UTC', summer: 'UTC' }
+    })
+    const hawks = [practice('hawks', '12:00')]
+    expect(
+      given.map(({ solverLeftMs: _left, solverLimitMs, ...sent }) => {
+        expect(solverLimitMs).equals(5000)
+        return sent
+      })
+    ).deep.equals([
+      withPlanned(east.input, planned([first], [])),
+      withPlanned(west.input, planned([first], hawks)),
+      withPlanned(east.input, planned([second], [])),
+      withPlanned(west.input, planned([second], hawks))
+    ])
+    for (const option of options)
+      expect(
+        placedOf(option).practices.map(({ teamId }) => teamId)
+      ).deep.equals(['hawks', 'rays'])
+    const run = (option: number, league: string): object[] => [
+      { kind: 'phase-start', phase: 'practices', option, league },
+      {
+        kind: 'phase-start',
+        phase: 'practices',
+        option,
+        league,
+        detail: { week: 1, weeks: 2 }
+      },
+      limit
+    ]
+    expect(
+      heard.map(event => (event.kind === 'phase' ? { ...event, ms: 0 } : event))
+    ).deep.equals([
+      ...run(1, 'Eastside'),
+      ...run(1, 'Westside'),
+      { kind: 'phase', phase: 'practices', ms: 0, option: 1 },
+      ...run(2, 'Eastside'),
+      ...run(2, 'Westside'),
+      { kind: 'phase', phase: 'practices', ms: 0, option: 2 }
+    ])
+    // One option and one league are not named.
+    heard.length = 0
+    await buildOptionPractices(
+      { input: engine, practices: [east] },
+      [{ games: [] }],
+      async () => none,
+      { onProgress: event => heard.push(event) }
+    )
+    expect(heard[0]).deep.equals({ kind: 'phase-start', phase: 'practices' })
+    expect(Object.keys(heard[1])).deep.equals(['kind', 'phase', 'ms'])
+  })
+
+  describe('on one time limit', () => {
+    /** What each run starts with, as runs take `took` of a clock of its own. */
+    async function starts(
+      took: number[],
+      answers: Array<'continue' | 'use'>,
+      /** The runs that ask, before they work on for as long again. */
+      asks: number[]
+    ): Promise<{ left: Array<number | undefined>; asked: number }> {
+      const real = Date.now
+      let now = 1_000_000
+      let asked = 0
+      const left: Array<number | undefined> = []
+      Date.now = () => now
+      try {
+        await buildOptionPractices(
+          { input: engine, practices: [east, west], practiceLimitMs: 10_000 },
+          [{ games: [] }, { games: [] }],
+          async (sent, { onLimit }) => {
+            const run = left.push(sent.solverLeftMs) - 1
+            now += took[run]
+            if (asks.includes(run)) {
+              await onLimit?.(limit)
+              now += took[run]
+            }
+            return none
+          },
+          {
+            onLimit: async () => {
+              // The question stands a while.
+              now += 600_000
+              return answers[asked++]
+            }
+          }
+        )
+      } finally {
+        Date.now = real
+      }
+      return { left, asked }
+    }
+
+    it('gives each run what those before it left, and 1 ms once it is spent, so that it asks', async () => {
+      expect(await starts([3000, 4000, 9000, 0], [], [])).deep.equals({
+        left: [10_000, 7000, 3000, 1],
+        asked: 0
+      })
+    })
+
+    it('gives the whole limit again on Continue, and takes nothing off while the question stands', async () => {
+      expect(await starts([2000, 1000, 500, 0], ['continue'], [1])).deep.equals(
+        { left: [10_000, 8000, 9000, 8500], asked: 1 }
+      )
+    })
+
+    it('leaves later runs nothing once the admin uses what is placed, and asks no more', async () => {
+      expect(await starts([2000, 0, 0, 0], ['use'], [0])).deep.equals({
+        left: [10_000, 0, 0, 0],
+        asked: 1
+      })
+    })
+  })
+
+  it('ends with a valid result once what is placed is used: nothing more, and a shortfall for each practice wanted', async () => {
+    let asked = 0
+    let runs = 0
+    const options = await buildOptionPractices(
+      { input: engine, practices: [east, west] },
+      [{ games: [] }, { games: [] }],
+      async (sent, session) => {
+        if (runs++ > 0) return await buildDevicePractices(sent, session)
+        await session.onLimit?.(limit)
+        return { practices: [practice('hawks')], shortfalls: [] }
+      },
+      {
+        onLimit: async () => {
+          asked++
+          return 'use'
+        }
+      }
+    )
+    expect(asked).equals(1)
+    const [first, second] = options.map(placedOf)
+    expect(first.practices).deep.equals([practice('hawks')])
+    expect(second.practices).deep.equals([])
+    // Two teams of each league, for two weeks.
+    expect([first.shortfalls.length, second.shortfalls.length]).deep.equals([
+      4, 8
+    ])
+    for (const line of second.shortfalls)
+      expect(line).include({ timeLimit: true, wanted: 1, placed: 0 })
+    accepted([east, west], [], first)
+  })
+
+  it('keeps what is placed when there is nobody to ask', async () => {
+    const left: Array<number | undefined> = []
+    await buildOptionPractices(
+      { input: engine, practices: [east, west] },
+      [{ games: [] }],
+      async (sent, { onLimit }) => {
+        left.push(sent.solverLeftMs)
+        expect(await onLimit?.(limit)).equals('use')
+        return none
+      }
+    )
+    expect(left).deep.equals([120_000, 0])
+  })
+
+  it('answers that every option’s practices failed when one breaks, or throws it when no option has a game', async () => {
+    const broken = new Error('The worker broke')
+    let runs = 0
+    const breaks: Build = async () => {
+      if (++runs === 2) throw broken
+      return none
+    }
+    const heard: BuildEvent[] = []
+    const session: BuildSession = { onProgress: event => heard.push(event) }
+    const played = { games: [game(['hawks', 'owls'], 'far', '09:00', '10:00')] }
+    const prepared = { input: engine, practices: [east] }
+    expect(
+      await buildOptionPractices(
+        prepared,
+        [played, { games: [] }, { games: [] }],
+        breaks,
+        session
+      )
+    ).deep.equals([{ failed: true }, { failed: true }, { failed: true }])
+    expect(runs).equals(2)
+    expect(heard.at(-1)).include({
+      kind: 'phase',
+      phase: 'practices',
+      option: 2,
+      failed: true
+    })
+    // A recalculation's kept games are games to show.
+    runs = 1
+    expect(
+      await buildOptionPractices(
+        { ...prepared, keep: { games: played.games, practices: [] } },
+        [{ games: [] }],
+        breaks
+      )
+    ).deep.equals([{ failed: true }])
+    runs = 1
+    expect(
+      await buildOptionPractices(prepared, [{ games: [] }], breaks).catch(
+        (error: unknown) => error
+      )
+    ).equals(broken)
+  })
+
+  it('is canceled, never failed, by the abort or by the run’s own cancel', async () => {
+    const played = [
+      { games: [game(['hawks', 'owls'], 'far', '09:00', '10:00')] }
+    ]
+    const prepared = { input: engine, practices: [east] }
+    const canceled = async (
+      build: Build,
+      signal?: AbortSignal
+    ): Promise<void> => {
+      const error = await buildOptionPractices(prepared, played, build, {
+        signal
+      }).catch((failure: unknown) => failure)
+      expect(error).instanceOf(EngineFailureError)
+      expect(error).include({ failure: 'canceled' })
+    }
+    await canceled(async () => {
+      throw new EngineFailureError('canceled', 'Practice build canceled')
+    })
+    const stop = new AbortController()
+    await canceled(async () => {
+      stop.abort()
+      return none
+    }, stop.signal)
+    // Already stopped, it starts no run.
+    await canceled(async () => {
+      throw new Error('It started')
+    }, stop.signal)
+  })
+
+  describe('in short turns', () => {
+    const shown = Object.getOwnPropertyDescriptor(globalThis, 'document')
+    /** A page that shows or is hidden, or with null a phone, which has none. */
+    const stand = (visibilityState: string | null): void => {
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: visibilityState === null ? undefined : { visibilityState }
+      })
+      // Every step is a turn of its own.
+      let now = 0
+      mock.method(performance, 'now', () => (now += 100))
+    }
+    afterEach(() => {
+      mock.restoreAll()
+      if (shown === undefined) Reflect.deleteProperty(globalThis, 'document')
+      else Object.defineProperty(globalThis, 'document', shown)
+    })
+    const prepared = { input: engine, practices: [east] }
+    const played = [
+      { games: [game(['hawks', 'owls'], 'far', '09:00', '10:00')] }
+    ]
+
+    it('waits for no timer while the page is hidden, and for one on a page that shows and on a phone', async () => {
+      const timersOn = async (page: string | null): Promise<number> => {
+        stand(page)
+        const timers = mock.method(globalThis, 'setTimeout')
+        const [option] = await buildOptionPractices(
+          prepared,
+          played,
+          async () => none
+        )
+        expect(option).deep.equals(none)
+        const set = timers.mock.callCount()
+        mock.restoreAll()
+        return set
+      }
+      const visible = await timersOn('visible')
+      expect(visible).greaterThan(0)
+      expect(await timersOn(null)).equals(visible)
+      expect(await timersOn('hidden')).equals(0)
+    })
+
+    it('still gives others a turn while it is hidden, and stops at the abort in one', async () => {
+      stand('hidden')
+      const stop = new AbortController()
+      // Another task of the page's, which only runs between turns.
+      setImmediate(() => {
+        stop.abort()
+      })
+      const many = Array.from({ length: 4000 }, (_, index) =>
+        game([`home${index}`, `away${index}`], 'far', '09:00', '10:00')
+      )
+      const error = await buildOptionPractices(
+        prepared,
+        [{ games: many }],
+        async () => {
+          throw new Error('It started')
+        },
+        { signal: stop.signal }
+      ).catch((failure: unknown) => failure)
+      expect(error).include({ failure: 'canceled' })
+    })
+  })
+
+  describe('in a recalculation', () => {
+    const recalculated = async (
+      leagues: Array<typeof east>,
+      games: Game[],
+      practices: PlannedPractice[]
+    ): Promise<PracticeResult> => {
+      const [option] = await buildOptionPractices(
+        // The first game is the one placed again; the rest were kept.
+        {
+          input: engine,
+          practices: leagues,
+          keep: { games: games.slice(1), practices }
+        },
+        [{ games: games.slice(0, 1) }],
+        buildDevicePractices
+      )
+      const result = placedOf(option)
+      accepted(leagues, games, result)
+      return result
+    }
+
+    it('lets a game win over a kept practice, places that one again, and holds every other once', async () => {
+      const kept = [
+        practice('hawks'),
+        practice('owls', '16:00', 'west', tuesday),
+        practice('hawks', '16:00', 'east', '2027-03-08'),
+        practice('owls', '16:00', 'west', '2027-03-09')
+      ]
+      const { practices, shortfalls } = await recalculated(
+        [east],
+        [
+          game(['hawks', 'mets'], 'east', '16:00', '17:30'),
+          game(['owls', 'mets'], 'far', '16:00', '17:30', '2027-03-06')
+        ],
+        kept
+      )
+      expect(shortfalls).deep.equals([])
+      expect(practices).length(4)
+      expect(practices).includes.deep.members(kept.slice(1))
+      const again = practices.filter(
+        ({ key }) => !kept.slice(1).some(item => item.key === key)
+      )
+      expect(again).length(1)
+      expect(again[0].teamId).equals('hawks')
+      expect(again[0].startAt.slice(0, 10)).not.equals(monday)
+    })
+
+    /** One team that practices once, at 4 PM on one of these days, on a field. */
+    const single = (
+      { input: whole, ...rest }: typeof east,
+      id: string,
+      team: string,
+      fieldId = 'east',
+      weekdays = [1, 2]
+    ): typeof east => {
+      const hours = weekdays.map(weekday => ({
+        weekday,
+        start: '16:00',
+        end: '17:30'
+      }))
+      return {
+        ...rest,
+        input: {
+          ...whole,
+          fields: whole.fields
+            .filter(field => field.id === fieldId)
+            .map(field => ({
+              ...field,
+              availability: { ...field.availability, hours }
+            })),
+          divisions: [division(id, { teamIds: [team] })].map(item => ({
+            ...item,
+            settings: {
+              ...item.settings,
+              fieldIds: [fieldId],
+              blocks: item.settings.blocks.map(block => ({
+                ...block,
+                until: '2027-03-07',
+                hours
+              }))
+            }
+          }))
+        }
+      }
+    }
+
+    it('keeps one league’s displaced practice off the field another league’s kept one has', async () => {
+      const rays = practice('rays', '16:00', 'east', tuesday, 'summer')
+      const { practices, shortfalls } = await recalculated(
+        [single(east, 'spring', 'hawks'), single(west, 'summer', 'rays')],
+        [game(['hawks', 'mets'], 'east', '16:00', '17:30')],
+        [practice('hawks'), rays]
+      )
+      expect(practices).deep.equals([rays])
+      expect(shortfalls.map(({ teamId }) => teamId)).deep.equals(['hawks'])
+    })
+
+    it('places a later league’s kept practice anew, or not at all, where an earlier one without its coach rule has taken its time', async () => {
+      const spring = single(east, 'spring', 'hawks')
+      const summer = (weekdays: number[]): typeof east => {
+        const league = single(west, 'summer', 'rays', 'west', weekdays)
+        const headCoaches = { hawks: 'coach:1', rays: 'coach:1' }
+        return { ...league, input: { ...league.input, headCoaches } }
+      }
+      const rays = practice('rays', '16:00', 'west', tuesday, 'summer')
+      // The Hawks' practice can only go to Tuesday, when the Rays have theirs.
+      const over = [game(['hawks', 'mets'], 'east', '16:00', '17:30')]
+      const where = ({ practices }: PracticeResult): string[][] =>
+        practices.map(({ teamId, startAt }) => [teamId, startAt])
+
+      const moved = await recalculated([spring, summer([2, 3])], over, [
+        practice('hawks'),
+        rays
+      ])
+      expect(where(moved)).to.have.deep.members([
+        ['hawks', at(tuesday, '16:00')],
+        ['rays', at('2027-03-03', '16:00')]
+      ])
+      expect(moved.shortfalls).deep.equals([])
+
+      const short = await recalculated([spring, summer([2])], over, [
+        practice('hawks'),
+        rays
+      ])
+      expect(where(short)).deep.equals([['hawks', at(tuesday, '16:00')]])
+      expect(short.shortfalls.map(({ teamId }) => teamId)).deep.equals(['rays'])
+
+      // An option whose games leave the Hawks' practice be keeps both.
+      const options = await buildOptionPractices(
+        {
+          input: engine,
+          practices: [spring, summer([2, 3])],
+          keep: { games: [], practices: [practice('hawks'), rays] }
+        },
+        [{ games: over }, { games: [] }],
+        buildDevicePractices
+      )
+      expect(where(placedOf(options[0]))).to.have.deep.members(where(moved))
+      expect(placedOf(options[1]).practices).deep.equals([
+        practice('hawks'),
+        rays
+      ])
+    })
+
+    it('drops the later league’s of two kept practices whose teams have come to share a head coach', async () => {
+      const headCoaches = { hawks: 'coach:1', rays: 'coach:1' }
+      const coached = [east, west].map(league => ({
+        ...league,
+        input: { ...league.input, headCoaches }
+      }))
+      const rays = practice('rays', '16:00', 'west', monday, 'summer')
+      const { practices } = await recalculated(
+        coached,
+        [game(['cubs', 'mets'], 'far', '09:00', '10:00')],
+        [practice('hawks'), rays]
+      )
+      const keys = practices.map(({ key }) => key)
+      expect(keys).includes(practice('hawks').key)
+      expect(keys).not.includes(rays.key)
+      expect(practices).length(8)
+    })
   })
 })

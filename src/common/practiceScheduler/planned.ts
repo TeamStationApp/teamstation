@@ -32,8 +32,23 @@ export interface Planned {
   zones: Readonly<Record<string, string>>
 }
 
-const dayOf = (instant: number, zone: string): string =>
-  gameCalendarDay(new Date(instant).toISOString(), zone)
+/**
+ * Reads the local day of instants. Practices share their starts, and reading a
+ * day is slow, so each is kept for as long as the reader is.
+ */
+function dayReader(): (instant: number, zone: string) => string {
+  const zones = new Map<string, Map<number, string>>()
+  return (instant, zone) => {
+    let days = zones.get(zone)
+    if (days === undefined) zones.set(zone, (days = new Map()))
+    let day = days.get(instant)
+    if (day === undefined) {
+      day = gameCalendarDay(new Date(instant).toISOString(), zone)
+      days.set(instant, day)
+    }
+    return day
+  }
+}
 
 const bufferMs = (
   buffers: Planned['buffers'],
@@ -74,6 +89,7 @@ export function* withPlannedSteps(
   input: PracticeInput,
   { games, practices, buffers, zones }: Planned
 ): Generator<void, PracticeInput> {
+  const dayOf = dayReader()
   const fields = new Set(input.fields.map(field => field.id))
   const fieldBusy = [...input.fieldBusy]
   const teamBusy = [...input.teamBusy]
@@ -220,6 +236,7 @@ export function displacedBy(
   practices: readonly PlannedPractice[],
   { buffers, fieldZones, sharedCoaches }: DisplacementContext
 ): Array<{ practice: PlannedPractice; cause: DisplacementCause }> {
+  const dayOf = dayReader()
   const start = Date.parse(game.startAt)
   const end = Date.parse(game.endAt)
   const closes = start - bufferMs(buffers, game)

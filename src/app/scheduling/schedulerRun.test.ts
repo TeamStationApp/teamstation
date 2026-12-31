@@ -7,8 +7,10 @@ import type {
   CrossSchedule,
   ScheduleSetup
 } from '../../common/divisionScheduling'
+import { asPracticeSettings } from '../../common/practiceSettings'
 import type { SeasonSummary } from '../../common/seasons'
 import { TEAM_TINTS } from '../../common/teamTints'
+import { savePracticeDraft } from '../screens/practiceSettingsWrites'
 import {
   addRunLeague,
   changeRunGroup,
@@ -490,6 +492,44 @@ describe('the run of a league’s next schedule', () => {
     readRunLeagues(client, WEST, { fresh: true })
     await pause(20)
     expect(reads.slice(4)).deep.equals([`${EAST} szn_past`])
+  })
+
+  it('reads an added league once the practice saves on their way have landed, one that failed among them', async () => {
+    const { client, reads } = server({
+      leagues: [{ leagueId: EAST, seasonId: 'szn_now' }],
+      groups: [],
+      countInBoth: true
+    })
+    const saves: Array<(failure?: Error) => void> = []
+    client.savePracticeSettings = async (_id, draft) => {
+      await new Promise<void>((resolve, reject) => {
+        saves.push(failure => {
+          if (failure == null) resolve()
+          else reject(failure)
+        })
+      })
+      return draft
+    }
+    await readSchedulerRun(client, WEST, 'szn_now')
+    reads.length = 0
+    for (const failure of [undefined, new Error('down')]) {
+      savePracticeDraft(client, 'sea_e', asPracticeSettings({})).then(
+        () => {
+          markLeagueChanged(client, EAST)
+        },
+        () => undefined
+      )
+      readRunLeagues(client, WEST, { fresh: true })
+      await pause(20)
+      expect(reads).deep.equals([])
+      saves.pop()?.(failure)
+      await pause(20)
+      // What the save marked is in that answer: it is not read again.
+      readRunLeagues(client, WEST)
+      await pause(20)
+      expect(reads).deep.equals([`${EAST} szn_now`])
+      reads.length = 0
+    }
   })
 
   it('reads a league again on the next return after a read of it failed, its old setup on show meanwhile', async () => {
