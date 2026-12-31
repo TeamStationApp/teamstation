@@ -1,4 +1,4 @@
-import React, { useRef } from 'react'
+import React, { useMemo, useRef } from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -26,6 +26,7 @@ import { ReducedCrossFade } from '../components/ReducedCrossFade'
 import { Reveal } from '../components/Reveal'
 import { TickerText } from '../components/TickerText'
 import { usePaneWidth } from '../components/useBreakpoint'
+import { useManyChanged } from '../components/useManyChanged'
 import { lstrings } from '../locales/strings'
 import { cacheStyles } from '../theme/ThemeContext'
 import type { Theme } from '../theme/types'
@@ -137,10 +138,28 @@ function OfficialResultLine({
  * A coach reads his own team's first (`first`), whatever the width, and
  * before the game an empty line score over "The game has not started", so
  * his first look is never a blank page.
+ *
+ * A game's box is read again as it is scored, reopened and ended. The line
+ * score, each table and the key then grow in and shrink away, one that goes
+ * with its last lines, and what follows moves with them. A figure that changes
+ * fades in its cell; once many lines do, as on coming back to it after an
+ * inning away, the tables cross-fade as one.
  */
 export function BoxScore(props: BoxScoreProps): React.ReactElement {
   const { game, box, theme, sideBySide, first, lineups, onOpenPlayer } = props
   const styles = getStyles(theme)
+  const gap = theme.rem(theme.spaceMdRem)
+
+  const many = useManyChanged(useMemo(() => wordsOf(box), [box]))
+
+  const notStarted =
+    first != null && game.linescore == null && !game.nonMemberView
+  const lined = game.linescore != null || notStarted
+  const lineScore = (
+    <Reveal shown={lined} gapAfter={gap}>
+      {lined && <LineScore game={game} theme={theme} empty={notStarted} />}
+    </Reveal>
+  )
 
   // A forfeit decides the game whatever the innings say, so it is said first.
   const official = <OfficialResultLine game={game} theme={theme} />
@@ -150,7 +169,7 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
     return (
       <View style={styles.boxScore}>
         {official}
-        <LineScore game={game} theme={theme} />
+        {lineScore}
         {props.membershipAccess ?? (
           <Text accessibilityRole="alert" style={styles.notice}>
             {lstrings.box_score_members_only}
@@ -208,6 +227,7 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
 
   const tables = (side: (typeof sides)[number]): React.ReactElement => {
     const { batting, pitching, teamLine } = rowsOf(side)
+    const pitched = pitching.length > 0 || teamLine != null
     // The division the line counts in, as the server named it beside its
     // average: the Player screen it opens reads the same one. A server older
     // than that names none, and the game's own stands in.
@@ -237,35 +257,46 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
     // what is below it moves through the layout.
     return (
       <Reveal resizes testID={`box-side-${side.key}`}>
-        <View style={styles.boxSide}>
-          <BattingTable
-            name={side.name}
-            rows={batting}
-            flags={flags}
-            theme={theme}
-            onOpenPlayer={open}
-          />
-          <PitchingTable
-            name={side.name}
-            rows={pitching}
-            teamLine={teamLine}
-            flags={flags}
-            theme={theme}
-            onOpenPlayer={open}
-          />
-        </View>
+        <Reveal shown={batting.length > 0}>
+          {batting.length > 0 && (
+            <BattingTable
+              name={side.name}
+              rows={batting}
+              flags={flags}
+              theme={theme}
+              onOpenPlayer={open}
+            />
+          )}
+        </Reveal>
+        {/* Between the two, whichever of them comes or goes. */}
+        <Reveal shown={batting.length > 0 && pitched}>
+          <View style={{ height: gap }} />
+        </Reveal>
+        <Reveal shown={pitched}>
+          {pitched && (
+            <PitchingTable
+              name={side.name}
+              rows={pitching}
+              teamLine={teamLine}
+              flags={flags}
+              theme={theme}
+              onOpenPlayer={open}
+            />
+          )}
+        </Reveal>
       </Reveal>
     )
   }
 
-  const notStarted = first != null && game.linescore == null
+  const keyed =
+    box.batting.length > 0 || box.pitching.length > 0 || first != null
   return (
     <View style={styles.boxScore}>
       {official}
-      <LineScore game={game} theme={theme} empty={notStarted} />
-      {notStarted && (
+      {lineScore}
+      <Reveal shown={notStarted} gapBefore={gap}>
         <Text style={styles.notice}>{lstrings.box_score_not_started}</Text>
-      )}
+      </Reveal>
 
       {/*
         With Reduce Motion on, a row joining or leaving a side fades the old
@@ -276,35 +307,37 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
         style={styles.boxScore}
         testID="box-tables"
       >
-        {first != null ? (
-          <View style={styles.boxSide}>
-            {[...sides]
-              .sort((a, b) => (a.key === first ? -1 : b.key === first ? 1 : 0))
-              .map(side => (
+        <InPlaceFade id={String(many)}>
+          {first != null ? (
+            <View style={styles.boxSide}>
+              {[...sides]
+                .sort((a, b) =>
+                  a.key === first ? -1 : b.key === first ? 1 : 0
+                )
+                .map(side => (
+                  <View key={side.key}>{tables(side)}</View>
+                ))}
+            </View>
+          ) : sideBySide ? (
+            <View style={styles.boxColumns}>
+              {sides.map(side => (
+                <View key={side.key} style={styles.boxColumn}>
+                  {tables(side)}
+                </View>
+              ))}
+            </View>
+          ) : (
+            // One long column rather than a row of pills. Four tables of nine
+            // rows is a scroll, not a decision, and a pill for each is four
+            // taps to read what one thumb can.
+            <View style={styles.boxSide}>
+              {[...sides].reverse().map(side => (
                 <View key={side.key}>{tables(side)}</View>
               ))}
-          </View>
-        ) : sideBySide ? (
-          <View style={styles.boxColumns}>
-            {sides.map(side => (
-              <View key={side.key} style={styles.boxColumn}>
-                {tables(side)}
-              </View>
-            ))}
-          </View>
-        ) : (
-          // One long column rather than a row of pills. Four tables of nine
-          // rows is a scroll, not a decision, and a pill for each is four
-          // taps to read what one thumb can.
-          <View style={styles.boxSide}>
-            {[...sides].reverse().map(side => (
-              <View key={side.key}>{tables(side)}</View>
-            ))}
-          </View>
-        )}
-        {(box.batting.length > 0 ||
-          box.pitching.length > 0 ||
-          first != null) && (
+            </View>
+          )}
+        </InPlaceFade>
+        <Reveal shown={keyed} gapBefore={gap}>
           <StatsKey
             kind="box"
             flags={flags}
@@ -314,10 +347,30 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
               'E'
             ]}
           />
-        )}
+        </Reveal>
       </ReducedCrossFade>
     </View>
   )
+}
+
+/** The figures of each line of the tables. */
+function wordsOf(box: BoxScoreData | undefined): ReadonlyMap<string, string> {
+  const words = new Map<string, string>()
+  const say = <T extends BattingLine | PitchingRow>(
+    table: string,
+    rows: readonly T[],
+    columns: ReadonlyArray<StatColumn<T>>
+  ): void => {
+    rows.forEach((row, index) => {
+      words.set(
+        [table, row.teamId, row.userId ?? index].join(' '),
+        columns.map(column => column.value(row)).join(' ')
+      )
+    })
+  }
+  say<BattingLine>('batting', box?.batting ?? [], allBattingColumns)
+  say('pitching', box?.pitching ?? [], allPitchingColumns)
+  return words
 }
 
 /**
@@ -487,6 +540,7 @@ function LineScore(props: {
         nameWidth={LINE_NAME_MIN_REM}
         nameMaxWidth={(LINE_NAME_MAX_SHARE * paneWidth) / theme.rem(1)}
         columnWidth={2}
+        eases
         headBackground={theme.cardBackgroundColor}
         nameBackground={theme.cardBackgroundColor}
         name={row => (
@@ -601,9 +655,8 @@ function BattingTable(props: {
   flags: StatFlags
   theme: Theme
   onOpenPlayer?: (userId: string, name: string) => void
-}): React.ReactElement | null {
+}): React.ReactElement {
   const { name, rows, flags, theme, onOpenPlayer } = props
-  if (rows.length === 0) return null
   const styles = getStyles(theme)
   // The server preserves each side’s first plate-appearance order.
   return (
@@ -619,6 +672,7 @@ function BattingTable(props: {
         rowLabel={line => line.shortName ?? ''}
         compact
         nameWidth={PLAYER_NAME_REM}
+        eases
         headBackground={theme.backgroundColor}
         nameBackground={theme.backgroundColor}
         total={{
@@ -701,9 +755,8 @@ function PitchingTable(props: {
   flags: StatFlags
   theme: Theme
   onOpenPlayer?: (userId: string, name: string) => void
-}): React.ReactElement | null {
+}): React.ReactElement {
   const { name, rows: pitchers, teamLine, flags, theme, onOpenPlayer } = props
-  if (pitchers.length === 0 && teamLine == null) return null
   const styles = getStyles(theme)
   const rows: PitchingTableRow[] =
     teamLine == null ? pitchers : [...pitchers, teamLineRow(teamLine)]
@@ -724,6 +777,7 @@ function PitchingTable(props: {
         rowLabel={line => line.shortName ?? ''}
         compact
         nameWidth={PLAYER_NAME_REM}
+        eases
         headBackground={theme.backgroundColor}
         nameBackground={theme.backgroundColor}
         total={{
