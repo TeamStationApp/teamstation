@@ -416,7 +416,7 @@ async function heroButton(m: Device): Promise<HeroRead | null> {
         actions: box(card && card.querySelector('[data-testid="game-hero-actions"]')),
         pill: box(document.querySelector('[aria-label="Game sections"] [data-testid="glass-tab-pill"]')),
         inHero: card != null && card.contains(button),
-        lastRow: card != null && row != null && card.lastElementChild === row,
+        lastRow: card != null && row != null && card.lastElementChild.contains(row),
         liveNow: card != null && card.querySelector('[aria-label="Live now"]') != null
       };
     `

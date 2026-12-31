@@ -48,10 +48,25 @@ const viewer = mint()
 
 /** Every statement the route's pool runs, by its text. */
 const statements: string[] = []
+/** Run once, when the first read of the game's lines or of their state has answered. */
+let betweenReads: (() => Promise<void>) | undefined
 class CountingClient extends Client {
   override query(...args: any[]): any {
-    if (typeof args[0] === 'string') statements.push(args[0])
-    return (super.query as (...given: any[]) => any)(...args)
+    const [text] = args
+    if (typeof text === 'string') statements.push(text)
+    const answer = (super.query as (...given: any[]) => any)(...args)
+    const act = betweenReads
+    if (
+      act == null ||
+      typeof text !== 'string' ||
+      !/"(game_player_stats|game_stats_state)"/.test(text)
+    )
+      return answer
+    betweenReads = undefined
+    return answer.then(async (rows: unknown) => {
+      await act()
+      return rows
+    })
   }
 }
 /** The ordered plays query: the game's plays, as the box score orders them. */
@@ -328,6 +343,42 @@ describe('GET /games/:gameId/box-score stats', function () {
       detail: 'constraint violation',
       builtAt: null
     })
+  })
+
+  it('never marks as built the lines a build replaced while they were read', async function () {
+    const hits = async (h: number): Promise<void> => {
+      await db!
+        .updateTable('game_player_stats')
+        .set({ h })
+        .where('game_id', '=', gameId)
+        .where('gumbo_id', '=', batter)
+        .execute()
+    }
+    const state = async (status: 'pending' | 'built'): Promise<void> => {
+      await db!
+        .updateTable('game_stats_state')
+        .set({ status, detail: null })
+        .where('game_id', '=', gameId)
+        .execute()
+    }
+    const told = async (): Promise<unknown> => {
+      const box = await ask()
+      return [box.stats?.status, box.batting.map(({ h }) => h)]
+    }
+    await state('pending')
+    try {
+      betweenReads = async () => {
+        await hits(2)
+        await state('built')
+      }
+      // Whoever reads it asks again, and then has the build's lines as built.
+      expect(await told()).deep.equals(['pending', [2]])
+      expect(betweenReads, 'a build landed between the reads').equals(undefined)
+      expect(await told()).deep.equals(['built', [2]])
+    } finally {
+      betweenReads = undefined
+      await hits(1)
+    }
   })
 
   it('batting and pitching lines match battingLines/pitchingLines of the rows', async function () {

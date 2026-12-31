@@ -11,7 +11,13 @@ import Animated, {
 
 import { steadily } from '../../test/steadyClock'
 import { byTestId, render, rerender, unmount } from '../../test/tessTestKit'
-import { FADE_EASE, FADE_IN, FADE_OUT, useEasedValue } from './presenceMotion'
+import {
+  END_SLIDE,
+  FADE_EASE,
+  FADE_IN,
+  FADE_OUT,
+  useEasedValue
+} from './presenceMotion'
 
 describe('a shade that eases where it stands', () => {
   let reached: Array<[number, number]> = []
@@ -147,4 +153,57 @@ describe('the fades of what comes and goes in place', () => {
       for (let step = FRAMES / 2 + 1; step < FRAMES; step++)
         expect(steps[step]).lessThan(steps[step - 1])
     })
+})
+
+describe('a view held to its end edge, on a phone', () => {
+  /** Where its end edge stands at the slide's start, half way and at its end. */
+  const edges = (
+    from: { x: number; width: number },
+    to: { x: number; width: number }
+  ): number[] => {
+    const slide = END_SLIDE.build() as unknown as (values: object) => {
+      initialValues: Record<'originX' | 'originY' | 'width' | 'height', number>
+      animations: Record<'originX' | 'originY', AnimationObject<number>>
+    }
+    const { initialValues: start, animations } = slide({
+      currentOriginX: from.x,
+      currentOriginY: 4,
+      currentWidth: from.width,
+      currentHeight: 20,
+      targetOriginX: to.x,
+      targetOriginY: 4,
+      targetWidth: to.width,
+      targetHeight: 22
+    })
+    // Its size is the new one at once, and is not eased.
+    expect([start.width, start.height]).deep.equals([to.width, 22])
+    expect(Object.keys(animations)).deep.equals(['originX', 'originY'])
+    const { originX } = animations
+    originX.onStart(originX, start.originX, 0, null)
+    return [
+      start.originX,
+      ...[100, 200].map(at => {
+        originX.onFrame(originX, at)
+        return originX.current!
+      })
+    ].map(left => left + to.width)
+  }
+
+  it('does not move as its words change their width, wider or narrower', () => {
+    const final = { x: 223, width: 48 }
+    const inProgress = { x: 182, width: 89 }
+    expect(edges(final, inProgress)).deep.equals([271, 271, 271])
+    expect(edges(inProgress, final)).deep.equals([271, 271, 271])
+  })
+
+  it('slides from where that edge stood as something comes beside it', () => {
+    for (const was of [48, 89]) {
+      const [start, half, end] = edges(
+        { x: 319 - was, width: was },
+        { x: 182, width: 89 }
+      )
+      expect([start, end]).deep.equals([319, 271])
+      expect(half).within(271, 300)
+    }
+  })
 })
