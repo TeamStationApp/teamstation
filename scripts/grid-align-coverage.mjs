@@ -1,7 +1,7 @@
-// Test infrastructure: the multi-angle grid's alignment suites, measured on
-// exactly one committed revision, then the changed-line gate for
-// src/app/player/multiCam.
-import { spawnSync } from 'node:child_process'
+// Test infrastructure: the multi-angle grid's alignment and bar suites,
+// measured on exactly one committed revision, then the changed-line gate for
+// src/app/player/multiCam, its .ts and .tsx files.
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   mkdirSync,
   readdirSync,
@@ -23,7 +23,12 @@ const {
   coverageSource,
   verifyCoverageSource
 } = require('./coverage-provenance.cjs')
-const base = process.env.TS_COVERAGE_BASE ?? 'origin/develop'
+// Measure the branch's own changes even when its target has moved on.
+const base = execFileSync(
+  'git',
+  ['merge-base', process.env.TS_COVERAGE_BASE ?? 'origin/develop', 'HEAD'],
+  { encoding: 'utf8' }
+).trim()
 const cwd = process.cwd()
 const source = coverageSource(cwd, base)
 const report = resolve('coverage/gridAlign')
@@ -53,8 +58,8 @@ run(
   ],
   env
 )
-// The grid's hook suite runs as a bundle, as the app does; its source map
-// joins the same revision's counters. Nothing is shaken out of it: code
+// The grid's hook and bar suites run as a bundle, as the app does; its source
+// map joins the same revision's counters. Nothing is shaken out of it: code
 // the bundle drops has no counters of its own, and c8 counts a source line
 // with no generated code as covered, which would cover every line of a
 // function this suite never reaches whatever the other suites say.
@@ -71,7 +76,10 @@ await build({
       'react-native-web/dist/modules/AssetRegistry'
   },
   stdin: {
-    contents: `import './src/app/player/multiCam/useMultiCam.test.tsx'`,
+    contents: [
+      `import './src/app/player/multiCam/useMultiCam.test.tsx'`,
+      `import './src/app/player/multiCam/barParts.test.tsx'`
+    ].join('\n'),
     resolveDir: cwd,
     sourcefile: 'grid-align-test.ts'
   },
@@ -150,6 +158,8 @@ run('node_modules/.bin/c8', [
   temp,
   '--include',
   'src/app/player/multiCam/*.ts',
+  '--include',
+  'src/app/player/multiCam/*.tsx',
   '--exclude',
   '**/*.test.*'
 ])
@@ -165,6 +175,8 @@ run(process.execPath, [
   '90',
   '--ext',
   '.ts',
+  '--ext',
+  '.tsx',
   '--exclude',
   '**/*.test.*',
   'src/app/player/multiCam'
