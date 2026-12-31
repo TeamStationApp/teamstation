@@ -48,6 +48,8 @@ interface SwappedProps {
   swapKey: string
   /** The content's own look: its gaps. */
   style?: StyleProp<ViewStyle>
+  /** On while a press between its children goes to what it lies over. */
+  letsThrough?: boolean
   children: React.ReactNode
 }
 
@@ -57,7 +59,9 @@ interface SwappedProps {
  * the old one's to the new one's. The first content stands at once: it comes
  * with what it is drawn in. With Reduce Motion on, only the fades play.
  */
-export function Swapped(props: SwappedProps): React.ReactElement {
+export function Swapped(
+  props: Omit<SwappedProps, 'letsThrough'>
+): React.ReactElement {
   return (
     <Reveal resizes>
       <CrossFade {...props} />
@@ -69,6 +73,7 @@ export function Swapped(props: SwappedProps): React.ReactElement {
 export function CrossFade({
   swapKey,
   style,
+  letsThrough = false,
   children
 }: SwappedProps): React.ReactElement {
   const [{ key, id, leaving }, setDrawn] = useState<{
@@ -92,13 +97,14 @@ export function CrossFade({
     }))
   }, [])
   return (
-    <View>
+    <View pointerEvents={letsThrough ? 'box-none' : undefined}>
       {[...leaving, { id, children }].map(content => (
         <Layer
           key={content.id}
           id={content.id}
           leaving={content.id !== id}
           style={style}
+          letsThrough={letsThrough}
           onGone={gone}
         >
           {content.children}
@@ -113,12 +119,14 @@ function Layer({
   id,
   leaving,
   style,
+  letsThrough,
   onGone,
   children
 }: {
   id: number
   leaving: boolean
   style?: StyleProp<ViewStyle>
+  letsThrough: boolean
   onGone: (id: number) => void
   children: React.ReactNode
 }): React.ReactElement {
@@ -136,6 +144,7 @@ function Layer({
   return (
     <Animated.View
       aria-hidden={leaving}
+      pointerEvents={letsThrough && !leaving ? 'box-none' : undefined}
       style={[
         style,
         leaving && {

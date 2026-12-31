@@ -15,6 +15,7 @@ import {
 } from '../../common/replay/replayBoxScore'
 import { ordinal } from '../../common/scoring/lineup'
 import { scaledSize } from '../components/FrozenNameTable'
+import { Reveal } from '../components/Reveal'
 import { useInsets } from '../platform/safeArea'
 import {
   replayBattingLabels,
@@ -42,8 +43,12 @@ const COLUMN = 30
  * The replay's box score as of the step on screen: the line score, then each
  * side's batters in batting order and pitchers in the order they pitched, on
  * the scoring screen's dark green.
+ * Kept while its props are: scoring draws the panel beside it again on every
+ * tick and drag frame.
  */
-export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
+export const ReplayBoxScore = React.memo(function ReplayBoxScore(
+  props: ReplayBoxScoreProps
+): React.ReactElement {
   const { box } = props
   const theme = useTheme()
   const insets = useInsets()
@@ -184,25 +189,33 @@ export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
       text('Totals', { width: NAME, strong: true }),
       ...cells.map(cell => text(cell, { strong: true }))
     ])
+  /**
+   * A side's two tables. The lines of one that had none grow in under their
+   * heading, as a roster read late fills the side, and shrink out as they were.
+   */
   const team = (side: ReplaySide): React.ReactElement => {
     const hitting = battingTotals(side.batting)
     const throwing = pitchingTotals(side.pitching)
     return (
       <View key={side.name}>
         {heading(`${side.name} batting`, 'Batter', replayBattingLabels)}
-        {side.batting.map(line =>
-          row(`b${line.id}`, line.current, [
-            nameCell(line.id, line.name, `${line.sub ? '  ' : ''}${line.name}`),
-            text(line.ab),
-            text(line.r),
-            text(line.h),
-            text(line.rbi),
-            text(line.bb),
-            text(line.k)
-          ])
-        )}
-        {side.batting.length > 0 &&
-          totalsRow(`b-totals-${side.name}`, [
+        <Reveal shown={side.batting.length > 0} eases>
+          {side.batting.map(line =>
+            row(`b${line.id}`, line.current, [
+              nameCell(
+                line.id,
+                line.name,
+                `${line.sub ? '  ' : ''}${line.name}`
+              ),
+              text(line.ab),
+              text(line.r),
+              text(line.h),
+              text(line.rbi),
+              text(line.bb),
+              text(line.k)
+            ])
+          )}
+          {totalsRow(`b-totals-${side.name}`, [
             hitting.ab,
             hitting.r,
             hitting.h,
@@ -210,23 +223,24 @@ export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
             hitting.bb,
             hitting.k
           ])}
+        </Reveal>
         {heading(`${side.name} pitching`, 'Pitcher', replayPitchingLabels)}
-        {side.pitching.map(line =>
-          row(`p${line.id}`, line.current, [
-            nameCell(line.id, line.name),
-            text(line.ip),
-            text(line.h),
-            text(line.r),
-            text(line.er),
-            text(line.bb),
-            text(line.k),
-            text(line.hbp ?? '—'),
-            text(line.pc ?? '—'),
-            text(line.strikes ?? '—')
-          ])
-        )}
-        {side.pitching.length > 0 &&
-          totalsRow(`p-totals-${side.name}`, [
+        <Reveal shown={side.pitching.length > 0} eases>
+          {side.pitching.map(line =>
+            row(`p${line.id}`, line.current, [
+              nameCell(line.id, line.name),
+              text(line.ip),
+              text(line.h),
+              text(line.r),
+              text(line.er),
+              text(line.bb),
+              text(line.k),
+              text(line.hbp ?? '—'),
+              text(line.pc ?? '—'),
+              text(line.strikes ?? '—')
+            ])
+          )}
+          {totalsRow(`p-totals-${side.name}`, [
             throwing.ip,
             throwing.h,
             throwing.r,
@@ -237,6 +251,7 @@ export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
             throwing.pc ?? '—',
             throwing.strikes ?? '—'
           ])}
+        </Reveal>
       </View>
     )
   }
@@ -330,4 +345,4 @@ export function ReplayBoxScore(props: ReplayBoxScoreProps): React.ReactElement {
       <StatsKey kind="box" columns={replayBoxLabels} color={surface.text} />
     </ScrollView>
   )
-}
+})

@@ -587,18 +587,27 @@ function pipeline(ctx: HarnessContext): Suite {
       })
   }
   async function finishAtBat(page: Page): Promise<void> {
+    // One on its way out, in a box hidden from a reader, is no longer to press.
     await page.waitForFunction(
       () => {
         const ball = document.querySelector('[aria-label="Ball"]')
         return (
-          document.querySelector('[aria-label="Finish at-bat"]') != null ||
+          document.querySelector(
+            '[aria-label="Finish at-bat"]:not([aria-hidden="true"] *)'
+          ) != null ||
           (ball != null && ball.getAttribute('aria-disabled') !== 'true')
         )
       },
       { timeout: 30000 }
     )
-    if ((await page.$('[aria-label="Finish at-bat"]')) != null)
-      await page.locator('[aria-label="Finish at-bat"]').click()
+    if (
+      (await page.$(
+        '[aria-label="Finish at-bat"]:not([aria-hidden="true"] *)'
+      )) != null
+    )
+      await page
+        .locator('[aria-label="Finish at-bat"]:not([aria-hidden="true"] *)')
+        .click()
   }
 
   /** One frame, so the screen has taken the key before the next one. */

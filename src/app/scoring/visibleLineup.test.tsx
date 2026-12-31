@@ -16,7 +16,11 @@ import { ThemeProvider } from '../theme/ThemeContext'
 import { startingSetup, teamsOf } from './developmentSession'
 import { gameFixture } from './isUnscoredGame.test'
 import { ScoringScreen } from './ScoringScreen'
-import { memoryStore, type ScoringSource } from './scoringSource'
+import {
+  memoryStore,
+  type OpenOptions,
+  type ScoringSource
+} from './scoringSource'
 
 let root: Root | undefined
 // eslint-disable-next-line @typescript-eslint/unbound-method
@@ -70,9 +74,14 @@ function entries(first: number): RosterEntry[] {
 
 /**
  * A scoring screen on a game whose visitors are still the roster order a
- * blind save left, and whose default the scorekeeper can read.
+ * blind save left, and whose default the scorekeeper can read: as the screen
+ * opens, or, with `late`, only once the open reads the game again or `land`
+ * is called.
  */
-async function openBlind(): Promise<{ session: () => ScoringSession }> {
+async function openBlind(late?: 'during' | 'after'): Promise<{
+  session: () => ScoringSession
+  land: () => Promise<void>
+}> {
   const away = entries(101)
   const home = entries(201)
   const setup = startingSetup(gameFixture, away, home)
@@ -111,8 +120,12 @@ async function openBlind(): Promise<{ session: () => ScoringSession }> {
     ) as Lineup['defense']
   }
   let opened: ScoringSession | undefined
+  let tell: OpenOptions['onDefaults']
+  const read = { away: reversed, home: null }
   const source: ScoringSource = {
-    open: async () => {
+    open: async (_game, _away, _home, _held, options) => {
+      tell = options?.onDefaults
+      if (late === 'during') tell?.(read, false, {})
       opened = await ScoringSession.open(
         store,
         'g1',
@@ -129,7 +142,8 @@ async function openBlind(): Promise<{ session: () => ScoringSession }> {
     throw new Error('none')
   }
   client.defaultLineup = async teamId => {
-    if (teamId !== gameFixture.awayTeamId) throw new Error('no default')
+    if (late != null || teamId !== gameFixture.awayTeamId)
+      throw new Error('no default')
     return { lineup: reversed, fromGameId: null, setAt: null }
   }
   HTMLCanvasElement.prototype.getContext = (() => null) as typeof getContext
@@ -153,7 +167,15 @@ async function openBlind(): Promise<{ session: () => ScoringSession }> {
   expect(document.querySelector('[aria-label="Ball"]'), 'loaded').not.equals(
     null
   )
-  return { session: () => opened! }
+  return {
+    session: () => opened!,
+    land: async () => {
+      await act(async () => {
+        tell?.(read, false, {})
+      })
+      await settle()
+    }
+  }
 }
 
 describe('a scorekeeper shown a default left unseen', function () {
@@ -189,21 +211,27 @@ describe('a scorekeeper shown a default left unseen', function () {
     expect(ids[ids.length - 1]).equals(102)
   })
 
-  it('scores the first pitch from that default', async function () {
-    const { session } = await openBlind()
-    expect(session().actions).length(1)
-    await click('Ball')
-    const added = session().actions.slice(1)
-    expect(added.map(action => action.type)).deep.equals(['lineup', 'pitch'])
-    const roster = added[0]
-    if (roster.type !== 'lineup' || roster.setup == null)
-      throw new Error('lineup')
-    expect(roster.confirmed).deep.equals(['away'])
-    expect(roster.shown).equals(true)
-    expect(
-      roster.setup.sides.away.battingOrder.map(
-        id => roster.setup!.players[id].id
-      )[0]
-    ).equals(109)
-  })
+  for (const [when, late] of [
+    ['read as the screen opens', undefined],
+    ['read by the open itself', 'during'],
+    ['read after the screen has opened', 'after']
+  ] as const)
+    it(`scores the first pitch from that default, ${when}`, async function () {
+      const { session, land } = await openBlind(late)
+      if (late === 'after') await land()
+      expect(session().actions).length(1)
+      await click('Ball')
+      const added = session().actions.slice(1)
+      expect(added.map(action => action.type)).deep.equals(['lineup', 'pitch'])
+      const roster = added[0]
+      if (roster.type !== 'lineup' || roster.setup == null)
+        throw new Error('lineup')
+      expect(roster.confirmed).deep.equals(['away'])
+      expect(roster.shown).equals(true)
+      expect(
+        roster.setup.sides.away.battingOrder.map(
+          id => roster.setup!.players[id].id
+        )[0]
+      ).equals(109)
+    })
 })

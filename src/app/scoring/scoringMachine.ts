@@ -686,21 +686,28 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       ? state
       : { ...state, presentationEnabled: event.enabled }
   if (event.type === 'PLAN_INNING') return planInning(state, event)
-  if (event.type === 'RESET')
+  if (event.type === 'RESET') {
+    const resumed = resumedScoringState(
+      event.session,
+      event.log,
+      state.presentationEnabled,
+      { following: event.following }
+    )
     return {
-      ...resumedScoringState(
-        event.session,
-        event.log,
-        state.presentationEnabled,
-        { following: event.following }
-      ),
+      ...resumed,
       ...inningStartOf(state),
       generation: state.generation + 1,
       ...(event.readOnly === true ? { readOnly: true } : {}),
       ...(event.keepHistory === true
         ? {
             past: state.past,
-            checkpoints: state.checkpoints,
+            // With nothing logged, the game starts as this reset gives it,
+            // not as it stood before a lineup was filled: an Undo to the
+            // start comes back here.
+            checkpoints:
+              resumed.log.length === 0
+                ? checkpointsFor(resumed)
+                : state.checkpoints,
             ...(state.dictation == null ? {} : { dictation: state.dictation }),
             ...(state.celebration == null
               ? {}
@@ -708,6 +715,7 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
           }
         : {})
     }
+  }
   if (event.type === 'END_GAME')
     return accepted(state, 'End game', next => {
       act(next, { type: 'gameFlow', kind: 'endGame' })

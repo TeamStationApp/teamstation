@@ -28,9 +28,12 @@ import Animated, {
 import type { TagTarget } from '../../common/eventTags'
 import type { GameState } from '../../common/scoring/state'
 import { ButtonIcon } from '../components/ButtonIcon'
+import { DisabledFade } from '../components/DisabledFade'
+import { FadeLayers } from '../components/FadeLayers'
 import { GlassView } from '../components/GlassView'
 import { PillButton } from '../components/PillTabs'
 import { EASE_OUT } from '../components/presenceMotion'
+import { useSwappedOut } from '../components/Swapped'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
 import { controlDim } from '../scoring/controlDim'
@@ -145,6 +148,8 @@ export interface BaseballScreenProps {
   walkUpControl?: React.ReactNode
   /** Sits directly above the column that holds Bunt and Swing. */
   dictationControl?: React.ReactNode
+  /** The dictation control is off the screen for now; its place is kept. */
+  dictationAway?: boolean
   /**
    * Sits in the top-left corner, ending left of the menu button; with the
    * speaker, between it and the menu button.
@@ -559,6 +564,73 @@ function StripLine({
   )
 }
 
+/**
+ * Around a scoring button: on the phones it eases the button between dim and
+ * lit, filling its place in the row. In a browser the button dims by itself
+ * (`controlDim`), and this draws nothing of its own.
+ */
+function PhoneFade({
+  disabled,
+  children
+}: {
+  disabled: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  if (Platform.OS === 'web') return <>{children}</>
+  return (
+    <DisabledFade disabled={disabled} style={{ flex: 1 }}>
+      {children}
+    </DisabledFade>
+  )
+}
+
+/** A control of the row over the buttons, in the middle of its box's height. */
+function RowControl({
+  children
+}: {
+  children: React.ReactNode
+}): React.ReactElement {
+  const leaving = useSwappedOut()
+  return (
+    <View
+      // Leaving, it takes no taps again under a box that takes none.
+      pointerEvents={leaving ? 'none' : 'box-none'}
+      style={{ flex: 1, justifyContent: 'center' }}
+    >
+      {children}
+    </View>
+  )
+}
+
+/** The Done over the buttons, which eases between dark and lit. */
+function DonePill({
+  finishLabel = lstrings.scoring_finish_at_bat,
+  canFinish = false,
+  onFinish
+}: Pick<
+  BaseballScreenProps,
+  'finishLabel' | 'canFinish' | 'onFinish'
+>): React.ReactElement {
+  const leaving = useSwappedOut()
+  return (
+    <DisabledFade disabled={!canFinish}>
+      <PillButton
+        testID="scoring-done-pill"
+        fitLabel
+        dims={false}
+        label={lstrings.common_done}
+        accessibilityLabel={sprintf(
+          lstrings.scoring_bottom_action,
+          finishLabel
+        )}
+        disabled={!canFinish}
+        leaving={leaving}
+        onPress={onFinish}
+      />
+    </DisabledFade>
+  )
+}
+
 /** Immersive scoring surface, with one fixed responsive camera. */
 export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
   const [historyBounds, setHistoryBounds] = useState<HistoryBounds | null>(null)
@@ -809,57 +881,53 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
             controlsAboveStyle(props.controlsAbove === true, Platform.OS)
           ]}
         >
-          {(props.walkUpControl != null ||
-            props.dictationControl != null ||
-            showDone) && (
-            <View
-              pointerEvents="box-none"
-              testID="walk-up-row"
+          {/*
+            Always there, so that what comes and goes in it has a place to
+            fade in. Over the field, it takes no taps of its own.
+          */}
+          <View
+            pointerEvents="box-none"
+            testID="walk-up-row"
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: CONTROL_DECK_HEIGHT + CONTROL_GAP,
+              flexDirection: 'row',
+              alignItems: 'center',
+              height: CONTROL_HEIGHT
+            }}
+          >
+            <FadeLayers
+              layerKey={props.walkUpControl == null ? null : 'song'}
+              style={{ width: row.buttonWidth, height: CONTROL_HEIGHT }}
+            >
+              <RowControl>{props.walkUpControl}</RowControl>
+            </FadeLayers>
+            <View pointerEvents="none" style={{ flex: 1 }} />
+            <FadeLayers
+              testID="scoring-done-box"
+              layerKey={showDone ? 'done' : null}
               style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                bottom: CONTROL_DECK_HEIGHT + CONTROL_GAP,
-                flexDirection: 'row',
-                alignItems: 'center',
-                height: CONTROL_HEIGHT
+                width: DONE_WIDTH,
+                height: CONTROL_HEIGHT,
+                marginRight: props.dictationControl == null ? 0 : 6
               }}
             >
+              <RowControl>
+                <DonePill
+                  finishLabel={props.finishLabel}
+                  canFinish={props.canFinish}
+                  onFinish={props.onFinish}
+                />
+              </RowControl>
+            </FadeLayers>
+            {props.dictationControl != null && (
               <View pointerEvents="box-none" style={{ width: row.buttonWidth }}>
-                {props.walkUpControl}
+                {props.dictationAway === true ? null : props.dictationControl}
               </View>
-              <View pointerEvents="none" style={{ flex: 1 }} />
-              {showDone && (
-                <View
-                  pointerEvents="box-none"
-                  style={{
-                    width: DONE_WIDTH,
-                    marginRight: props.dictationControl == null ? 0 : 6
-                  }}
-                >
-                  <PillButton
-                    testID="scoring-done-pill"
-                    fitLabel
-                    label={lstrings.common_done}
-                    accessibilityLabel={sprintf(
-                      lstrings.scoring_bottom_action,
-                      props.finishLabel ?? lstrings.scoring_finish_at_bat
-                    )}
-                    disabled={props.canFinish !== true}
-                    onPress={props.onFinish}
-                  />
-                </View>
-              )}
-              {props.dictationControl != null && (
-                <View
-                  pointerEvents="box-none"
-                  style={{ width: row.buttonWidth }}
-                >
-                  {props.dictationControl}
-                </View>
-              )}
-            </View>
-          )}
+            )}
+          </View>
           <View
             testID="scoring-deck"
             style={{
@@ -1004,51 +1072,52 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                 style={{ flexDirection: 'row', gap: 6, height: CONTROL_HEIGHT }}
               >
                 {PITCH_CONTROLS.filter(control => control.kind !== 'play').map(
-                  control => (
-                    <Pressable
-                      key={control.kind}
-                      accessibilityRole="button"
-                      accessibilityLabel={control.label}
-                      disabled={
-                        !props.canPitch ||
-                        (props.enabledPitchKinds != null &&
-                          !props.enabledPitchKinds.includes(control.kind))
-                      }
-                      onPress={() => {
-                        props.onPitch(control.kind)
-                      }}
-                      style={{
-                        ...button,
-                        backgroundColor: CONTROL_COLORS[control.kind].bottom,
-                        borderColor: CONTROL_COLORS[control.kind].border,
-                        ...controlDim(
-                          !props.canPitch ||
-                            (props.enabledPitchKinds != null &&
-                              !props.enabledPitchKinds.includes(control.kind))
-                        )
-                      }}
-                    >
-                      <ControlBackdrop kind={control.kind} />
-                      <ControlFace kind={control.kind} />
-                    </Pressable>
-                  )
+                  ({ kind, label }) => {
+                    const disabled =
+                      !props.canPitch ||
+                      (props.enabledPitchKinds != null &&
+                        !props.enabledPitchKinds.includes(kind))
+                    return (
+                      <PhoneFade key={kind} disabled={disabled}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={label}
+                          disabled={disabled}
+                          onPress={() => {
+                            props.onPitch(kind)
+                          }}
+                          style={{
+                            ...button,
+                            backgroundColor: CONTROL_COLORS[kind].bottom,
+                            borderColor: CONTROL_COLORS[kind].border,
+                            ...controlDim(disabled)
+                          }}
+                        >
+                          <ControlBackdrop kind={kind} />
+                          <ControlFace kind={kind} />
+                        </Pressable>
+                      </PhoneFade>
+                    )
+                  }
                 )}
               </View>
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               {props.ballInPlayControl ?? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Swing in Play"
-                  disabled={!props.canPitch}
-                  onPress={() => {
-                    props.onPitch('play')
-                  }}
-                  style={{ ...button, ...controlDim(!props.canPitch) }}
-                >
-                  <ControlBackdrop kind="contact" />
-                  <ControlFace kind="contact" contact="swing" />
-                </Pressable>
+                <PhoneFade disabled={!props.canPitch}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Swing in Play"
+                    disabled={!props.canPitch}
+                    onPress={() => {
+                      props.onPitch('play')
+                    }}
+                    style={{ ...button, ...controlDim(!props.canPitch) }}
+                  >
+                    <ControlBackdrop kind="contact" />
+                    <ControlFace kind="contact" contact="swing" />
+                  </Pressable>
+                </PhoneFade>
               )}
             </View>
           </View>

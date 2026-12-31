@@ -75,7 +75,10 @@ export async function staleTail(rig: ConcurrentScoringRig): Promise<void> {
       await wait(async () => {
         if (completed(await read()) === out + 1) return true
         return await rig.clients[1].page!.evaluate(
-          () => document.querySelector('[aria-label="Finish at-bat"]') != null
+          () =>
+            document.querySelector(
+              '[aria-label="Finish at-bat"]:not([aria-hidden="true"] *)'
+            ) != null
         )
       }, 'strikeout completion control or automatic close')
       if (completed(await read()) !== out + 1) await rig.finish(1)

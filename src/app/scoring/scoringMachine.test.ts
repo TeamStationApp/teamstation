@@ -897,6 +897,27 @@ describe('a reset that keeps the scorer’s history', function () {
     expect(followed.past).deep.equals([])
     expect(followed.dictation).equals(undefined)
   })
+
+  it('undoes to the lineup it took up with nothing logged, not to the one before', function () {
+    const undone = scoringReducer(pitch(initial(), 'ball'), { type: 'UNDO' })
+    expect(undone.log).deep.equals([])
+    expect(undone.checkpoints).length(1)
+    const session = copyState(undone.session)
+    session.liveData.boxscore.teams.home.battingOrder.reverse()
+    const order = [...session.liveData.boxscore.teams.home.battingOrder]
+    const filled = scoringReducer(undone, {
+      type: 'RESET',
+      following: false,
+      session,
+      log: [],
+      keepHistory: true
+    })
+    const back = scoringReducer(pitch(filled, 'ball'), { type: 'UNDO' })
+    expect(back.log).deep.equals([])
+    expect(back.session.liveData.boxscore.teams.home.battingOrder).deep.equals(
+      order
+    )
+  })
 })
 
 describe('a read-only screen', function () {

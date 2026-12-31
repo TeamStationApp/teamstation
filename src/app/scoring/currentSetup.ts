@@ -6,7 +6,7 @@ import {
   type DefaultLineups,
   withVisibleDefaults
 } from '../../common/scoring/startingSetup'
-import { copyState, isPosition } from '../../common/scoring/state'
+import { copyState, isPosition, setupOf } from '../../common/scoring/state'
 import { createPlayers, type FieldPlayer } from '../field/fieldModel'
 import { fieldingSide } from './scoringSelectors'
 import {
@@ -68,6 +68,47 @@ export function withVisibleLineups(
 ): ScoringState {
   const session = withVisibleDefaults(state.session, state.log, defaults)
   return session === state.session ? state : { ...state, session }
+}
+
+/**
+ * `draft`, a roster edit opened over `opened`, with each side that has been
+ * filled in the game since (`now`), its roster having come late, and that the
+ * scorer left as empty as he found it: saving the other side's change must
+ * not empty it again. Players he added to that side stay on its roster.
+ */
+export function withSidesFilledSince(
+  draft: ScoringSessionState,
+  opened: ScoringSessionState,
+  now: ScoringSessionState
+): ScoringSessionState {
+  const lineup = (
+    session: ScoringSessionState,
+    side: 'away' | 'home'
+  ): unknown[] => {
+    const { battingOrder, defense } = session.liveData.boxscore.teams[side]
+    return [...battingOrder, ...POSITIONS.map(at => defense[at])].filter(
+      id => id != null
+    )
+  }
+  let next = draft
+  for (const side of ['away', 'home'] as const) {
+    if (
+      [draft, opened].some(session => lineup(session, side).length > 0) ||
+      lineup(now, side).length === 0
+    )
+      continue
+    if (next === draft) next = copyState(draft)
+    const filled = setupOf(now)
+    const { players } = next.liveData.boxscore.teams[side]
+    const team = filled.sides[side]
+    team.players = [...new Set([...team.players, ...players])]
+    next.liveData.boxscore.teams[side] = team
+    next.gameData.players = { ...filled.players, ...next.gameData.players }
+    next.meta.tagOrder = [
+      ...new Set([...next.meta.tagOrder, ...filled.tagOrder])
+    ]
+  }
+  return next
 }
 
 export function battingWarningKey(session: ScoringSessionState): string {

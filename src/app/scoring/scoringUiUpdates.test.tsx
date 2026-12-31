@@ -4,10 +4,20 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo, Animated } from 'react-native'
+import { AccessibilityInfo, Animated, Platform } from 'react-native'
 
+import {
+  expectWay,
+  framesOf,
+  letsTapsBy,
+  pass,
+  strengthOf,
+  untilGone
+} from '../../test/easedIn'
 import { stubFieldInsets } from '../../test/fieldInsetsStub'
+import { preferMotion } from '../../test/gameFormDom'
 import { type HeldClock, holdClock } from '../../test/heldClock'
+import { steadily } from '../../test/steadyClock'
 import { windowSize } from '../../test/tessTestKit'
 import { PillButton } from '../components/PillTabs'
 import {
@@ -22,6 +32,7 @@ import { topLift } from '../field/fieldSafeArea'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
+import { WalkUpControl } from '../walkup/WalkUpControl'
 import { OutcomeControls } from './OutcomeControls'
 import { CORRECTION_WINDOW_MS } from './scoringTypes'
 
@@ -178,7 +189,7 @@ describe('scoring UI updates', () => {
         finishes++
       }
     })
-    expect(node('Bottom Finish at-bat')).equals(null)
+    await untilGone('Bottom Finish at-bat')
     await render({ instruction: 'Trajectory' })
     expect(node('Bottom Finish at-bat')).equals(null)
   })
@@ -237,6 +248,217 @@ describe('scoring UI updates', () => {
       restore()
     }
   })
+})
+
+describe('the scoring buttons on the phones, between their states', () => {
+  const undo: Array<() => void> = []
+  let pitched: string[] = []
+  let finishes = 0
+  afterEach(() => {
+    while (undo.length > 0) undo.pop()!()
+  })
+  /** On iOS, with motion on. */
+  function begin(): void {
+    pitched = []
+    finishes = 0
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
+    undo.push(preferMotion(false), () => {
+      Object.defineProperty(Platform, 'OS', os)
+    })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    undo.push(() => {
+      host.remove()
+    })
+  }
+  async function draw(changes: Partial<BaseballScreenProps>): Promise<void> {
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <BaseballScreen
+            field={{
+              players: [],
+              selected: '',
+              onSelect: () => undefined,
+              view: 'home',
+              zoom: 1
+            }}
+            onMenu={() => undefined}
+            onUndo={() => undefined}
+            onPitch={kind => pitched.push(kind)}
+            onFinish={() => {
+              finishes++
+            }}
+            canPitch
+            summary="Game"
+            {...changes}
+          />
+        </ThemeProvider>
+      )
+    })
+  }
+  const press = async (element: HTMLElement): Promise<void> => {
+    await act(async () => {
+      element.click()
+    })
+  }
+  const row = (): HTMLElement =>
+    document.querySelector<HTMLElement>('[data-testid="walk-up-row"]')!
+  /** What holds each thing's place in the row over the buttons. */
+  const places = (): string[] =>
+    [...row().children].map(box => {
+      const { width, height, marginRight, flexGrow } = style(box)
+      return [width, height, marginRight, flexGrow].join(' ')
+    })
+  const PITCHES: Array<[label: string, kind: string]> = [
+    ['Ball', 'ball'],
+    ['Called Strike', 'called'],
+    ['Swing and Miss', 'swing'],
+    ['Foul Ball', 'foul'],
+    ['Swing in Play', 'play']
+  ]
+
+  it(
+    'ease between dim and lit, each disabled at once and drawn with one opacity',
+    steadily(async () => {
+      begin()
+      await draw({})
+      /** Every button's strength, in each frame until all are at rest. */
+      const watch = async (from: number, to: number): Promise<void> => {
+        const seen = PITCHES.map((): number[] => [])
+        await framesOf(() => {
+          PITCHES.forEach(([label], index) =>
+            seen[index].push(strengthOf(node(label)!))
+          )
+          return 0
+        })
+        for (const values of seen) expectWay(values, from, to)
+      }
+      for (const [label] of PITCHES)
+        expect(strengthOf(node(label)!), label).equals(1)
+      await draw({ canPitch: false })
+      for (const [label] of PITCHES) {
+        expect(node(label)!.getAttribute('aria-disabled')).equals('true')
+        expect(strengthOf(node(label)!), label).greaterThan(0.9)
+        await press(node(label)!)
+      }
+      expect(pitched).deep.equals([])
+      await watch(1, 0.5)
+
+      await draw({})
+      for (const [label] of PITCHES) {
+        expect(strengthOf(node(label)!), label).lessThan(0.6)
+        await press(node(label)!)
+      }
+      expect(pitched).deep.equals(PITCHES.map(([, kind]) => kind))
+      await watch(0.5, 1)
+
+      // Only the kinds left out go dark.
+      await draw({ enabledPitchKinds: ['ball'] })
+      await pass(400)
+      expect(strengthOf(node('Ball')!)).equals(1)
+      expect(strengthOf(node('Foul Ball')!)).equals(0.5)
+    })
+  )
+
+  it(
+    'bring Done in and out over them with nothing moving, and ease it between dark and lit',
+    steadily(async () => {
+      begin()
+      const done = 'Bottom Finish at-bat'
+      await draw({})
+      expect(node(done)).equals(null)
+      const kept = places()
+      const shown = { instruction: 'Choose receiver', canFinish: true }
+      await draw(shown)
+      expect(strengthOf(node(done)!)).lessThan(0.1)
+      expect(places()).deep.equals(kept)
+      expectWay(await framesOf(() => strengthOf(node(done)!)), 0, 1)
+
+      const pill = node(done)!
+      await draw({ ...shown, canFinish: false })
+      expect(pill.getAttribute('aria-disabled')).equals('true')
+      await press(pill)
+      expect(finishes).equals(0)
+      expectWay(await framesOf(() => strengthOf(pill)), 1, 0.5)
+      await draw(shown)
+      await press(pill)
+      expect(finishes, 'in the first frame').equals(1)
+      expectWay(await framesOf(() => strengthOf(pill)), 0.5, 1)
+      expect(node(done), 'the same pill').equals(pill)
+
+      // Both go off together: it leaves lit, by its box's fade alone.
+      await draw({})
+      expect(node(done)).equals(pill)
+      // The one view the box fades it out with.
+      const layer = document.querySelector(
+        '[data-testid="scoring-done-box"]'
+      )!.firstElementChild!
+      const own = (): number => strengthOf(pill, layer)
+      expect(own()).equals(1)
+      expect(letsTapsBy(pill)).equals(true)
+      await press(pill)
+      expect(finishes).equals(1)
+      expect(places()).deep.equals(kept)
+      expectWay(
+        await framesOf(() => {
+          if (!pill.isConnected) return 0
+          expect(own(), 'lit').equals(1)
+          return strengthOf(pill)
+        }),
+        1,
+        0
+      )
+      expect(node(done)).equals(null)
+    })
+  )
+
+  it(
+    'bring the walk-up song button in, and out as it was, beside a Done that stays',
+    steadily(async () => {
+      begin()
+      let songs = 0
+      const song = (batterName: string): React.ReactElement => (
+        <WalkUpControl
+          batterName={batterName}
+          playing={false}
+          dimmed={false}
+          onPress={() => {
+            songs++
+          }}
+        />
+      )
+      const note = (): HTMLElement | null =>
+        document.querySelector('[data-testid="walk-up-note"]')
+      const shown = { instruction: 'Choose receiver', canFinish: true }
+      await draw(shown)
+      const pill = node('Bottom Finish at-bat')!
+      const kept = places()
+      await draw({ ...shown, walkUpControl: song('Mookie B') })
+      expect(strengthOf(note()!)).lessThan(0.1)
+      expect(places()).deep.equals(kept)
+      expectWay(await framesOf(() => strengthOf(note()!)), 0, 1)
+      await press(note()!)
+      expect(songs).equals(1)
+
+      await draw(shown)
+      const leaving = note()!
+      expect(leaving.getAttribute('aria-label')).includes('Mookie B')
+      expect(style(leaving.parentElement!).pointerEvents).equals('none')
+      expect(style(leaving).pointerEvents).equals('none')
+      expect(places()).deep.equals(kept)
+      expectWay(
+        await framesOf(() => (leaving.isConnected ? strengthOf(leaving) : 0)),
+        1,
+        0
+      )
+      expect(note()).equals(null)
+      expect(node('Bottom Finish at-bat')).equals(pill)
+      expect(strengthOf(pill)).equals(1)
+    })
+  )
 })
 
 describe('the Undo strip, between its states', () => {

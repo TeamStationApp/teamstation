@@ -2,6 +2,7 @@ import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import { ButtonIcon } from '../components/ButtonIcon'
+import { useSwappedOut } from '../components/Swapped'
 import { lstrings, sprintf } from '../locales/strings'
 import {
   CONTROL_COLORS,
@@ -31,13 +32,18 @@ export interface WalkUpControlProps {
 export function WalkUpControl(props: WalkUpControlProps): React.ReactElement {
   const { batterName, playing, dimmed, toast, onPress } = props
   const theme = useTheme()
+  const leaving = useSwappedOut()
   const label = dimmed
     ? lstrings.walkup_note_not_here
     : playing
       ? lstrings.walkup_note_stop
       : lstrings.walkup_note_play
   return (
-    <View pointerEvents="box-none" style={{ flex: 1, minWidth: 0, zIndex: 1 }}>
+    <View
+      // Leaving, it takes no taps again under a box that takes none.
+      pointerEvents={leaving ? 'none' : 'box-none'}
+      style={{ flex: 1, minWidth: 0, zIndex: 1 }}
+    >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={sprintf(label, batterName)}

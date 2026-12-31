@@ -16,17 +16,14 @@ import {
   videoSeconds,
   videoSize
 } from '../../../core/video'
-import {
-  installSceneProbe,
-  maestroDriver,
-  playerAt
-} from '../../../rigs/fieldPointer'
+import { playerAt } from '../../../rigs/fieldPointer'
 import {
   bookReader,
   openScorer,
   type Scorer,
   windowOf
 } from '../../../rigs/scoring/scorerSheets'
+import { fieldDriver } from '../../../rigs/scoring/scoringPage'
 import { enabled, pressControl } from '../../../rigs/scoring/webScorer'
 import { tapPoint } from '../../../rigs/tapPoint'
 
@@ -276,7 +273,6 @@ export default defineHarness({
         if (s.web == null) await s.tap(label)
         else await pressControl(s.m, s.web.page, enabled(label), label)
       }
-      if (s.web != null) await installSceneProbe(s.web.page)
       await s.open(`games/${game}/score`)
       // Each pitch is a separate scorer input. Wait for the count to advance.
       if (s.web == null) await s.shown('^Ball$')
@@ -300,7 +296,7 @@ export default defineHarness({
       const [x, y] =
         s.web == null
           ? await centre(s, 'Player 8')
-          : await playerAt(maestroDriver(s.m), 'CF')
+          : await playerAt(fieldDriver(s.m), 'CF')
       await s.m.dragPath({
         points: [
           [x, y],

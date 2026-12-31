@@ -7,9 +7,14 @@
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
 - changed: Add People eases what changes as you use it: the accounts found, those chosen, the messages, the roles Admin turns on and the buttons under them
+- changed: While scoring, the prompt over the field fades in and out, and eases to its new words and size
+- changed: While scoring, Done eases between dim and lit; on the phones so do the pitch, More and Ball in Play buttons
+- changed: While scoring, Done over the pitch buttons fades in and out; on the phones so does the walk-up song button
+- changed: The box score beside the field grows as a team's lineup arrives late
 - changed: On the Roster tab of a game's rosters, the players' cards stand as far apart as on the Lineup tab beside it, with the same margins at the sides
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
 - changed: Tests: the tests of watching several cameras together move their own clock instead of waiting on the machine's, so the longest unit test file takes seconds instead of twelve minutes
+- changed: Tests: the tests of watching several cameras together also catch seven faults they used to miss, such as every angle stopping when another app pauses one
 - fixed: On Android, tapping back into Add People's Search users with a name still in it shows the accounts found again, under the field, without typing another letter
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost
 - fixed: On an Android phone with a hardware keyboard, tapping the field you are already typing in has the page follow the cursor again, as it did before the page was touched
@@ -48,8 +53,10 @@
 - fixed: Tests: the tests of going back from a chat to the Search page it was opened from have the time they need, instead of failing on a busy test machine
 - fixed: Tests: the test of a venue dialog's scroll to why it was refused reads its times off the clock, instead of failing on a busy test machine
 - fixed: Tests: the scoring help's fade and the reason a swap could not be queued are checked on a steady clock, instead of failing on a busy test machine
+- fixed: Tests: the scoring tests of the bases a caught out may tag and of a peer's changes during an out at home no longer depend on how fast the machine is
 - fixed: Tests: the messages and fades of the week of schedule blocks are checked on a steady clock, instead of failing on a busy test machine
 - fixed: Tests: the chat spotlight's short fade under Reduce Motion is checked on a steady clock, instead of failing on a busy test machine
+- fixed: Tests: the two scoring roster tests that were skipped run again, and the roster tests press only what is on show and ready and wait for what they check, instead of failing on a busy test machine
 - fixed: Tests: the check that an opponent's full names stay hidden on the scoring roster waits for the roles to be read and for the scorer's own list to fade out, instead of failing on a busy test machine
 - fixed: Tests: the test that opens a player's settings after a role is granted on the scoring roster presses the player of the team it chose, instead of the other team's player of the same name on a busy test machine
 - fixed: Tests: the tests of Cancel in Game roster have as long as the rest of their run, instead of failing on a busy test machine
@@ -66,6 +73,8 @@
 - fixed: Tests: some of the chat's tests of keeping a reader's place and of holding a message no longer fail on a busy test machine
 - fixed: Tests: the dictation button's tests run on a clock that moves only from one timer to the next, so a stall on a busy test machine no longer lets a reconnect in before the test looks
 - fixed: Tests: 29 of the app's test files no longer set time limits below the run's 20 seconds, so a test there that is only slow passes on a busy test machine, and one that hangs still fails
+- fixed: Tests: the check that the phone apps' Babel setup takes every app file shares the files among four processes, so it no longer runs out of time on a slow test machine
+- fixed: Tests: the tests of a table's text that changes run on a clock that moves only from one timer or frame to the next, so a stall on a busy test machine no longer has the text part of the way there at the first look
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear
 - changed: On the web, what fades in place of something else, such as an icon, a label or a message, slows to a stop instead of fading at a constant rate
 - changed: Test infrastructure: a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation
@@ -464,6 +473,7 @@
 - fixed: On Android, opening a note in the umpire schedule no longer sends the table sideways and leaves the note cut off
 - fixed: On Android, Create Player and Add Another always puts the cursor and keyboard back in First name, and choosing a player to add no longer sometimes leaves the keyboard up over Add to Roster
 - fixed: Tests: the integration tests make their first database before any test's clock starts, and the roster edit tests copy a ready database, so the first test no longer spends its own time on Postgres's first reads from a slow disk
+- fixed: Opening a new game to score on a slow connection fills in a team's lineup once its roster arrives, instead of leaving scoring waiting for a pitcher or batters
 
 ## 1.6.2 (2026-12-18)
 

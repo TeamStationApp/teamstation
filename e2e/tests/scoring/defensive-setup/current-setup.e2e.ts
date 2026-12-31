@@ -17,12 +17,7 @@ import type { ScoringAction } from '../../../../src/common/scoring/actions'
 import { ScoringSession } from '../../../../src/common/scoring/session'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { clearSignInLimits, stackSql } from '../../../rigs/coach/coachApp'
-import {
-  FIELD_SCENE_PROBE,
-  playerAt,
-  setTrajectory,
-  tapFielder
-} from '../../../rigs/fieldPointer'
+import { playerAt, setTrajectory, tapFielder } from '../../../rigs/fieldPointer'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { liveView, scenarioState } from '../../../rigs/scenarioState'
 import {
@@ -30,7 +25,7 @@ import {
   type ControlCopy
 } from '../../../rigs/scoring/controlCopy'
 import { until } from '../../../rigs/scoring/phoneScorer'
-import { fieldDriver } from '../../../rigs/scoring/scoringPage'
+import { fieldDriver, uncaughtErrors } from '../../../rigs/scoring/scoringPage'
 import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
@@ -40,6 +35,10 @@ import { tapPoint } from '../../../rigs/tapPoint'
  * rosters and default lineups each scenario shapes in the stack's database
  * first. A second device ("the peer") scores into the same game through the
  * API, as another scorer's phone would.
+ *
+ * Every scenario fails on a page error, but for one kind: an error event sent
+ * while a page loads that the browser logs as no exception, such as
+ * ResizeObserver's loop notice, goes unseen (`watchErrors`).
  */
 
 /** Each scenario's context, and its world's gumbo and user ids, apart from any other running at once. */
@@ -262,15 +261,42 @@ class Page {
 
   async reload(_options?: { waitUntil: string }): Promise<void> {
     await this.driver.openBrowser({ url: this.url })
+    await this.watchErrors()
+  }
+
+  /**
+   * Keeps this document's errors from now on for `close` to check. Mason's
+   * console log, which `close` reads too, has every exception left uncaught
+   * in any document, one thrown as it loaded among them. Only an error event
+   * during the load that the browser logs as no exception goes unseen, such
+   * as ResizeObserver's loop notice.
+   */
+  async watchErrors(): Promise<void> {
+    await this.evaluate(() => {
+      const page = window as any
+      if (page.__defensiveErrors !== undefined) return true
+      page.__defensiveErrors = []
+      addEventListener('error', e => {
+        if (e.message !== '') page.__defensiveErrors.push(e.message)
+      })
+      addEventListener('unhandledrejection', e =>
+        page.__defensiveErrors.push(String(e.reason))
+      )
+      return true
+    })
   }
 
   async close(): Promise<void> {
     try {
-      await this.driver.evalBrowserScript({
-        script: 'return JSON.stringify(window.__defensiveErrors ?? [])',
-        output: 'pageErrors'
-      })
-      expect(JSON.parse((await this.driver.vars()).pageErrors)).deep.equals([])
+      const heard = await this.evaluate(() => ({
+        errors: (window as any).__defensiveErrors as string[] | undefined
+      }))
+      // None at all is a page that `watchErrors` never reached.
+      expect(heard.errors, 'errors the page heard').deep.equals([])
+      expect(
+        await uncaughtErrors(this.driver),
+        'exceptions left uncaught, from the first page on'
+      ).deep.equals([])
     } finally {
       await this.dispose()
     }
@@ -442,22 +468,13 @@ async function open(fixture: Fixture = {}): Promise<Opened> {
     await other.flush()
     return other.state
   }
-  // Before any page script: the scorer's preferences, and every page error
-  // kept for `close` to check.
-  const preferences =
-    fixture.animationsOff === true
-      ? `localStorage.setItem(${scriptLiteral(`teamstation:scoring:${ids.scorerGumbo}:switch-hitter`)},${scriptLiteral(JSON.stringify({ help: false, shown: 0, animations: false }))});`
-      : ''
   // A short window signs in at the full height and shrinks after: at 520
   // the tab bar lies over the form's Sign in button, which the shared
   // sign-in taps when Enter has not reached the home yet.
   const height = fixture.height ?? 844
   const session = await ctx.browser(
     { width: 390, height: 844 },
-    {
-      observeNetwork: true,
-      beforeLoad: `${FIELD_SCENE_PROBE};${preferences}window.__defensiveErrors=[];addEventListener('error',e=>{if(e.message)__defensiveErrors.push(e.message)});addEventListener('unhandledrejection',e=>__defensiveErrors.push(String(e.reason)));`
-    }
+    { observeNetwork: true }
   )
   const { network } = session
   // The API's answers of 500 and more, read when it is called.
@@ -487,8 +504,20 @@ async function open(fixture: Fixture = {}): Promise<Opened> {
   try {
     await page.driver.openLink({ link: `${ctx.stack.origin}/` })
     await ctx.signIn('scorer', page.driver)
+    // The scorer's preferences, which the origin keeps for the scoring screen
+    // to read as it opens.
+    if (fixture.animationsOff === true)
+      await page.evaluate(
+        (key, value) => {
+          localStorage.setItem(key, value)
+          return true
+        },
+        `teamstation:scoring:${ids.scorerGumbo}:switch-hitter`,
+        JSON.stringify({ help: false, shown: 0, animations: false })
+      )
     if (height !== 844) await session.resize({ width: 390, height })
     await page.driver.openLink({ link: url })
+    await page.watchErrors()
     await page.waitForSelector('canvas[data-field-ready="true"]', {
       timeout: 30000
     })
@@ -514,7 +543,16 @@ async function open(fixture: Fixture = {}): Promise<Opened> {
   }
 }
 
-async function click(page: Page, label: string): Promise<void> {
+/**
+ * Clicks the control `label` once it is at rest. `playing` is for a control
+ * over a play being shown: its players and countdown move to the end, so the
+ * page itself never rests, and a wait for that would outlast the countdown.
+ */
+async function click(
+  page: Page,
+  label: string,
+  { playing = false }: { playing?: boolean } = {}
+): Promise<void> {
   const selector = `[aria-label="${label}"]:not([aria-disabled="true"]):not(:disabled)`
   const opening =
     label === 'Create Player' &&
@@ -585,7 +623,7 @@ async function click(page: Page, label: string): Promise<void> {
     // A sheet's slide up can stand still in the runner's browser until a
     // frame is painted, its control measured below the screen though it
     // shows on it: the driver's wait for the animation paints it to rest.
-    await page.driver.waitForAnimationToEnd({ timeout: 3000 })
+    if (!playing) await page.driver.waitForAnimationToEnd({ timeout: 3000 })
     found = await copies()
     if (found.length === 0) {
       await present()
@@ -720,8 +758,65 @@ async function setLineup(page: Page, names: string[]): Promise<void> {
   }
 }
 
+/**
+ * Presses Finish at-bat, and proves the press closed the play. The countdown
+ * closes it too, so the page notes the press as it lands: the time that was
+ * left, and how long the play then stayed open.
+ */
+async function finishAtBat(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as any
+    w.__finish = { leftMs: null, closedMs: null }
+    addEventListener(
+      'click',
+      event => {
+        const pressed = (event.target as Element).closest(
+          '[aria-label="Finish at-bat"]'
+        )
+        const bar = document.querySelector('[aria-label="Time to edit play"]')
+        if (pressed == null || bar == null || w.__finish.leftMs !== null) return
+        const line = bar.getBoundingClientRect().width
+        const left = bar.firstElementChild!.getBoundingClientRect().width
+        const max = Number(bar.getAttribute('aria-valuemax')) * 1000
+        w.__finish.leftMs = (left / line) * max
+        const at = performance.now()
+        const look = (): void => {
+          const open = document.querySelector(
+            '[aria-label="Finish at-bat"]:not([aria-disabled="true"]):not(:disabled)'
+          )
+          if (open == null) w.__finish.closedMs = performance.now() - at
+          else requestAnimationFrame(look)
+        }
+        requestAnimationFrame(look)
+      },
+      true
+    )
+    return true
+  })
+  await click(page, 'Finish at-bat', { playing: true })
+  await page.waitForFunction(() => (window as any).__finish.closedMs !== null)
+  const { leftMs, closedMs } = await page.evaluate(
+    () =>
+      (window as any).__finish as {
+        leftMs: number
+        closedMs: number
+      }
+  )
+  expect(closedMs, `the play closed by the press, ${leftMs} ms left`).lessThan(
+    leftMs / 2
+  )
+}
+
 async function text(page: Page): Promise<string> {
   return await page.evaluate(() => document.body.innerText)
+}
+/** Waits for words to have left the page: a prompt dismissed fades out first. */
+async function textGone(page: Page, words: string): Promise<void> {
+  await page.waitForFunction(
+    (words: string) => !document.body.innerText.includes(words),
+    {},
+    words
+  )
 }
 async function picture(page: Page, name: string): Promise<void> {
   // React Native Web slides its modal after layout; capture the painted state.
@@ -742,6 +837,16 @@ async function tapSlot(page: Page, slot: Position): Promise<void> {
     const box = node.getBoundingClientRect()
     return box.y >= 0 && box.bottom <= window.innerHeight
   })
+}
+/** Waits for the field to draw `name` as the catcher. */
+async function catching(page: Page, name: string): Promise<void> {
+  await page.waitForFunction(
+    name =>
+      document.querySelector(`[data-position="C"][aria-label="${name}"]`) !=
+      null,
+    {},
+    name
+  )
 }
 /** Assigns `side`'s player at `index` of its roster, by his row's label. */
 async function choose(
@@ -838,7 +943,7 @@ export default defineHarness({
             slot
           )
           // Only a pitcher is waited for: the rest may stay empty.
-          expect(await text(page)).not.includes('Assign a pitcher')
+          await textGone(page, 'Assign a pitcher')
         }
         expect(await text(page)).not.includes('Assign a pitcher')
         await picture(page, 'complete-defense')
@@ -874,12 +979,9 @@ export default defineHarness({
         )
         await tapSlot(page, 'C')
         await choose(page, 'C', 0)
+        await catching(page, roster('home')[0].shortName)
         await click(page, 'Undo Set team roster')
-        await page.waitForFunction(
-          name => document.body.innerText.includes(name),
-          {},
-          roster('home')[9].shortName
-        )
+        await catching(page, roster('home')[9].shortName)
         expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
@@ -1046,11 +1148,15 @@ export default defineHarness({
               await click(page, `Add ${current.labels.away[0]} to Lineup`)
               await click(page, 'Save Rosters')
               expect(await text(page)).includes('Only one player in lineup')
-            } else await click(page, 'Back')
+            } else {
+              await click(page, 'Back')
+              await page.waitForFunction(
+                () =>
+                  document.querySelector('[aria-label="Save Rosters"]') == null
+              )
+            }
             await click(page, 'Accept Lineup')
-            expect(await text(page)).not.includes(
-              'Insufficient batting lineup.'
-            )
+            await textGone(page, 'Insufficient batting lineup.')
             await click(page, 'Ball')
             await page.waitForSelector('[aria-label*="1 balls"]')
           }
@@ -1093,7 +1199,7 @@ export default defineHarness({
     },
     // E6 active-play defender picking keeps its scoring meaning.
     'active-play-defender': async scenario => {
-      const { page, unexpected } = await open()
+      const { page, unexpected, savedPlays } = await open()
       try {
         await click(page, 'Swing in Play')
         await click(page, 'Single')
@@ -1105,7 +1211,11 @@ export default defineHarness({
         await page.waitForSelector('[aria-label="Time to edit play"]', {
           timeout: 30000
         })
-        await click(page, 'Finish at-bat')
+        await finishAtBat(page)
+        await until(
+          async () => (await savedPlays()) === 1,
+          'The server never held the finished play'
+        )
         expect(await unexpected()).deep.equals([])
       } finally {
         await page.close()
@@ -1266,6 +1376,13 @@ export default defineHarness({
             }
           } else await choose(page, 'P', 1)
           await page.waitForSelector('[aria-label*="2 balls"]')
+          // What was saved here reached the game beside the peer's pitches.
+          await until(async () => {
+            const { away, home } = (await peer([])).liveData.boxscore.teams
+            return route === 'lineup'
+              ? away.battingOrder.length === 9
+              : home.defense.P === current.home[1]
+          }, `The ${route} change never reached the game`)
           await new Promise(resolve => setTimeout(resolve, 150))
           await page.reload({ waitUntil: 'domcontentloaded' })
           await page.waitForSelector('[aria-label*="2 balls"]')
@@ -1444,10 +1561,18 @@ export default defineHarness({
             await page.waitForSelector('[data-nameplate="empty-P"]')
             await tapSlot(page, 'P')
             await page.waitForSelector('[aria-label="Defensive roster"]')
+            const rows = (await page.$$('[aria-label^="Assign P "]')).length
             await click(page, 'Create Player')
             await click(page, 'Create Placeholder Player')
             await click(page, 'Create')
             await page.waitForSelector('[aria-label="Defensive roster"]')
+            await page.waitForFunction(
+              n =>
+                document.querySelectorAll('[aria-label^="Assign P "]')
+                  .length === n,
+              {},
+              rows + 1
+            )
             // The bottom half: the away side fields.
             await choose(page, 'P', 1, 'away')
           } else {

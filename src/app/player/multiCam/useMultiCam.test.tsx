@@ -626,6 +626,30 @@ describe('useMultiCam', function () {
     expect(tiles.A.playbackRate).equals(1)
   })
 
+  it('moves the clock on all through slow motion, several times a second', async function () {
+    const { mc } = await grid()
+    await act(async () => {
+      mc().pressStart(1, WIDTH * 0.9, HEIGHT * 0.5, 0)
+    })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 600))
+    })
+    expect(mc().slow).equals(SLOW_RATE)
+    // The clock moves every 250 ms (`CRAWL_UPDATE_MS` in `useMultiCam.ts`),
+    // so at least once in each of these.
+    for (let look = 1; look <= 4; look++) {
+      const was = mc().atWallMs ?? 0
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 300))
+      })
+      expect(mc().atWallMs, `look ${look}`).greaterThan(was)
+    }
+    await act(async () => {
+      mc().pressEnd(1, WIDTH * 0.9, HEIGHT * 0.5)
+    })
+    expect(mc().slow).equals(0)
+  })
+
   it('lets a running camera coast after a seek that landed on an earlier frame', async function () {
     const { mc, tiles } = await grid()
     let now = Date.now()
@@ -873,6 +897,26 @@ describe('useMultiCam', function () {
     expect(mc().atWallMs).equals(T0 + 121_500)
     expect(mc().waiting).equals(false)
     expect(mc().ended).equals(false)
+  })
+
+  it('says where the viewer is every five seconds while the game plays, for the address', async function () {
+    const calls: Array<{ at: number; wallMs: number }> = []
+    const { tiles } = await grid({
+      onMoment: wallMs => calls.push({ at: Date.now(), wallMs })
+    })
+    for (let sec = 1; sec <= 11; sec++) {
+      tiles.A.currentTime = 120 + sec
+      tiles.B.currentTime = 60 + sec
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+      })
+    }
+    // Every write renders the whole app; one much rarer leaves a copied link
+    // behind (the interval of `onMoment` in `useMultiCam.ts`).
+    expect(calls).length(2)
+    expect(calls[1].at - calls[0].at).equals(5000)
+    expect(calls[0].wallMs).closeTo(T0 + 125_000, 2000)
+    expect(calls[1].wallMs).closeTo(T0 + 130_000, 2000)
   })
 
   it('says every angle has ended once they all have', async function () {
@@ -2789,6 +2833,26 @@ describe('useMultiCam buffering', function () {
     expect(tiles.B.paused).equals(true)
   })
 
+  it('sends a tile with no pictures along when the viewer moves the game a few seconds', async function () {
+    // As on a phone, neither tile says what it holds.
+    const { mc, tiles } = await grid()
+    await act(async () => {
+      tiles.B.readyState = 1
+      mc().goTo(T0 + 124_000)
+    })
+    // A tile with no pictures is moved only from three seconds out
+    // (`REPLACE_SEC` in `align.ts`), and B is four. Left there, it would load
+    // pictures nobody will see.
+    expect(tiles.B.currentTime).equals(64)
+    expect(tiles.A.paused).equals(true)
+    expect(tiles.B.paused).equals(true)
+    tiles.B.readyState = 4
+    await ticks(1)
+    expect(tiles.A.paused).equals(false)
+    expect(tiles.B.paused).equals(false)
+    expect(tiles.B.currentTime).equals(64)
+  })
+
   it('leaves a tile that arrives while the others play out until it has filled', async function () {
     this.timeout(7000)
     const { mc, tiles } = await grid({}, {}, tiles => {
@@ -3703,6 +3767,56 @@ describe('useMultiCam with a live camera behind the game (U27)', function () {
       })
       expect(startMs, 'B starts').not.equals(null)
       expect(pausedAgain, 'B paused again once started').equals(0)
+    })
+
+    it('starts a tile waiting at the far side of its hole a moment before the game reaches its picture', async function () {
+      // B is away for 8 s after its first 100: its next picture is at 108 s.
+      const held: Record<string, WallMapping> = {
+        A: dated(400),
+        B: holedAt(100, 8, 400)
+      }
+      const { mc, tiles } = await grid(
+        {
+          videos: [liveVideo('A', 0), liveVideo('B', 0)],
+          order: ['A', 'B'],
+          atMs: T0 + 90_000
+        },
+        { fallbackMapping: id => held[id] ?? null },
+        given => {
+          for (const tile of [given.A, given.B]) {
+            tile.duration = Number.POSITIVE_INFINITY
+            fill(tile, [0, 400])
+            Object.assign(tile, { seekable: { length: 1, end: () => 400 } })
+          }
+        }
+      )
+      let last = Date.now()
+      const ticker = setInterval(() => {
+        const now = Date.now()
+        if (!tiles.A.paused) {
+          tiles.A.currentTime += ((now - last) / 1000) * tiles.A.playbackRate
+        }
+        last = now
+      }, 20)
+      try {
+        await act(async () => {
+          mc().scrub(T0 + 103_000)
+        })
+        expect(tiles.B.currentTime, 'B at its far side').closeTo(100, 0.5)
+        expect(tiles.B.paused, 'B waits').equals(true)
+        let leadMs: number | null = null
+        const play = tiles.B.play.bind(tiles.B)
+        tiles.B.play = async () => {
+          leadMs ??= T0 + 108_000 - (held.A.wallAt(tiles.A.currentTime) ?? 0)
+          await play()
+        }
+        await until(() => !tiles.B.paused, 7000)
+        // A player takes about 150 ms to start (`START_LEAD_MS` in
+        // `useMultiCam.ts`); looked at every 30 ms, it is told to in good time.
+        expect(leadMs, 'B told to play, ms before its picture').within(75, 150)
+      } finally {
+        clearInterval(ticker)
+      }
     })
 
     it('sends a new player for a tile waiting at its far side there too', async function () {
@@ -4787,6 +4901,19 @@ describe('useMultiCam in a hidden page (#709)', function () {
     expect(a.paused).equals(false)
   })
 
+  it('stops no other tile when the heard one is paused from outside while its page is on show', async function () {
+    const { a, b } = await playing(true)
+    const { seeks, pauses } = b
+    await act(async () => {
+      a.pause()
+    })
+    // It joins ahead of the game, and is started when the game gets there.
+    await run(3000)
+    expect(b.pauses, 'B paused').equals(pauses)
+    expect(b.seeks, 'B sent elsewhere').equals(seeks)
+    expect([a.paused, b.paused]).deep.equals([false, false])
+  })
+
   it('plays a tile again after a reload, hidden (U6)', async function () {
     this.timeout(8000)
     const { a } = await playing()
@@ -5044,6 +5171,35 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
     expect(playedAt - readyAt).lessThanOrEqual(LONGEST_REFILL_MS)
   })
 
+  it('plays on the look that comes a moment short of its refill, and on none before it', async function () {
+    const { mc, tiles } = await refillGrid()
+    let dryAt: number | null = null
+    const pause = tiles.A.pause.bind(tiles.A)
+    tiles.A.pause = () => {
+      dryAt ??= Date.now()
+      pause()
+    }
+    await runDry(mc, tiles)
+    await wait(LOAD_MS)
+    // Ready, as seen by the first look from here on.
+    let readyAt: number | null = null
+    Object.defineProperty(tiles.A, 'readyState', {
+      configurable: true,
+      get: () => {
+        readyAt ??= Date.now()
+        return 4
+      }
+    })
+    await until(() => readyAt != null, WATCHDOG_MS + 500)
+    // Stretched by how slowly it loaded, its refill is 3030 ms from there.
+    tiles.A.refillSec = (3.03 * LOAD_MS) / (readyAt! - dryAt!)
+    await until(() => !tiles.A.paused, 5000)
+    // The look at 3000 ms is 30 ms short, inside the 50 ms allowed
+    // (`REFILL_SLACK_MS` in `useMultiCam.ts`). With under 30 ms allowed it
+    // plays a look later, with 1030 ms or more a look sooner.
+    expect(tiles.A.playedAt! - readyAt!).equals(3000)
+  })
+
   it('waits less than its refill after a fast reload', async function () {
     this.timeout(15000)
     const { mc, tiles } = await refillGrid()
@@ -5117,6 +5273,31 @@ describe('useMultiCam refilling an Android tile that ran dry', function () {
     expect(tiles.B.paused).equals(false)
     expect(tiles.A.playedAt! - readyAt).lessThan(3000 - REFILL_SLACK_MS)
   })
+
+  // The same, where the load is slow enough to stretch a refill well past the
+  // first look.
+  for (const { where, moved } of [
+    { where: 'at all', moved: false },
+    { where: 'where it was moved to', moved: true }
+  ])
+    it(`plays on the first look after a slow load by a tile that ran dry before it drew ${where}`, async function () {
+      const { mc, tiles } = await refillGrid({}, moved)
+      if (moved) {
+        // Its picture stands still from here on.
+        recordSeeks(tiles.A)
+        await act(async () => {
+          mc().goTo(T0 + 250_000)
+        })
+      }
+      await runDry(mc, tiles)
+      await wait(LOAD_MS)
+      tiles.A.readyState = 4
+      const readyAt = Date.now()
+      await until(() => !tiles.A.paused && !tiles.B.paused, WATCHDOG_MS + 500)
+      expect(tiles.A.paused).equals(false)
+      expect(tiles.B.paused).equals(false)
+      expect(tiles.A.playedAt! - readyAt).lessThanOrEqual(WATCHDOG_MS)
+    })
 
   it('is not asked of a tile with no refill, which plays on the first look after its ready', async function () {
     this.timeout(10000)

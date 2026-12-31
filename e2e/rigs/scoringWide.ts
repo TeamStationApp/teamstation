@@ -9,13 +9,9 @@ import { PARK } from '../../src/common/scoring/park'
 import { signInTestAccount } from '../../src/test/passwordFixtures'
 import type { E2eContext, WebSession } from '../core/spec'
 import { clearSignInLimits } from './coach/coachApp'
-import {
-  FIELD_SCENE_PROBE,
-  groundPoint,
-  maestroDriver,
-  measuredBoard
-} from './fieldPointer'
+import { groundPoint, measuredBoard } from './fieldPointer'
 import { keyScript } from './scoring/maestroPage'
+import { fieldDriver, openScoringBrowser } from './scoring/scoringPage'
 import {
   expectSwapped,
   remotePitch,
@@ -26,11 +22,12 @@ import {
 /**
  * The wide scoring screen in the runner's own browser, resized through its
  * breakpoints: every tap and key is a maestro-d command, and the page is
- * only read.
+ * only read, through Mason, the field's scene found when it is first read.
  */
+type Wide = Pick<WebSession, 'm' | 'page' | 'resize'>
 
 /** Escape on what has the focus, as a key the page receives, through maestro-d. */
-async function escape(s: WebSession): Promise<void> {
+async function escape(s: Wide): Promise<void> {
   await s.m.evalBrowserScript({ script: keyScript('keydown', 'Escape') })
   await s.m.evalBrowserScript({ script: keyScript('keyup', 'Escape') })
 }
@@ -68,8 +65,76 @@ const tablets = [
   [744, 1133]
 ]
 
+/** What `heldStill` saw: its frames, and how many of them drew a change. */
+interface Stillness {
+  still: boolean
+  frames: number
+  moved: number
+}
+
+/**
+ * Whether the catcher's card and the deck come to rest within `limitMs`: in
+ * the same place on every frame of `stillMs`, and on four frames at least.
+ * One page function looks on each animation frame, so a move of a single
+ * frame starts the wait over.
+ */
+async function heldStill(
+  page: Wide['page'],
+  stillMs = 300,
+  limitMs = 10000
+): Promise<Stillness> {
+  return await page.evaluate(
+    async (stillMs, limitMs) =>
+      await new Promise<Stillness>(resolve => {
+        let key = ''
+        let since = 0
+        let same = 0
+        let frames = 0
+        let moved = 0
+        let over = false
+        const end = (still: boolean): void => {
+          over = true
+          clearTimeout(timer)
+          resolve({ still, frames, moved })
+        }
+        // A page that draws no frame at all ends here too, never still.
+        const timer = setTimeout(() => {
+          end(false)
+        }, limitMs)
+        const look = (): void => {
+          if (over) return
+          frames++
+          const card = document.querySelector('[data-position="C"]')
+          const deck = document.querySelector('[data-testid="scoring-deck"]')
+          let now = ''
+          if (card != null && deck != null) {
+            const a = card.getBoundingClientRect()
+            const b = deck.getBoundingClientRect()
+            now = [a.left, a.top, a.bottom, b.top, b.left].join(':')
+          }
+          if (now === '' || now !== key) {
+            if (key !== '') moved++
+            key = now
+            since = performance.now()
+            same = 0
+          } else {
+            same++
+            if (same >= 3 && performance.now() - since >= stillMs) {
+              end(true)
+              return
+            }
+          }
+          requestAnimationFrame(look)
+        }
+        requestAnimationFrame(look)
+      }),
+    stillMs,
+    limitMs
+  )
+}
+
 async function size(
-  s: WebSession,
+  s: Wide,
   width: number,
   height: number,
   marker: string
@@ -99,28 +164,12 @@ async function size(
     marker
   )
   // The overlay's nameplates follow the canvas a frame or more after it
-  // takes the new size: read once the card and the deck have held still
-  // for three animation frames.
-  await s.page.evaluate(() => {
-    Reflect.deleteProperty(window, '__held')
-  })
-  await s.page.waitForFunction(
-    () => {
-      const card = document.querySelector('[data-position="C"]')
-      const deck = document.querySelector('[data-testid="scoring-deck"]')
-      if (card == null || deck == null) return false
-      const a = card.getBoundingClientRect()
-      const b = deck.getBoundingClientRect()
-      const key = [a.left, a.top, a.bottom, b.top, b.left].join(':')
-      const w = window as unknown as { __held?: { key: string; n: number } }
-      // No ?. or ??: sucrase turns them into helpers the page lacks.
-      // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- runs in the page
-      const held = w.__held === undefined ? { key: '', n: -1 } : w.__held
-      w.__held = { key, n: held.key === key ? held.n + 1 : 0 }
-      return w.__held.n >= 3
-    },
-    { polling: 'raf', timeout: 10000 }
-  )
+  // takes the new size: read once the card and the deck have held still.
+  const seen = await heldStill(s.page)
+  expect(
+    seen.still,
+    `the card and the deck at rest: ${JSON.stringify(seen)}`
+  ).equals(true)
   const geometry = await s.page.evaluate(() => {
     const rect = (sel: string): DOMRect | null => {
       const el = document.querySelector(sel)
@@ -147,7 +196,7 @@ async function size(
   expect(card.left).at.least(holder.left - 1)
   expect(card.right).at.most(holder.right + 1)
   expect(strip.width).equals(fieldWidth)
-  const board = await measuredBoard(maestroDriver(s.m))
+  const board = await measuredBoard(fieldDriver(s.m))
   expect(board.top - menu.bottom).closeTo(8, 1)
   if (side) {
     expect(column!.width).equals(360)
@@ -164,7 +213,7 @@ async function size(
       if (Math.abs(deck.bottom - strip.top) > 1)
         expect(ratio).closeTo(PHONE_BOARD_RATIO, PHONE_BOARD_RATIO * 0.02)
       for (const sign of [-1, 1]) {
-        const [x, y] = await groundPoint(maestroDriver(s.m), sign * BASE, -BASE)
+        const [x, y] = await groundPoint(fieldDriver(s.m), sign * BASE, -BASE)
         expect(x).within(holder.left, holder.right)
         expect(y).within(holder.top, deck.top)
       }
@@ -172,7 +221,7 @@ async function size(
       for (const sign of [-1, 1]) {
         for (const a of [Math.PI / 4, PARK.outfieldHalfAngle]) {
           const [x, y] = await groundPoint(
-            maestroDriver(s.m),
+            fieldDriver(s.m),
             sign * PARK.outfieldRadius * Math.sin(a),
             -PARK.outfieldRadius * Math.cos(a)
           )
@@ -199,7 +248,7 @@ async function size(
  */
 async function swingMenu(
   ctx: E2eContext,
-  s: WebSession,
+  s: Wide,
   name: string
 ): Promise<void> {
   const rects = async (): Promise<Record<string, DOMRect | null>> =>
@@ -247,7 +296,7 @@ async function swingMenu(
  */
 async function scoringMenu(
   ctx: E2eContext,
-  s: WebSession,
+  s: Wide,
   name: string,
   width: number
 ): Promise<void> {
@@ -283,7 +332,7 @@ async function scoringMenu(
 }
 
 const logSel = '[data-testid="remote-scoring-update-lines"]'
-async function waitForPeer(s: WebSession): Promise<void> {
+async function waitForPeer(s: Wide): Promise<void> {
   await s.page.waitForFunction(
     sel => {
       const body = document.querySelector(sel)
@@ -305,10 +354,11 @@ export async function wideScoring(
 ): Promise<Measured[]> {
   const measured: Measured[] = []
   const world = await scoringSwapFixture(ctx)
-  const s = await ctx.browser(
-    { width: 1133, height: 744 },
-    { beforeLoad: FIELD_SCENE_PROBE }
-  )
+  const { session, page } = await openScoringBrowser(ctx, {
+    width: 1133,
+    height: 744
+  })
+  const s: Wide = { m: session.m, page, resize: session.resize }
   try {
     await clearSignInLimits(ctx)
     await s.m.openLink({ link: ctx.stack.origin })
@@ -510,7 +560,7 @@ export async function wideScoring(
       await peer.close()
     }
   } finally {
-    await s.close()
+    await session.close()
   }
   return measured
 }

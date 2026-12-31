@@ -13,6 +13,7 @@ import { HttpError } from '../../common/errors'
 import type { ScoringAction } from '../../common/scoring/actions'
 import {} from '../../common/scoring/gumbo'
 import { ScoringSession } from '../../common/scoring/session'
+import type { DefaultLineups } from '../../common/scoring/startingSetup'
 import {
   type Position,
   POSITIONS,
@@ -23,6 +24,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { deviceStorage } from '../platform/deviceStorage'
 import { startingSetup, teamsOf } from './developmentSession'
 import {
+  DEFAULT_LINEUP_WAIT_MS,
   defaultsOf,
   DevelopmentScoringSource,
   memoryStore,
@@ -654,6 +656,369 @@ describe('the server scoring source with default lineups (U12)', function () {
     const empty = await source.open(game, away, home)
     await source.saveTag(empty, 'missing_target', null, 'actor')
   })
+})
+
+describe('a new game opened before a roster is read', function () {
+  const BACKWARDS = [109, 108, 107, 106, 105, 104, 103, 102, 101]
+  const LISTED = [101, 102, 103, 104, 105, 106, 107, 108, 109]
+  const HOME = [201, 202, 203, 204, 205, 206, 207, 208, 209]
+  const pitcher = (session: ScoringSession, side: Side): number | undefined =>
+    session.state.liveData.boxscore.teams[side].defense.P ?? undefined
+
+  /** The game opened with the visitors standing in, on `defaults`. */
+  async function openedLate(
+    fake: TeamStationClient,
+    defaults: DefaultLineups,
+    told: DefaultLineups[] = []
+  ): Promise<ScoringSession> {
+    const session = await new ServerScoringSource(fake).open(
+      game,
+      [],
+      home,
+      undefined,
+      {
+        standInSides: ['away'],
+        defaults,
+        onDefaults: read => {
+          told.push(read)
+        }
+      }
+    )
+    expect(order(session, 'away')).deep.equals([])
+    expect(order(session, 'home')).deep.equals(HOME)
+    return session
+  }
+
+  it('fills the side from its default lineup once its roster is read (U1)', async function () {
+    const { client: fake } = client(async teamId =>
+      teamId === 'away' ? reversed : none
+    )
+    const session = await openedLate(fake, {
+      away: reversed.lineup,
+      home: null
+    })
+    const homeBefore = setupOf(session.state).sides.home
+    expect(await session.reload()).equals(true)
+    expect(order(session, 'away')).deep.equals(BACKWARDS)
+    expect(pitcher(session, 'away')).equals(101)
+    expect(setupOf(session.state).sides.home).deep.equals(homeBefore)
+    expect(session.actions).deep.equals([])
+    expect(session.pending).equals(0)
+  })
+
+  it('fills the side in its roster’s order when it has no default (U2)', async function () {
+    const { client: fake } = client(async () => none)
+    const session = await openedLate(fake, { away: null, home: null })
+    expect(await session.reload()).equals(true)
+    expect(order(session, 'away')).deep.equals(LISTED)
+    expect(order(session, 'home')).deep.equals(HOME)
+    expect(session.actions).deep.equals([])
+  })
+
+  it('fills the side on the next read when the plays failed after the rosters were read (U3)', async function () {
+    const { client: fake } = client(async teamId =>
+      teamId === 'away' ? reversed : none
+    )
+    const session = await openedLate(fake, { away: null, home: null })
+    let down = true
+    fake.gameEvents = async () => {
+      if (down) throw new HttpError('unavailable', 'down')
+      return { plays: [], currentPlay: null }
+    }
+    let failure: unknown
+    await session.reload().catch((caught: unknown) => {
+      failure = caught
+    })
+    expect(failure).instanceOf(HttpError)
+    expect(order(session, 'away')).deep.equals([])
+    down = false
+    expect(await session.reload()).equals(true)
+    expect(order(session, 'away')).deep.equals(BACKWARDS)
+  })
+
+  it('fills the side from the default read at the open when it fails to load again, and reads it no more (U4)', async function () {
+    const { client: fake, asked } = client(async () => {
+      throw new HttpError('unavailable', 'down')
+    })
+    const session = await openedLate(fake, {
+      away: reversed.lineup,
+      home: null
+    })
+    expect(asked).deep.equals([])
+    expect(await session.reload()).equals(true)
+    expect(order(session, 'away')).deep.equals(BACKWARDS)
+    expect(pitcher(session, 'away')).equals(101)
+    expect([...asked].sort()).deep.equals(['away', 'home'])
+    expect(await session.reload()).equals(false)
+    expect(asked.length).equals(2)
+  })
+
+  it('gives the defaults it filled a side from once, on that read alone (U6)', async function () {
+    const { client: fake } = client(async teamId =>
+      teamId === 'away' ? reversed : none
+    )
+    const told: DefaultLineups[] = []
+    const session = await openedLate(fake, { away: null, home: null }, told)
+    expect(told).deep.equals([])
+    await session.reload()
+    expect(told).deep.equals([{ away: reversed.lineup, home: null }])
+    await session.reload()
+    expect(told.length).equals(1)
+  })
+
+  it('reads no defaults again when no side stood in (U6)', async function () {
+    const { client: fake, asked } = client(async () => reversed)
+    const told: DefaultLineups[] = []
+    const session = await new ServerScoringSource(fake).open(
+      game,
+      away,
+      home,
+      undefined,
+      {
+        defaults: { away: null, home: null },
+        onDefaults: read => {
+          told.push(read)
+        }
+      }
+    )
+    expect(await session.reload()).equals(false)
+    expect(told).deep.equals([])
+    expect(asked).deep.equals([])
+    expect(order(session, 'away')).deep.equals(LISTED)
+  })
+
+  it('fills a game handed over unfilled on its next read, though no side stands in (U6)', async function () {
+    const { client: fake, asked } = client(async teamId =>
+      teamId === 'away' ? reversed : none
+    )
+    const told: DefaultLineups[] = []
+    const session = await new ServerScoringSource(fake).open(
+      game,
+      away,
+      home,
+      {
+        events: { plays: [], currentPlay: null },
+        defaults: { away: null, home: null },
+        partial: true
+      },
+      {
+        onDefaults: read => {
+          told.push(read)
+        }
+      }
+    )
+    expect(order(session, 'away')).deep.equals(LISTED)
+    expect(asked).deep.equals([])
+    expect(told).deep.equals([])
+    expect(await session.reload()).equals(true)
+    expect(order(session, 'away')).deep.equals(BACKWARDS)
+    expect(told).deep.equals([{ away: reversed.lineup, home: null }])
+  })
+})
+
+describe('a late side’s default lineup', function () {
+  const BACKWARDS = [109, 108, 107, 106, 105, 104, 103, 102, 101]
+  const LISTED = [101, 102, 103, 104, 105, 106, 107, 108, 109]
+
+  /** Opened with the visitors standing in, and what it was told since. */
+  async function openedLate(
+    fake: TeamStationClient,
+    away: DefaultLineups['away'] = null
+  ): Promise<{
+    session: ScoringSession
+    told: Array<[DefaultLineups, boolean]>
+  }> {
+    const told: Array<[DefaultLineups, boolean]> = []
+    const session = await new ServerScoringSource(fake).open(
+      game,
+      [],
+      home,
+      undefined,
+      {
+        standInSides: ['away'],
+        defaults: { away, home: null },
+        onDefaults: (defaults, partial) => {
+          told.push([defaults, partial])
+        }
+      }
+    )
+    return { session, told }
+  }
+
+  it('fills the side from its roster when nobody answers for its default, and takes that up once it is read', async function () {
+    let down = true
+    const { client: fake, asked } = client(async teamId => {
+      if (down) throw new HttpError('unavailable', 'down')
+      return teamId === 'away' ? reversed : none
+    })
+    const { session, told } = await openedLate(fake)
+    expect(await session.reload()).equals(true)
+    expect(order(session, 'away')).deep.equals(LISTED)
+    expect(told).deep.equals([[{ away: null, home: null }, true]])
+    down = false
+    expect(await session.reload()).equals(true)
+    expect(order(session, 'away')).deep.equals(BACKWARDS)
+    expect(told[1]).deep.equals([{ away: reversed.lineup, home: null }, false])
+    const reads = asked.length
+    expect(await session.reload()).equals(false)
+    expect(asked.length, 'not asked for again').equals(reads)
+  })
+
+  it('takes a refusal for none, and does not ask again', async function () {
+    const { client: fake, asked } = client(async () => {
+      throw new HttpError('forbidden', 'not yours')
+    })
+    const { session, told } = await openedLate(fake)
+    expect(await session.reload()).equals(true)
+    expect(order(session, 'away')).deep.equals(LISTED)
+    expect(told).deep.equals([[{ away: null, home: null }, false]])
+    await session.reload()
+    expect(asked.length).equals(2)
+  })
+
+  it('leaves out a default cleared since the open', async function () {
+    const { client: fake } = client(async () => none)
+    const { session } = await openedLate(fake, reversed.lineup)
+    expect(await session.reload()).equals(true)
+    expect(order(session, 'away')).deep.equals(LISTED)
+  })
+
+  it('asks for the defaults beside the rosters, and waits for a stalled one no longer than the open does', async function () {
+    const { client: fake, asked } = client(
+      async () => await new Promise<never>(() => undefined)
+    )
+    const { session, told } = await openedLate(fake)
+    const roster = fake.roster.bind(fake)
+    let give = (): void => undefined
+    const held = new Promise<void>(resolve => {
+      give = resolve
+    })
+    fake.roster = async (...args: Parameters<typeof roster>) => {
+      await held
+      return await roster(...args)
+    }
+    const reading = session.reload()
+    for (let turn = 0; turn < 5; turn++)
+      await new Promise(resolve => setTimeout(resolve, 0))
+    expect([...asked].sort(), 'before a roster is read').deep.equals([
+      'away',
+      'home'
+    ])
+    give()
+    expect(await reading).equals(true)
+    expect(order(session, 'away')).deep.equals(LISTED)
+    expect(told).deep.equals([[{ away: null, home: null }, true]])
+  })
+
+  it('neither waits for a default nor asks again once the game has begun', async function () {
+    const store = memoryStore()
+    const { client: fake, asked } = client(
+      async () => await new Promise<never>(() => undefined),
+      store
+    )
+    const { session } = await openedLate(fake)
+    // Another device scores the first pitch.
+    const other = await ScoringSession.open(store, game.id, {
+      gamePk: game.id,
+      teams: teamsOf(game),
+      setup: startingSetup(game, away, home)
+    })
+    other.apply({ type: 'pitch', call: 'B' })
+    await other.flush()
+    const waited = new Promise<string>(resolve => {
+      setTimeout(() => {
+        resolve('waited')
+      }, DEFAULT_LINEUP_WAIT_MS - 200)
+    })
+    expect(await Promise.race([session.reload(), waited])).equals(true)
+    expect(order(session, 'away')).deep.equals(LISTED)
+    expect(session.state.liveData.linescore.balls).equals(1)
+    const reads = asked.length
+    other.apply({ type: 'pitch', call: 'B' })
+    await other.flush()
+    expect(await session.reload()).equals(true)
+    expect(session.state.liveData.linescore.balls).equals(2)
+    expect(asked.length).equals(reads)
+  })
+
+  it('leaves the lineup alone when the scorer plays while its default is waited for', async function () {
+    const late: { answer?: () => Promise<typeof reversed> } = {}
+    const { client: fake, asked } = client(async teamId => {
+      if (teamId !== 'away') return none
+      if (late.answer == null) throw new HttpError('unavailable', 'down')
+      return await late.answer()
+    })
+    const { session, told } = await openedLate(fake)
+    await session.reload()
+    expect(order(session, 'away')).deep.equals(LISTED)
+    let give = (): void => undefined
+    const held = new Promise<typeof reversed>(resolve => {
+      give = () => {
+        resolve(reversed)
+      }
+    })
+    late.answer = async () => await held
+    const save = fake.saveGameEvents.bind(fake)
+    let refusals = 1
+    fake.saveGameEvents = async (...args: Parameters<typeof save>) => {
+      if (refusals-- > 0)
+        throw new HttpError('conflict', 'Scoring changed', { stale: true })
+      return await save(...args)
+    }
+    const reads = asked.length
+    const reloading = session.reload()
+    while (asked.length === reads)
+      await new Promise(resolve => setTimeout(resolve, 1))
+    // Past the rosters and the plays, only the default is still out.
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(session.apply({ type: 'pitch', call: 'B' }).problems).deep.equals([])
+    give()
+    await reloading
+    await session.flush()
+    expect(refusals).equals(-1)
+    expect(order(session, 'away')).deep.equals(LISTED)
+    expect(session.state.liveData.linescore.balls).equals(1)
+    expect(told.length).equals(1)
+  })
+
+  for (const swapped of [false, true])
+    it(`never changes the lineup under a play not saved yet${swapped ? ', after a swap of its own' : ''}`, async function () {
+      let down = true
+      const { client: fake } = client(async teamId => {
+        if (down) throw new HttpError('unavailable', 'down')
+        return teamId === 'away' ? reversed : none
+      })
+      const opened = await openedLate(fake)
+      await opened.session.reload()
+      const { told } = opened
+      // A swap hands the side on as it is: its roster's order, with its default
+      // still wanted.
+      const session = swapped
+        ? await new ServerScoringSource(fake).open(game, away, home, {
+            events: { plays: [], currentPlay: null },
+            defaults: { away: null, home: null },
+            partial: true
+          })
+        : opened.session
+      down = false
+      // The first save is refused, and the session reads the game again under
+      // the pitch it still holds.
+      const save = fake.saveGameEvents.bind(fake)
+      let refusals = 1
+      fake.saveGameEvents = async (...args: Parameters<typeof save>) => {
+        if (refusals-- > 0)
+          throw new HttpError('conflict', 'Scoring changed', { stale: true })
+        return await save(...args)
+      }
+      expect(session.apply({ type: 'pitch', call: 'B' }).problems).deep.equals(
+        []
+      )
+      await session.flush()
+      expect(refusals).equals(-1)
+      expect(order(session, 'away')).deep.equals(LISTED)
+      expect(session.state.liveData.linescore.balls).equals(1)
+      expect(told.length).equals(1)
+    })
 })
 
 describe('the server scoring source’s clock (U43)', function () {

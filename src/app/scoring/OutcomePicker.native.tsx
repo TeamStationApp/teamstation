@@ -1,5 +1,6 @@
 import React from 'react'
 
+import { DisabledFade } from '../components/DisabledFade'
 import { lstrings } from '../locales/strings'
 import { outcomeAvailable } from './battedBall'
 import { DOUBLE_PLAYS, type DoublePlayKind } from './doublePlay'
@@ -77,25 +78,27 @@ export function OutcomePicker({
     }
   }
   return (
-    <DropMenuView
-      menu={menu}
-      label={label}
-      disabled={disabled}
-      side="right"
-      width={{ share: 0.46, less: 0, most: 230 }}
-      rows={rows}
-      submenus={submenus}
-      panelLabel={`${label} outcomes`}
-      dismissLabel="Dismiss outcomes"
-      triggerStyle={{
-        ...controlFrame,
-        borderColor: CONTROL_COLORS.contact.border,
-        backgroundColor: CONTROL_COLORS.contact.bottom,
-        opacity: disabled ? 0.5 : 1
-      }}
-    >
-      <ControlBackdrop kind="contact" />
-      <ControlFace kind="contact" contact={contactKind} />
-    </DropMenuView>
+    // Around the button alone: the menu it opens is a modal of its own.
+    <DisabledFade disabled={disabled}>
+      <DropMenuView
+        menu={menu}
+        label={label}
+        disabled={disabled}
+        side="right"
+        width={{ share: 0.46, less: 0, most: 230 }}
+        rows={rows}
+        submenus={submenus}
+        panelLabel={`${label} outcomes`}
+        dismissLabel="Dismiss outcomes"
+        triggerStyle={{
+          ...controlFrame,
+          borderColor: CONTROL_COLORS.contact.border,
+          backgroundColor: CONTROL_COLORS.contact.bottom
+        }}
+      >
+        <ControlBackdrop kind="contact" />
+        <ControlFace kind="contact" contact={contactKind} />
+      </DropMenuView>
+    </DisabledFade>
   )
 }

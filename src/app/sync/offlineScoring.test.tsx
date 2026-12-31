@@ -8,7 +8,8 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
-import type { Lineup, RosterEntry } from '../../common/api'
+import type { Lineup, RosterEntry, StoredChange } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import type { GamePlan } from '../../common/gamePlan'
 import type { GameSocketEvent } from '../../common/gameSocket'
 import { EMPTY_PLAN_SAME_DAY } from '../../common/planWarnings'
@@ -3512,6 +3513,144 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
       await settle(100)
       expect(homeOf()).equals('Owls 0 · Hawks 0')
       expect(lineups()).deep.equals({ batter: 1, away: owls, home: hawks })
+    })
+
+    describe('a new game opened before the visitors’ roster and default lineup are read', function () {
+      const BACKWARDS = [9, 8, 7, 6, 5, 4, 3, 2, 1]
+      const LISTED = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+      const visitors: Lineup = {
+        batters: BACKWARDS.map(id => ({
+          gumboId: id,
+          name: `Player ${id}`,
+          jersey: String(id)
+        })),
+        defense: {
+          ...(Object.fromEntries(
+            POSITIONS.map(position => [position, null])
+          ) as Lineup['defense']),
+          P: { gumboId: 5, name: 'Player 5', jersey: '5' }
+        }
+      }
+      interface LateGame {
+        client: CachingClient
+        net: ReturnType<typeof fieldServer>
+        /** Which of the visitors' reads answer: the screen's, the session's. */
+        answers: (which: 'none' | 'screen' | 'session' | 'all') => void
+        /** Says the rosters came back from the server, and waits. */
+        landed: () => Promise<void>
+        /** The visitors' batting order and pitcher, and their side. */
+        owls: () => { side: Side; order: number[]; pitcher: number | null }
+        swap: () => Promise<void>
+      }
+      async function openedLate(): Promise<LateGame> {
+        const { client, net } = await preparedPhone(3000, false)
+        let answering: 'none' | 'screen' | 'session' | 'all' = 'none'
+        let told: ((change: StoredChange) => void) | undefined
+        const roster = client.roster.bind(client)
+        const defaultLineup = client.defaultLineup.bind(client)
+        client.roster = async (teamId, options) => {
+          // The session's own reads name no options; the screen's do.
+          const answered =
+            answering === 'all' ||
+            answering === (options == null ? 'session' : 'screen')
+          if (teamId === 'away' && !answered)
+            throw new HttpError('notStored', 'Not on this device yet')
+          return await roster(teamId, options)
+        }
+        client.defaultLineup = async (teamId, options) => {
+          if (teamId !== 'away') return await defaultLineup(teamId, options)
+          if (answering !== 'all' && answering !== 'session')
+            throw new HttpError('notStored', 'Not on this device yet')
+          return { lineup: visitors, fromGameId: null, setAt: null }
+        }
+        client.onStoredChanged = (_gameId, listener) => {
+          told = listener
+          return () => undefined
+        }
+        await open(client)
+        await boardWithin(3000)
+        const teams = (): GameState['liveData']['boxscore']['teams'] =>
+          (
+            panelProps(
+              document.body.firstElementChild as HTMLElement,
+              'ScoringPanel'
+            ) as { game: ScoringSession }
+          ).game.state.liveData.boxscore.teams
+        return {
+          client,
+          net,
+          answers: which => {
+            answering = which
+          },
+          landed: async () => {
+            await act(async () => {
+              told!('details')
+            })
+            await settle(100)
+          },
+          owls: () => {
+            const side = homeOf()?.startsWith('Owls') === true ? 'away' : 'home'
+            const { battingOrder, defense } = teams()[side]
+            return { side, order: battingOrder, pitcher: defense.P }
+          },
+          swap: async () => {
+            await click('Open scoring menu')
+            await click('Swap Home and Away')
+            await settle()
+            await click('Confirm Swap')
+            await settle(100)
+          }
+        }
+      }
+
+      it('keeps their default order and pitcher on their new side when home and away swap once they are filled (U7)', async function () {
+        const { net, answers, landed, owls, swap } = await openedLate()
+        expect(owls()).deep.equals({ side: 'away', order: [], pitcher: null })
+        answers('all')
+        await landed()
+        const filled = { order: BACKWARDS, pitcher: 5 }
+        expect(owls()).deep.equals({ side: 'away', ...filled })
+        const release = holdAll(net)
+        await swap()
+        expect(owls()).deep.equals({ side: 'home', ...filled })
+        release()
+      })
+
+      it('keeps them through two swaps when only the session has read their roster', async function () {
+        const { net, answers, landed, owls, swap } = await openedLate()
+        answers('session')
+        await landed()
+        const filled = { order: BACKWARDS, pitcher: 5 }
+        expect(owls()).deep.equals({ side: 'away', ...filled })
+        const release = holdAll(net)
+        await swap()
+        expect(owls()).deep.equals({ side: 'home', ...filled })
+        await swap()
+        expect(owls()).deep.equals({ side: 'away', ...filled })
+        release()
+      })
+
+      for (const swaps of [1, 2])
+        it(`fills them from their default on the next read after ${swaps === 1 ? 'a swap' : 'two swaps'} made before they were filled (U8)`, async function () {
+          const { client, net, answers, landed, owls, swap } =
+            await openedLate()
+          // The screen's own read lists the roster; the session's fails.
+          answers('screen')
+          await landed()
+          expect(owls().order).deep.equals([])
+          const release = holdAll(net)
+          for (let made = 0; made < swaps; made++) await swap()
+          const side = swaps === 1 ? 'home' : 'away'
+          expect(owls()).deep.equals({ side, order: LISTED, pitcher: 1 })
+          answers('all')
+          release()
+          client.wakeOutbox(true)
+          await act(async () => {
+            await client.drainOutbox()
+          })
+          await landed()
+          expect(owls()).deep.equals({ side, order: BACKWARDS, pitcher: 5 })
+        })
     })
 
     it('leaves scoring for the event screen, painted at once from the phone, with every request held', async function () {

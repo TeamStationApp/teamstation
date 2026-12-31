@@ -1,5 +1,6 @@
 import React from 'react'
 
+import { DisabledFade } from '../components/DisabledFade'
 import { useDropMenu } from './dropMenu'
 import { DropMenuView } from './DropMenuView'
 import {
@@ -56,7 +57,8 @@ export function MoreMenu({
       disabled: moreEligibility(state, action) != null
     }))
   return (
-    <>
+    // Around the button alone: the menu it opens is a modal of its own.
+    <DisabledFade disabled={disabled} style={{ flex: 1 }}>
       <DropMenuView
         menu={menu}
         label="More"
@@ -79,13 +81,12 @@ export function MoreMenu({
           ...controlFrame,
           flex: 1,
           borderColor: CONTROL_COLORS.more.border,
-          backgroundColor: CONTROL_COLORS.more.bottom,
-          opacity: disabled ? 0.5 : 1
+          backgroundColor: CONTROL_COLORS.more.bottom
         }}
       >
         <ControlBackdrop kind="more" />
         <ControlFace kind="more" />
       </DropMenuView>
-    </>
+    </DisabledFade>
   )
 }

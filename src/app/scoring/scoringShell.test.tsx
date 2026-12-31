@@ -9,6 +9,7 @@ import { HttpError } from '../../common/errors'
 import { ScoringSession } from '../../common/scoring/session'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
+import { pass } from '../../test/easedIn'
 import { pageOf } from '../../test/pageOf'
 import { scoringRoster } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
@@ -728,7 +729,13 @@ describe('scoring shell and exit', function () {
       />
     )
     await render(screen())
-    expect(document.querySelector('[data-testid="walk-up-row"]')).equals(null)
+    // Without one the row is there, empty.
+    expect(
+      document.querySelector('[data-testid="walk-up-row"]')!.textContent
+    ).equals('')
+    expect(
+      document.querySelector('[data-testid="walk-up-row"] [aria-label]')
+    ).equals(null)
     await act(async () => {
       root?.render(
         <ThemeProvider>{screen(<button aria-label="Note" />)}</ThemeProvider>
@@ -1050,9 +1057,12 @@ describe('scoring shell and exit', function () {
       note?.click()
     })
     expect(played).deep.equals(['content://walk'])
-    // A pitch ends the walk-up: the note goes.
+    // A pitch ends the walk-up: the note fades out.
     await click('Ball')
-    expect(document.querySelector('[data-testid="walk-up-note"]')).equals(null)
+    const shown = (): Element | null =>
+      document.querySelector('[data-testid="walk-up-note"]')
+    for (let turn = 0; turn < 200 && shown() != null; turn++) await pass(20)
+    expect(shown(), 'the note, once it has faded').equals(null)
     expect(stops).deep.equals([1500])
     // Undo brings it back idle; leaving stops the song at once.
     await click('Undo Ball')

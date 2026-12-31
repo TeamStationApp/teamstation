@@ -5,9 +5,12 @@ import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo } from 'react-native'
 
+import { expectWay, framesOf, strengthOf } from '../../test/easedIn'
 import { installFrameClock } from '../../test/frameClock'
+import { preferMotion } from '../../test/gameFormDom'
 import { onShow } from '../../test/onShow'
 import { scoringSession } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -930,4 +933,41 @@ describe('More comes and goes', () => {
       await click('More')
     }
   })
+})
+
+describe('the phone More button, between dim and lit', () => {
+  let restoreMotion: (() => void) | undefined
+  afterEach(() => {
+    restoreMotion?.()
+    restoreMotion = undefined
+  })
+  it(
+    'eases both ways, disabled at once, and stays lit under its own menu',
+    steadily(async () => {
+      restoreMotion = preferMotion(false)
+      const change = await mount(true)
+      const draw = async (disabled: boolean): Promise<void> => {
+        await act(async () => {
+          change({ disabled })
+        })
+      }
+      const trigger = button('More')
+      expect(strengthOf(trigger)).equals(1)
+      await draw(true)
+      expect(trigger.getAttribute('aria-disabled')).equals('true')
+      expect(strengthOf(trigger)).greaterThan(0.9)
+      await click('More')
+      expect(onShow('[role="menu"]')).equals(null)
+      expectWay(await framesOf(() => strengthOf(trigger)), 1, 0.5)
+      await draw(false)
+      expect(strengthOf(trigger)).lessThan(0.6)
+      // It opens in that same frame, its panel outside the button's fade.
+      await click('More')
+      const panel = onShow('[role="menu"]')!
+      const dimmed = trigger.closest<HTMLElement>('[style*="opacity"]')!
+      expect(dimmed.contains(panel)).equals(false)
+      expectWay(await framesOf(() => strengthOf(trigger)), 0.5, 1)
+      expect(strengthOf(panel)).equals(1)
+    })
+  )
 })

@@ -24,9 +24,8 @@ export const UNIT_SERVERS = {
  * starting groups measures the machine's load, not the read: the location
  * pills' warm-up holds its first search to 20 ms and its longest stretch of
  * the event loop to 100 ms, which a starting group's CPU takes from it. The
- * Babel transform, 40 to 90 s on a loaded gate, ran past its 120 s timeout
- * there twice in three runs. The test databases' own tests drop what ended
- * processes left, which must not run beside other groups.
+ * Babel transform keeps four processes busy. The test databases' own tests drop
+ * what ended processes left, which must not run beside other groups.
  */
 export const SERIAL = [
   'src/migrate/testDatabase.integration.test.ts',

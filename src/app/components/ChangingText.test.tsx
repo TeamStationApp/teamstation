@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
 import { redraw, settle, unmount } from '../../test/gameFormDom'
+import { onSteadyClock } from '../../test/steadyClock'
 import { ChangingText } from './ChangingText'
 import { ENTER_MS, STALL_MS } from './stateMotion'
 
@@ -21,6 +22,7 @@ const draw = async (text: string, scope = 'a'): Promise<void> => {
 }
 
 describe('a table’s text that changes', function () {
+  onSteadyClock({ holdTimeouts: true })
   afterEach(unmount)
 
   it('fades from the old words to the new, then rests as a plain text', async function () {

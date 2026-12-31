@@ -4,6 +4,7 @@ import type {
   RosterEntry,
   TeamStationClient
 } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import { type TagChoices, tagTargets } from '../../common/eventTags'
 import {
   cleanAction,
@@ -86,6 +87,12 @@ export interface HeldOpening {
   events: StoredGame
   /** Both teams' default lineups, by the new sides. */
   defaults: DefaultLineups
+  /**
+   * The game it was swapped from opened with a stand-in side and was not
+   * filled since: the next reload reads the defaults and fills it, though
+   * both rosters may be read by now.
+   */
+  partial?: boolean
 }
 
 function context(
@@ -120,6 +127,17 @@ export interface OpenOptions {
   standInSides?: Side[]
   /** Both teams' default lineups, when the screen has just read them. */
   defaults?: DefaultLineups
+  /**
+   * Given the defaults a new game's lineups were made from once the roster a
+   * side opened without is read. `partial` while such a side's default could
+   * not be read: the next reload asks for it again. `rosters`, by team, are
+   * those the sides were made from: the screen's own read may have failed.
+   */
+  onDefaults?: (
+    defaults: DefaultLineups,
+    partial: boolean,
+    rosters: Record<string, RosterEntry[]>
+  ) => void
 }
 
 /**
@@ -130,6 +148,78 @@ export interface OpenOptions {
  * default this reader may not see) nothing (#358).
  */
 export const DEFAULT_LINEUP_WAIT_MS = 1500
+
+/**
+ * Whether a game, as it was read, has begun (`begun`, of a stored one): its
+ * record gives the lineups then, whatever the teams' defaults say.
+ */
+function hasBegun({ plays, currentPlay }: StoredGame): boolean {
+  const events: unknown = currentPlay?.playEvents
+  return (
+    plays.length > 0 ||
+    (Array.isArray(events) &&
+      events.some(
+        (event: { isSubstitution?: unknown } | null) =>
+          event?.isSubstitution !== true
+      ))
+  )
+}
+
+/** What the server says of a default this reader has no business with. */
+const REFUSED = ['unauthorized', 'forbidden', 'notFound']
+
+/**
+ * A team's default lineup, null when it has none or this reader may not see
+ * it, and undefined when nobody answered: it may have one.
+ */
+async function readDefault(
+  client: TeamStationClient,
+  teamId: string,
+  options?: Parameters<TeamStationClient['defaultLineup']>[1]
+): Promise<Lineup | null | undefined> {
+  try {
+    return (await client.defaultLineup(teamId, options)).lineup
+  } catch (caught: unknown) {
+    return caught instanceof HttpError && REFUSED.includes(caught.code)
+      ? null
+      : undefined
+  }
+}
+
+/**
+ * Both teams' defaults, asked for at once beside the rosters a side waits
+ * for. The function returned gives what has been read, waiting for the rest
+ * no longer than the open does (`DEFAULT_LINEUP_WAIT_MS`): a side whose
+ * default was not read has none in the answer.
+ */
+function askDefaults(
+  client: TeamStationClient,
+  game: GameDetail
+): () => Promise<DefaultLineups> {
+  const read: DefaultLineups = {}
+  const ask = async (side: Side, teamId: string): Promise<void> => {
+    const lineup = await readDefault(client, teamId)
+    if (lineup !== undefined) read[side] = lineup
+  }
+  const both = Promise.all([
+    ask('away', game.awayTeamId),
+    ask('home', game.homeTeamId)
+  ])
+  return async () => {
+    let stop = (): void => undefined
+    await Promise.race([
+      both,
+      new Promise<void>(resolve => {
+        const timer = setTimeout(resolve, DEFAULT_LINEUP_WAIT_MS)
+        stop = () => {
+          clearTimeout(timer)
+        }
+      })
+    ])
+    stop()
+    return { ...read }
+  }
+}
 
 /**
  * Both teams' default lineups. A default that fails to load is none, so the
@@ -147,26 +237,19 @@ export async function defaultsOf(
    */
   storedOrNothing?: { gameId: string; waitMs?: number }
 ): Promise<DefaultLineups> {
-  const load = async (teamId: string): Promise<Lineup | null> => {
-    try {
-      return (
-        await client.defaultLineup(teamId, {
-          storedFirst,
-          offlineFirst,
-          ...(storedOrNothing == null
-            ? {}
-            : {
-                storedOrNothing: {
-                  waitMs: DEFAULT_LINEUP_WAIT_MS,
-                  ...storedOrNothing
-                }
-              })
-        })
-      ).lineup
-    } catch {
-      return null
-    }
-  }
+  const load = async (teamId: string): Promise<Lineup | null> =>
+    (await readDefault(client, teamId, {
+      storedFirst,
+      offlineFirst,
+      ...(storedOrNothing == null
+        ? {}
+        : {
+            storedOrNothing: {
+              waitMs: DEFAULT_LINEUP_WAIT_MS,
+              ...storedOrNothing
+            }
+          })
+    })) ?? null
   const [away, home] = await Promise.all([
     load(game.awayTeamId),
     load(game.homeTeamId)
@@ -421,22 +504,38 @@ export class ServerScoringSource implements ScoringSource {
     // The defaults shape only a new game: one with records is rebuilt from
     // them, whatever the defaults say now. As the scoring screen opens,
     // every read it waits on is the phone's stored one, when it has one.
-    const defaults =
+    let defaults =
       opening?.defaults ??
       options?.defaults ??
       (await defaultsOf(client, game, storedFirst, offlineFirst, alone))
     // The context for the game's teams as last read, rebuilt only when they
-    // change: every read gives the one its teams call for, whether or not
-    // the session keeps that read.
+    // change, or once the roster a side opened without is read: every read
+    // gives the one its teams call for, whether or not the session keeps
+    // that read.
     let held = {
       home: game.homeTeamId,
       away: game.awayTeamId,
+      // The sides that stood in and still want their default lineup. Kept
+      // beside it, not in one read: a read that fails after the rosters, or
+      // without a side's default, leaves it for the next.
+      wanting: (opening?.partial === true
+        ? ['away', 'home']
+        : [...standIn]) as Side[],
+      /**
+       * Whether every side has been made from its roster: those that stood in
+       * since, or all of them, as a swap of the screen's own hands them on.
+       */
+      filled: opening?.partial === true && standIn.size === 0,
       context: context(game, away, home, defaults, false)
     }
+    /** The session, once there is one: the open may read the game twice. */
+    const made: { session?: ScoringSession } = {}
     const store: EventStore = {
       load: async gameId => {
+        let lateDefaults: (() => Promise<DefaultLineups>) | undefined
         const readTeams = async (game: GameDetail): Promise<void> => {
           currentGame = game
+          if (held.wanting.length > 0) lateDefaults = askDefaults(client, game)
           const [away, home] = await Promise.all([
             client.roster(game.awayTeamId),
             client.roster(game.homeTeamId)
@@ -473,21 +572,66 @@ export class ServerScoringSource implements ScoringSource {
           stored = await client.gameEvents(gameId)
         }
         // Home and away were swapped: the record now names the new sides.
-        if (
+        const swapped =
           currentGame.homeTeamId !== held.home ||
           currentGame.awayTeamId !== held.away
-        )
+        // Or the roster a side opened without is read: a new game's lineup
+        // starts from it now.
+        // Filled without its default, it takes that up on a later read, but
+        // never under what the scorer has done since and not yet saved. A
+        // game that has begun wants no default, and waits for none.
+        const begun = hasBegun(stored)
+        const mayFill = (): boolean =>
+          !held.filled ||
+          stored.plays.length > 0 ||
+          stored.currentPlay != null ||
+          made.session == null ||
+          made.session.actions.length === 0
+        const read =
+          !swapped &&
+          later &&
+          lateDefaults != null &&
+          standIn.size === 0 &&
+          mayFill()
+            ? begun
+              ? {}
+              : await lateDefaults()
+            : undefined
+        // Asked again after the wait: the scorer may have acted during it.
+        if (swapped || (read != null && mayFill())) {
+          let wanting: Side[] = []
+          if (read == null) defaults = await defaultsOf(client, currentGame)
+          else {
+            // The same teams: a default nobody answered for this time is
+            // still the one last read. One the coach has cleared is none.
+            defaults = {
+              away: read.away === undefined ? defaults.away : read.away,
+              home: read.home === undefined ? defaults.home : read.home
+            }
+            if (!begun)
+              wanting = held.wanting.filter(
+                side => read[side] === undefined && defaults[side] == null
+              )
+          }
           held = {
             home: currentGame.homeTeamId,
             away: currentGame.awayTeamId,
+            wanting,
+            filled: true,
             context: context(
               currentGame,
               rosters.away,
               rosters.home,
-              await defaultsOf(client, currentGame),
+              defaults,
               false
             )
           }
+          if (!swapped)
+            options?.onDefaults?.(defaults, wanting.length > 0, {
+              [currentGame.awayTeamId]: rosters.away,
+              [currentGame.homeTeamId]: rosters.home
+            })
+        }
         return { ...stored, context: held.context }
       },
       save: async (gameId, change, handoff) =>
@@ -519,6 +663,7 @@ export class ServerScoringSource implements ScoringSource {
           appearedIn(state)
         )
     })
+    made.session = session
     // What a build too old to save left of this game on the device, for the
     // person signed in, goes on now, and what this one cannot save stays
     // there for the next.

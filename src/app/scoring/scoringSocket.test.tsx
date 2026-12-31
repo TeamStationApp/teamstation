@@ -37,9 +37,11 @@ import {
   withoutNames
 } from '../../common/scoring/storedNames'
 import { dictatingHealth, FakeDictationSocket } from '../../test/dictationFakes'
+import { pass, untilGone } from '../../test/easedIn'
 import { cancelRosters, leaveRosters } from '../../test/rosterSheet'
 import { PLAN_SWAPPED } from '../../test/scoringPlans'
 import { scoringRoster } from '../../test/scoringSession'
+import { steadily } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
 import type { BaseballScreen } from '../field/BaseballScreen'
 import { lstrings } from '../locales/strings'
@@ -927,33 +929,39 @@ describe('the scoring screen on the game socket', function () {
     expect(JSON.stringify(await store.load('g1'))).equals(before)
   })
 
-  it('holds an out-at-home selection against peer updates while choosing the thrower', async () => {
-    const { changes, other, session } = await scoring()
-    const peer = await other()
-    peer.apply({ type: 'result', eventType: 'triple' })
-    peer.apply({ type: 'gameFlow', kind: 'closePlay' })
-    peer.apply({ type: 'ballInPlay', contact: 'swing' })
-    peer.apply({ type: 'result', eventType: 'single' })
-    await peer.flush()
-    await changes.plays()
-    expect(
-      document.querySelector('[aria-label^="Home plate decision"]')
-    ).not.equals(null)
-    await click('Out')
-    const before = session().actions
-    const choosing = document.body.textContent
-    peer.apply({
-      type: 'runnerMovement',
-      runner: peer.state.homeQueue[0],
-      to: 'home'
+  it(
+    'holds an out-at-home selection against peer updates while choosing the thrower',
+    steadily(async () => {
+      const { changes, other, session } = await scoring()
+      const peer = await other()
+      peer.apply({ type: 'result', eventType: 'triple' })
+      peer.apply({ type: 'gameFlow', kind: 'closePlay' })
+      peer.apply({ type: 'ballInPlay', contact: 'swing' })
+      peer.apply({ type: 'result', eventType: 'single' })
+      await peer.flush()
+      await changes.plays()
+      expect(
+        document.querySelector('[aria-label^="Home plate decision"]')
+      ).not.equals(null)
+      await click('Out')
+      // What the peer's plays and the press replaced fades out first.
+      await pass(600)
+      const before = session().actions
+      const choosing = document.body.textContent
+      peer.apply({
+        type: 'runnerMovement',
+        runner: peer.state.homeQueue[0],
+        to: 'home'
+      })
+      peer.apply({ type: 'gameFlow', kind: 'closePlay' })
+      peer.apply({ type: 'pitch', call: 'B' })
+      await peer.flush()
+      await changes.plays()
+      await pass(600)
+      expect(session().actions).deep.equals(before)
+      expect(document.body.textContent).equals(choosing)
     })
-    peer.apply({ type: 'gameFlow', kind: 'closePlay' })
-    peer.apply({ type: 'pitch', call: 'B' })
-    await peer.flush()
-    await changes.plays()
-    expect(session().actions).deep.equals(before)
-    expect(document.body.textContent).equals(choosing)
-  })
+  )
 
   it('keeps following after refused dictation on a peer’s unfinished play', async () => {
     const originalSocket = globalThis.WebSocket
@@ -1591,8 +1599,7 @@ describe('the scoring screen on the game socket', function () {
     await act(async () => {
       field().onGestureActive?.(false)
     })
-    await settle()
-    expect(shown('Finish at-bat')).equals(false)
+    await untilGone('Finish at-bat')
     expect(session().actions).deep.equals(peer.actions)
   })
 

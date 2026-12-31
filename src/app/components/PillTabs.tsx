@@ -206,7 +206,9 @@ export function PillButton({
   testID,
   icon,
   hitSlop,
-  tone
+  tone,
+  dims = true,
+  leaving = false
 }: PillFaceProps & {
   role?: 'tab' | 'button'
   onPress?: () => void
@@ -219,18 +221,26 @@ export function PillButton({
    * it, for a pill in a row of shorter buttons that must not grow the row.
    */
   hitSlop?: number
+  /**
+   * Draws itself dark while it is disabled. Off where what holds it does, as
+   * a `DisabledFade` that eases it.
+   */
+  dims?: boolean
+  /** On its way out: it takes no press, and a tap reaches what is under it. */
+  leaving?: boolean
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const small = size === 'small'
+  const off = disabled || leaving
   return (
     <Pressable
       accessibilityRole={role}
       accessibilityState={
-        role === 'tab' ? { selected, disabled } : { disabled }
+        role === 'tab' ? { selected, disabled: off } : { disabled: off }
       }
       aria-selected={role === 'tab' ? selected : undefined}
       accessibilityLabel={accessibilityLabel}
-      disabled={disabled}
+      disabled={off}
       onPress={onPress}
       testID={testID}
       hitSlop={hitSlop}
@@ -240,7 +250,9 @@ export function PillButton({
         hitSlop != null && styles.targetFlush,
         // A toned pill is an action, not a selected tab: it dims when pressed.
         pressed && (!selected || tone != null) && styles.targetPressed,
-        disabled && styles.disabled
+        disabled && dims && styles.disabled,
+        // In a browser a disabled button's parts would still catch a tap.
+        leaving && styles.leaving
       ]}
     >
       <PillFace
@@ -275,6 +287,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   targetFlush: {
     minHeight: 0
   },
+  leaving: { pointerEvents: 'none' },
   disabled: {
     opacity: 0.5
   },

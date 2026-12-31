@@ -124,6 +124,7 @@ import {
   setupEditable,
   shortPlayerNames,
   withRosterDetails,
+  withSidesFilledSince,
   withVisibleLineups
 } from './currentSetup'
 import { DefensiveRosterSheet } from './DefensiveRosterSheet'
@@ -315,9 +316,19 @@ function barCovers(
     }
   }
 }
+/** What the open game was opened on. */
+interface ShownReads extends OpenedReads {
+  /**
+   * A side opened without its roster, and its lineup has not been filled
+   * from it since.
+   */
+  partial: boolean
+}
+/** The defaults a late side was filled from, and whether it wants more. */
+type FilledFrom = Pick<ShownReads, 'defaults' | 'partial'>
 /** What a swap of the screen's own opens the game again on, read from nothing. */
 interface SwappedOpening {
-  reads: OpenedReads
+  reads: ShownReads
   held: HeldOpening
   away: RosterEntry[]
   home: RosterEntry[]
@@ -434,19 +445,51 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   // Every action is stamped on the server's clock, measured while this is open.
   useEffect(() => source.keepTime?.(), [source])
   /** What the open game was opened on: what a swap of its own opens over. */
-  const shownReads = useRef<OpenedReads | undefined>(undefined)
+  const shownReads = useRef<ShownReads | undefined>(undefined)
   /**
    * The teams whose roster was not on the device when scoring opened: their
    * records field them (`standInSides`) until a roster read lists them.
    */
   const standInTeams = useRef(new Set<string>())
+  /**
+   * The rosters the session last filled a late side from, by team: a swap of
+   * the screen's own opens on them where its own read has listed nobody.
+   */
+  const filledRosters = useRef<WalkUpRosters>({})
+  /**
+   * Keeps the defaults a late side of `session` was filled from, while it is
+   * the game on screen: a swap of the screen's own opens on them, and a side
+   * a save left unseen is shown from them, as from those of the open.
+   */
+  const keepDefaults = useCallback(
+    (
+      session: GameSession | undefined,
+      filled: FilledFrom,
+      from: WalkUpRosters
+    ): void => {
+      if (
+        session == null ||
+        shownReads.current == null ||
+        openedContext.current?.session !== session
+      )
+        return
+      shownReads.current = { ...shownReads.current, ...filled }
+      filledRosters.current = from
+      setVisibleDefaults(filled.defaults)
+    },
+    []
+  )
+  const latestDefaults = useCallback(
+    (): DefaultLineups => shownReads.current?.defaults ?? {},
+    []
+  )
   /** The open a swap of this screen's own made already, read from nothing. */
   const adopted = useRef<number | undefined>(undefined)
   const retryRef = useRef(retry)
   retryRef.current = retry
   /** The game the screen opened, on screen from now: the scoring panel's. */
   const showOpened = (
-    reads: OpenedReads,
+    reads: ShownReads,
     value: GameSession,
     attempt: number
   ): void => {
@@ -504,6 +547,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
       setOpened(undefined)
       setVisibleDefaults({})
       setRosters({})
+      filledRosters.current = {}
       setGuests([])
       authorizationPending.current = false
       rightsRef.current = {}
@@ -596,13 +640,33 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         loadRoster(game.homeTeamId, 'home'),
         defaultsOf(props.client, game, true, false, alone)
       ])
-      const value = await source.open(game, away, home, undefined, {
-        storedFirst: true,
-        storedOrNothing: alone,
-        standInSides,
-        defaults
-      })
+      // The open itself may read the game again (plays an older build kept,
+      // refused as stale), and fill the side before there is a session.
+      const late: {
+        session?: GameSession
+        filled?: FilledFrom
+        from?: WalkUpRosters
+      } = {}
+      const value: GameSession = await source.open(
+        game,
+        away,
+        home,
+        undefined,
+        {
+          storedFirst: true,
+          storedOrNothing: alone,
+          standInSides,
+          defaults,
+          onDefaults: (filledFrom, partial, from) => {
+            late.filled = { defaults: filledFrom, partial }
+            late.from = from
+            keepDefaults(late.session, late.filled, from)
+          }
+        }
+      )
+      late.session = value
       if (!live) return
+      filledRosters.current = late.from ?? {}
       standInTeams.current = new Set(
         standInSides.map(side =>
           side === 'away' ? game.awayTeamId : game.homeTeamId
@@ -614,7 +678,9 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
           roles,
           rights,
           rosters: { [game.awayTeamId]: away, [game.homeTeamId]: home },
-          defaults
+          defaults,
+          partial: standInSides.length > 0,
+          ...late.filled
         },
         value,
         attempt
@@ -857,7 +923,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   )
   /** The swapped game, opened, that replaces the panel `vanishing` names. */
   const replacing = useRef<{
-    reads: OpenedReads
+    reads: ShownReads
     value: GameSession
     attempt: number
     context: (typeof openedContext)['current']
@@ -959,27 +1025,47 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
       // reading nothing: the panel it replaces is gone in the same draw.
       const attempt = retryRef.current + 1
       const context = openedContext.current
+      const replacement: {
+        session?: GameSession
+        filled?: FilledFrom
+        from?: WalkUpRosters
+      } = {}
       source
         .open(swapped.reads.game, swapped.away, swapped.home, swapped.held, {
           storedFirst: true,
           // A side whose roster is still not on the device keeps what its
           // records field, on its new side.
-          standInSides: (['away', 'home'] as const).filter(side =>
-            standInTeams.current.has(
+          standInSides: (['away', 'home'] as const).filter(side => {
+            const team =
               side === 'away'
                 ? swapped.reads.game.awayTeamId
                 : swapped.reads.game.homeTeamId
+            return (
+              standInTeams.current.has(team) &&
+              filledRosters.current[team] == null
             )
-          )
+          }),
+          onDefaults: (filledFrom, partial, from) => {
+            replacement.filled = { defaults: filledFrom, partial }
+            replacement.from = from
+            keepDefaults(replacement.session, replacement.filled, from)
+          }
         })
         .then(value => {
+          replacement.session = value
           if (openedContext.current !== context) {
             value.close()
             return
           }
+          if (replacement.from != null) filledRosters.current = replacement.from
           // First the panel it replaces takes its sheet away, then, before
           // that is drawn, the swapped game replaces the panel.
-          replacing.current = { reads: swapped.reads, value, attempt, context }
+          replacing.current = {
+            reads: { ...swapped.reads, ...replacement.filled },
+            value,
+            attempt,
+            context
+          }
           vanishing.set(session)
         })
         .catch(() => {
@@ -987,7 +1073,15 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         })
       return true
     },
-    [opened, reopened, props.client, props.gameId, source, vanishing]
+    [
+      opened,
+      reopened,
+      props.client,
+      props.gameId,
+      source,
+      vanishing,
+      keepDefaults
+    ]
   )
   /**
    * What a swap of this screen's own opens the game again on: the copy the
@@ -998,7 +1092,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     swapped: QueuedSwap['swapped']
   ): SwappedOpening | undefined => {
     const shown = shownReads.current
-    const opening: { reads: OpenedReads; held: HeldOpening } | undefined =
+    const opening: { reads: ShownReads; held: HeldOpening } | undefined =
       swapped == null || shown == null
         ? undefined
         : (() => {
@@ -1015,13 +1109,28 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
                 ...shown,
                 game: swapped.game,
                 rights: rightsRef.current,
-                // As the screen holds them now: a player added since is on.
+                // As the screen holds them now: a player added since is on. A
+                // team its own read has not listed yet has those its session
+                // was filled from, with no name only its staff may read.
                 rosters: Object.fromEntries(
-                  Object.entries(rosters).map(([id, rows]) => [id, [...rows]])
+                  Object.entries(rosters).map(([id, rows]) => {
+                    const from = standInTeams.current.has(id)
+                      ? withoutPrivateNames(filledRosters.current[id] ?? [])
+                      : []
+                    const known = new Set(from.map(row => row.gumboId))
+                    return [
+                      id,
+                      [...from, ...rows.filter(row => !known.has(row.gumboId))]
+                    ]
+                  })
                 ),
                 defaults
               },
-              held: { events: swapped.events, defaults }
+              held: {
+                events: swapped.events,
+                defaults,
+                partial: shown.partial
+              }
             }
           })()
     if (opening == null) return undefined
@@ -1205,6 +1314,7 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         openedSides={openedSides}
         game={opened}
         visibleDefaults={visibleDefaults}
+        latestDefaults={latestDefaults}
         client={props.client}
         gameId={props.gameId}
         persistent={source.persistent === true}
@@ -1392,6 +1502,8 @@ function ScoringPanel(props: {
   game: GameSession
   /** Defaults he can read. A side he cannot see is null, and stays the stored order. */
   visibleDefaults: DefaultLineups
+  /** The same as they are now, for a read that has just brought them. */
+  latestDefaults: () => DefaultLineups
   client: TeamStationClient
   gameId: string
   persistent: boolean
@@ -1793,6 +1905,22 @@ function ScoringPanel(props: {
     props.visibleDefaults,
     dispatch
   ])
+  // Defaults read after the screen opened show as those of the open do: a
+  // side a save left unseen, drawn from its roster order, is drawn from them.
+  const drawnDefaults = useRef(visibleDefaults)
+  useEffect(() => {
+    if (drawnDefaults.current === visibleDefaults || !quiet) return
+    drawnDefaults.current = visibleDefaults
+    if (withVisibleLineups(state, visibleDefaults) === state) return
+    refreshedLog.current = state.log
+    dispatch({
+      type: 'RESET',
+      following: follow.current.observing,
+      session: state.session,
+      log: state.log,
+      keepHistory: true
+    })
+  }, [quiet, state, visibleDefaults, dispatch])
   // Undo taps into play scored before this screen opened, one at a time,
   // each from the game the one before it left: the game steps back one
   // action, and on past any step the screen cannot rest on — a ball in play
@@ -2833,15 +2961,22 @@ function ScoringPanel(props: {
         state.presentationEnabled,
         { following: changed && !oldUnresolved && !keepHistory }
       ),
-      props.visibleDefaults
+      props.latestDefaults()
     )
     // A read that names the same players in the server's form still resets
     // the screen to it, keeping its history: otherwise the screen saves its
     // own form back, and every later read differs from the session's log and
-    // is taken up again, losing the times a correction keeps.
+    // is taken up again, losing the times a correction keeps. With nothing
+    // logged, a lineup filled from a roster read late shows in the setup
+    // alone.
     if (
       changed &&
-      !sameActions(shownLog.current, props.game.actions, 'exact') &&
+      (!sameActions(shownLog.current, props.game.actions, 'exact') ||
+        (shownLog.current.length === 0 &&
+          !sameValue(
+            setupOf(currentSetup.current),
+            setupOf(refreshed.session)
+          ))) &&
       canAdopt() &&
       // Following nobody, the screen stays the scorer's.
       (keepHistory || follow.current.adopt(generation))
@@ -4321,7 +4456,8 @@ function ScoringPanel(props: {
         state.presentation == null
       }
       summary={summary}
-      dictationControl={tiebreaker.active ? undefined : dictation.control}
+      dictationControl={dictation.control}
+      dictationAway={tiebreaker.active}
       dictationLog={dictation.log}
       accessibilitySummary={`${state.celebration == null ? '' : state.celebration.kind === 'in-park' ? 'IN THE PARK HOME RUN · ' : 'HOME RUN · '}${summary} · Batter ${line.offense.batter == null ? 'waiting' : (shownNames.get(line.offense.batter.id) ?? 'waiting')} ${session.liveData.plays.currentPlay?.matchup.batSide.code === 'L' ? 'left handed' : 'right handed'} · Pitcher ${line.defense.P == null ? 'unassigned' : (shownNames.get(line.defense.P.id) ?? 'unassigned')}${(['first', 'second', 'third'] as const).map(base => ` · ${base} base ${line.offense[base] == null ? 'empty' : (shownNames.get(line.offense[base].id) ?? 'runner')}`).join('')}`}
     >
@@ -4644,7 +4780,12 @@ function ScoringPanel(props: {
                 }}
                 onClose={closeRosters}
                 onReload={rosterCancelled}
-                onSave={async (draft, nextBatter, runners, openedOver) => {
+                onSave={async (edited, nextBatter, runners, openedOver) => {
+                  const draft = withSidesFilledSince(
+                    edited,
+                    openedOver,
+                    state.session
+                  )
                   const problem = rosterRefusal(
                     state,
                     draft,

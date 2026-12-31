@@ -200,7 +200,10 @@ export class ConcurrentScoringRig {
     // Third outs and awards can close themselves. The following boundary
     // assertion still requires the exact completed play in storage and UI.
     const finish = await this.clients[index].page!.evaluate(
-      () => document.querySelector('[aria-label="Finish at-bat"]') != null
+      () =>
+        document.querySelector(
+          '[aria-label="Finish at-bat"]:not([aria-hidden="true"] *)'
+        ) != null
     )
     if (finish) await this.tap(index, '^Finish at-bat$')
   }
