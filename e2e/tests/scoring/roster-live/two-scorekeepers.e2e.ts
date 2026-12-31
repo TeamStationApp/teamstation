@@ -67,6 +67,12 @@ interface Edges {
 /** A card of Choose Next Batter, and not the prompt over the field. */
 const NEXT_BATTER =
   '[aria-label^="Next batter "]:not([aria-label^="Next batter is"])'
+/**
+ * Choose Next Batter's cards and words, its message and Save Rosters, and not
+ * the Lineup list, where a dropped card is put in its place at once.
+ */
+const CHOOSING =
+  /^Next batter |^Choose |^Save Rosters$|^(Judge|Altuve|Bregman|Alvarez|Tucker|Pena|Diaz|Maldonado|Valdez|Betts)$/
 const CHOOSE_ANOTHER =
   'Choose a next batter in the lineup who is not already on base.'
 const BANNER =
@@ -686,8 +692,16 @@ async function bothKept(ctx: HarnessContext, offline: boolean): Promise<void> {
 type Watch = (
   label: string,
   act: () => Promise<unknown>,
-  squares?: Square[]
+  judged?: Judged
 ) => Promise<void>
+
+/** What of a change is judged, when it is not everything on the page. */
+interface Judged {
+  /** The squares of the Defense tab it changes, judged by `fadedOver`. */
+  squares?: Square[]
+  /** Judges what this names alone; the log lists what else was flagged. */
+  only?: RegExp
+}
 
 /**
  * A square of the Defense tab whose fielder changes: the old card fades out
@@ -769,7 +783,7 @@ async function judgedThenFilmed(
       })
       await slowMotion(scorer.page)
     },
-    step: async (label, act, squares = []) => {
+    step: async (label, act, { squares = [], only } = {}) => {
       const check = await checkMotion(watched, label, act, {
         dir: ctx.artifact(`motion/${dir}`),
         stripAlways: true,
@@ -784,6 +798,8 @@ async function judgedThenFilmed(
           /^Reorder /,
           '[dialog]',
           'scoringNotice',
+          // The scoring screen's last play, behind the sheet.
+          /^scoring-control-label/,
           /, (no jersey number|jersey \S+), bats /,
           ...squares.flatMap(({ position, was, now }) => [
             position,
@@ -794,11 +810,22 @@ async function judgedThenFilmed(
           ...(squares.length > 0 ? [/^#\d+$/] : [])
         ]
       })
-      reports.push(check)
-      const flags = check.flags.map(flag => `${flag.kind} ${flag.detail}`)
-      log(
-        `      ${label}: ${check.frames} frames, ${check.frameMs.median} ms apart; flags: ${flags.length === 0 ? 'none' : flags.join('; ')}`
+      const judged = check.flags.filter(
+        ({ elements }) =>
+          only === undefined || elements.some(element => only.test(element))
       )
+      reports.push({ ...check, flags: judged })
+      const words = (flags: MotionReport['flags']): string =>
+        flags.length === 0
+          ? 'none'
+          : flags.map(flag => `${flag.kind} ${flag.detail}`).join('; ')
+      log(
+        `      ${label}: ${check.frames} frames, ${check.frameMs.median} ms apart; flags: ${words(judged)}`
+      )
+      if (judged.length < check.flags.length)
+        log(
+          `        not judged: ${words(check.flags.filter(flag => !judged.includes(flag)))}`
+        )
       expect(check.changed, `${label} was sampled`).equals(true)
       for (const square of squares)
         expect(
@@ -886,7 +913,7 @@ async function otherTeamWalk(
       tab: 'Lineup' | 'Defense' | 'Roster',
       change: () => Promise<void>,
       seen: () => Promise<void>,
-      squares?: Square[]
+      squares: Square[] = []
     ): Promise<void> => {
       await a.openRosters()
       await a.tap('Home Team', 'tab')
@@ -900,7 +927,7 @@ async function otherTeamWalk(
           await a.saveShownWithin(5000)
           await seen()
         },
-        squares
+        { squares }
       )
       await a.waitSaved()
       expect(await b.banner(), `${label}: B's notice`).equals(null)
@@ -1121,22 +1148,31 @@ async function nextBatterWalk(
       names.map((name, at) =>
         at === one ? names[two] : at === two ? names[one] : name
       )
-    // Fourth and fifth, who swap.
+    // Fourth and fifth, who swap. The fifth is taken up: a row lifted leaves
+    // its place to the one below, so taking the fourth down moves nothing.
     const mine = swapped(VISITORS, 3, 4)
-    const drop = await b.liftOnto('Alvarez', 4)
-    await step('a batter dropped on another swaps with him', async () => {
-      await drop()
-      await b.waitLineup(mine)
-    })
+    const drop = await b.liftOnto('Tucker', 3)
+    await step(
+      'a batter dropped on another swaps with him',
+      async () => {
+        await drop()
+        await b.waitLineup(mine)
+      },
+      { only: CHOOSING }
+    )
     expect(await b.nextBatters()).deep.equals(mine)
     // A bench player in the place of the batter chosen.
     const replace = await b.liftOnto('Betts', 2)
     const with3rd = mine.map(name => (name === 'Bregman' ? 'Betts' : name))
-    await step('a bench player takes the chosen batter’s place', async () => {
-      await replace()
-      await b.waitLineup(with3rd)
-      await b.waitText(CHOOSE_ANOTHER, true)
-    })
+    await step(
+      'a bench player takes the chosen batter’s place',
+      async () => {
+        await replace()
+        await b.waitLineup(with3rd)
+        await b.waitText(CHOOSE_ANOTHER, true)
+      },
+      { only: CHOOSING }
+    )
     expect(await b.nextBatters()).deep.equals(with3rd)
     expect(await b.saveDisabled()).equals(true)
     await b.tap('Cancel')
@@ -1145,7 +1181,7 @@ async function nextBatterWalk(
     // Now only the hosts are changed here.
     await b.teamLineup('Home', HOSTS)
     await (
-      await b.liftOnto('Nimmo', 4)
+      await b.liftOnto('Marte', 3)
     )()
     const hosts = swapped(HOSTS, 3, 4)
     await b.waitLineup(hosts)
@@ -1154,7 +1190,7 @@ async function nextBatterWalk(
     await a.waitLineup(VISITORS)
     await a.tap('Next batter Bregman')
     await (
-      await a.liftOnto('Alvarez', 4)
+      await a.liftOnto('Tucker', 3)
     )()
     await a.waitLineup(mine)
     await a.m.waitForAnimationToEnd()

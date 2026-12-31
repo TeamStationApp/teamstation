@@ -866,7 +866,9 @@ describe('roster screen Share Lineup', function () {
       expect(getComputedStyle(box)[property], property).equals(
         getComputedStyle(jersey)[property]
       )
-    const mint = getComputedStyle(jersey.firstElementChild!).color
+    const number = jersey.querySelector<HTMLElement>('[dir="auto"]')!
+    expect(number.textContent).matches(/^#\d+$/)
+    const mint = getComputedStyle(number).color
     const glyph = box.querySelector<SVGElement>(
       '[data-testid="lineupQrGlyph-qr"]'
     )!
