@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { before, describe, it } from 'mocha'
 
 import { asGumboPlay, type GumboPlay } from '../../common/gumboPlay'
+import { carriedScore } from '../../common/scoring/reopenEffect'
 import { EMPTY_SPOT, SELF_PITCH_ID } from '../../common/scoring/state'
 import {
   asManual,
@@ -266,6 +267,41 @@ describe('recap input', function () {
     expect(withChange.facts.runsByInning).deep.equals(
       without.facts.runsByInning
     )
+  })
+
+  it('tells only what came after the score a game was reopened with', function () {
+    const halves = carriedScore({
+      linescore: {
+        innings: [{ num: 1, away: { runs: 2 }, home: { runs: 1 } }]
+      },
+      awayScore: 2,
+      homeScore: 1
+    })
+    const later = walkOff.map(play => ({
+      ...play,
+      about: {
+        ...play.about,
+        atBatIndex: play.about.atBatIndex + halves.length,
+        inning: (play.about.inning ?? 1) + 1
+      },
+      result: {
+        ...play.result,
+        awayScore: (play.result.awayScore ?? 0) + 2,
+        homeScore: (play.result.homeScore ?? 0) + 1
+      }
+    }))
+    const input = recapInputOf([...halves, ...later])
+    const whole = recapInputOf(walkOff)
+    expect(whole.facts.boxScore.away).not.equals(undefined)
+    expect(input.plays.map(play => play.event)).deep.equals(
+      whole.plays.map(play => play.event)
+    )
+    expect(input.plays[0].play).equals(whole.plays[0].play + halves.length)
+    // The runs it was reopened with are its first inning's; the players'
+    // lines, of the plays after them alone, are left out.
+    expect(input.facts.runsByInning.away[0]).equals(2)
+    expect(input.facts.runsByInning.home[0]).equals(1)
+    expect(input.facts.boxScore).deep.equals({})
   })
 
   it('counts an intentional walk as a play, and takes a missing score from it', function () {

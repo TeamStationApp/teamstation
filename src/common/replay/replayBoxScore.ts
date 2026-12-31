@@ -1,6 +1,7 @@
 import { emptySpotIsOut } from '../gameRules/play'
 import { statLines } from '../scoring/credits'
 import { rulesOf } from '../scoring/gameRules'
+import { carriesScore } from '../scoring/lineup'
 import {
   type GamePlay,
   type GameState,
@@ -206,6 +207,10 @@ function pitchers(state: GameState, side: Side): number[] {
   return order
 }
 
+/**
+ * Each inning's runs by the runners who scored, and, in a game reopened with
+ * its score, by what each half of that score added: no runner is known there.
+ */
 function runsByInning(
   state: GameState,
   side: Side,
@@ -218,7 +223,9 @@ function runsByInning(
   const played = new Set(
     playsOf(state)
       .filter(
-        play => play.about.halfInning === half && play.playEvents.length > 0
+        play =>
+          play.about.halfInning === half &&
+          (play.playEvents.length > 0 || carriesScore(play))
       )
       .map(play => play.about.inning)
   )
@@ -234,9 +241,16 @@ function runsByInning(
         (inning === from.inning && half === 'top' && from.half === 'bottom'))
     innings.push(started && !hidden ? 0 : null)
   }
+  const total = side === 'away' ? 'awayScore' : 'homeScore'
+  let score = 0
   for (const play of playsOf(state)) {
-    if (play.about.halfInning !== half) continue
     const index = play.about.inning - 1
+    const before = score
+    score = play.result[total] ?? score
+    // A score of two totals is carried whole by the half it opens in.
+    if (carriesScore(play) && innings[index] != null)
+      innings[index] = Math.max(0, (innings[index] ?? 0) + score - before)
+    if (play.about.halfInning !== half) continue
     if (innings[index] == null) continue
     for (const runner of play.runners)
       if (runner.movement.runScored === true && !runner.movement.isOut)
