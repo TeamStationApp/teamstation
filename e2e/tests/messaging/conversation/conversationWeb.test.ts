@@ -14,7 +14,11 @@ import type {
 } from '../../../core/networkLog'
 import { BlockedError } from '../../../core/result'
 import {
+  fingerSwipe,
   pageRequests,
+  type PointerSteps,
+  submitWhileBusy,
+  textPoint,
   type WebFrame,
   type WebSteps,
   webSteps,
@@ -322,6 +326,74 @@ describe('conversationWeb: a browser page through Mason', function () {
     expect(error).instanceOf(BlockedError)
     expect(error.message).contains('mason-gap:browser-init-script: mason#80')
     expect(sent).deep.equals([])
+  })
+
+  it('strokes a touch page with a finger, clear of its bars', async function () {
+    for (const [direction, start, end] of [
+      ['DOWN', 253, 591],
+      ['UP', 591, 253]
+    ] as const) {
+      const calls: Array<[string, Json]> = []
+      const call = (name: string) => async (at: object) => {
+        calls.push([name, { ...at }])
+      }
+      const m: PointerSteps = {
+        pointerDown: call('down'),
+        pointerMove: call('move'),
+        pointerUp: call('up')
+      }
+      await fingerSwipe(m, TOUCH, { direction, duration: 8 })
+      const at = (y: number): Json => ({ x: 195, y, pointerType: 'touch' })
+      expect(calls[0]).deep.equals(['down', at(start)])
+      expect(calls.at(-2)).deep.equals(['move', at(end)])
+      expect(calls.at(-1)).deep.equals(['up', { pointerType: 'touch' }])
+      expect(
+        calls.map(([name]) => name).filter(name => name === 'move')
+      ).length(8)
+    }
+  })
+
+  it('starts a stroke where it is told, on text under no button', async function () {
+    const ys: unknown[] = []
+    const at = async (point: { y?: number }): Promise<void> => {
+      ys.push(point.y)
+    }
+    const m: PointerSteps = {
+      pointerDown: at,
+      pointerMove: at,
+      pointerUp: async () => {}
+    }
+    const start = await textPoint({ dom: async () => ({ x: 120, y: 169 }) })
+    await fingerSwipe(m, TOUCH, { direction: 'DOWN', duration: 8 }, start)
+    expect(ys[0]).equals(169)
+    expect(ys.at(-1)).equals(507)
+    expect(
+      (await failure(textPoint({ dom: async () => ({}) }))).message
+    ).contains('under no button required')
+  })
+
+  it('submits a sign-in again only while the API refuses it as busy', async function () {
+    const run = async (answers: Json[]): Promise<[number, number]> => {
+      let submitted = 0
+      let read = 0
+      const again = await submitWhileBusy(
+        {
+          dom: async () => answers[Math.min(read++, answers.length - 1)]
+        },
+        async () => {
+          submitted++
+        },
+        { budgetMs: 200, pauseMs: 4 }
+      )
+      return [again, submitted]
+    }
+    const busy = { form: true, busy: true }
+    const waiting = { form: true, busy: false }
+    const gone = { form: false, busy: false }
+    expect(await run([gone])).deep.equals([0, 0])
+    expect(await run([busy, waiting, busy, waiting, gone])).deep.equals([2, 2])
+    // Another refusal keeps the form up: nothing is sent again.
+    expect(await run([waiting])).deep.equals([0, 0])
   })
 
   describe('pageRequests', function () {
