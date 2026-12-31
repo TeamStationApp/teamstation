@@ -1,4 +1,4 @@
-import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
+import { type Kysely, sql, type Transaction } from 'kysely'
 
 import { conflict } from '../../common/errors'
 import { makeId } from '../../common/ids'
@@ -8,10 +8,16 @@ import {
   playsLost,
   WITHDRAWN_GAME
 } from '../../common/scoring/playsLost'
-import type { Database, GamesTable } from '../db/database'
+import type { Database } from '../db/database'
 import { gamePlaysDigest, lineupsBefore } from '../events/postPlays'
 import { notifyGameChange, notifyPlaysChanged } from '../socket/gameChanges'
 import { requestGameStats } from '../statsBuilder/request'
+import {
+  archivablePlays,
+  type ArchivedGame,
+  archivePlays,
+  gameFigures
+} from './playArchive'
 import { gameSwapEffect } from './swapEffect'
 import { SWAP_REFUSED, swapGameSides } from './swapSides'
 
@@ -20,16 +26,11 @@ export const SCORED_ELSEWHERE =
   'This game was scored outside TeamStation and cannot be reset.'
 export { WITHDRAWN_GAME }
 
-/** The players a scorer added to a play by hand, which a reset keeps too. */
-const HAND_ADDED = ['fielder', 'catcher', 'scorer'] as const
-
 /** The game row a reset reads, as the swap route locked it. */
-type GameRow = Selectable<GamesTable>
-
 async function lockedGame(
   trx: Kysely<Database>,
   gameId: string
-): Promise<GameRow> {
+): Promise<ArchivedGame> {
   return await trx
     .selectFrom('games')
     .selectAll()
@@ -68,23 +69,7 @@ export async function swapOrReset(
   confirmed: { playsDigest?: string; generation?: number }
 ): Promise<{ reset: boolean; lost: PlaysLost; lineupsDigest: string }> {
   const game = await lockedGame(trx, gameId)
-  const plays = await trx
-    .selectFrom('events')
-    .select([
-      'id',
-      'atBatIndex',
-      'gumbo',
-      'hidden',
-      'titleOverride',
-      'timeNudgeSec',
-      'source',
-      'startTime',
-      'endTime',
-      'createdAt'
-    ])
-    .where('gameId', '=', gameId)
-    .orderBy('atBatIndex')
-    .execute()
+  const plays = await archivablePlays(trx, gameId)
   // As every screen decides it: only plays TeamStation scored are reset.
   const effect = gameSwapEffect(
     game,
@@ -108,28 +93,7 @@ export async function swapOrReset(
     plays: plays.map(play => play.gumbo),
     currentPlay: game.currentPlay
   })
-  const players =
-    plays.length === 0
-      ? []
-      : await trx
-          .selectFrom('event_players')
-          .selectAll()
-          .where(
-            'event_id',
-            'in',
-            plays.map(play => play.id)
-          )
-          .where('role', 'in', HAND_ADDED)
-          .execute()
-  const tags = await trx
-    .selectFrom('event_tags')
-    .selectAll()
-    .where('game_id', '=', gameId)
-    .execute()
-  await archive(trx, game, actorUserId, plays, players, tags)
-
-  await trx.deleteFrom('events').where('gameId', '=', gameId).execute()
-  await trx.deleteFrom('event_tags').where('game_id', '=', gameId).execute()
+  await archivePlays(trx, { game, plays, actorUserId, reason: 'resetSwap' })
   // The lineups the game began with: kept since the first pitch, or else,
   // for a game scored before they were, its first record's.
   const pregame =
@@ -191,69 +155,9 @@ export async function swapOrReset(
       path: '/games/:gameId/swap-sides',
       entity_type: 'game',
       entity_id: gameId,
-      before: figures(game, plays.length),
-      after: figures(after, 0)
+      before: gameFigures(game, plays.length),
+      after: gameFigures(after, 0)
     })
     .execute()
   return { reset: true, lost, lineupsDigest }
-}
-
-/** What the audit row says of the game, before and after. */
-function figures(
-  game: Pick<
-    GameRow,
-    | 'home_team_id'
-    | 'away_team_id'
-    | 'status'
-    | 'home_score'
-    | 'away_score'
-    | 'play_generation'
-  >,
-  plays: number
-): Record<string, unknown> {
-  return {
-    teams: { home: game.home_team_id, away: game.away_team_id },
-    status: game.status,
-    scores: { home: game.home_score, away: game.away_score },
-    plays,
-    generation: game.play_generation
-  }
-}
-
-async function archive(
-  trx: Transaction<Database>,
-  game: GameRow,
-  actorUserId: string,
-  plays: Array<Record<string, unknown> & { id: string; atBatIndex: number }>,
-  players: unknown[],
-  tags: unknown[]
-): Promise<void> {
-  await trx
-    .insertInto('game_play_archives')
-    .values({
-      id: makeId('gamePlayArchive'),
-      game_id: game.id,
-      actor_user_id: actorUserId,
-      reason: 'resetSwap',
-      home_team_id: game.home_team_id,
-      away_team_id: game.away_team_id,
-      status: game.status,
-      home_score: game.home_score,
-      away_score: game.away_score,
-      linescore: json(game.linescore),
-      current_play: json(game.currentPlay),
-      pregame: json(game.pregame),
-      lineups_digest: game.lineups_digest,
-      fence_distance_ft: game.fence_distance_ft,
-      play_generation: game.play_generation,
-      plays: json(plays),
-      players: json(players),
-      tags: json(tags)
-    })
-    .execute()
-}
-
-/** A value for a `jsonb` column: written as JSON, null kept as SQL null. */
-function json(value: unknown): never {
-  return (value == null ? null : JSON.stringify(value)) as never
 }

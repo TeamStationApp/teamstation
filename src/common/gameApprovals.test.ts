@@ -68,3 +68,31 @@ it('reads a crossover’s other division, none from a server that does not say',
   ).equals('sea_b')
   expect(asGameScheduling(scheduling)).not.property('crossDivisionId')
 })
+
+it('offers a reopen only as a server that knows it says it', () => {
+  const scheduling = {
+    game: {
+      homeTeamId: 'tem_a',
+      awayTeamId: 'tem_b',
+      divisionId: null,
+      startAt: '2027-03-02T18:00:00.000Z',
+      venue: null,
+      outsideTournament: null,
+      status: 'scheduled'
+    },
+    version: 'a'.repeat(64),
+    canPropose: true,
+    withdrawTeamIds: []
+  }
+  const reopen = { effect: 'deletePlays', atBats: 5, innings: 2 }
+  expect(asGameScheduling({ ...scheduling, reopen }).reopen).deep.equals(reopen)
+  // An older server, no offer, or an effect of a newer server.
+  for (const other of [
+    {},
+    { reopen: null },
+    { reopen: { ...reopen, effect: 'rewind' } }
+  ])
+    expect(asGameScheduling({ ...scheduling, ...other }).reopen).equals(
+      undefined
+    )
+})
