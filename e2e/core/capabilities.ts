@@ -39,6 +39,8 @@ export const FEATURES = [
   // settings (dark mode, Reduce Motion, Reduce Transparency); a simulator
   // always can.
   'appearance',
+  // The phone is signed in to an account with Apple Music.
+  'apple-music',
   // In the bench webcam's view, for a scenario whose proof is its picture.
   'bench-webcam',
   // Mason returns the picture the device draws, video included.
@@ -67,6 +69,7 @@ export const REAL_ONLY: readonly Feature[] = [
   'gpu',
   // A simulator shares the Mac's link, so only a phone's can be shaped alone.
   'network-shaping',
+  'apple-music',
   'bench-webcam',
   // A simulator's picture and memory are the Mac's, not a device's.
   'tv-picture',
