@@ -495,6 +495,7 @@
 - fixed: A Reset and Swap made without a signal no longer deletes what another scorer has scored since; the game says that its plays changed
 - fixed: Scoring done without a signal is sent when home and away were swapped after adding an existing player whose add needs approval or is refused
 - fixed: The placeholder that plays for an existing player added for one game is named after their own team when home and away were swapped since
+- fixed: Changes that could not be sent after swapping home and away stay on the phone when another scorer adds a pitch, instead of being deleted
 
 ## 1.6.2 (2026-12-18)
 
