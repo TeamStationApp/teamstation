@@ -50,6 +50,18 @@ export const REDUCED_TRANSPARENCY_GAP = masonGap(
   'mason#149: setDeviceEmulation takes no prefers-reduced-transparency'
 )
 
+/** mason#80: a script that runs before a page's own (CDP `Page.addScriptToEvaluateOnNewDocument`). */
+export const INIT_SCRIPT_GAP = masonGap(
+  'browser-init-script',
+  'mason#80: no script runs before a page'
+)
+
+/** The OS text scale (CDP `Emulation.setEmulatedOSTextScale`), which no Mason step sets. */
+export const TEXT_SCALE_GAP = masonGap(
+  'browser-emulation',
+  'no step sets the OS text scale'
+)
+
 /** mason#118: a script inside a cross-origin (sandboxed) frame. */
 export const FRAME_SCRIPT_GAP = masonGap(
   'browser-frame-script',

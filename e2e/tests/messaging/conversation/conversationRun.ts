@@ -9,7 +9,12 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 
-import { masonGap } from '../../../core/masonGap'
+import {
+  INIT_SCRIPT_GAP,
+  masonGap,
+  REDUCED_TRANSPARENCY_GAP,
+  TEXT_SCALE_GAP
+} from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext, HarnessScenario } from '../../../core/spec'
 import {
@@ -33,6 +38,8 @@ export interface Check {
   check: string
   /** Set when the check cannot run on a harness at all, naming what is missing. */
   blocked?: string
+  /** Set when no browser runs the check, saying why, such as the step Mason lacks; a phone still may. */
+  webBlocked?: string
   /**
    * Set when the check drives only the API as the fixture's actors: it runs
    * alone, with no app sign-in and none of its method's earlier checks as
@@ -151,7 +158,8 @@ export const CHECKS: Record<string, Check> = {
   },
   'browser-without-webassembly': {
     method: 'E8',
-    check: 'E8 actual browser without WebAssembly retains native distinction'
+    check: 'E8 actual browser without WebAssembly retains native distinction',
+    webBlocked: INIT_SCRIPT_GAP
   },
   'middle-top-and-end-reader': {
     method: 'E9',
@@ -223,15 +231,18 @@ export const CHECKS: Record<string, Check> = {
   'dark-sweep': { method: 'variants', check: 'E12 dark changed-state sweep' },
   'large-text-sweep': {
     method: 'variants',
-    check: 'E12 large-text changed-state sweep'
+    check: 'E12 large-text changed-state sweep',
+    webBlocked: TEXT_SCALE_GAP
   },
   'reduced-motion-sweep': {
     method: 'variants',
-    check: 'E12 reduced-motion changed-state sweep'
+    check: 'E12 reduced-motion changed-state sweep',
+    webBlocked: 'Reduce Motion is no longer tested'
   },
   'reduced-transparency-sweep': {
     method: 'variants',
-    check: 'E12 reduced-transparency changed-state sweep'
+    check: 'E12 reduced-transparency changed-state sweep',
+    webBlocked: REDUCED_TRANSPARENCY_GAP
   },
   'composition-capture': { method: 'capture', check: '' }
 }
@@ -257,6 +268,22 @@ function chat2Surface(ctx: HarnessContext, layout: WebLayout): Chat2Surface {
   throw new BlockedError(`the conversation checks do not run on ${ctx.surface}`)
 }
 
+/** The checks of `check`'s method that are not run as its setup, each with why: the ones nothing runs there, and every other one for an API check. */
+export function skippedChecks(
+  check: Check,
+  native: boolean
+): Map<string, string> {
+  const skipped = new Map<string, string>()
+  for (const other of Object.values(CHECKS)) {
+    if (other.method !== check.method || other.check === check.check) continue
+    if (other.blocked != null || (!native && other.webBlocked != null))
+      skipped.set(other.check, 'blocked check')
+    else if (check.apiOnly === true)
+      skipped.set(other.check, 'not setup for an API check')
+  }
+  return skipped
+}
+
 /** The scenario that runs `name`'s check on the surface, in the browser at `layout`. */
 export function checkScenario(
   name: string,
@@ -268,6 +295,8 @@ export function checkScenario(
     if (check.blocked != null) throw new BlockedError(check.blocked)
     const surface = chat2Surface(ctx, layout)
     const native = surface === 'ios' || surface === 'android'
+    if (!native && check.webBlocked != null)
+      throw new BlockedError(check.webBlocked)
     if (check.method === 'variants' && native)
       throw new BlockedError(NO_SETTINGS_RECIPE)
     // I3 opens the chat crypto bench, which a web bundle holds only when
@@ -304,26 +333,12 @@ export function checkScenario(
               : avatarPicturesRefused(run.picturesFailure)
           )
         opened = await conversationUi(ctx, run.f, surface, check.method)
-        if (opened.web != null) run.observe(opened.web.page)
+        if (opened.web != null) run.observe(opened.web.network)
         scenarios = new Scenarios(run.f, opened.ui, check.method)
         scenarios.ownAccess = run.access
         scenarios.artifact = ctx.artifact
         if (check.check !== '') scenarios.stopAfter = check.check
-        scenarios.skipChecks = new Map(
-          Object.values(CHECKS)
-            .filter(
-              other =>
-                other.method === check.method &&
-                (other.blocked != null || check.apiOnly === true) &&
-                other.check !== check.check
-            )
-            .map((other): [string, string] => [
-              other.check,
-              other.blocked != null
-                ? 'blocked check'
-                : 'not setup for an API check'
-            ])
-        )
+        scenarios.skipChecks = skippedChecks(check, native)
         if (check.method === 'capture') await scenarios.capture()
         else if (check.method === 'variants') await scenarios.variants()
         else if (check.method === 'W1') await scenarios.W1()

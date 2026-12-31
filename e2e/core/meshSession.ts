@@ -329,10 +329,11 @@ export async function emulateSafeArea(
     )
 }
 
-/** A page's size in CSS pixels, and whether it is laid out as a phone's (`Emulation.phoneLayout`). */
+/** A page's size in CSS pixels, its device pixels for each (left out, the browser's own), and whether it is laid out as a phone's (`Emulation.phoneLayout`). */
 export interface PageSize {
   width: number
   height: number
+  deviceScaleFactor?: number
   mobile?: boolean
 }
 
@@ -409,6 +410,9 @@ export async function resizePage(
   const value = {
     width: size.width,
     height: size.height,
+    ...(size.deviceScaleFactor == null
+      ? {}
+      : { deviceScaleFactor: size.deviceScaleFactor }),
     ...(size.mobile === true ? { mobile: true } : {})
   }
   const until = clock() + RESIZE_MS
