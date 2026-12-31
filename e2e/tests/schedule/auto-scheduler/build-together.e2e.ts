@@ -37,6 +37,7 @@ import {
   preview,
   saveRun,
   schedulerPath,
+  setupPath,
   visit,
   waitForBuild,
   WORLD,
@@ -199,6 +200,13 @@ async function build(
   return await preview(s, id)
 }
 
+/** What the page shows at a test id, or nothing. */
+const textAt = async (s: Session, id: string): Promise<string> =>
+  await s.web.web.evaluate((css: string) => {
+    const node = document.querySelector<HTMLElement>(css)
+    return node === null ? '' : node.innerText
+  }, `[data-testid="${id}"]`)
+
 const PUBLISHED = 'Choose Send notifications in the Auto-Scheduler'
 
 /** Publishes the option shown, and answers what the page then says. */
@@ -206,13 +214,8 @@ async function publish(s: Session): Promise<string> {
   await toPageEnd(s.web)
   await tapText(s.web, 'Publish this option')
   await pageHolds(s.web, PUBLISHED, 60_000)
-  return await s.web.web.evaluate(
-    (end: string) =>
-      String(document.body.innerText)
-        .split('\n')
-        .find(line => line.includes(end)) ?? '',
-    PUBLISHED
-  )
+  const text = await s.web.web.evaluate(() => document.body.innerText)
+  return text.split('\n').find(line => line.includes(PUBLISHED)) ?? ''
 }
 
 interface Booked extends Booking {
@@ -310,7 +313,7 @@ async function practiceStep(
         if (message.type !== 'build-practices') post(message)
         else if (fails)
           setTimeout(() => {
-            worker.onmessage?.(
+            worker.dispatchEvent(
               new MessageEvent('message', {
                 data: { type: 'practice-failed', reason: 'made to fail' }
               })
@@ -331,7 +334,8 @@ async function watchLog(s: Session): Promise<void> {
       const full = document.querySelector(
         '[data-testid="schedule-build-log-full"]'
       )
-      for (const line of String(full?.textContent ?? '').split('\n')) {
+      if (full === null) return
+      for (const line of String(full.textContent).split('\n')) {
         const text = line.replace(/^\d+:\d\d {2}/, '')
         if (text !== '' && !seen.includes(text)) seen.push(text)
       }
@@ -630,14 +634,8 @@ async function shortAndBroken(ctx: HarnessContext): Promise<void> {
     await tapText(s.web, `Show all ${lines} shortfalls`)
     await s.web.m.waitForAnimationToEnd()
     const shown = async (): Promise<number> =>
-      await s.web.web.evaluate(
-        () =>
-          String(
-            document.querySelector<HTMLElement>(
-              '[data-testid="preview-shortfalls"]'
-            )?.innerText
-          ).split(' practice short in ').length - 1
-      )
+      (await textAt(s, 'preview-shortfalls')).split(' practice short in ')
+        .length - 1
     expect(await shown(), 'the first shortfalls of the scene').equals(50)
     await scrollTo(s.web.m, { text: 'Show more' })
     await tapText(s.web, 'Show more')
@@ -651,7 +649,9 @@ async function shortAndBroken(ctx: HarnessContext): Promise<void> {
   const published = await calendar(ctx, teams)
   expect(published.practices).length(option.practices!.length)
 
-  // The practice step breaks: the games are kept, and what goes is said.
+  // The practice step breaks: the games are kept, and what goes is said. Each
+  // team is due a second game, as a build with none to keep fails as a whole.
+  for (const id of divisions) await saveSettings(s.web, id, { regularGames: 2 })
   await openScheduler(s, world)
   await practiceStep(s, 'fails')
   const broken = await build(s, 'Work around them')
@@ -690,9 +690,16 @@ async function practicesOnly(ctx: HarnessContext): Promise<void> {
   const page = readerOf(s.web)
   const league = world.ids.westsideLeague
   const minors = divisionOf(world, 'westside', 'Minors')
-  await api(s.web, 'PUT', `/leagues/${league}/schedule-setup`, {
-    seasonId: world.ids.westsideCurrentSeason,
-    divisionIds: [minors]
+  const seasonId = world.ids.westsideCurrentSeason
+  const { fieldIds } = await api<{ fieldIds: string[] }>(
+    s.web,
+    'GET',
+    `${setupPath(league)}?seasonId=${seasonId}`
+  )
+  await api(s.web, 'PUT', setupPath(league), {
+    seasonId,
+    divisionIds: [minors],
+    fieldIds
   })
   await openScheduler(s, world)
   const played = await build(s)
@@ -830,12 +837,7 @@ async function fillGame(
 
 /** What Add game's warning says. */
 const warningOf = async (s: Session): Promise<string> =>
-  await s.web.web.evaluate(() =>
-    String(
-      document.querySelector<HTMLElement>('[data-testid="add-game-warnings"]')
-        ?.innerText
-    )
-  )
+  await textAt(s, 'add-game-warnings')
 
 const LEFT = (count: number): string =>
   `${plural(count, 'practice')} left the schedule for a changed game. Recalculate places ${count === 1 ? 'it' : 'them'} again.`
@@ -852,7 +854,7 @@ async function takeOff(
   const label = `Reject ${nameOf(game.awayTeamId)} at ${nameOf(game.homeTeamId)}, `
   const date = new Date(game.startAt).toLocaleDateString('en', {
     timeZone: 'America/Los_Angeles',
-    month: 'short',
+    month: 'long',
     day: 'numeric'
   })
   // The day tells it from the two teams' other games.

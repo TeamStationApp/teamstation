@@ -1332,7 +1332,7 @@ async function oldPreviewLink(ctx: HarnessContext): Promise<void> {
     web,
     'POST',
     `/leagues/${ids.league}/practice-previews/preparations`,
-    { divisionIds: [ids.division] }
+    { divisionIds: [ids.division], supportsRunInput: true }
   )
   const { fieldIds } = await api<PracticeSettings>(
     web,
