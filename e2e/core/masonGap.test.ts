@@ -11,7 +11,6 @@ import {
   MOTION_FRAMES_GAP,
   pageFor,
   PUSH_DELIVERY_GAP,
-  REDUCED_TRANSPARENCY_GAP,
   REQUEST_HOLD_GAP,
   WORKER_LIST_GAP
 } from './masonGap'
@@ -120,8 +119,7 @@ describe('pageFor: the page for a read Mason cannot serve yet', function () {
       [ACCESSIBILITY_GAP, 'browser-accessibility', 'mason#78'],
       [FRAME_SCRIPT_GAP, 'browser-frame-script', 'mason#118'],
       [PUSH_DELIVERY_GAP, 'browser-push', 'mason#81'],
-      [COVERAGE_GAP, 'browser-coverage', 'mason#83'],
-      [REDUCED_TRANSPARENCY_GAP, 'browser-emulation', 'mason#149']
+      [COVERAGE_GAP, 'browser-coverage', 'mason#83']
     ]
     for (const [gap, capability, issue] of gaps)
       expect(gap.startsWith(`mason-gap:${capability}: ${issue}: `), gap).equals(

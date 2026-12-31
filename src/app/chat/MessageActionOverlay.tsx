@@ -27,6 +27,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
+import { FOLLOWS_SYSTEM_TRANSPARENCY } from '../components/followsTransparency'
 import { GlassView } from '../components/GlassView'
 import { useBackOverride } from '../components/headerSlot'
 import { EASE_OUT, FADE_OUT } from '../components/presenceMotion'
@@ -311,7 +312,7 @@ function SpotlightFrame(props: MessageActionOverlayProps): React.ReactElement {
   const window = useWindowDimensions()
   const insets = useInsets()
   const reduced = useMotionPreference()
-  const [opaque, setOpaque] = useState(true)
+  const [opaque, setOpaque] = useState(FOLLOWS_SYSTEM_TRANSPARENCY)
   const frameRef = useRef<React.ComponentRef<typeof View>>(null)
   const panelRef = useRef<React.ComponentRef<typeof View>>(null)
   const panelScroll = useRef<React.ComponentRef<typeof ScrollView>>(null)

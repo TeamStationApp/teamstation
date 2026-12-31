@@ -21,6 +21,17 @@ const motionReads = [
   'TemplateElement[value.raw=/prefers-reduced-motion/]'
 ].map(selector => ({ selector, message: oneMotionAnswer }))
 
+// The same for reduced transparency, whose readers are one file for the web
+// and one for the phones.
+const oneTransparencyAnswer =
+  'Ask watchReducedTransparency (src/app/components/reducedTransparency) whether transparency is reduced.'
+const transparencyReads = [
+  'Identifier[name=/^(isReduceTransparencyEnabled|isHighTextContrastEnabled)$/]',
+  'Literal[value=/^(reduceTransparencyChanged|highTextContrastChanged)$/]',
+  'Literal[value=/prefers-reduced-transparency/]',
+  'TemplateElement[value.raw=/prefers-reduced-transparency/]'
+].map(selector => ({ selector, message: oneTransparencyAnswer }))
+
 export default [
   ...standardConfig({
     prettier: true,
@@ -70,15 +81,33 @@ export default [
   {
     files: ['src/app/**/*.ts', 'src/app/**/*.tsx'],
     ignores: ['src/app/**/*.test.*'],
-    rules: { 'no-restricted-syntax': ['error', appModal, ...motionReads] }
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        appModal,
+        ...motionReads,
+        ...transparencyReads
+      ]
+    }
   },
   {
     files: ['src/app/components/Modal.tsx'],
-    rules: { 'no-restricted-syntax': ['error', ...motionReads] }
+    rules: {
+      'no-restricted-syntax': ['error', ...motionReads, ...transparencyReads]
+    }
   },
   {
     files: ['src/app/components/useMotionPreference.ts'],
-    rules: { 'no-restricted-syntax': ['error', appModal] }
+    rules: {
+      'no-restricted-syntax': ['error', appModal, ...transparencyReads]
+    }
+  },
+  {
+    files: [
+      'src/app/components/reducedTransparency.ts',
+      'src/app/components/reducedTransparency.native.ts'
+    ],
+    rules: { 'no-restricted-syntax': ['error', appModal, ...motionReads] }
   },
 
   // The server and its tests read their types from the server's own project,
