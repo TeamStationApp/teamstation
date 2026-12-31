@@ -392,6 +392,8 @@ describe('native pinned schedule anchoring', () => {
      * `followsEnd` from it, which a report of a move up stops.
      */
     tail?: boolean
+    /** All there was to read has gone. */
+    letsGo?: () => boolean
   }): Promise<{
     head: () => PinnedHead
     /** How often the screen has rendered. */
@@ -447,7 +449,8 @@ describe('native pinned schedule anchoring', () => {
           if (options.tail === true) tail.onPosition(at)
         },
         followEnd: options.tail === true ? tail.followEnd : followEnd,
-        followsEnd: options.tail === true ? tail.followsEnd : undefined
+        followsEnd: options.tail === true ? tail.followsEnd : undefined,
+        letsGo: options.letsGo
       })
       pinned.current = head
       return <div />
@@ -779,6 +782,131 @@ describe('native pinned schedule anchoring', () => {
     })
   })
 
+  it('lets a page go to its new end as all there was to read goes, and leaves one that is not past it', async () => {
+    const page = await landAtTop({ followEnd: false, letsGo: () => true })
+    try {
+      const at = page.end() - 100
+      await page.scroll(at)
+      const sent = page.sent.length
+      await page.resize(1450)
+      expect(page.sent.slice(sent)).deep.equals([])
+      await page.resize(900)
+      expect(page.end()).lessThan(at)
+      expect(page.room()).equals(0)
+      expect(page.sent.at(-1)).deep.equals({ y: page.end(), animated: false })
+      expect(page.positions.at(-1)).deep.equals({
+        y: page.end(),
+        end: page.end()
+      })
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('tells a screen of a page that stands at its new end, with no scroll to say so, as all there was to read goes', async () => {
+    const page = await landAtTop({ followEnd: false, letsGo: () => true })
+    try {
+      // Where the pills pin: the end of a page with nothing under them.
+      await page.scroll(200)
+      const told = page.positions.length
+      await page.resize(0)
+      expect(page.end()).equals(200)
+      expect(page.positions.slice(told)).deep.equals([{ y: 200, end: 200 }])
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('tells a screen where its page is when it asks', async () => {
+    const page = await landAtTop({ followEnd: false })
+    try {
+      await page.scroll(120)
+      const told = page.positions.length
+      await act(async () => {
+        page.head().tellPosition()
+      })
+      expect(page.positions.slice(told)).deep.equals([
+        { y: 120, end: page.end() }
+      ])
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('lets go of a page pulled to its top as all there was to read goes, though an ease began while it still followed', async () => {
+    let gone = false
+    const page = await landAtTop({ followEnd: true, letsGo: () => gone })
+    try {
+      await page.toEnd(false)
+      await page.wait(1000)
+      await page.scroll(page.end())
+      // The hero starts to ease, and the screen stops at once.
+      await act(async () => {
+        page.head().content.ease!(-35, 300)
+      })
+      await page.wait(20)
+      await page.follow(false)
+      gone = true
+      const sent = page.sent.length
+      // Pulled to the top, there being nothing left to scroll through.
+      await act(async () => {
+        const handler = page.head().screen.onScroll as unknown as {
+          workletEventHandler: { worklet: (event: unknown) => void }
+        }
+        handler.workletEventHandler.worklet({
+          eventName: 'onScroll',
+          contentOffset: { x: 0, y: 0 },
+          contentSize: { width: 390, height: 600 },
+          layoutMeasurement: { width: 390, height: 600 }
+        })
+      })
+      await page.resize(0)
+      await page.wait(450)
+      expect(page.sent.slice(sent).at(-1)).deep.equals({
+        y: page.end(),
+        animated: false
+      })
+      expect(page.positions.at(-1)).deep.equals({
+        y: page.end(),
+        end: page.end()
+      })
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('does not put a page back that the scroll view pulls to its end as all there was to read goes', async () => {
+    const page = await landAtTop({ followEnd: false, letsGo: () => true })
+    try {
+      const at = page.end()
+      await page.scroll(at)
+      const sent = page.sent.length
+      // Pulled back before the shorter content is laid out.
+      await act(async () => {
+        const handler = page.head().screen.onScroll as unknown as {
+          workletEventHandler: { worklet: (event: unknown) => void }
+        }
+        handler.workletEventHandler.worklet({
+          eventName: 'onScroll',
+          contentOffset: { x: 0, y: at - 150 },
+          contentSize: { width: 390, height: at - 150 + 600 },
+          layoutMeasurement: { width: 390, height: 600 }
+        })
+      })
+      await page.wait(400)
+      expect(page.sent.length).greaterThan(sent)
+      expect(page.room()).equals(0)
+      // Shorter by as much, laid out: its end is where it was pulled to.
+      await page.resize(1350)
+      await page.wait(300)
+      expect(page.end()).equals(at - 150)
+      expect(page.sent.at(-1)).deep.equals({ y: at - 150, animated: false })
+      expect(page.room()).equals(0)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
   it('keeps no room below a page that follows its end as its content shrinks', async () => {
     const page = await landAtTop({ followEnd: true })
     try {
@@ -1068,6 +1196,33 @@ describe('native pinned schedule anchoring', () => {
       expect(page.room()).equals(200)
       await page.wait(450)
       expect(page.room()).equals(0)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
+  it('sizes the room once as the card above the pills eases its height, and then for where the pills came to rest', async () => {
+    const page = await landAtTop({ followEnd: false, height: 100 })
+    try {
+      const room = page.room()
+      const renders = page.renders()
+      const band = async (y: number): Promise<void> => {
+        const event: unknown = {
+          nativeEvent: { layout: { x: 0, y, width: 390, height: 60 } }
+        }
+        await act(async () => {
+          page.head().pillBand.handleLayout!(event as never)
+        })
+      }
+      await act(async () => {
+        page.head().cardBand.ease!(60, 300)
+      })
+      for (const grown of [10, 30, 50, 60]) await band(200 + grown)
+      expect(page.room()).equals(room)
+      expect(page.renders()).equals(renders)
+      await page.wait(450)
+      expect(page.room()).equals(room + 60)
+      expect(page.renders()).equals(renders + 1)
     } finally {
       await page.cleanup()
     }

@@ -12,6 +12,7 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import type { GameSocketEvent } from '../../common/gameSocket'
 import { copyOf } from '../../test/fadingCopy'
 import { propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
@@ -101,6 +102,10 @@ async function page(
   options: {
     nonMember?: boolean
     canScore?: boolean
+    /** The game's own state as it is read; final unless given. */
+    status?: 'inProgress' | 'final'
+    /** Its start; the fixture's unless given. */
+    startAt?: string
     highlight?: boolean
     /** Plays to list, by title, in place of the one `highlight` gives. */
     highlights?: string[]
@@ -118,7 +123,8 @@ async function page(
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
   client.game = async () => ({
     ...gameFixture,
-    status: 'final',
+    status: options.status ?? 'final',
+    startAt: options.startAt ?? gameFixture.startAt,
     nonMemberView: options.nonMember === true,
     ...(options.canScore === true
       ? { canScore: true, scoreboard: { open: true, mayOverride: true } }
@@ -997,6 +1003,76 @@ describe("the videos page's picture and the full-screen player (U12)", function 
     await waitToLand()
     expect(video.currentTime).closeTo(55, 0.001)
   })
+
+  for (const [where, nonMember] of [
+    ['the player', false],
+    ['the preview a non-member sees', true]
+  ] as const) {
+    /** An open page of a game being played, its live pill, and its server. */
+    const playing = async (): Promise<{
+      pill: () => HTMLElement | null
+      refresh: (status: 'inProgress' | 'final') => Promise<void>
+    }> => {
+      const options: Parameters<typeof page>[2] = {
+        nonMember,
+        status: 'inProgress',
+        startAt: new Date(Date.now() - 60000).toISOString()
+      }
+      let hear: ((event: GameSocketEvent) => void) | undefined
+      const refresh = async (status: 'inProgress' | 'final'): Promise<void> => {
+        options.status = status
+        await act(async () => {
+          hear!({ type: 'resync', gameId: 'g1' })
+        })
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 30))
+        })
+      }
+      // A camera that sends nothing just now is live while its game is.
+      await page(
+        [{ ...videoOf('v1', START), status: 'live', receiving: false }],
+        {
+          socket: {
+            subscribe: (_id, listener) => {
+              hear = listener
+              return () => undefined
+            }
+          }
+        },
+        options
+      )
+      const pill = (): HTMLElement | null =>
+        document.querySelector<HTMLElement>('[aria-label="Live now"]')
+      expect(pill()).not.equals(null)
+      return { pill, refresh }
+    }
+    /** What holds the pill and is not wholly seen. */
+    const faint = (pill: HTMLElement): HTMLElement | null => {
+      let node: HTMLElement | null = pill
+      while (
+        node != null &&
+        (node.style.opacity === '' || Number(node.style.opacity) === 1)
+      )
+        node = node.parentElement
+      return node
+    }
+
+    it(`fades the live pill over ${where} out at an End Game, and in at a reopen`, async function () {
+      const { pill, refresh } = await playing()
+      const block = (): HTMLElement | null =>
+        pill()?.closest<HTMLElement>('[aria-hidden="true"]') ?? null
+      expect(block()).equals(null)
+      const drawn = pill()!
+      await refresh('final')
+      // Out of the page, but for the copy Reanimated fades.
+      await fadedOut()
+      expect(pill()).equals(null)
+      expect(drawn.isConnected).equals(false)
+      await refresh('inProgress')
+      expect(pill()).not.equals(null)
+      expect(faint(pill()!), 'fades in').not.equals(null)
+    })
+  }
 
   it('in the app, holds the page’s live pill still under the angles, and pulses it once they close (issue 317)', async function () {
     asApp()
@@ -2481,7 +2557,7 @@ describe('the viewer’s moment, while another camera is on its way', function (
             returns.push(resume)
           }
         },
-        { canScore: true }
+        { canScore: true, status: 'inProgress' }
       )
       await inline().play()
       await pick(1)
@@ -2571,7 +2647,7 @@ describe('the viewer’s moment, while another camera is on its way', function (
             returns.push(resume)
           }
         },
-        { canScore: true }
+        { canScore: true, status: 'inProgress' }
       )
       await inline().play()
       await pick(1)
@@ -2618,7 +2694,7 @@ describe('the viewer’s moment, while another camera is on its way', function (
               returns.push(resume)
             }
           },
-          { canScore: true, playback }
+          { canScore: true, status: 'inProgress', playback }
         )
         await load(inline())
         inline().currentTime = 100
@@ -3017,7 +3093,7 @@ describe('the viewer’s moment, while another camera is on its way', function (
               returns.push(resume)
             }
           },
-          { canScore: true, playback }
+          { canScore: true, status: 'inProgress', playback }
         )
         await settle()
         const video = inline()
