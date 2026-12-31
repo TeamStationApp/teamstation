@@ -717,6 +717,45 @@ describe('owners’ bookings first on their venue’s fields', () => {
     ])
   })
 
+  it('reads what holds each field once, however many games it judges', async () => {
+    const readsFor = async (count: number): Promise<number> => {
+      let reads = 0
+      /** The same hold on another field, whose field counts its reads. */
+      const elsewhere = <T extends object>(hold: T): T =>
+        Object.defineProperty(hold, 'fieldId', {
+          get: () => {
+            reads++
+            return 'elsewhere'
+          }
+        })
+      const ids = Array.from({ length: 20 }, (_, index) => `hold${index}`)
+      const world: World = {
+        practices: [
+          ...ids.map(id => elsewhere(practiceOf(`tev_${id}`))),
+          practiceOf('tev_mine')
+        ],
+        bookings: [
+          ...ids.map(id => elsewhere(bookingOf(id, undefined))),
+          bookingOf('theirs', undefined)
+        ]
+      }
+      const judged = Array.from({ length: count }, (_, index) =>
+        gameOf(`mine${index}`)
+      )
+      await inWorld(world, async db => {
+        for (const warnings of (await warningsOf(db, judged, clock)).values())
+          expect(
+            warnings.map(({ kind, otherRef }) => [kind, otherRef])
+          ).deep.equals([
+            ['practiceConflict', 'tev_mine'],
+            ['conflict', 'theirs']
+          ])
+      })
+      return reads
+    }
+    expect(await readsFor(30)).equals(await readsFor(1))
+  })
+
   it('gives its own league’s game, one of no league, and a game of no league a conflict, and a game only too close to switch sizes the size conflict', async () => {
     expect(
       await kindsOf({
@@ -1262,7 +1301,7 @@ describe('owners’ bookings first on their venue’s fields', () => {
             clock,
             ['owners'],
             'record',
-            'lea_own'
+            ['lea_own']
           )
         }
       )

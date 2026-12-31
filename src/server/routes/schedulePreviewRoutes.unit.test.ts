@@ -324,12 +324,19 @@ describe('league schedule administration routes', () => {
       })) as { preview: unknown; scheduled: number }
       expect(published.scheduled).equals(1)
       expectInstalledKeys(published.preview)
-      expect(service.mock.calls[0].arguments.slice(1)).deep.equals([
-        actor,
-        'preview',
-        0,
-        clock
-      ])
+      await post(router, path, {
+        option: 0,
+        supportsScheduleSend: true,
+        supportsPractices: true
+      })
+      for (const [index, supportsPractices] of [false, true].entries())
+        expect(service.mock.calls[index].arguments.slice(1)).deep.equals([
+          actor,
+          'preview',
+          0,
+          clock,
+          { supportsPractices }
+        ])
     })
   })
   it('sends the listed divisions under the signed-in actor and rejects invalid selections', async () => {
