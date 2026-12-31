@@ -374,7 +374,9 @@ export const GameBox = memo(
     return (
       <View style={styles.box} testID="preview-game">
         <View style={styles.boxTop}>
-          <Text style={styles.boxTime}>{words.time}</Text>
+          <Text style={[styles.boxTime, styles.boxTimeBeside]}>
+            {words.time}
+          </Text>
         </View>
         {/* Wrapped, never cut: two fields at one park differ at the end. */}
         <Text style={styles.boxDetail}>{words.place}</Text>
@@ -2241,11 +2243,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingRight: theme.rem(1.5)
   },
   boxTime: {
-    flex: 1,
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.8125),
     color: theme.primaryTextColor
   },
+  // Across a game's top row, up to the room for its ✕.
+  boxTimeBeside: { flex: 1 },
   boxDetail: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.75),

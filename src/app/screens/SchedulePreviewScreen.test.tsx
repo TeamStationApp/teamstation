@@ -2297,6 +2297,10 @@ describe('a schedule preview', () => {
         '3 - 4:30 PM · 6 - 7:30 PM EDT at the fieldXMPL PRK/Field 1Demo HawksDemo OwlsPractice'
       ])
       expect(standing('[aria-label^="Reject "]')).length(0)
+      // In a row a game makes taller, the time takes one line, not the room
+      // left over.
+      const time = standing('[data-testid="preview-practice"]')[0]
+      expect(getComputedStyle(time.firstElementChild!).flexGrow).not.equals('1')
     })
 
     it('shares the filter between the calendar tabs, its rows standing still, with what each tab’s events offer', async () => {
