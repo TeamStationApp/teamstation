@@ -2408,7 +2408,7 @@ export class Chat2UI {
     resume?: () => Promise<void>
   ): Promise<void> {
     assert(
-      ['light', 'dark', 'large-text', 'reduced-transparency'].includes(name),
+      ['light', 'dark', 'large-text'].includes(name),
       'Unknown accessibility variant'
     )
     const row: Args = {
@@ -2442,19 +2442,9 @@ export class Chat2UI {
         row.environment = applied.environment
         if (applied.leftApp) await this.returnFromSettings()
       } else if (this.native) {
-        if (this.surface === 'android' && name === 'reduced-transparency') {
+        if (name === 'light' || name === 'dark') {
           assert(
-            recipe?.applicability === 'not-applicable' &&
-              (recipe.reason?.length ?? 0) > 20,
-            'Explicit Android platform-applicability rationale required'
-          )
-          row.applicability = 'not-applicable'
-          row.reason = recipe.reason
-          row.environment =
-            'No Android OS reduced-transparency preference; inspect actual native fallback composition'
-        } else if (name === 'light' || name === 'dark') {
-          assert(
-            recipe?.applicability === 'applicable' &&
+            recipe != null &&
               recipe.restore.length > 0 &&
               recipe.verify.length > 0 &&
               recipe.restoreVerify.length > 0,
@@ -2494,9 +2484,7 @@ export class Chat2UI {
             'Observed native OS Settings recipe required for ' + name
           )
           assert(
-            actual.applicability === 'applicable' &&
-              actual.verify.length > 0 &&
-              actual.restoreVerify.length > 0,
+            actual.verify.length > 0 && actual.restoreVerify.length > 0,
             'Native variant requires applied and restored setting observations'
           )
           await this.settingsActions(actual.set)
@@ -2519,7 +2507,7 @@ export class Chat2UI {
           },
           {
             name: 'prefers-reduced-transparency',
-            value: name === 'reduced-transparency' ? 'reduce' : 'no-preference'
+            value: 'no-preference'
           }
         ]
         await need(this.cdp, 'Owned CDP environment required').send(
@@ -2551,7 +2539,7 @@ export class Chat2UI {
         assert(
           actual.dark === (name === 'dark') &&
             actual.motion === false &&
-            actual.transparency === (name === 'reduced-transparency'),
+            actual.transparency === false,
           'Actual browser media preferences differ'
         )
         if (name === 'large-text') {
@@ -2659,7 +2647,7 @@ export class Chat2UI {
       if (applied != null) {
         row.restored = await applied.restore()
       } else if (this.native) {
-        if (recipe?.applicability === 'applicable') {
+        if (recipe != null) {
           await this.settingsActions(recipe.restore)
           await this.settingsVerify(recipe.restoreVerify)
         }
@@ -2680,8 +2668,7 @@ export class Chat2UI {
       }
     }
     const inSettings = (): boolean =>
-      applied?.leftApp ??
-      (this.native && recipe?.applicability === 'applicable')
+      applied?.leftApp ?? (this.native && recipe != null)
     const text = (error: unknown): string => redact(this.fixture, String(error))
     await withRestore(
       async () => {

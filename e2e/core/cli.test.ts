@@ -792,11 +792,15 @@ describe('the declared scenario needs on the real tree', function () {
     })
     expect(
       (
-        needsOf('app-shell/tab-bar/reduced-transparency') as {
+        needsOf('messaging/conversation/appearance-variants') as {
           scenarioNeeds: Record<string, string[]>
         }
       ).scenarioNeeds
-    ).deep.equals({ system: ['appearance'], capsule: ['appearance'] })
+    ).deep.equals({
+      'light-sweep': ['appearance'],
+      'dark-sweep': ['appearance'],
+      'large-text-sweep': ['appearance']
+    })
   })
 })
 

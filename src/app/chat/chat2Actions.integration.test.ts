@@ -6538,12 +6538,7 @@ describe('chat native adapter compatibility', function () {
           }
         }) as Scenarios
         await scenario.variants()
-        expect(variants).deep.equals([
-          'light',
-          'dark',
-          'large-text',
-          'reduced-transparency'
-        ])
+        expect(variants).deep.equals(['light', 'dark', 'large-text'])
         expect(transitions).deep.equals(variants)
         expect(recordings).deep.equals(native ? ['light'] : [])
       }

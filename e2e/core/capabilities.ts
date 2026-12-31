@@ -36,7 +36,7 @@ export const FEATURES = [
   // Mason shapes the phone's own link (drop, stall, impair) and clears it.
   'network-shaping',
   // Mason sets and restores the phone's OS appearance and accessibility
-  // settings (dark mode, Reduce Motion, Reduce Transparency); a simulator
+  // settings (dark mode, text size, Reduce Motion); a simulator
   // always can.
   'appearance',
   // In the bench webcam's view, for a scenario whose proof is its picture.
