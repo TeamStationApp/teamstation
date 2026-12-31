@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import type { TeamStationClient } from '../../common/api'
 import type { PracticeSettings } from '../../common/practiceSettings'
 import {
+  everyPracticeSettingsSettled,
   practiceSettingsSettled,
   savePracticeDraft,
   waitForPracticeSettings
@@ -125,5 +126,28 @@ describe('practiceSettingsSettled', () => {
     )
     // That reader took it.
     await waitForPracticeSettings(client, ['sea_a'])
+  })
+})
+
+describe('everyPracticeSettingsSettled', () => {
+  it('waits for the save of every division, one that failed holding it up no longer', async () => {
+    const { client, answer } = heldClient()
+    await everyPracticeSettingsSettled(client)
+    savePracticeDraft(client, 'sea_a', DRAFT).catch(() => undefined)
+    savePracticeDraft(client, 'sea_b', DRAFT).catch(() => undefined)
+    const settled = everyPracticeSettingsSettled(client)
+    answer(0)
+    expect(await settledYet(settled)).equals(false)
+    answer(1, new Error('Practice settings could not be saved'))
+    expect(await settledYet(settled)).equals(true)
+    // The failure is still there for the build.
+    await everyPracticeSettingsSettled(client)
+    let thrown: unknown
+    await waitForPracticeSettings(client, ['sea_a', 'sea_b']).catch(
+      (failure: unknown) => {
+        thrown = failure
+      }
+    )
+    expect(thrown).instanceOf(Error)
   })
 })

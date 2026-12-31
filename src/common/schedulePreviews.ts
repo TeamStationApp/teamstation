@@ -791,12 +791,17 @@ export interface ClientPhase {
   kind: 'phase'
   phase: 'preparing' | 'practices' | 'upload'
   ms: number
+  /** Of a build with several options, the one its practices are for, from 1. */
+  option?: number
+  /** The practices could not be built; the build goes on with its games. */
+  failed?: true
 }
 
 /**
  * One of the client's steps has started; its `phase` event follows.
  * `practices` starts again with each week it comes to, the `week`th of
- * `weeks`.
+ * `weeks`. It says the option and the league it places them for where the
+ * build has several of them.
  */
 export type ClientPhaseStart =
   | { kind: 'phase-start'; phase: 'preparing' | 'upload' }
@@ -804,6 +809,8 @@ export type ClientPhaseStart =
       kind: 'phase-start'
       phase: 'practices'
       detail?: { week: number; weeks: number }
+      option?: number
+      league?: string
     }
 
 /**
