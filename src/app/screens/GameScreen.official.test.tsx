@@ -150,6 +150,16 @@ async function pinnedHeader(): Promise<string> {
   return host.textContent ?? ''
 }
 
+/** Owls, at home, are the winner: the star is said with their name, and stands by it. */
+function expectOwlsWon(hero: HTMLElement): void {
+  expect(hero.querySelector('[aria-label="Owls ★"]')).not.equals(null)
+  expect(hero.querySelector('[aria-label="Eagles ★"]')).equals(null)
+  const stars = [...hero.querySelectorAll('[data-testid="game-hero-star"]')]
+  expect(
+    stars.map(star => star.textContent?.includes('★') === true)
+  ).deep.equals([false, true])
+}
+
 describe("a forfeited game's header", () => {
   it('reads the forfeit alone in capitals, without the played score, over the official score, the home side the winner', async () => {
     const hero = await renderGame({
@@ -163,10 +173,9 @@ describe("a forfeited game's header", () => {
     expect(words).not.includes('Final')
     // Below the status, the sides: the official 7 and 0, not the played 4 and 9.
     const sides = words.slice(words.indexOf(status) + status.length)
-    expect(sides).includes('Owls ★')
-    expect(sides).not.includes('Eagles ★')
+    expectOwlsWon(hero)
     expect(sides).matches(/Eagles[^0-9]*0/)
-    expect(sides).matches(/Owls ★[^0-9]*7/)
+    expect(sides).matches(/Owls[^0-9]*7/)
     expect(sides).not.includes('4')
     expect(sides).not.includes('9')
     // The pinned header, once the hero scrolls away, keeps the official score.
@@ -182,7 +191,7 @@ describe("a forfeited game's header", () => {
     const words = hero.textContent ?? ''
     expect(words).includes('FORFEIT 7–0')
     expect(words).not.includes('Final')
-    expect(words).includes('Owls ★')
+    expectOwlsWon(hero)
     const pinned = await pinnedHeader()
     expect(pinned).matches(/Eagles[^0-9]*0/)
     expect(pinned).matches(/Owls[^0-9]*7/)
@@ -196,7 +205,8 @@ describe("a forfeited game's header", () => {
     expect(words).not.includes('FORFEIT')
     expect(words).not.includes('Forfeit')
     expect(words).matches(/Eagles[^0-9]*4/)
-    expect(words).matches(/Owls ★[^0-9]*9/)
+    expect(words).matches(/Owls[^0-9]*9/)
+    expectOwlsWon(hero)
     const pinned = await pinnedHeader()
     expect(pinned).matches(/Eagles[^0-9]*4/)
     expect(pinned).matches(/Owls[^0-9]*9/)
