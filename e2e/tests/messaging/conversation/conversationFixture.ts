@@ -441,7 +441,7 @@ export async function conversationRun(
     ): NonNullable<Chat2Fixture['members']>[number] => ({
       userId: asUserId(member.userId),
       name: member.shortName,
-      role: member.label,
+      role: member.affiliations,
       search: member.shortName
     })
     const members = [...view.members]
