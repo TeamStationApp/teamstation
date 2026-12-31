@@ -8,6 +8,7 @@ import { providerFor } from '../../../rigs/chat/messageLinkFixture'
 import { chatLinkUi } from '../../../rigs/chat/messageLinkUi'
 import { tapImportedPhoto, until } from '../../../rigs/chat2Maestro'
 import {
+  blobPictures,
   openOnPhone,
   phoneChatFixture,
   preparePhone,
@@ -31,26 +32,6 @@ function twentyMegabyteClip(): Buffer {
   box.writeUInt32BE(pad, 0)
   box.write('free', 4, 'latin1')
   return Buffer.concat([clip, box])
-}
-
-/** The decrypted pictures a browser page shows. */
-async function blobPictures(
-  page: { evaluate: (fn: () => number) => Promise<number> },
-  loaded: boolean
-): Promise<number> {
-  return loaded
-    ? await page.evaluate(
-        () =>
-          Array.from(document.querySelectorAll('img')).filter(
-            image => image.src.startsWith('blob:') && image.naturalWidth > 0
-          ).length
-      )
-    : await page.evaluate(
-        () =>
-          Array.from(document.querySelectorAll('img')).filter(image =>
-            image.src.startsWith('blob:')
-          ).length
-      )
 }
 
 /**
@@ -102,7 +83,7 @@ async function photoThenVideo(ctx: HarnessContext): Promise<void> {
     await coach.enter()
     const page = coach.web
     assert(page != null)
-    const picturesBefore = await blobPictures(page.page, false)
+    const picturesBefore = await blobPictures(page, false)
 
     await m.tapOn({ text: 'Attach' })
     await m.tapOn({ text: 'Photos' })
@@ -117,9 +98,7 @@ async function photoThenVideo(ctx: HarnessContext): Promise<void> {
     await shot(ctx, m, 'p3-2-phone-photo-sent.png')
     await until(
       async () =>
-        (await blobPictures(page.page, true)) > picturesBefore
-          ? true
-          : undefined,
+        (await blobPictures(page, true)) > picturesBefore ? true : undefined,
       'the photo on Hc’s page',
       60000
     )

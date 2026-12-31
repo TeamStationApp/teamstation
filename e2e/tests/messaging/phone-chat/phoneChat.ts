@@ -209,8 +209,72 @@ export function membersRow(f: PhoneChat): string {
   return chatRowText(f.membersTitle, 'ios')
 }
 
+// A function sent to the page uses no `?.` or `??`: the test transpiler
+// rewrites them into helpers the page does not have.
+
 export async function bodyText(web: WebSession): Promise<string> {
-  return await web.page.evaluate(() => document.body.innerText)
+  return await web.web.evaluate(() => document.body.innerText)
+}
+
+/** The label of the six digits a linking request shows, or null without one. */
+export async function linkCodeLabel(web: WebSession): Promise<string | null> {
+  return await web.web.evaluate(() => {
+    const node = document.querySelector('[aria-label^="Code "]')
+    return node == null ? null : node.getAttribute('aria-label')
+  })
+}
+
+/**
+ * The index, among the matches of `css`, of the first a person can reach:
+ * one with a width whose centre nothing covers. -1 without one.
+ */
+export async function reachable(web: WebSession, css: string): Promise<number> {
+  return await web.web.evaluate(selector => {
+    const nodes = Array.from(document.querySelectorAll(selector))
+    return nodes.findIndex(node => {
+      const box = node.getBoundingClientRect()
+      const top = document.elementFromPoint(
+        box.x + box.width / 2,
+        box.y + box.height / 2
+      )
+      return box.width > 0 && top != null && node.contains(top)
+    })
+  }, css)
+}
+
+/**
+ * The index, among the page's buttons, of the first a person can see whose
+ * words end with `words` (a button's words follow its icon). -1 without one.
+ */
+export async function buttonEnding(
+  web: WebSession,
+  words: string
+): Promise<number> {
+  return await web.web.evaluate(
+    ending =>
+      Array.from(document.querySelectorAll('[role="button"]')).findIndex(
+        node =>
+          node.textContent != null &&
+          node.textContent.endsWith(ending) &&
+          node.getBoundingClientRect().width > 0
+      ),
+    words
+  )
+}
+
+/** How many decrypted pictures the page shows; with `loaded`, only those that have a size. */
+export async function blobPictures(
+  web: WebSession,
+  loaded: boolean
+): Promise<number> {
+  return await web.web.evaluate(
+    sized =>
+      Array.from(document.querySelectorAll('img')).filter(
+        image =>
+          image.src.startsWith('blob:') && (!sized || image.naturalWidth > 0)
+      ).length,
+    loaded
+  )
 }
 
 /** Waits until a browser page's text includes `words`. */

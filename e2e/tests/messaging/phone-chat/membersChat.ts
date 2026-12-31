@@ -13,6 +13,7 @@ import { until } from '../../../rigs/chat2Maestro'
 import {
   chatTab,
   firstDeviceOf,
+  linkCodeLabel,
   membersRow,
   pageAs,
   pageShows,
@@ -20,6 +21,7 @@ import {
   phoneText,
   type Platform,
   preparePhone,
+  reachable,
   shot,
   signInPhone
 } from './phoneChat'
@@ -115,12 +117,7 @@ export async function linkDevice(
 
   await parent.m.openLink({ link: `${f.origin}/chat/devices` })
   const label = await until(
-    async () =>
-      // Page code: no syntax the test transpiler rewrites into a helper.
-      (await web.page.evaluate(() => {
-        const node = document.querySelector('[aria-label^="Code "]')
-        return node == null ? null : node.getAttribute('aria-label')
-      })) ?? undefined,
+    async () => (await linkCodeLabel(web)) ?? undefined,
     'the request on B’s page',
     30000
   )
@@ -132,17 +129,7 @@ export async function linkDevice(
   const approve = '[aria-label^="Approve "]'
   const nth = await until(
     async () => {
-      const at = await web.page.evaluate(selector => {
-        const nodes = Array.from(document.querySelectorAll(selector))
-        return nodes.findIndex(node => {
-          const box = node.getBoundingClientRect()
-          const top = document.elementFromPoint(
-            box.x + box.width / 2,
-            box.y + box.height / 2
-          )
-          return box.width > 0 && top != null && node.contains(top)
-        })
-      }, approve)
+      const at = await reachable(web, approve)
       return at >= 0 ? at : undefined
     },
     'Approve',

@@ -10,6 +10,7 @@ import { providerFor } from '../../../rigs/chat/messageLinkFixture'
 import { chatLinkUi } from '../../../rigs/chat/messageLinkUi'
 import { until } from '../../../rigs/chat2Maestro'
 import {
+  buttonEnding,
   openOnPhone,
   pageShows,
   phoneChatFixture,
@@ -27,17 +28,7 @@ const HELLO = 'hello 🎉'
 async function press(web: WebSession, m: any, words: string): Promise<void> {
   const nth = await until(
     async () => {
-      // Page code: no syntax the test transpiler rewrites into a helper.
-      const at = await web.page.evaluate(
-        ending =>
-          Array.from(document.querySelectorAll('[role="button"]')).findIndex(
-            node =>
-              node.textContent != null &&
-              node.textContent.endsWith(ending) &&
-              node.getBoundingClientRect().width > 0
-          ),
-        words
-      )
+      const at = await buttonEnding(web, words)
       return at >= 0 ? at : undefined
     },
     words,
