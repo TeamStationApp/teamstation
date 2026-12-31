@@ -41,6 +41,8 @@ import { ButtonIcon } from '../components/ButtonIcon'
 import { ChangingPart } from '../components/ChangingPart'
 import { ContentEase } from '../components/contentEase'
 import { Emblem } from '../components/Emblem'
+import { clippingOn, leastHeightOn } from '../components/Expanding'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { PersonEmblem } from '../components/PersonEmblem'
 import {
   FADE_EASE,
@@ -49,6 +51,7 @@ import {
 } from '../components/presenceMotion'
 import { type LeavingEntry, Reveal, useLeaving } from '../components/Reveal'
 import { SlideSlot } from '../components/SlideSlot'
+import { useManyChanged } from '../components/useManyChanged'
 import { lstrings, plural, sprintf } from '../locales/strings'
 import { MembershipAccess } from '../screens/MembershipAccess'
 import { pillPadding } from '../theme/pill'
@@ -267,6 +270,9 @@ function Halves(
     )
   }, [going, opacity, out])
   const fading = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  const drawn = going ? last.current : halves
+  const many = useManyChanged(useMemo(() => wordsOf(drawn), [drawn]))
+  const stream = <Stream halves={drawn} {...look} />
   return (
     <>
       {!out && (
@@ -275,7 +281,13 @@ function Halves(
           aria-hidden={going}
           style={[going && { pointerEvents: 'none' }, fading]}
         >
-          <Stream halves={going ? last.current : halves} {...look} />
+          {/*
+            Every line an import's reopen words again, as one: each part of
+            each would otherwise fade, and each line ease its height.
+          */}
+          <InPlaceFade id={String(many)}>
+            {many === 0 ? stream : <DrawnAfresh>{stream}</DrawnAfresh>}
+          </InPlaceFade>
         </Animated.View>
       )}
       <Reveal still shown={out} testID="plays-none">
@@ -285,6 +297,44 @@ function Halves(
   )
 }
 
+/** What each line of the stream, and each summary, says. */
+function wordsOf(halves: readonly HalfInning[]): ReadonlyMap<string, string> {
+  const words = new Map<string, string>()
+  for (const half of halves) {
+    for (const line of half.lines)
+      words.set(
+        `${half.key} ${keyOfLine(line)}`,
+        [
+          line.icon,
+          line.label,
+          line.outcome,
+          line.sentence,
+          line.newOuts,
+          line.detail,
+          line.score
+        ].join('\n')
+      )
+    if (half.summary != null)
+      words.set(`${half.key} summary`, summaryText(half.summary))
+  }
+  return words
+}
+
+/** A stream of its own: what its first draw holds is there, not arriving. */
+function DrawnAfresh(props: { children: React.ReactNode }): React.ReactElement {
+  const settled = useRef(false)
+  useEffect(() => {
+    settled.current = true
+  }, [])
+  return <Settled.Provider value={settled}>{props.children}</Settled.Provider>
+}
+
+/**
+ * How many halves at the stream's end an Undo or a reopen is expected to
+ * reach: the one being played or played last, and the one before it.
+ */
+const REACHED = 2
+
 /** The halves, one that goes shrinking away in its place. */
 function Stream(
   props: StreamLook & { halves: readonly HalfInning[] }
@@ -293,8 +343,15 @@ function Stream(
   const { entries, gone } = useLeaving(halves, keyOfHalf)
   return (
     <>
-      {entries.map(({ key, item, shown }) => (
-        <Half key={key} {...look} half={item} shown={shown} onGone={gone} />
+      {entries.map(({ key, item, shown }, index) => (
+        <Half
+          key={key}
+          {...look}
+          half={item}
+          reached={index >= entries.length - REACHED}
+          shown={shown}
+          onGone={gone}
+        />
       ))}
     </>
   )
@@ -458,13 +515,17 @@ function Smooth(props: {
     // taken as it is, from whatever the box drew while it was let go.
     if (!props.still) height.to.value = -1
   }, [props.still, still, height])
+  // As a `Reveal` cuts: the phones measure what stands in a box of no height as
+  // nothing, and it would never open.
+  const { overflow: cut } = clippingOn(Platform.OS)
+  const thinnest = leastHeightOn(Platform.OS)
   const style = useAnimatedStyle(() =>
     height.to.value < 0 ||
     (still.value && height.to.value > 0 && height.done.value >= 1)
       ? { height: 'auto', overflow: 'visible', opacity: unit(fade.value) }
       : {
-          height: heightOf(height),
-          overflow: 'hidden',
+          height: Math.max(heightOf(height), thinnest),
+          overflow: cut,
           opacity: unit(fade.value)
         }
   )
@@ -572,9 +633,40 @@ interface HalfProps {
   onToggle: (atBatIndex: number) => void
   styles: Styles
   theme: Theme
+  /** Near enough to the stream's end to change; read as it mounts alone. */
+  reached: boolean
   /** Still in the stream. */
   shown: boolean
   onGone: (key: string) => void
+}
+
+/**
+ * A half, a line or a summary, in a `Reveal` if it may come, go or take
+ * another height: one that arrived live, or `moves`, decided as it mounts. All
+ * others are drawn plain, so that a long game stands in no more moving boxes
+ * than a short one, and one of them that does go goes at once.
+ */
+function Piece(props: {
+  moves: boolean
+  shown: boolean
+  onGone: () => void
+  children: React.ReactNode
+}): React.ReactElement | null {
+  const { shown, onGone, children } = props
+  const arrived = useArrivedLive()
+  const [moves] = useState(props.moves || arrived)
+  const ended = useRef(onGone)
+  ended.current = onGone
+  useLayoutEffect(() => {
+    if (!moves && !shown) ended.current()
+  }, [moves, shown])
+  if (moves)
+    return (
+      <Reveal shown={shown} onGone={onGone}>
+        {children}
+      </Reveal>
+    )
+  return shown ? <>{children}</> : null
 }
 
 /** A line of a half, or the figures that close it. */
@@ -588,6 +680,7 @@ const Half = memo(function Half(props: HalfProps): React.ReactElement {
   const motion = useStreamMotion()
   const arrived = useArrivedLive()
   const { View: HalfView } = pieces(arrived)
+  const [moves] = useState(props.reached || arrived)
   // The half being played, whose lines can still change in place.
   const playing = half.summary == null
   const items = useMemo<HalfPiece[]>(
@@ -607,8 +700,9 @@ const Half = memo(function Half(props: HalfProps): React.ReactElement {
     shown
   }: LeavingEntry<HalfPiece>): React.ReactElement => {
     return (
-      <Reveal
+      <Piece
         key={key}
+        moves={moves}
         shown={shown}
         onGone={() => {
           gone(key)
@@ -631,16 +725,18 @@ const Half = memo(function Half(props: HalfProps): React.ReactElement {
                 : props.photos.get(item.batter.gumboId)
             }
             playing={playing}
+            moves={moves}
             onToggle={props.onToggle}
             styles={styles}
             theme={props.theme}
           />
         )}
-      </Reveal>
+      </Piece>
     )
   }
   return (
-    <Reveal
+    <Piece
+      moves={moves}
       shown={props.shown}
       onGone={() => {
         onGone(half.key)
@@ -662,11 +758,12 @@ const Half = memo(function Half(props: HalfProps): React.ReactElement {
       <Live live={arrived} still>
         <View style={styles.halfGap} />
       </Live>
-    </Reveal>
+    </Piece>
   )
 }, sameHalfProps)
 
 function sameHalfProps(a: HalfProps, b: HalfProps): boolean {
+  // `reached` is read as it mounts alone.
   return (
     a.shown === b.shown &&
     a.photos === b.photos &&
@@ -975,14 +1072,15 @@ function ScoreLine(props: {
 /**
  * What a line says, whose words can change on any line: a reopened game's
  * plays are written again. A line that is not `Live` eases the height they
- * then take by the `Reveal` it is in in a browser, and by a box of its own here
- * on the phones.
+ * then take, where it `moves`, by the `Reveal` it is in in a browser, and by a
+ * box of its own here on the phones; elsewhere it takes it at once.
  */
 function Words(props: {
   live: boolean
+  moves: boolean
   children: React.ReactNode
 }): React.ReactElement {
-  return props.live || Platform.OS === 'web' ? (
+  return props.live || !props.moves || Platform.OS === 'web' ? (
     <>{props.children}</>
   ) : (
     <Reveal resizes>{props.children}</Reveal>
@@ -995,6 +1093,8 @@ interface LineProps {
   face: RosterFace | undefined
   /** In the half being played, so the line can still change in place. */
   playing: boolean
+  /** In a half that stands in moving boxes, which is so for good. */
+  moves: boolean
   onToggle: (atBatIndex: number) => void
   styles: Styles
   theme: Theme
@@ -1006,15 +1106,16 @@ interface LineProps {
  * pitch redraws the at-bat in progress, not the game.
  */
 const Line = memo(function Line(props: LineProps): React.ReactElement {
-  const { line, open, face, playing, onToggle, styles, theme } = props
+  const { line, open, face, playing, moves, onToggle, styles, theme } = props
   return line.kind === 'change' ? (
-    <ChangeLine line={line} playing={playing} styles={styles} />
+    <ChangeLine line={line} playing={playing} moves={moves} styles={styles} />
   ) : (
     <AtBatLine
       line={line}
       open={open}
       face={face}
       playing={playing}
+      moves={moves}
       onToggle={onToggle}
       styles={styles}
       theme={theme}
@@ -1049,7 +1150,7 @@ export function samePlain(a: unknown, b: unknown): boolean {
 }
 
 function ChangeLine(
-  props: Pick<LineProps, 'line' | 'playing' | 'styles'>
+  props: Pick<LineProps, 'line' | 'playing' | 'moves' | 'styles'>
 ): React.ReactElement {
   const { line, styles } = props
   const icon = line.icon ?? 'sports_baseball'
@@ -1064,7 +1165,7 @@ function ChangeLine(
       entering={arrived ? motion.entering : undefined}
     >
       <Live live={live} still={!props.playing}>
-        <Words live={live}>
+        <Words live={live} moves={props.moves}>
           <View style={styles.lineRow}>
             <ChangingPart id={icon} style={styles.lineFace}>
               <Emblem
@@ -1094,6 +1195,8 @@ function ChangeLine(
 /**
  * A live line's chevron: its room opens as the at-bat is stored, and can then
  * be opened. It is as large as `ButtonIcon` draws one at the phone's text size.
+ * Once open it is the chevron and no more, as on a stored line, until an Undo
+ * shuts it.
  */
 function ChevronRoom(props: {
   open: boolean
@@ -1102,9 +1205,21 @@ function ChevronRoom(props: {
 }): React.ReactElement {
   const { theme } = props
   const size = theme.rem(CHEVRON_REM) * useWindowDimensions().fontScale
+  const [stood, setStood] = useState(false)
+  const open = useRef(props.open)
+  useLayoutEffect(() => {
+    open.current = props.open
+    // The slot, drawn open again in this commit, shuts in the next.
+    if (!props.open) setStood(false)
+  }, [props.open])
+  const opened = useCallback(() => {
+    setStood(open.current)
+  }, [])
+  if (stood && props.open) return <>{props.children}</>
   return (
     <SlideSlot
-      shown={props.open}
+      shown={props.open || stood}
+      onOpened={opened}
       width={size + theme.rem(theme.cardContentInsetRem)}
     >
       {props.children}
@@ -1213,7 +1328,7 @@ function AtBatLine(props: LineProps): React.ReactElement {
       entering={arrived ? motion.entering : undefined}
     >
       <Live live={live} still={!(props.playing || line.inProgress)}>
-        <Words live={live}>
+        <Words live={live} moves={props.moves}>
           {/* One parent, whether it opens or not: storing an at-bat keeps it. */}
           <Pressable
             accessible={toggles}
