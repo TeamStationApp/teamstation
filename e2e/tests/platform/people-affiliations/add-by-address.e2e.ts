@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { overlayScrollbars } from '../../../rigs/motionSession'
 import {
   fillField,
   stackSql,
@@ -70,12 +71,17 @@ export default defineHarness({
       )
       const pill = '[data-testid="people-add-staff"]'
       await waitForCss(web, pill)
-      await ctx.checkpoint('division-empty-staff', {
-        expect: [{ text: 'STAFF' }],
-        readBack: async () => {
-          expect(await sectionCount(web, pill), 'Staff counts none').equals('0')
-        },
-        golden: await worldGolden(web, world)
+      // Pictured without a scrollbar, which not every Mason browser draws.
+      await overlayScrollbars(web, async () => {
+        await ctx.checkpoint('division-empty-staff', {
+          expect: [{ text: 'STAFF' }],
+          readBack: async () => {
+            expect(await sectionCount(web, pill), 'Staff counts none').equals(
+              '0'
+            )
+          },
+          golden: await worldGolden(web, world)
+        })
       })
       await tapNamed(web, `Add Staff to ${name('Demo Playoffs')}`)
       await waitForText(web, 'Add People')
