@@ -203,13 +203,38 @@ Game status uses the same activity check: roster changes, substitutions,
 initialized at-bats, runner placement and game-flow overrides cannot start a
 game. A pitch or ball-in-play action (or a corresponding Gumbo play event)
 must remain in a stored play or the current play. Undoing the last one returns
-an unfinished game to `scheduled`. Final and cancelled games retain their
-existing finalization rules.
+an unfinished game to `scheduled`. A score put right (`score_correction`) counts
+too, for the status and for `isGameLive`, so a reopened game that carries its
+score is under way before anything more is scored. Final and cancelled games
+retain their existing finalization rules.
 
 Clients display this flag directly and refresh it through their normal visible
 screen refresh. They must not derive it from `status`, scoring fields or the
 device clock. Missing flags from older servers are treated as false. The existing
 `isLive` field describes a video stream, not game scoring.
+
+## Reopening a finished game
+
+`POST /games/{gameId}/reopen` puts a final game back into scoring, for an
+account that may score either team. `GET /games/{gameId}/scheduling` offers it to
+that account as `reopen: { effect, atBats, innings }`, and only for a final game
+that was not withdrawn and holds no forfeit: the call answers 409 to a forfeited
+game, which can be reopened once its forfeit is undone. `atBats` and `innings`
+count turns at bat alone, not an import's lineup changes or corrected scores.
+`effect` says what the call does:
+
+- `undo`: TeamStation scored the game. End Game is taken off its plays.
+- `scoreOnly`: the game holds a score and no play. The score carries into
+  scoring as one `score_correction` for each half-inning of its line score.
+- `deletePlays`: every play came from an outside scorer. The plays and tags are
+  archived and deleted, and the score carries as above.
+
+The body names that `effect` with the `playsDigest` and `generation` of the same
+answer's `plays`. A game that no longer matches is refused with 409. The answer
+is `{ status, generation, reopened }`; `reopened` is false for a game that was
+not final, which the call leaves as it was. Carrying a score raises the
+generation, so a post made on the old plays is refused. The game leaves the
+standings until it is final again. Send an `Idempotency-Key` to retry safely.
 
 ## Scoring a game a play at a time
 
@@ -278,9 +303,13 @@ naming it, and nothing is stored.
 
 **The lock.** The first thing scored in a game locks its rules, and from then on
 nothing a level sets reaches it. Taking the first pitch back, or a reset, releases
-them. A post of plays folded under other rules than the locked ones answers 409
-with `details: { stale: true, reason: 'rulesChanged', rules }`: the client reads
-the game again and folds with `rules`.
+them. A finished game that is reopened keeps the rules it was scored under. One
+whose End Game is undone with nothing scored releases them, and so does one
+reopened with its score alone while the league's choice was never made: it is
+asked for before the next thing scored. A post of plays folded under other rules
+than the locked ones answers 409 with `details: { stale: true, reason:
+'rulesChanged', rules }`: the client reads the game again and folds with
+`rules`.
 
 **Positions.** A game with ten fielders adds `SF`, the short fielder, to the nine
 positions of a lineup's `defense`. Its Gumbo position code is `14`.

@@ -136,6 +136,8 @@ export function gameApprovalPaths(
       get: {
         summary:
           'Current material scheduling version and effective change/withdraw capabilities',
+        description:
+          'For a final game its caller may score, `reopen: { effect, atBats, innings }` says what `POST /games/{gameId}/reopen` does to it (`undo`, `scoreOnly` or `deletePlays`) and what the game holds. Any other game or caller has no `reopen`.',
         security: [{ bearer: [] }],
         parameters: [pathId('gameId')],
         responses
