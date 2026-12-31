@@ -26,8 +26,9 @@ import type { GameSocketEvent } from '../../common/gameSocket'
 import { EMPTY_PLAN_SAME_DAY } from '../../common/planWarnings'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
-import {} from '../../common/scoring/gumbo'
+import { replayPlays } from '../../common/scoring/gumbo'
 import { validateRoster } from '../../common/scoring/lineup'
+import { carriedScore } from '../../common/scoring/reopenEffect'
 import { ScoringSession } from '../../common/scoring/session'
 import {
   copyState,
@@ -2880,7 +2881,10 @@ describe('the coach’s game plan', function () {
      * Opens his screen over a game that takes each lineup save, as the
      * server's roster action does, so the game read back holds it.
      */
-    async function opened(held: Server): Promise<void> {
+    async function opened(
+      held: Server,
+      prepare?: (state: GameState) => void
+    ): Promise<void> {
       const games = new DevelopmentScoringSource()
       let session: ScoringSession | undefined
       const saveLineups = held.client.saveLineups.bind(held.client)
@@ -2901,6 +2905,7 @@ describe('the coach’s game plan', function () {
         source: {
           open: async (game, away, home) => {
             session = await games.open(game, away, home)
+            prepare?.(session.state)
             return session
           }
         }
@@ -2946,6 +2951,41 @@ describe('the coach’s game plan', function () {
       expect(document.body.textContent).includes(
         'Saved. Defense set from the plan’s inning 1.'
       )
+    })
+
+    it('leaves the defence alone in a game reopened with its score, which goes on in a later inning', async function () {
+      const held = accepted()
+      firstInning(held, SWAPPED)
+      await opened(held, state => {
+        const plays = carriedScore({
+          linescore: {
+            innings: [
+              { num: 1, away: { runs: 1 }, home: { runs: 0 } },
+              { num: 2, away: { runs: 0 }, home: { runs: 2 } }
+            ]
+          },
+          awayScore: 1,
+          homeScore: 2
+        })
+        const { liveData } = replayPlays(
+          { plays, currentPlay: null },
+          {
+            gamePk: state.gamePk,
+            teams: state.gameData.teams,
+            setup: setupOf(state),
+            rules: BASEBALL_GAME_RULES
+          }
+        ).state
+        expect(liveData.linescore.currentInning).equals(2)
+        state.liveData.plays = liveData.plays
+        state.liveData.linescore = liveData.linescore
+      })
+      await moveFielder('2B', 'SS')
+      await click('Save Rosters')
+      await waitFor(() => held.saved.length === 1, 'the lineup saved')
+      expect(held.saved[0].defense).deep.equals(fielding({ '2B': 4, SS: 3 }))
+      await waitFor(() => saveDisabled(), 'a clean screen')
+      expect(document.body.textContent).not.includes('Defense set from')
     })
 
     /**

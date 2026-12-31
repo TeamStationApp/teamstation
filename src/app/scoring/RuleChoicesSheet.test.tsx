@@ -11,6 +11,7 @@ import {
 } from '../../common/gameRules/forGame'
 import type { HomeRunAnswer } from '../../common/gameRules/stored'
 import { rulesSummary } from '../../common/gameRules/summary'
+import { carriedScore } from '../../common/scoring/reopenEffect'
 import {
   ScoringSession as GameSession,
   type SessionContext
@@ -622,98 +623,123 @@ describe('the rule choices on the scoring screen', function () {
     expect(document.body.textContent).includes('Assign a pitcher')
   })
 
-  it('takes the answer with no connection: the sheet closes, the message goes, and the first pitch is taken', async function () {
-    let online = true
-    const wrote: string[] = []
-    const asked = pending(5, 3)
-    const empty = {
-      plays: [],
-      currentPlay: null,
-      playsDigest: 'plays-0',
-      lineupsDigest: 'D0',
-      generation: 1,
-      scoringMutation: null
-    }
-    const client = testCachingClient({
-      baseUrl: 'http://x/api/v1',
-      userId: 'scorer',
-      fetch: async (url: unknown, init?: RequestInit) => {
-        if (!online) throw new TypeError('Load failed')
-        const path = String(url).replace('http://x/api/v1', '')
-        if ((init?.method ?? 'GET') !== 'GET') wrote.push(path)
-        if (path === '/games/g1')
-          return json(200, {
-            ...gameFixture,
-            id: 'g1',
-            generation: 1,
-            rules: asked
-          })
-        if (path === '/games/g1/events') return json(200, empty)
-        // Keeps score for both, so the phone holds their full-name rosters
-        // alone: a plain one read with no connection is not there.
-        if (path === '/me/roles')
-          return json(200, {
-            teams: {
-              [gameFixture.awayTeamId]: ['scorekeeper'],
-              [gameFixture.homeTeamId]: ['scorekeeper']
-            },
-            guardianOf: []
-          })
-        for (const [teamId, firstId] of [
-          [gameFixture.awayTeamId, 1],
-          [gameFixture.homeTeamId, 10]
-        ] as const) {
-          if (path === `/teams/${teamId}/roster?includeFullNames=true`)
-            return json(200, scoringRoster(firstId))
-        }
-        return json(404, { code: 'notFound', message: 'Not found' })
+  const reopened = carriedScore({
+    linescore: null,
+    awayScore: 2,
+    homeScore: 6
+  }).map((gumbo, index) => ({ id: `play-${index}`, gameId: 'g1', gumbo }))
+  for (const [game, plays, connected] of [
+    ['', [], false],
+    [' on the score a game was reopened with', reopened, false],
+    [' on the score a game was reopened with', reopened, true]
+  ] as const)
+    it(`takes the answer with ${connected ? 'a' : 'no'} connection${game}: the sheet closes, the message goes, and the first pitch is taken`, async function () {
+      let online = true
+      let served = pending(5, 3)
+      const wrote: string[] = []
+      const empty = {
+        plays,
+        currentPlay: null,
+        playsDigest: 'plays-0',
+        lineupsDigest: 'D0',
+        generation: 1,
+        scoringMutation: null
       }
-    })
-    client.gameLineups = async () =>
-      ({ digest: 'D0' }) as unknown as GameLineupsResponse
-    const kept = new Map<string, string>()
-    await mount(
-      <ScoringScreen
-        client={client}
-        gameId="g1"
-        userId="scorer"
-        onExit={() => undefined}
-        source={
-          new ServerScoringSource(
-            client,
-            new ServerClock(async () => Date.now(), {
-              getItem: async key => kept.get(key) ?? null,
-              setItem: async (key, value) => {
-                kept.set(key, value)
-              },
-              removeItem: async key => {
-                kept.delete(key)
-              }
+      const client = testCachingClient({
+        baseUrl: 'http://x/api/v1',
+        userId: 'scorer',
+        fetch: async (url: unknown, init?: RequestInit) => {
+          if (!online) throw new TypeError('Load failed')
+          const path = String(url).replace('http://x/api/v1', '')
+          if ((init?.method ?? 'GET') !== 'GET') wrote.push(path)
+          if (path === '/games/g1/rules/choices') {
+            served = pending(5, 3, 'lower')
+            return json(200, answerOf(served))
+          }
+          if (path === '/games/g1')
+            return json(200, {
+              ...gameFixture,
+              id: 'g1',
+              generation: 1,
+              rules: served
             })
-          )
+          if (path === '/games/g1/events') return json(200, empty)
+          // Keeps score for both, so the phone holds their full-name rosters
+          // alone: a plain one read with no connection is not there.
+          if (path === '/me/roles')
+            return json(200, {
+              teams: {
+                [gameFixture.awayTeamId]: ['scorekeeper'],
+                [gameFixture.homeTeamId]: ['scorekeeper']
+              },
+              guardianOf: []
+            })
+          for (const [teamId, firstId] of [
+            [gameFixture.awayTeamId, 1],
+            [gameFixture.homeTeamId, 10]
+          ] as const) {
+            // The plain one is read behind the answer.
+            if (
+              path === `/teams/${teamId}/roster?includeFullNames=true` ||
+              (connected && path === `/teams/${teamId}/roster`)
+            )
+              return json(200, scoringRoster(firstId))
+          }
+          return json(404, { code: 'notFound', message: 'Not found' })
         }
-      />
-    )
-    await settle()
-    expect(asks()).equals(true)
-    online = false
-    await click('Select')
-    await click('Lower limit — 3 each')
-    await click('Start with these rules')
-    await settle()
-    await fadeDone(act)
-    expect(document.querySelector('[role="alert"]')).equals(null)
-    expect(byLabel('Start with these rules')).equals(null)
-    expect(asks()).equals(false)
-    expect((await client.game('g1')).rules).deep.equals(pending(5, 3, 'lower'))
-    expect(byLabel('Called Strike')?.getAttribute('aria-disabled')).not.equals(
-      'true'
-    )
-    await click('Called Strike')
-    await settle()
-    expect((await client.scoredRules('g1'))?.answer).equals('lower')
-    expect(wrote).deep.equals([])
-  })
+      })
+      client.gameLineups = async () =>
+        ({ digest: 'D0' }) as unknown as GameLineupsResponse
+      const kept = new Map<string, string>()
+      await mount(
+        <ScoringScreen
+          client={client}
+          gameId="g1"
+          userId="scorer"
+          onExit={() => undefined}
+          source={
+            new ServerScoringSource(
+              client,
+              new ServerClock(async () => Date.now(), {
+                getItem: async key => kept.get(key) ?? null,
+                setItem: async (key, value) => {
+                  kept.set(key, value)
+                },
+                removeItem: async key => {
+                  kept.delete(key)
+                }
+              })
+            )
+          }
+        />
+      )
+      await settle()
+      expect(asks()).equals(true)
+      online = connected
+      await click('Select')
+      await click('Lower limit — 3 each')
+      await click('Start with these rules')
+      // On carried plays the message goes once the game's read is in.
+      for (let i = 0; i < 50 && asks(); i++) await settle()
+      await fadeDone(act)
+      expect(document.querySelector('[role="alert"]')).equals(null)
+      expect(byLabel('Start with these rules')).equals(null)
+      expect(asks()).equals(false)
+      expect((await client.game('g1')).rules).deep.equals(
+        pending(5, 3, 'lower')
+      )
+      expect(
+        byLabel('Called Strike')?.getAttribute('aria-disabled')
+      ).not.equals('true')
+      await click('Called Strike')
+      await settle()
+      // Sent under the answer, or kept on the device with it.
+      expect(wrote).deep.equals(
+        connected ? ['/games/g1/rules/choices', '/games/g1/events'] : []
+      )
+      if (!connected)
+        expect((await client.scoredRules('g1'))?.answer).equals('lower')
+    })
 
   const two = (
     between: 'own' | 'home' | 'lower' | 'higher' | 'choose' | null,

@@ -24,6 +24,7 @@ import {
   undoLength,
   unseenLineup
 } from './lineupHistory'
+import { carriedScore } from './reopenEffect'
 import {
   type EventStore,
   type SaveChange,
@@ -432,6 +433,22 @@ describe('lineup history (U9)', function () {
       'Pitching Change: Ann replaces Bo.'
     )
     expect(read.sides.home.changes[0].description).equals('')
+    // Nor has a game reopened with its score alone, whose plays hold none.
+    const carried = carriedScore({
+      linescore: null,
+      awayScore: 2,
+      homeScore: 6
+    })
+    for (const [plays, begun] of [
+      [carried, false],
+      [[...carried, imported], true]
+    ] as const)
+      expect(
+        readLineups(
+          { plays: [...plays], currentPlay: null },
+          { gamePk: 'g1', teams: TEAMS, rules: BASEBALL_GAME_RULES }
+        ).begun
+      ).equals(begun)
     // Nothing stored at all has not begun.
     expect(
       readLineups(

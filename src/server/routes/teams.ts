@@ -70,7 +70,7 @@ import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
 import { officialResultOf } from '../games/officialResult'
 import { gameAvailability } from '../games/rosterAvailability'
-import { hasRecapPlaysSql, hasScoringEventsSql } from '../games/scoringActivity'
+import { hasRecapPlaysSql, showsScoringSql } from '../games/scoringActivity'
 import { isWithdrawnKey, publicUserId } from '../games/withdrawn'
 import { publicNames } from '../groups/playerNamePrivacy'
 import {
@@ -639,7 +639,7 @@ export function teamRoutes(
         .selectFrom('games')
         .selectAll()
         .select(resolvedFenceDistance.as('resolved_fence_distance_ft'))
-        .select(hasScoringEventsSql.as('hasScoringEvents'))
+        .select(showsScoringSql.as('hasScoringEvents'))
         .select(hasRecapPlaysSql.as('hasRecapPlays'))
         .where('id', '=', gameId)
         .executeTakeFirst()
