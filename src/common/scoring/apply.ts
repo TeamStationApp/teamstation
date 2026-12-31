@@ -45,10 +45,10 @@ import {
   applyRoster,
   baseIds,
   battingSide,
-  begun,
   canSwitchBatter,
   courtesyRunnerSaid,
   fieldingSide,
+  inOpeningHalf,
   isDefensiveLineupEvent,
   lineupChanges,
   NOBODY,
@@ -58,6 +58,7 @@ import {
   recordsOverrideReplacement,
   resetCount,
   saidNames,
+  scoredOn,
   startAppearance
 } from './lineup'
 import { homeRunKind, isFair } from './park'
@@ -3510,7 +3511,7 @@ function gameFlow(ctx: Ctx, action: GameFlowAction): void {
     action.batterIndex !== state.liveData.boxscore.teams[side].battingIndex
   if ((changedHalf && action.clearPitcher === true) || selectedTurn) {
     ctx.state.overrideLineupSetup = true
-    if (begun(state)) ctx.state.overridePlayStarted = true
+    if (scoredOn(state)) ctx.state.overridePlayStarted = true
   }
   if (changedHalf && action.clearPitcher === true) {
     const defense = fieldingSide(ctx.state)
@@ -3722,8 +3723,7 @@ export function applyAction(
     }
     settle(ctx)
     // A lineup saved before the game starts nothing.
-    const { currentInning, isTopInning } = line(ctx)
-    const started = begun(ctx.state) || currentInning > 1 || !isTopInning
+    const started = scoredOn(ctx.state) || !inOpeningHalf(ctx.state)
     // A spot due after the hit that won the game waits for the scorer to play
     // on: its out could end the half the game was won in.
     if (started && !wonByLastPlay(ctx.state)) takeAutomaticOuts(ctx)

@@ -2,7 +2,7 @@ import type { Kysely } from 'kysely'
 
 import { type DescribedCredit, describePlay } from '../../common/describePlay'
 import { eventTypeName, normalizeEventType } from '../../common/gumboEventTypes'
-import type { GumboPlay } from '../../common/gumboPlay'
+import { type GumboPlay, isCarriedScore } from '../../common/gumboPlay'
 import { isRecordedPitch, pitchCall, pitchCode } from '../../common/pitchStrike'
 import { placeholderTeamName } from '../../common/placeholderNames'
 import { actionSentence } from '../../common/scoring/document'
@@ -219,6 +219,10 @@ export function recapInput(options: InputOptions): RecapInput {
   const counted = expandedGameStatLines(options.plays, teams, known)
   const plays = options.plays.filter(isRecapPlay)
   const scores = scoresAfter(plays)
+  // A game reopened with its score opens with the plays that carry it, one a
+  // half-inning. They count in the line score and tell of nothing, and the
+  // box score's lines hold only what came after them.
+  const opens = plays.findIndex(play => !isCarriedScore(play))
   const last = scores.at(-1) ?? { away: 0, home: 0 }
   const nameOf = nameGiver(names, [header.home.name, header.away.name])
   const side = (which: Side, teamId: string): FactsOptions['home'] => ({
@@ -231,15 +235,17 @@ export function recapInput(options: InputOptions): RecapInput {
     facts: recapFacts(plays, {
       away: side('away', teams.awayTeamId),
       home: side('home', teams.homeTeamId),
-      lines: counted.kind === 'lines' ? counted.lines : null,
+      lines: opens <= 0 && counted.kind === 'lines' ? counted.lines : null,
       nameOf
     }),
-    plays: plays.map((play, at) =>
-      recapPlayOf(play, scores[at], {
-        nameOf,
-        teams: { away: header.away.name, home: header.home.name }
-      })
-    )
+    plays: plays
+      .map((play, at) =>
+        recapPlayOf(play, scores[at], {
+          nameOf,
+          teams: { away: header.away.name, home: header.home.name }
+        })
+      )
+      .slice(Math.max(opens, 0))
   }
 }
 

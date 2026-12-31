@@ -1,4 +1,4 @@
-import type { GumboPlay } from '../gumboPlay'
+import { type GumboPlay, isCarriedScore } from '../gumboPlay'
 import type { BoardLine, BoardLineSide } from './boardLineTypes'
 import { lineScoreOfPlays } from './linescore'
 import type { GameState, Side } from './state'
@@ -15,7 +15,10 @@ export const ZERO_LINE: BoardLine = {
  * The line score after the actions the state has applied: each half's runs
  * from the last play of the half, the half in progress from the side's runs
  * less its earlier halves, and the totals the engine keeps. The plays a game
- * holds are the completed ones; the one being played is not among them.
+ * holds are the completed ones; the one being played is not among them. A
+ * game reopened with its score counts its runs as its page does
+ * (`halfOutcomes`): its inning can be corrected to one before or after those
+ * the score holds.
  */
 export function boardLineOf(
   state: GameState,
@@ -39,6 +42,10 @@ export function boardLineOf(
   let innings = current
   for (const key of last.keys())
     innings = Math.max(innings, Number(key.split(':')[0]))
+  const soFar = playsSoFar(state)
+  const counted = soFar.some(isCarriedScore)
+    ? boardLineOfPlays(soFar)
+    : undefined
   const side = (which: Side): BoardLineSide => {
     const half = which === 'away' ? 'top' : 'bottom'
     const runs: Array<number | null> = []
@@ -49,7 +56,10 @@ export function boardLineOf(
       const inProgress =
         !state.final && inning === current && half === currentHalf
       const closed = last.get(`${inning}:${half}`)
-      if (inProgress) {
+      const known = counted?.[which].innings[inning - 1]
+      if (known != null) {
+        runs.push(known)
+      } else if (inProgress) {
         runs.push(linescore.teams[which].runs - before)
         before = linescore.teams[which].runs
       } else if (closed != null) {
@@ -87,6 +97,29 @@ export function boardLineOf(
       home.innings.pop()
     }
   return { away, home }
+}
+
+/**
+ * The plays a state has applied, the half in progress with the score it has
+ * by now, whether or not a play of it is complete.
+ */
+function playsSoFar(state: GameState): GumboPlay[] {
+  const { linescore, plays } = state.liveData
+  const held = plays.allPlays as unknown as GumboPlay[]
+  if (state.final) return held
+  const now = {
+    about: {
+      atBatIndex: Infinity,
+      inning: linescore.currentInning,
+      halfInning: linescore.isTopInning ? 'top' : 'bottom'
+    },
+    result: {
+      eventType: 'game_advisory',
+      awayScore: linescore.teams.away.runs,
+      homeScore: linescore.teams.home.runs
+    }
+  }
+  return [...held, now as unknown as GumboPlay]
 }
 
 /**

@@ -57,8 +57,10 @@ import { lockGameTeams } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database, EventsTable } from '../db/database'
 import { rulesUnlikeBaseball } from '../gameRules/gate'
+import { resolvedGame } from '../gameRules/loadGameRules'
 import {
   lockGameRules,
+  onlyCarriesScore,
   releaseGameRules,
   rulesChanged,
   rulesRefusal,
@@ -782,7 +784,11 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       const rules = await rulesUnlikeBaseball(trx, gameId, locked)
       if (rules != null) throw rulesRefusal(rules)
     }
-    const scored = storesScoring(next.plays, next.currentPlay)
+    // A carried score alone leaves a question its rules still ask open.
+    const asks =
+      onlyCarriesScore(next.plays, next.currentPlay) &&
+      (locked ?? (await resolvedGame(trx, gameId)).rules).pending.length > 0
+    const scored = !asks && storesScoring(next.plays, next.currentPlay)
     if (locked == null && scored)
       await lockGameRules(trx, gameId, body.rules ?? null, game)
     else if (locked != null && !scored && !forfeited)

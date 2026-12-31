@@ -588,7 +588,11 @@ const RULE_DETAIL_KEYS = Object.keys(RULE_DETAILS) as Array<
   keyof typeof RULE_DETAILS
 >
 type PlayFields = ReturnType<typeof asPlayFields>
-type GamePlayShape = Omit<PlayFields, 'source'> & {
+type GamePlayShape = Omit<PlayFields, 'source' | 'result'> & {
+  result: PlayFields['result'] & {
+    /** Only carries the score its game was reopened with (`isCarriedScore`). */
+    carried?: true
+  }
   source: Omit<PlayFields['source'], 'teamstation'> & {
     teamstation: PlayFields['source']['teamstation'] & RuleDetails
   }
@@ -596,8 +600,12 @@ type GamePlayShape = Omit<PlayFields, 'source'> & {
 /** One play as the game holds it, in GUMBO's shape, with session ids. */
 export const asGamePlay: Cleaner<GamePlayShape> = raw => {
   const play: GamePlayShape = asPlayFields(raw)
-  const given = (raw as { source: { teamstation: Record<string, unknown> } })
-    .source.teamstation
+  const { result, source } = raw as {
+    result: { carried?: unknown }
+    source: { teamstation: Record<string, unknown> }
+  }
+  if (result.carried === true) play.result.carried = true
+  const given = source.teamstation
   const detail = play.source.teamstation as Record<string, unknown>
   for (const key of RULE_DETAIL_KEYS) {
     const value = given[key]
