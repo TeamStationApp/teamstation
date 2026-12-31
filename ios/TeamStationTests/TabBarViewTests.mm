@@ -284,6 +284,17 @@ static NSArray<UIView *> *Decorations(UIView *view)
   auto minimized = std::make_shared<TSTabBarProps>(*props);
   minimized->compact = true;
   [host updateProps:minimized oldProps:props];
+  // The change of size shows: the labels fade, and the bar travels to its new
+  // frame instead of standing there at once.
+  XCTAssertTrue([[bar.layer animationForKey:@"labels"] isKindOfClass:CATransition.class]);
+  BOOL resizing = NO;
+  for (NSString *key in bar.layer.animationKeys) {
+    CAAnimation *animation = [bar.layer animationForKey:key];
+    if ([animation isKindOfClass:CAPropertyAnimation.class] &&
+        [((CAPropertyAnimation *)animation).keyPath hasPrefix:@"bounds"])
+      resizing = YES;
+  }
+  XCTAssertTrue(resizing, @"The bar's size does not animate: %@", bar.layer.animationKeys);
   verifyPlatter(YES);
   CGPoint margin = CGPointMake(1, CGRectGetMidY(bar.frame));
   XCTAssertTrue(CGRectContainsPoint(host.bounds, margin));

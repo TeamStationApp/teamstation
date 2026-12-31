@@ -101,7 +101,7 @@ static UIImage *TabSymbol(const std::string &name, UIColor *ink)
     items = created;
   }
   BOOL changingSize = previous->compact != next.compact;
-  if (changingSize && !UIAccessibilityIsReduceMotionEnabled()) {
+  if (changingSize && !next.reducesMotion) {
     CATransition *fade = [CATransition animation];
     fade.type = kCATransitionFade;
     fade.duration = 0.2;
@@ -155,7 +155,7 @@ static UIImage *TabSymbol(const std::string &name, UIColor *ink)
   if (changingSize) {
     [_resize stopAnimation:YES];
     _resize = nil;
-    if (self.window && !UIAccessibilityIsReduceMotionEnabled()) {
+    if (self.window && !next.reducesMotion) {
       _resize = [[UIViewPropertyAnimator alloc] initWithDuration:0.38 dampingRatio:1 animations:^{
         [self layoutIfNeeded];
       }];
