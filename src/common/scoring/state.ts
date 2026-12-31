@@ -413,7 +413,9 @@ const asPlayFields = asObject({
     description: asString,
     awayScore: asNumber,
     homeScore: asNumber,
-    rbi: asNumber
+    rbi: asNumber,
+    /** Only carries the score its game was reopened with (`isCarriedScore`). */
+    carried: asOptional(asBoolean)
   }),
   count: asCount,
   matchup: asObject({

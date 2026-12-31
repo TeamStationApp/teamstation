@@ -31,7 +31,8 @@ import {
   type Segment,
   segmentAfter
 } from './gumbo'
-import { freshGame, newSetup } from './lineup'
+import { begun, freshGame, newSetup, scoredOn } from './lineup'
+import { carriedScore } from './reopenEffect'
 import {
   atHomeRunLimit,
   closesAutomatically,
@@ -600,6 +601,30 @@ describe('rule choices left to game start', function () {
     expect(applyAction(start, ball, live).problems).deep.equals([
       { code: 'notNow', message: ANSWER }
     ])
+  })
+
+  it('are still asked on the score a game was reopened with, until something is scored on it', function () {
+    const carried = (rules: GameRulesForGame): GameState => {
+      const state = copyState(gameUnder(rules))
+      state.liveData.plays.allPlays = carriedScore({
+        linescore: {
+          innings: [{ num: 1, away: { runs: 2 }, home: { runs: 1 } }]
+        },
+        awayScore: 2,
+        homeScore: 1
+      }) as unknown as GameState['liveData']['plays']['allPlays']
+      return state
+    }
+    const asked = carried(choosing())
+    expect(begun(asked)).equals(true)
+    expect(currentSetupError(asked)).equals(ANSWER)
+    expect(applyAction(asked, ball, live).problems).deep.equals([
+      { code: 'notNow', message: ANSWER }
+    ])
+    const answered = carried(choosing('own'))
+    expect(currentSetupError(answered)).equals(undefined)
+    expect(scoredOn(answered)).equals(false)
+    expect(scoredOn(after(answered, ball))).equals(true)
   })
 
   it('come after a missing pitcher and an empty order', function () {

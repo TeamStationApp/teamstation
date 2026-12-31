@@ -17,6 +17,8 @@ import {
 } from '../../test/replayGameFixture'
 import type { ScoringAction } from '../scoring/actions'
 import { statLines } from '../scoring/credits'
+import { replayPlays } from '../scoring/gumbo'
+import { carriedScore } from '../scoring/reopenEffect'
 import type { Position } from '../scoring/state'
 import { asReplayBoxScore } from './replayBoxSchema'
 import {
@@ -276,6 +278,41 @@ describe('replay box score', function () {
     for (const line of box.away.batting)
       expect(line.ab).equals(lines.batting[line.id]?.ab ?? 0)
     expect(box.away.batting.reduce((sum, line) => sum + line.ab, 0)).equals(3)
+  })
+
+  it('gives each half of a score the game was reopened with its runs, and a score of two totals to the half it opens in', function () {
+    const reopened = (game: {
+      linescore: unknown
+      awayScore: number
+      homeScore: number
+    }): ReturnType<typeof replayBoxScore> =>
+      replayBoxScore(
+        replayPlays({ plays: carriedScore(game), currentPlay: null }, context)
+          .state
+      )
+    const box = reopened({
+      linescore: {
+        away: { runs: [1, 0, 2] },
+        home: { runs: [3, 0, 4] }
+      },
+      awayScore: 3,
+      homeScore: 7
+    })
+    expect(box.away.innings).deep.equals([1, 0, 2])
+    expect(box.home.innings).deep.equals([3, 0, 4])
+    expect([box.away.runs, box.home.runs]).deep.equals([3, 7])
+    // Open in the top of an inning, the home side has not batted in it.
+    const top = reopened({
+      linescore: { away: { runs: [1, 2] }, home: { runs: [3] } },
+      awayScore: 3,
+      homeScore: 3
+    })
+    expect(top.away.innings).deep.equals([1, 2])
+    expect(top.home.innings).deep.equals([3, null])
+    const totals = reopened({ linescore: null, awayScore: 2, homeScore: 6 })
+    expect(totals.away.innings).deep.equals([2])
+    expect(totals.home.innings).deep.equals([null])
+    expect([totals.away.runs, totals.home.runs]).deep.equals([2, 6])
   })
 
   it('has no blank innings when nothing was imported', async function () {

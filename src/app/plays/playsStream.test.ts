@@ -3,6 +3,7 @@ import { before, describe, it } from 'mocha'
 
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import { isTurnAtBat } from '../../common/scoring/importedRecord'
+import { carriedScore } from '../../common/scoring/reopenEffect'
 import type { StoredGame } from '../../common/scoring/session'
 import {
   asImported,
@@ -1179,6 +1180,84 @@ describe('the plays stream', function () {
     expect(stream(final.plays, { final: false }).at(-1)!.summary).equals(
       undefined
     )
+  })
+
+  it('keeps a reopened game’s carried score out of the runs of the halves scored after it', function () {
+    // Away 4 and home 9, one of them in the bottom of the 2nd.
+    const carried = carriedScore({
+      linescore: { away: { runs: [4, 0] }, home: { runs: [8, 1] } },
+      awayScore: 4,
+      homeScore: 9
+    })
+    const out = (
+      atBatIndex: number,
+      inning: number,
+      halfInning: 'top' | 'bottom',
+      runs: number
+    ): GumboPlay => {
+      const play = copy(asImported(final.plays[0]))
+      return {
+        ...play,
+        about: {
+          ...play.about,
+          atBatIndex,
+          inning,
+          halfInning,
+          isTopInning: halfInning === 'top'
+        },
+        result: { ...play.result, awayScore: 4 + runs, homeScore: 9 }
+      }
+    }
+    const plays = [
+      ...carried,
+      out(4, 2, 'bottom', 0),
+      out(5, 3, 'top', 0),
+      out(6, 4, 'top', 2)
+    ]
+    const runs = (final: boolean): Array<number | undefined> =>
+      stream(plays, { final })
+        .filter(half => half.lines.some(line => line.kind === 'atBat'))
+        .map(half => half.summary?.runs)
+    expect(runs(false)).deep.equals([1, 0, undefined])
+    expect(runs(true)).deep.equals([1, 0, 2])
+  })
+
+  it('gives a half played again only its own runs, while the next half the carried score holds is played', function () {
+    // Away 1, 0 and 2; back to the 2nd, where the visitors score once more.
+    const carried = carriedScore({
+      linescore: { away: { runs: [1, 0, 2] }, home: { runs: [0, 0, 1] } },
+      awayScore: 3,
+      homeScore: 1
+    })
+    const scored = (
+      atBatIndex: number,
+      inning: number,
+      halfInning: 'top' | 'bottom'
+    ): GumboPlay => {
+      const play = copy(asImported(final.plays[0]))
+      return {
+        ...play,
+        about: {
+          ...play.about,
+          atBatIndex,
+          inning,
+          halfInning,
+          isTopInning: halfInning === 'top'
+        },
+        result: { ...play.result, awayScore: 4, homeScore: 1 }
+      }
+    }
+    const at = carried.length
+    const plays = [
+      ...carried,
+      scored(at, 2, 'top'),
+      scored(at + 1, 2, 'bottom'),
+      scored(at + 2, 3, 'top')
+    ]
+    const summaries = stream(plays, { final: false })
+      .filter(half => half.lines.some(line => line.kind === 'atBat'))
+      .map(half => half.summary?.runs)
+    expect(summaries).deep.equals([1, 0, undefined])
   })
 
   it('leaves a figure the line score cannot say out of the summary', function () {

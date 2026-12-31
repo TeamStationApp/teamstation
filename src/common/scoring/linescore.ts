@@ -1,4 +1,4 @@
-import type { GumboPlay } from '../gumboPlay'
+import { type GumboPlay, isCarriedScore } from '../gumboPlay'
 import { hitsAndErrors } from './hitsAndErrors'
 
 export { hitsAndErrors }
@@ -75,29 +75,28 @@ function markerOuts(play: GumboPlay): number | null {
  * One outcome per half that has a play. A play with no half is left out. A
  * half whose last play carries no score for the side at bat scores no runs,
  * rather than the negative of everything before it.
+ *
+ * A game reopened with its score counts its runs as they were scored instead
+ * (`carriedRuns`): its inning can be corrected to one before or after those
+ * the score holds.
  */
 export function halfOutcomes(plays: GumboPlay[]): HalfOutcome[] {
-  const byHalf = new Map<string, GumboPlay>()
-  for (const play of plays) {
-    const inning = play.about.inning
-    const half = play.about.halfInning
-    if (inning == null) continue
-    if (half !== 'top' && half !== 'bottom') continue
-    const key = `${inning}:${half}`
-    const previous = byHalf.get(key)
+  const byHalf = new Map<number, GumboPlay>()
+  const placed = plays.filter(
+    ({ about }) =>
+      about.inning != null &&
+      (about.halfInning === 'top' || about.halfInning === 'bottom')
+  )
+  for (const play of placed) {
+    const place = placeOf(play.about)
+    const previous = byHalf.get(place)
     if (previous == null || play.about.atBatIndex > previous.about.atBatIndex)
-      byHalf.set(key, play)
+      byHalf.set(place, play)
   }
-  const ordered = [...byHalf.values()].sort((a, b) => {
-    const inning = (a.about.inning ?? 0) - (b.about.inning ?? 0)
-    if (inning !== 0) return inning
-    const aTop = a.about.halfInning === 'top' ? 0 : 1
-    const bTop = b.about.halfInning === 'top' ? 0 : 1
-    return aTop - bTop
-  })
+  const ordered = [...byHalf].sort(([a], [b]) => a - b).map(([, play]) => play)
   let previousAway = 0
   let previousHome = 0
-  return ordered.map(play => {
+  const outcomes = ordered.map((play): HalfOutcome => {
     const half = play.about.halfInning === 'bottom' ? 'bottom' : 'top'
     const baseline = half === 'top' ? previousAway : previousHome
     const awayScore = play.result.awayScore ?? null
@@ -114,6 +113,64 @@ export function halfOutcomes(plays: GumboPlay[]): HalfOutcome[] {
       runs: side == null ? 0 : side - baseline
     }
   })
+  return placed.some(isCarriedScore) ? carriedRuns(placed, outcomes) : outcomes
+}
+
+/** Where a half comes in its game, for putting halves in order. */
+function placeOf(at: {
+  inning?: number | null
+  halfInning?: string | null
+}): number {
+  return (at.inning ?? 0) * 2 + (at.halfInning === 'bottom' ? 1 : 0)
+}
+
+/**
+ * The halves of a game reopened with its score (`carriedScore`), each with the
+ * runs its own plays added, in the order they were scored. Runs the score
+ * gives the side not at bat go to the last half that side has in it. With
+ * none, they are of that inning: a half the game went past without playing it
+ * is added for them, and until then no half holds them.
+ */
+function carriedRuns(
+  plays: GumboPlay[],
+  outcomes: HalfOutcome[]
+): HalfOutcome[] {
+  const halves = new Map(
+    outcomes.map(outcome => [
+      placeOf({ inning: outcome.inning, halfInning: outcome.half }),
+      { ...outcome, runs: 0 }
+    ])
+  )
+  const end = Math.max(...halves.keys())
+  const score = { top: 0, bottom: 0 }
+  const last: { top?: HalfOutcome; bottom?: HalfOutcome } = {}
+  const inOrder = [...plays].sort(
+    (a, b) => a.about.atBatIndex - b.about.atBatIndex
+  )
+  for (const play of inOrder) {
+    const own = halves.get(placeOf(play.about))
+    if (own == null) continue
+    const now = { top: play.result.awayScore, bottom: play.result.homeScore }
+    const other = own.half === 'top' ? 'bottom' : 'top'
+    last[own.half] = own
+    own.runs += (now[own.half] ?? score[own.half]) - score[own.half]
+    const added = (now[other] ?? score[other]) - score[other]
+    if (isCarriedScore(play) && added !== 0) {
+      const at = { inning: own.inning, half: other } as const
+      const place = placeOf({ inning: at.inning, halfInning: other })
+      const into =
+        last[other] ??
+        halves.get(place) ??
+        (place < end ? { ...own, ...at, outs: 3, runs: 0 } : undefined)
+      if (into != null) {
+        into.runs += added
+        halves.set(placeOf({ inning: into.inning, halfInning: other }), into)
+      }
+    }
+    score.top = now.top ?? score.top
+    score.bottom = now.bottom ?? score.bottom
+  }
+  return [...halves].sort(([a], [b]) => a - b).map(([, outcome]) => outcome)
 }
 
 /**
