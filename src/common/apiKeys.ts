@@ -21,7 +21,8 @@ export const API_KEY_AREAS = [
   'video',
   'sponsor',
   'social',
-  'merge'
+  'merge',
+  'import'
 ] as const
 export type ApiKeyArea = (typeof API_KEY_AREAS)[number]
 export type ApiKeyAccess = 'read' | 'write'
@@ -73,6 +74,11 @@ export const API_KEY_AREA_LABELS: Record<
   merge: {
     title: 'Merge accounts',
     subtext: 'Combine another account with yours, or two player records'
+  },
+  import: {
+    title: 'Import games',
+    subtext:
+      'Bring in games, their players, and their plays from another app, for teams you score'
   }
 }
 
@@ -109,11 +115,22 @@ export function normalizePermissions(
   return PERMISSIONS.filter(permission => held.has(permission))
 }
 
-/** Whether a key holds every permission there is now, read and write. */
+/** Whether a permission is Import's, which only some accounts may give. */
+export function isImportPermission(permission: ApiKeyPermission): boolean {
+  return permission.startsWith('import:')
+}
+
+/**
+ * Whether a key holds every permission anybody may give, read and write.
+ * Import is not one: only somebody who scores a team's games may give it.
+ */
 export function holdsEveryPermission(
   permissions: readonly ApiKeyPermission[]
 ): boolean {
-  return PERMISSIONS.every(permission => permissions.includes(permission))
+  return PERMISSIONS.every(
+    permission =>
+      isImportPermission(permission) || permissions.includes(permission)
+  )
 }
 
 /** A key's name: trimmed, 1 to 80 characters. */

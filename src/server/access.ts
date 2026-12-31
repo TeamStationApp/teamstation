@@ -783,6 +783,11 @@ export function canScore(scopes: RoleScopes, teamId: string): boolean {
   return hasRole(scopes, 'scorekeeper', teamId)
 }
 
+/** Scores some team's games, whichever: who may import one at all. */
+export function scoresAnyTeam(scopes: RoleScopes): boolean {
+  return scopes.isAdmin || scopes.scorekeeper.teamIds.size > 0
+}
+
 /** Sets the team's walk-up songs and DJs its games; every scorekeeper does. */
 export function canKeepSongs(scopes: RoleScopes, teamId: string): boolean {
   return hasRole(scopes, 'songkeeper', teamId)

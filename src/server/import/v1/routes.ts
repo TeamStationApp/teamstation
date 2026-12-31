@@ -3,18 +3,26 @@ import { type Kysely, sql } from 'kysely'
 
 import {
   badRequest,
+  conflict,
   forbidden,
   notFound,
   unauthorized
 } from '../../../common/errors'
 import { asExternalIdAt } from '../../../common/externalIds'
-import { canScore, roleScopes } from '../../access'
+import {
+  canScore,
+  roleScopes,
+  scoresAnyTeam,
+  visibleScopes
+} from '../../access'
 import type { Database } from '../../db/database'
 import { ensureExternalGuests } from '../../games/externalGuests'
 import { canAdminister, currentActor } from '../../groups/rights'
 import { requireActor } from '../../middleware/withAuth'
 import { withAsync } from '../../middleware/withErrors'
+import { externalIdsAsked } from '../../routes/divisions'
 import { tellGameWritten } from '../../routes/gameWritten'
+import { usersByExternalId } from '../../routes/users'
 import { scheduleGames } from '../../schedule/scheduleGames'
 import { importOpenApiDocument } from './openapi'
 import { importPlays, ImportRefusal } from './replay'
@@ -24,8 +32,14 @@ import { importPlays, ImportRefusal } from './replay'
  * another app into TeamStation, as its own OpenAPI document
  * (`/api/import/v1/openapi.json`) promises for as long as v1 is offered. It
  * speaks TeamStation's model and names no source. A signed-in session's
- * bearer token calls it; a user API key is refused on every route by the
- * key ceiling, which admits keys only below `/api/v1`.
+ * bearer token calls it, or a user API key holding `import`, which the key
+ * ceiling asks for (`IMPORT_FAMILY`); each route then asks what the key's
+ * owner may do now.
+ *
+ * Nothing here is found by a name, a number, a position or a date. A team, a
+ * game and a player are named by their TeamStation ids; another app's id is
+ * looked up whole (its system, kind and id); an id nobody holds is refused,
+ * or, in a call that makes something, held by what the call makes.
  */
 export interface ImportRouteOptions {
   /** Told each game an import wrote, as the scoring routes tell it. */
@@ -141,6 +155,9 @@ function refused(res: Response, error: unknown): boolean {
 
 const SIDES = ['away', 'home'] as const
 
+/** How many ids `GET /people` looks up at once. */
+const MAX_PEOPLE_ASKED = 100
+
 function pathParam(value: string | string[] | undefined): string {
   if (typeof value !== 'string' || value === '') throw notFound()
   return value
@@ -206,11 +223,13 @@ export function importRoutes(
       const body = asCreateGameBody(req.body)
       const teams = await db
         .selectFrom('teams')
-        .select(['id', 'kind'])
+        .select(['id', 'kind', 'merged_into'])
         .where('id', 'in', [body.homeTeamId, body.awayTeamId])
         .execute()
-      if (teams.length !== (body.homeTeamId === body.awayTeamId ? 1 : 2))
-        throw notFound('A team of this game is not found')
+      for (const id of [body.homeTeamId, body.awayTeamId]) {
+        const team = teams.find(row => row.id === id)
+        if (team == null) throw notFound(`No team ${id}`)
+      }
       // The game is scheduled by a team with a schedule of its own that the
       // caller administers, as the schedule's batch does.
       let side: 'home' | 'away' | undefined
@@ -227,11 +246,15 @@ export function importRoutes(
         throw forbidden(
           "Only an admin of one of this game's teams, its division or its league may create it"
         )
+      for (const team of teams)
+        if (team.merged_into != null)
+          throw conflict(`Team ${team.id} was merged into ${team.merged_into}`)
       const teamId = side === 'home' ? body.homeTeamId : body.awayTeamId
       const opponent = side === 'home' ? body.awayTeamId : body.homeTeamId
       const scheduled = await scheduleGames(db, {
         teamId,
         actor,
+        exact: true,
         rows: [
           {
             opponent: { teamId: opponent },
@@ -248,17 +271,54 @@ export function importRoutes(
         ]
       })
       const result = scheduled.results[0]
-      if (result == null || result.result === 'error')
-        throw badRequest(
-          result?.result === 'error' ? result.error.message : 'Not scheduled',
-          result?.result === 'error' ? { code: result.error.code } : undefined
-        )
+      if (result == null) throw badRequest('Not scheduled')
+      if (result.result === 'error') {
+        const { code, message } = result.error
+        throw code === 'conflict'
+          ? conflict(message, { code })
+          : badRequest(message, { code })
+      }
       if (result.result === 'updated' || result.result === 'created')
         tellGameWritten(options.onGameWritten, result.gameId)
       const [game] = await gamesOf(db, [result.gameId])
       res
         .status(result.result === 'created' ? 201 : 200)
         .json({ result: result.result, game })
+    })
+  )
+
+  router.get(
+    '/people',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      const { externalSystem, externalKind } = req.query
+      if (
+        typeof externalSystem !== 'string' ||
+        typeof externalKind !== 'string' ||
+        externalSystem === '' ||
+        externalKind === ''
+      )
+        throw badRequest('externalSystem and externalKind are required')
+      const asked = externalIdsAsked(req.query.externalId)
+      if (asked == null) throw badRequest('externalId is required')
+      if (asked.length > MAX_PEOPLE_ASKED)
+        throw badRequest(`Ask for at most ${MAX_PEOPLE_ASKED} externalIds`)
+      const scopes = await roleScopes(db, actor.userId, actor.isAdmin)
+      if (!scoresAnyTeam(scopes))
+        throw forbidden(
+          'Only someone who scores a team’s games may look up its people'
+        )
+      const matches = await usersByExternalId(
+        db,
+        asked,
+        await visibleScopes(db, actor.userId, actor.isAdmin),
+        actor.userId,
+        externalSystem,
+        externalKind
+      )
+      res.json({ people: await answered(db, asked, matches) })
     })
   )
 
@@ -339,6 +399,36 @@ export function importRoutes(
     )
 
   return router
+}
+
+/** Each id asked for, in order, with whose it is or nobody. */
+async function answered(
+  db: Kysely<Database>,
+  asked: readonly string[],
+  matches: ReadonlyArray<{ userId: string; externalIds: string[] }>
+): Promise<
+  Array<{ externalId: string; userId: string | null; gumboId: number | null }>
+> {
+  const users = new Map(
+    matches.flatMap(match => match.externalIds.map(id => [id, match.userId]))
+  )
+  const rows =
+    users.size === 0
+      ? []
+      : await db
+          .selectFrom('gumbo_ids')
+          .select(['user_id', 'gumbo_id'])
+          .where('user_id', 'in', [...new Set(users.values())])
+          .execute()
+  const numbers = new Map(rows.map(row => [row.user_id, row.gumbo_id]))
+  return asked.map(externalId => {
+    const userId = users.get(externalId) ?? null
+    return {
+      externalId,
+      userId,
+      gumboId: userId == null ? null : (numbers.get(userId) ?? null)
+    }
+  })
 }
 
 /** A team's people as v1 answers them: each by user id, with his ids elsewhere. */

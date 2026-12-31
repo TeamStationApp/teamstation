@@ -69,15 +69,22 @@ async function render(element: React.ReactElement): Promise<void> {
   })
 }
 
+interface Controls {
+  /** The call that fails, and how: a full account unless `failure` says. */
+  fail: string
+  failure?: { status: number; code: string; message: string }
+  hold?: Promise<void>
+}
+
 function server(initial: ApiKey[] = []): {
   client: TeamStationClient
   keys: ApiKey[]
   calls: Array<{ method: string; route: string; body?: unknown }>
-  controls: { fail: string; hold?: Promise<void> }
+  controls: Controls
 } {
   const keys = [...initial]
   const calls: Array<{ method: string; route: string; body?: unknown }> = []
-  const controls: { fail: string; hold?: Promise<void> } = { fail: '' }
+  const controls: Controls = { fail: '' }
   const fetcher: typeof fetch = async (input, init) => {
     const url =
       typeof input === 'string'
@@ -95,11 +102,13 @@ function server(initial: ApiKey[] = []): {
     await controls.hold
     if (controls.fail === `${method} ${route}`)
       return new Response(
-        JSON.stringify({
-          code: 'conflict',
-          message: 'An account may hold 20 API keys'
-        }),
-        { status: 409 }
+        JSON.stringify(
+          controls.failure ?? {
+            code: 'conflict',
+            message: 'An account may hold 20 API keys'
+          }
+        ),
+        { status: controls.failure?.status ?? 409 }
       )
     if (method === 'GET' && route === '/me/api-keys') {
       expect(query).equals(`areas=${API_KEY_AREAS.join(',')}`)
@@ -495,6 +504,48 @@ describe('Create API key', () => {
           permissions: ['gameEvents:read', 'gameEvents:write']
         }
       }
+    ])
+  })
+
+  it('offers Import games last, off, and says why when the account may not give it', async () => {
+    const { client, controls } = server()
+    controls.fail = 'POST /me/api-keys'
+    controls.failure = {
+      status: 403,
+      code: 'forbidden',
+      message:
+        'Only someone who scores a team’s games can give a key Import games'
+    }
+    const notices: Array<[string, string | undefined]> = []
+    await render(
+      <NewApiKeyScreen
+        client={client}
+        onCreated={() => undefined}
+        onNotice={(message, tone) => {
+          notices.push([message, tone])
+        }}
+      />
+    )
+    expect(
+      [...document.querySelectorAll('[role="checkbox"]')]
+        .slice(-2)
+        .map(node => node.getAttribute('aria-label'))
+    ).deep.equals(['Import games read', 'Import games write'])
+    await change('Name', 'Importer')
+    // Every other circle on leaves this one off.
+    for (const area of API_KEY_AREAS)
+      if (area !== 'import')
+        await press(`${API_KEY_AREA_LABELS[area].title} write`)
+    expect(checked('Import games read')).equals(false)
+    expect(checked('Import games write')).equals(false)
+    await press('Import games write')
+    expect(checked('Import games read')).equals(true)
+    await press('Create API key')
+    expect(notices).deep.equals([
+      [
+        'Only someone who scores a team’s games can give a key Import games',
+        'error'
+      ]
     ])
   })
 

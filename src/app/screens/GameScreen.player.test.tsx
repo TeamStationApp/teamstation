@@ -2790,8 +2790,15 @@ describe('the videos page on the game clock (M4)', function () {
       at(video, 150)
     })
 
-    /** A live camera, loaded, that is still 40 s behind its link's moment. */
-    const behind = async (): Promise<{
+    /**
+     * A live camera, loaded, whose player says it is still 40 s behind its
+     * link's moment. The server's timeline ends 40 s behind it too, unless
+     * `served` says otherwise.
+     */
+    const behind = async (
+      served: Record<string, Array<[number, number]>> = timelines,
+      quiet = false
+    ): Promise<{
       video: HTMLVideoElement
       reaches: { end: number }
     }> => {
@@ -2810,12 +2817,13 @@ describe('the videos page on the game clock (M4)', function () {
             live: true,
             angles: clock.angles.map(one => ({ ...one, live: true }))
           },
-          timelines,
+          timelines: served,
           ...withHighlight(125)
         }
       )
       const reaches = { end: 60 }
       const video = player(reaches)
+      if (quiet) Object.assign(video, { seekableQuiet: true })
       await loaded(video)
       return { video, reaches }
     }
@@ -2847,6 +2855,28 @@ describe('the videos page on the game clock (M4)', function () {
       reaches.end = 300
       await loaded(video)
       at(video, 25)
+    })
+
+    it(`lands at the moment when a phone’s quiet player has not told of footage the server has, ${as}`, async function () {
+      const { video } = await behind(
+        {
+          ...timelines,
+          a: [...timelines.a, [200_000, Z + 170_000]]
+        },
+        true
+      )
+      await pause(100)
+      at(video, 130)
+      expect(held().highlight).equals(false)
+    })
+
+    it(`lands on the newest footage the server has when a quiet player’s moment is past it, ${as}`, async function () {
+      const { video } = await behind(timelines, true)
+      await pause(100)
+      // As a player that tells of its newest footage does: 120 s in here,
+      // not the 60 s this one last told of.
+      at(video, 120)
+      expect(held().highlight).equals(false)
     })
 
     it(`holds a highlight while its video’s address is asked for on a phone that counts as offline, opened ${as}`, async function () {

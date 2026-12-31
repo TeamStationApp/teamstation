@@ -20,10 +20,13 @@ export type ScheduleStatus = 'scheduled' | 'cancelled'
 /**
  * The team a row plays: one TeamStation names, or one named as a schedule
  * names it, with the id another system has for it when the row knows it.
+ * `newName` is a team to make: no team is looked for by it, though one
+ * already holding `externalId` is that opponent.
  */
 export type ScheduleOpponent =
   | { teamId: string; externalId?: ExternalIdBody }
   | { name: string; externalId?: ExternalIdBody }
+  | { newName: string; externalId?: ExternalIdBody }
 
 export interface ScheduleExternalId {
   system: string
@@ -105,9 +108,11 @@ function fail(message: string): never {
 function asOpponent(raw: unknown): ScheduleOpponent {
   if (!isRecord(raw)) fail('opponent must be an object')
   const hasTeamId = raw.teamId !== undefined
-  const hasName = raw.name !== undefined
-  if (hasTeamId === hasName) {
-    fail('opponent needs exactly one of teamId and name')
+  const hasNewName = raw.newName !== undefined
+  if (
+    [hasTeamId, raw.name !== undefined, hasNewName].filter(Boolean).length !== 1
+  ) {
+    fail('opponent needs exactly one of teamId, name and newName')
   }
   if (hasTeamId) {
     if (typeof raw.teamId !== 'string' || raw.teamId.trim() === '') {
@@ -120,14 +125,17 @@ function asOpponent(raw: unknown): ScheduleOpponent {
       externalId: asExternalIdAt(raw.externalId, 'opponent.externalId')
     }
   }
-  if (typeof raw.name !== 'string') fail('opponent.name must be a string')
-  const name = raw.name.trim()
+  const field = hasNewName ? 'newName' : 'name'
+  const given = raw[field]
+  if (typeof given !== 'string') fail(`opponent.${field} must be a string`)
+  const name = given.trim()
   if (name.length < 1 || name.length > 120) {
-    fail('opponent.name must be 1-120 characters')
+    fail(`opponent.${field} must be 1-120 characters`)
   }
-  if (raw.externalId === undefined) return { name }
+  const named = hasNewName ? { newName: name } : { name }
+  if (raw.externalId === undefined) return named
   return {
-    name,
+    ...named,
     externalId: asExternalIdAt(raw.externalId, 'opponent.externalId')
   }
 }

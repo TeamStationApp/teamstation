@@ -300,6 +300,24 @@ owner cannot. Its permissions are `<area>:read` for `GET` and `HEAD`, and
 | `sponsor`                    | A league's logos, reels and sponsor rows                                             |
 | `social`                     | Follows and notifications                                                            |
 | `merge`                      | Merging another account into the key's own, and merging two player records           |
+| `import`                     | Import API v1 (`/api/import/v1`), and nothing under `/api/v1`                        |
+
+`import` is the one area whose routes are not under `/api/v1`: they are
+`IMPORT_FAMILY` in the same file, no other area opens them, and `import:read`
+does not count as a read for `ANY_READ`. `POST /me/api-keys` gives it only to an
+account that scores some team's games, and answers 403 otherwise. A key made
+without it does not get it later, and it is not one of the permissions a merge
+asks for (below). A tool looks up the people its source names at
+`GET /api/import/v1/people?externalSystem=&externalKind=&externalId=`
+(`externalId` repeated, 100 at most), which answers each id's `userId` and
+`gumboId`, or null for nobody the caller may see. Chat, `/users`, a team's
+people (`GET /api/import/v1/teams/{teamId}/people`) and the rest stay closed
+to it.
+
+Import API v1 matches nothing by name, jersey, position or date. A game names
+its teams and division, and a play its players, by TeamStation id, another
+app's id is matched whole, and an answer that refuses an id nobody holds says
+which id it is.
 
 No key may call what `KEPT_REFUSED` lists there, whatever it holds: signing in
 and out, join codes, passwords, deleting the account, the keys themselves, age
@@ -329,8 +347,8 @@ holds it, so a client names the areas it knows.
 The caller is signed in, or uses a key with `merge:write`, and shows that the
 other account is theirs too, with exactly one of:
 
-- `{ apiKey }`: a live key of the other account holding every permission there
-  is. A key made before an area existed does not hold it, so it is refused.
+- `{ apiKey }`: a live key of the other account holding every permission but
+  `import`. A key made before an area existed does not hold it, so it is refused.
 - `{ email, code }`: a code from `POST /me/merges/codes` `{ email }`, which
   mails six digits to that address, good for 15 minutes, once. It answers 204
   whether or not an account has the address.

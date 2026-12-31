@@ -72,6 +72,19 @@ describe('schedule rows', function () {
       name: 'Rattlers',
       externalId: { system: 'otherLeague', kind: 'opponent', id: 'r-1' }
     })
+    // Beside a team to make.
+    expect(
+      asScheduleGameRow({
+        startAt: START,
+        opponent: {
+          newName: ' Rattlers ',
+          externalId: { system: 'otherLeague', kind: 'opponent', id: 'r-1' }
+        }
+      }).opponent
+    ).deep.equals({
+      newName: 'Rattlers',
+      externalId: { system: 'otherLeague', kind: 'opponent', id: 'r-1' }
+    })
     // Beside a team TeamStation names, too.
     expect(
       asScheduleGameRow({
@@ -109,6 +122,11 @@ describe('schedule rows', function () {
       [{ startAt: START, opponent: 'x' }, 'opponent'],
       [{ startAt: START, opponent: { teamId: ' ' } }, 'opponent.teamId'],
       [{ startAt: START, opponent: { name: 3 } }, 'opponent.name'],
+      [
+        { startAt: START, opponent: { name: 'n', newName: 'n' } },
+        'teamId, name and newName'
+      ],
+      [{ startAt: START, opponent: { newName: ' ' } }, 'opponent.newName'],
       [{ startAt: START, opponent: { name: '  ' } }, 'opponent.name'],
       [
         { startAt: START, opponent: { name: 'x'.repeat(121) } },

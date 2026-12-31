@@ -2137,6 +2137,19 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         if (!datesDone) return null
         return fromStart(placed, end)
       }
+      /**
+       * How far into the source there is footage. A phone's player that has
+       * gone quiet says only how far there was: the server's wall timeline
+       * says how far there is now.
+       */
+      const reached = (): number | null => {
+        const told = seekableEndOf(element)
+        if (told == null || element.seekableQuiet !== true) return told
+        const held = timelineRef.current
+        const last =
+          held?.videoId === placed.id ? held.timeline?.anchors.at(-1) : null
+        return last == null ? told : Math.max(told, last[0] / 1000)
+      }
       const finish = (): void => {
         unwait()
         stop()
@@ -2174,7 +2187,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         ) {
           target = element.duration
         }
-        const seekable = seekableEndOf(element)
+        const seekable = reached()
         if (seekable != null && target > seekable + SEEKABLE_SLACK_SEC) {
           if (!footageDone || seekable <= 0) return
           target = Math.max(0, seekable - LIVE_DELAY_SEC)

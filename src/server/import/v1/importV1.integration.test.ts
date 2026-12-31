@@ -9,6 +9,7 @@ import { Client } from 'pg'
 
 import { memoryStore } from '../../../app/scoring/scoringSource'
 import { TeamStationClient } from '../../../common/api'
+import { API_KEY_AREAS, type ApiKeyPermission } from '../../../common/apiKeys'
 import { HttpError } from '../../../common/errors'
 import { makeId } from '../../../common/ids'
 import { NO_OVERRIDES } from '../../../common/scoreboard'
@@ -93,6 +94,8 @@ describe('import API v1', function () {
   let origin = ''
   let home = ''
   let away = ''
+  /** The division both teams play in. */
+  let division = ''
   let scorer: Person
   let stranger: Person
   /** The context a game of these teams opens with: rosters, fence. */
@@ -121,7 +124,7 @@ describe('import API v1', function () {
       .onConflict(oc => oc.column('key').doUpdateSet({ value: true }))
       .execute()
     const year = new Date(START).getUTCFullYear()
-    const division = makeId('division')
+    division = makeId('division')
     await db
       .insertInto('divisions')
       .values({
@@ -453,7 +456,9 @@ describe('import API v1', function () {
     const made = await call('POST', '/api/import/v1/games', {
       homeTeamId: home,
       awayTeamId: away,
-      startAt: new Date(START).toISOString(),
+      // Not the moment of the game scored in the app: that one is there.
+      startAt: new Date(START + 1000).toISOString(),
+      divisionId: division,
       externalId: { system: 'demo', kind: 'event', id: 'parity-1' }
     })
     expect(made.status, JSON.stringify(made.body)).equals(201)
@@ -676,13 +681,13 @@ describe('import API v1', function () {
   })
 
   it('finds or makes a game by its id in the source app, through external_ids', async function () {
-    // At an hour of its own: the schedule takes a game of the same teams at
-    // the same moment for the same game.
+    // At an hour of its own: these teams have one game at a time.
     const externalId = { system: 'demo', kind: 'event', id: 'found-1' }
     const create = {
       homeTeamId: home,
       awayTeamId: away,
       startAt: new Date(START + 3_600_000).toISOString(),
+      divisionId: division,
       externalId
     }
     const made = await call('POST', '/api/import/v1/games', create)
@@ -1067,6 +1072,7 @@ describe('import API v1', function () {
       homeTeamId: home,
       awayTeamId: away,
       startAt: new Date(START + 2 * 3_600_000).toISOString(),
+      divisionId: division,
       externalId: { system: 'demo', kind: 'event', id: 'empty-1' }
     })
     const empty = (made.body.game as { id: string }).id
@@ -1247,6 +1253,7 @@ describe('import API v1', function () {
       homeTeamId: home,
       awayTeamId: away,
       startAt: new Date(START + 3 * 3_600_000).toISOString(),
+      divisionId: division,
       externalId: { system: 'demo', kind: 'event', id: 'changed-1' }
     })
     const gameId = (made.body.game as { id: string }).id
@@ -1312,6 +1319,7 @@ describe('import API v1', function () {
       homeTeamId: home,
       awayTeamId: away,
       startAt: new Date(START + 4 * 3_600_000).toISOString(),
+      divisionId: division,
       externalId: { system: 'demo', kind: 'event', id: 'changed-open' }
     })
     const gameId = (made.body.game as { id: string }).id
@@ -1357,6 +1365,7 @@ describe('import API v1', function () {
       homeTeamId: home,
       awayTeamId: away,
       startAt: new Date(START + 5 * 3_600_000).toISOString(),
+      divisionId: division,
       externalId: { system: 'demo', kind: 'event', id: 'changed-radar' }
     })
     const gameId = (made.body.game as { id: string }).id
@@ -1418,64 +1427,95 @@ describe('import API v1', function () {
     expect(await everything(gameId)).deep.equals(before)
   })
 
-  it('refuses a user API key on every route, even one holding gameEvents:write', async function () {
+  /** A key of `owner`'s with these permissions, straight into its table. */
+  const keyWith = async (
+    permissions: ApiKeyPermission[],
+    owner: string = scorer.userId
+  ): Promise<{ id: string; key: string }> => {
     const key = `${USER_API_KEY_PREFIX}${makeToken()}`
+    const id = makeId('userApiKey')
     await db
       .insertInto('user_api_keys')
       .values({
-        id: makeId('userApiKey'),
-        user_id: scorer.userId,
+        id,
+        user_id: owner,
         name: 'Importer key',
         token_hash: hashToken(key),
         secret_sealed: 'unused-test-seal',
-        permissions: ['gameEvents:write']
+        permissions
       })
       .execute()
-    const gameId = await newGame()
-    const before = await everything(gameId)
-    const routes: Array<[string, string, unknown?]> = [
-      [
-        'GET',
-        '/api/import/v1/games?externalSystem=demo&externalKind=event&externalId=found-1'
-      ],
-      [
-        'POST',
-        '/api/import/v1/games',
-        {
-          homeTeamId: home,
-          awayTeamId: away,
-          startAt: new Date(START).toISOString(),
-          externalId: { system: 'demo', kind: 'event', id: 'keyed-1' }
-        }
-      ],
-      ['GET', `/api/import/v1/teams/${home}/people`],
-      [
-        'POST',
-        `/api/import/v1/games/${gameId}/people`,
-        {
-          people: [
-            {
-              side: 'away',
-              externalId: { system: 'demo', kind: 'player', id: 'p-1' },
-              firstName: 'Keyed',
-              lastName: 'Guest',
-              jersey: '99'
-            }
-          ]
-        }
-      ],
-      ['PUT', `/api/import/v1/games/${gameId}/plays`, body],
-      ['POST', `/api/import/v1/games/${gameId}/plays`, body],
-      ['PUT', `/api/import/v1/games/${gameId}/plays?dryRun=1`, body],
-      ['GET', '/api/import/v1/openapi.json']
-    ]
-    for (const [method, path, sent] of routes) {
+    return { id, key }
+  }
+
+  /** An hour no other game of these teams has. */
+  let hours = 100
+  const keyedHour = (): number => ++hours * 3_600_000
+
+  type Asked = [method: string, path: string, sent?: unknown]
+  /** Every route a key may call but the document, reads then writes. */
+  const askedOf = (gameId: string, eventId: string): Asked[] => [
+    [
+      'GET',
+      '/api/import/v1/games?externalSystem=demo&externalKind=event&externalId=found-1'
+    ],
+    [
+      'GET',
+      '/api/import/v1/people?externalSystem=demo&externalKind=player&externalId=p-1'
+    ],
+    [
+      'POST',
+      '/api/import/v1/games',
+      {
+        homeTeamId: home,
+        awayTeamId: away,
+        startAt: new Date(START + keyedHour()).toISOString(),
+        divisionId: division,
+        externalId: { system: 'demo', kind: 'event', id: eventId }
+      }
+    ],
+    [
+      'POST',
+      `/api/import/v1/games/${gameId}/people`,
+      {
+        people: [
+          {
+            side: 'away',
+            externalId: { system: 'demo', kind: 'player', id: `p-${eventId}` },
+            firstName: 'Keyed',
+            lastName: 'Guest',
+            jersey: '99'
+          }
+        ]
+      }
+    ],
+    ['PUT', `/api/import/v1/games/${gameId}/plays?dryRun=1`, body],
+    ['PUT', `/api/import/v1/games/${gameId}/plays`, body]
+  ]
+
+  const refusesAll = async (key: string, asked: Asked[]): Promise<void> => {
+    for (const [method, path, sent] of asked) {
       const answer = await call(method, path, sent, key)
       expect(answer.status, `${method} ${path}`).equals(403)
       expect(answer.body.message).equals('This API key cannot do that')
     }
+  }
+
+  it('refuses a user API key without Import games on every route, whatever else it holds', async function () {
+    const { key } = await keyWith(
+      API_KEY_AREAS.filter(area => area !== 'import').flatMap(
+        (area): ApiKeyPermission[] => [`${area}:read`, `${area}:write`]
+      )
+    )
+    const gameId = await newGame()
+    const before = await everything(gameId)
+    await refusesAll(key, [
+      ...askedOf(gameId, 'keyed-1'),
+      ['POST', `/api/import/v1/games/${gameId}/plays`, body],
+      ['GET', `/api/import/v1/teams/${home}/people`]
+    ])
     expect(await everything(gameId)).deep.equals(before)
-    // The key itself is good where its family reaches: past the ceiling,
+    // The key itself is good where its families reach: past the ceiling,
     // the scoring route answers the body, not the key.
     const scoring = await call(
       'POST',
@@ -1484,9 +1524,396 @@ describe('import API v1', function () {
       key
     )
     expect(scoring.status).equals(400)
-    // And the same routes answer the person signed in.
-    expect((await call('GET', '/api/import/v1/openapi.json')).status).equals(
-      200
+    // The document names no game, and answers anybody.
+    expect(
+      (await call('GET', '/api/import/v1/openapi.json', undefined, key)).status
+    ).equals(200)
+  })
+
+  it('takes an import from a key holding Import games write, as its owner', async function () {
+    const { key } = await keyWith(['import:read', 'import:write'])
+    const gameId = await newGame()
+    for (const [method, path, sent] of askedOf(gameId, 'keyed-2')) {
+      const answer = await call(method, path, sent, key)
+      expect(answer.status, `${method} ${path}`).within(200, 201)
+    }
+    // The plays are stored as a signed-in session's import stores them.
+    const plain = await newGame()
+    expect((await plays(plain, body)).status).equals(200)
+    const stored = async (id: string): Promise<unknown[]> =>
+      (await rows(id)).map(row => [row.atBatIndex, row.startTime])
+    expect(await stored(gameId))
+      .deep.equals(await stored(plain))
+      .and.lengthOf.greaterThan(5)
+    // It is no way past the rest of the API.
+    await refusesAll(key, [
+      ['GET', `/api/import/v1/teams/${home}/people`],
+      ['GET', '/api/v1/events?when=all'],
+      ['GET', `/api/v1/games/${gameId}/events`],
+      ['POST', `/api/v1/games/${gameId}/events`, { plays: [] }],
+      ['GET', `/api/v1/teams/${home}/roster`],
+      ['GET', '/api/v1/users?externalId=p-1']
+    ])
+  })
+
+  it('only reads with Import games read', async function () {
+    const { key } = await keyWith(['import:read'])
+    const gameId = await newGame()
+    const before = await everything(gameId)
+    const asked = askedOf(gameId, 'keyed-3')
+    for (const [method, path] of asked.filter(([method]) => method === 'GET'))
+      expect((await call(method, path, undefined, key)).status, path).equals(
+        200
+      )
+    await refusesAll(
+      key,
+      asked.filter(([method]) => method !== 'GET')
     )
+    expect(await everything(gameId)).deep.equals(before)
+  })
+
+  it('refuses a revoked key, and one whose owner no longer scores', async function () {
+    const gameId = await newGame()
+    const before = await everything(gameId)
+    const gone = await keyWith(['import:read', 'import:write'])
+    await db
+      .updateTable('user_api_keys')
+      .set({ revoked_at: new Date() })
+      .where('id', '=', gone.id)
+      .execute()
+    for (const [method, path, sent] of askedOf(gameId, 'keyed-4'))
+      expect((await call(method, path, sent, gone.key)).status, path).equals(
+        401
+      )
+
+    const leaver = await addPerson(db, 'leaver', { owns: home })
+    const { key } = await keyWith(
+      ['import:read', 'import:write'],
+      leaver.userId
+    )
+    const preview = askedOf(gameId, 'keyed-5').filter(([method, path]) =>
+      method === 'GET' ? !path.includes('/games?') : path.includes('dryRun')
+    )
+    expect(preview).lengthOf(2)
+    for (const [method, path, sent] of preview)
+      expect((await call(method, path, sent, key)).status, path).equals(200)
+    await db
+      .deleteFrom('memberships')
+      .where('user_id', '=', leaver.userId)
+      .execute()
+    for (const [method, path, sent] of askedOf(gameId, 'keyed-5')) {
+      const answer = await call(method, path, sent, key)
+      // A lookup of a game answers only those the caller may score: none.
+      if (path.includes('/games?')) expect(answer.body.games).deep.equals([])
+      else expect(answer.status, `${method} ${path}`).within(403, 404)
+    }
+    expect(await everything(gameId)).deep.equals(before)
+  })
+
+  it('finds people by their ids in another app, saying no more than who they are', async function () {
+    const [known, other] = players.home
+    const unseen = await addPerson(db, 'unseen')
+    const ids: Array<[string, string, string, string]> = [
+      ['demo', 'player', 'look-1', userOf(known)],
+      ['demo', 'player', 'look-1b', userOf(known)],
+      ['demo', 'player', 'look-2', userOf(other)],
+      ['elsewhere', 'player', 'look-3', userOf(other)],
+      ['demo', 'login', 'look-4', userOf(other)],
+      ['demo', 'player', 'look-5', unseen.userId]
+    ]
+    await db
+      .insertInto('external_ids')
+      .values(
+        ids.map(([system, kind, externalId, userId]) => ({
+          id: makeId('externalId'),
+          entity_type: 'user',
+          entity_id: userId,
+          system,
+          kind,
+          external_id: externalId,
+          created_at: new Date()
+        }))
+      )
+      .execute()
+    const { key } = await keyWith(['import:read'])
+    const look = async (query: string, token = key): Promise<Answer> =>
+      await call('GET', `/api/import/v1/people?${query}`, undefined, token)
+    const exact = 'externalSystem=demo&externalKind=player'
+    const found = await look(
+      `${exact}&${ids.map(([, , id]) => `externalId=${id}`).join('&')}&externalId=nobody&externalId=look-1`
+    )
+    expect(found.status).equals(200)
+    const nobody = { userId: null, gumboId: null }
+    expect(found.body).deep.equals({
+      people: [
+        { externalId: 'look-1', userId: userOf(known), gumboId: known },
+        { externalId: 'look-1b', userId: userOf(known), gumboId: known },
+        { externalId: 'look-2', userId: userOf(other), gumboId: other },
+        // Another app's id, an id of another kind, and somebody on no team
+        // the owner sees: each as if nobody held it.
+        { externalId: 'look-3', ...nobody },
+        { externalId: 'look-4', ...nobody },
+        { externalId: 'look-5', ...nobody },
+        { externalId: 'nobody', ...nobody },
+        // One asked for twice is answered twice, in its place.
+        { externalId: 'look-1', userId: userOf(known), gumboId: known }
+      ]
+    })
+    // The person signed in is answered alike, and nobody who scores nothing.
+    const one = `${exact}&externalId=look-2`
+    expect((await look(one, scorer.token)).body).deep.equals({
+      people: [{ externalId: 'look-2', userId: userOf(other), gumboId: other }]
+    })
+    expect((await look(one, stranger.token)).status).equals(403)
+    const many = (count: number): string =>
+      Array.from({ length: count }, (_, i) => `externalId=many-${i}`).join('&')
+    expect((await look(`${exact}&${many(100)}`)).status).equals(200)
+    for (const wrong of [
+      `${exact}&${many(101)}`,
+      exact,
+      `${exact}&externalId=`,
+      'externalKind=player&externalId=look-1',
+      'externalSystem=demo&externalId=look-1',
+      'externalSystem=&externalKind=player&externalId=look-1'
+    ])
+      expect((await look(wrong)).status, wrong.slice(0, 40)).equals(400)
+  })
+
+  it('never takes one player for another by his name and jersey', async function () {
+    const seat = async (
+      gameId: string,
+      id: string,
+      kind = 'player'
+    ): Promise<{ userId: string; created: boolean }> => {
+      const answer = await call(
+        'POST',
+        `/api/import/v1/games/${gameId}/people`,
+        {
+          people: [
+            {
+              side: 'away',
+              externalId: { system: 'demo', kind, id },
+              // As a member of the team is called and numbered.
+              firstName: 'Wren',
+              lastName: '1',
+              jersey: '1'
+            }
+          ]
+        }
+      )
+      expect(answer.status, JSON.stringify(answer.body)).equals(200)
+      return (
+        answer.body.people as Array<{ userId: string; created: boolean }>
+      )[0]
+    }
+    const gameId = await newGame()
+    const first = await seat(gameId, 'same-1')
+    const second = await seat(gameId, 'same-2')
+    const third = await seat(gameId, 'same-1', 'other')
+    expect([first.created, second.created, third.created]).deep.equals([
+      true,
+      true,
+      true
+    ])
+    const everybody = [first, second, third].map(one => one.userId)
+    expect(new Set([...everybody, ...players.away.map(userOf)])).property(
+      'size',
+      3 + players.away.length
+    )
+    // His own id finds him again, in another game too.
+    for (const again of [gameId, await newGame()])
+      expect(await seat(again, 'same-1')).deep.include({
+        userId: first.userId,
+        created: false
+      })
+  })
+
+  it('refuses a play naming somebody the game does not have, and says who', async function () {
+    const gameId = await newGame()
+    const before = await everything(gameId)
+    const nobody = makeId('user')
+    const sent = JSON.parse(
+      JSON.stringify(body).replaceAll(userOf(players.away[0]), nobody)
+    ) as unknown
+    const answer = await plays(gameId, sent)
+    expect(answer.status).equals(422)
+    expect(answer.body.code).equals('unknownPlayer')
+    expect(answer.body.message).includes(nobody)
+    expect(await everything(gameId)).deep.equals(before)
+  })
+
+  it('makes a game only between the teams and in the division it is told, and takes no other for it', async function () {
+    const games = async (): Promise<string[]> =>
+      (await db.selectFrom('games').select('id').orderBy('id').execute()).map(
+        row => row.id
+      )
+    const at = new Date(START + keyedHour()).toISOString()
+    const asked = {
+      homeTeamId: home,
+      awayTeamId: away,
+      startAt: at,
+      divisionId: division,
+      externalId: { system: 'demo', kind: 'event', id: 'exact-1' }
+    }
+    const post = async (change: Record<string, unknown>): Promise<Answer> =>
+      await call('POST', '/api/import/v1/games', { ...asked, ...change })
+    const made = await post({})
+    expect(made.status, JSON.stringify(made.body)).equals(201)
+    const gameId = (made.body.game as { id: string }).id
+    const before = await games()
+
+    const other = (id: string): Record<string, unknown> => ({
+      externalId: { system: 'demo', kind: 'event', id }
+    })
+    const later = { startAt: new Date(START + keyedHour()).toISOString() }
+    const noTeam = makeId('team')
+    const noDivision = makeId('division')
+    const refusals: Array<[string, Record<string, unknown>, string]> = [
+      ['an unknown home team', { homeTeamId: noTeam }, noTeam],
+      ['an unknown away team', { awayTeamId: noTeam }, noTeam],
+      [
+        'an unknown division',
+        { ...other('exact-2'), ...later, divisionId: noDivision },
+        noDivision
+      ],
+      [
+        'no division, though the date is in one',
+        { ...other('exact-2'), ...later, divisionId: undefined },
+        'divisionId'
+      ],
+      // The same teams at the same moment, under another id or another kind.
+      ['another id for a game that is there', other('exact-2'), gameId],
+      [
+        'another kind of the same id',
+        { externalId: { system: 'demo', kind: 'match', id: 'exact-1' } },
+        gameId
+      ]
+    ]
+    for (const [what, change, named] of refusals) {
+      const answer = await post(change)
+      expect(answer.status, what).within(400, 409)
+      expect(answer.body.message, what).includes(named)
+    }
+    expect(await games()).deep.equals(before)
+
+    // A merged team is refused naming the one it is now, but only to
+    // somebody who may make the game.
+    const [gone, stays] = ['Merged Gulls', 'Merged Terns'].map(name => ({
+      id: makeId('team'),
+      name,
+      kind: 'external' as const
+    }))
+    await db.insertInto('teams').values([gone, stays]).execute()
+    await db
+      .updateTable('teams')
+      .set({ merged_into: stays.id })
+      .where('id', '=', gone.id)
+      .execute()
+    const merged = { ...asked, ...other('exact-4'), ...later }
+    const toGone = await post({ ...merged, awayTeamId: gone.id })
+    expect(toGone.status).equals(409)
+    expect(toGone.body.message).includes(stays.id)
+    const outsider = await call(
+      'POST',
+      '/api/import/v1/games',
+      { ...merged, awayTeamId: gone.id },
+      stranger.token
+    )
+    expect(outsider.status).equals(403)
+    expect(JSON.stringify(outsider.body)).not.includes(stays.id)
+    expect(await games()).deep.equals(before)
+
+    // Its own id finds it, and other teams under that id are refused.
+    const again = await post({ divisionId: undefined })
+    expect(again.status).equals(200)
+    expect((again.body.game as { id: string }).id).equals(gameId)
+    const third = await addTeam(db, 'Import Terns')
+    const wrong = await post({ awayTeamId: third })
+    expect(wrong.status).equals(409)
+    expect(wrong.body.message).includes(gameId).and.includes(third)
+    // So is another division than the one it counts in, known or not.
+    const elsewhere = await post({ divisionId: noDivision })
+    expect(elsewhere.status).equals(409)
+    expect(elsewhere.body.message).includes(division).and.includes(noDivision)
+    expect(
+      await db
+        .selectFrom('games')
+        .select(['home_team_id', 'away_team_id'])
+        .where('id', '=', gameId)
+        .executeTakeFirst()
+    ).deep.equals({ home_team_id: home, away_team_id: away })
+
+    // Wherever the game counts, a second between them then is not made.
+    await db
+      .updateTable('games')
+      .set({ division_id: null })
+      .where('id', '=', gameId)
+      .execute()
+    const twin = await post(other('exact-3'))
+    expect(twin.status).equals(409)
+    expect(twin.body.message).includes(gameId)
+    expect(
+      (await games()).filter(id => id !== gameId && !before.includes(id))
+    ).deep.equals([])
+  })
+
+  it('never moves a game to another outside opponent, nor to the other side', async function () {
+    const [gulls, terns] = ['Outside Gulls', 'Outside Terns'].map(name => ({
+      id: makeId('team'),
+      name,
+      kind: 'external' as const,
+      custodian_type: 'team' as const,
+      custodian_id: home
+    }))
+    await db.insertInto('teams').values([gulls, terns]).execute()
+    const asked = {
+      homeTeamId: home,
+      awayTeamId: gulls.id,
+      startAt: new Date(START + keyedHour()).toISOString(),
+      divisionId: division,
+      externalId: { system: 'demo', kind: 'event', id: 'outside-1' }
+    }
+    const made = await call('POST', '/api/import/v1/games', asked)
+    expect(made.status, JSON.stringify(made.body)).equals(201)
+    const gameId = (made.body.game as { id: string }).id
+    for (const status of ['scheduled', 'final'] as const) {
+      await db
+        .updateTable('games')
+        .set({ status })
+        .where('id', '=', gameId)
+        .execute()
+      for (const teams of [
+        { awayTeamId: terns.id },
+        { homeTeamId: gulls.id, awayTeamId: home }
+      ]) {
+        const answer = await call('POST', '/api/import/v1/games', {
+          ...asked,
+          ...teams
+        })
+        expect(answer.status, status).equals(409)
+        expect(answer.body.message).includes(gameId)
+      }
+      expect(
+        await db
+          .selectFrom('games')
+          .select(['home_team_id', 'away_team_id'])
+          .where('id', '=', gameId)
+          .executeTakeFirst()
+      ).deep.equals({ home_team_id: home, away_team_id: gulls.id })
+    }
+  })
+
+  it('appends to a game with no lineups only from an opening roster, and never makes one up', async function () {
+    const gameId = await newGame()
+    const before = await everything(gameId)
+    const sent = structuredClone(body) as {
+      plays: Array<{ actions: unknown[]; actionTimes: string[] }>
+    }
+    sent.plays[0].actions.shift()
+    sent.plays[0].actionTimes.shift()
+    const answer = await plays(gameId, sent, { method: 'POST' })
+    expect(answer.status).equals(422)
+    expect(answer.body).deep.include({ play: 0, action: 0, code: 'malformed' })
+    expect(await everything(gameId)).deep.equals(before)
   })
 })

@@ -21,10 +21,10 @@ import { mergeRoutes } from './merges'
 
 const RUTH = userIdOfGumbo(101)
 const GEHRIG = userIdOfGumbo(102)
-const EVERYTHING = API_KEY_AREAS.flatMap((area): ApiKeyPermission[] => [
-  `${area}:read`,
-  `${area}:write`
-])
+// `import` aside: only somebody who scores a team's games may give it.
+const EVERYTHING = API_KEY_AREAS.filter(area => area !== 'import').flatMap(
+  (area): ApiKeyPermission[] => [`${area}:read`, `${area}:write`]
+)
 
 /**
  * One person merging another account of theirs into their own. Babe Ruth

@@ -523,7 +523,7 @@ export function importOpenApiDocument(): Record<string, unknown> {
       version: '1',
       description:
         'How a tool brings a game from another app into TeamStation. v1 is promised for as long as it is offered: a change that would break it is v2, offered beside it. It takes plays as TeamStation scoring actions, which the server replays through its own scoring, so an imported game is stored exactly as a game scored in TeamStation, plus `importedFrom`, which nothing behaves differently on. The server never adds or changes an action to make a play come out right: every answer gives each play’s state, and the tool checks it against its source and fixes its own actions.\n\n' +
-        '**Who may call.** A signed-in session’s bearer token, for an account allowed to score the game (a scorekeeper of either team, which every administrator of it is). A user API key is refused with 403 on every route.\n\n' +
+        '**Who may call.** A signed-in session’s bearer token, for an account allowed to score the game (a scorekeeper of either team, which every administrator of it is). A user API key calls it as its owner when it holds `import:read` (the `GET`s) or `import:write` (everything); any other key is refused with 403. A key may not read `GET /teams/{teamId}/people`.\n\n**Nothing is guessed.** No route compares names, jerseys, positions or dates to find a team, a game or a player. A game names its teams, and its division when it is made, by TeamStation id; a play names each player by user id. An id nobody holds is refused, and the answer names it. Another app’s id is matched whole: `system`, `kind` and `id`. A person or a game is made only by the call that makes one, and only when nothing holds the external id it gives; the answer says whether it was made or found. A team is made through `/api/v1`.\n\n' +
         'Team, division, roster, player, adult and logo setup are made through `/api/v1`.'
     },
     servers: [{ url: '/api/import/v1' }],
@@ -533,7 +533,7 @@ export function importOpenApiDocument(): Record<string, unknown> {
           type: 'http',
           scheme: 'bearer',
           description:
-            'A signed-in session’s token. User API keys are refused (403).'
+            'A signed-in session’s token, or a user API key holding `import:read` or `import:write`.'
         }
       },
       schemas: {
@@ -773,6 +773,23 @@ export function importOpenApiDocument(): Record<string, unknown> {
             jersey: { type: 'string' }
           }
         },
+        FoundPersonV1: {
+          type: 'object',
+          description: 'Whose one id in another app is, and nothing more.',
+          additionalProperties: false,
+          required: ['externalId', 'userId', 'gumboId'],
+          properties: {
+            externalId: { type: 'string' },
+            userId: {
+              type: ['string', 'null'],
+              description: 'Null when it is nobody the caller may see.'
+            },
+            gumboId: {
+              type: ['integer', 'null'],
+              description: 'The same person’s number in stored plays.'
+            }
+          }
+        },
         SeatedV1: {
           type: 'object',
           required: ['externalId', 'created'],
@@ -845,7 +862,7 @@ export function importOpenApiDocument(): Record<string, unknown> {
         post: {
           summary: 'Find or create a game by its id in another app',
           description:
-            'Schedules the game for one of its teams the caller administers (not an opponent from outside a division), or finds and updates the one scheduled under this external id: its teams, start time, venue and status (`scheduled` or `cancelled`; a game’s plays make it under way or final). Answers 201 for a game made, 200 for one found.',
+            'Schedules the game for one of its teams the caller administers (not an opponent from outside a division), or finds and updates the one scheduled under this external id: its teams, start time, venue and status (`scheduled` or `cancelled`; a game’s plays make it under way or final). Answers 201 for a game made, 200 for one found. A new game needs `divisionId`. Refused, with the reason: a team or division nobody holds; a game under this id that is not between these teams; and a game already scheduled between them at this time under another id, which the answer names.',
           security: [{ bearer: [] }],
           requestBody: {
             required: true,
@@ -908,7 +925,61 @@ export function importOpenApiDocument(): Record<string, unknown> {
             '400': error,
             '401': error,
             '403': error,
-            '404': error
+            '404': error,
+            '409': error
+          }
+        }
+      },
+      '/people': {
+        get: {
+          summary: 'Find people by their ids in another app',
+          description:
+            'For each id asked for, up to 100 at once, the TeamStation id of the person holding exactly it, or null. No name is asked for or answered. For someone who can score some team’s games.',
+          security: [{ bearer: [] }],
+          parameters: [
+            {
+              name: 'externalSystem',
+              in: 'query',
+              required: true,
+              schema: { type: 'string' }
+            },
+            {
+              name: 'externalKind',
+              in: 'query',
+              required: true,
+              schema: { type: 'string' }
+            },
+            {
+              name: 'externalId',
+              in: 'query',
+              required: true,
+              description: 'Repeated, once for each id.',
+              schema: {
+                type: 'array',
+                items: { type: 'string' },
+                maxItems: 100
+              }
+            }
+          ],
+          responses: {
+            '200': {
+              description: 'Each id asked for, in order',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['people'],
+                    properties: {
+                      people: { type: 'array', items: ref('FoundPersonV1') }
+                    }
+                  }
+                }
+              }
+            },
+            '400': error,
+            '401': error,
+            '403': error
           }
         }
       },
@@ -916,7 +987,7 @@ export function importOpenApiDocument(): Record<string, unknown> {
         get: {
           summary: 'A team’s people, by user id',
           description:
-            'Every member of the team, with the ids other apps have for them, so a tool can map its players to TeamStation people. For someone who can score the team’s games.',
+            'Every member of the team, with the ids other apps have for them. For someone who can score the team’s games, signed in: no API key may call it.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -999,7 +1070,7 @@ export function importOpenApiDocument(): Record<string, unknown> {
         ),
         post: playsOperation(
           'Append plays to a game in progress',
-          'For a live import: the plays are replayed after the stored ones and added. Their first index is the game’s next play. A final game answers 409 `This game is final`. `?dryRun=1` replays and writes nothing.'
+          'For a live import: the plays are replayed after the stored ones and added. Their first index is the game’s next play. A game with no lineups yet needs an opening `lineup` `roster` action, as a `PUT` does (`422 malformed` otherwise). A final game answers 409 `This game is final`. `?dryRun=1` replays and writes nothing.'
         )
       }
     }

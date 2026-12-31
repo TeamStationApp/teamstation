@@ -125,6 +125,11 @@ describe('API key permissions', function () {
         'merge',
         'Merge accounts',
         'Combine another account with yours, or two player records'
+      ],
+      [
+        'import',
+        'Import games',
+        'Bring in games, their players, and their plays from another app, for teams you score'
       ]
     ])
   })

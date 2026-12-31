@@ -98,6 +98,8 @@ export interface VideoHandle {
   /** The shape of the file, so the box can be cut to fit it. */
   readonly videoWidth: number
   readonly videoHeight: number
+  /** A phone's player that has gone quiet (`TileHandle.seekableQuiet`). */
+  readonly seekableQuiet?: boolean
   play: () => Promise<void>
   pause: () => void
   addEventListener: (

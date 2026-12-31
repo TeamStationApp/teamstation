@@ -343,12 +343,13 @@ export async function importPlays(
 
   // Where the replay starts: a `PUT` from the lineups its opening `roster`
   // action gives, never from the stored plays; a `POST` from the stored
-  // records, or the game's starting lineups when it has none.
+  // records, or, when it has none, the lineups its opening `roster` action
+  // gives: nobody bats or fields by a guess from the roster.
   let context: SessionContext
   let loaded: StoredGame
   let skip = 0
+  const opening = body.plays[0]?.actions[0]
   if (!append) {
-    const opening = body.plays[0]?.actions[0]
     if (!isRosterAction(opening))
       throw new ImportRefusal(
         0,
@@ -369,6 +370,17 @@ export async function importPlays(
   } else {
     const stored = await deps.stored(db, gameId, game)
     loaded = stored.loaded
+    if (
+      stored.context == null &&
+      body.plays.length > 0 &&
+      !isRosterAction(opening)
+    )
+      throw new ImportRefusal(
+        0,
+        0,
+        'malformed',
+        'This game has no lineups yet: the first action is a lineup roster action with the starting setup'
+      )
     context = stored.context ?? (await deps.starting(db, gameId, game))
   }
 

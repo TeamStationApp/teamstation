@@ -400,7 +400,7 @@ const apiKeyPaths = {
     post: {
       security: [{ bearer: [] }],
       summary: 'Create an API key (signed-in sessions only)',
-      description: `A key calls this API as you, within its permissions: \`<area>:read\` allows GET and HEAD on that area’s routes, \`<area>:write\` allows POST, PUT, PATCH and DELETE, and write is stored with read. The areas are ${API_KEY_AREAS.map(area => `\`${area}\``).join(', ')}. Any route outside the areas answers 403 to a key: signing in, passwords, deleting the account, API keys, age and SafeSport settings, linking guardians, chat, and administering the node are the person’s own. Hold a key with \`merge:write\` like a password: it can give another person sign-in to your account, since the address of an account merged into yours opens it (\`POST /me/merges\`). A key does not expire. An account holds at most ${MAX_API_KEYS} keys and may create ${API_KEY_CREATES_PER_WINDOW} per ${API_KEY_CREATE_WINDOW_MIN} minutes.`,
+      description: `A key calls this API as you, within its permissions: \`<area>:read\` allows GET and HEAD on that area’s routes, \`<area>:write\` allows POST, PUT, PATCH and DELETE, and write is stored with read. The areas are ${API_KEY_AREAS.map(area => `\`${area}\``).join(', ')}. \`import\` is for \`/api/import/v1\`, opens nothing here, and is given only by an account that scores some team’s games (403 otherwise). Any route outside the areas answers 403 to a key: signing in, passwords, deleting the account, API keys, age and SafeSport settings, linking guardians, chat, and administering the node are the person’s own. Hold a key with \`merge:write\` like a password: it can give another person sign-in to your account, since the address of an account merged into yours opens it (\`POST /me/merges\`). A key does not expire. An account holds at most ${MAX_API_KEYS} keys and may create ${API_KEY_CREATES_PER_WINDOW} per ${API_KEY_CREATE_WINDOW_MIN} minutes.`,
       requestBody: {
         required: true,
         content: {
@@ -484,7 +484,7 @@ const mergePaths = {
       security: [{ bearer: [] }],
       summary: 'Merge another account of yours into this one',
       description:
-        'The caller’s account stays, and the other closes: its teams, roles, history and follows become the caller’s, its sessions and keys end, and signing in with its address opens the caller’s. It cannot be undone. When the node sends account mail (`/node/mail`), the address of each of the two accounts is told. Show that the other account is yours with exactly one of a live API key of it that holds every permission, or the code `POST /me/merges/codes` sent to its address. A machine token is refused; an API key needs `merge:write`. Hold such a key like a password: whoever has it can merge an account of their own into yours, and that account’s address then signs in to yours.',
+        'The caller’s account stays, and the other closes: its teams, roles, history and follows become the caller’s, its sessions and keys end, and signing in with its address opens the caller’s. It cannot be undone. When the node sends account mail (`/node/mail`), the address of each of the two accounts is told. Show that the other account is yours with exactly one of a live API key of it that holds every permission (`import` is not asked for), or the code `POST /me/merges/codes` sent to its address. A machine token is refused; an API key needs `merge:write`. Hold such a key like a password: whoever has it can merge an account of their own into yours, and that account’s address then signs in to yours.',
       requestBody: {
         required: true,
         content: {
@@ -5287,7 +5287,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'This response contains only published game IDs, never hidden pending proposals. ' +
             'Machine tokens and supplied cached rights cannot bypass consent.\n\n' +
             '**A row:** `opponent` (`{teamId, externalId?}`, or ' +
-            '`{name, externalId?}` with ' +
+            '`{name, externalId?}` or `{newName, externalId?}` with ' +
             'a name of 1-120 characters) and `side` (`home` or `away`, the ' +
             'side this team plays on) are needed to create a game. On a ' +
             'matched one, `opponent` may change the opponent and `side` may ' +
@@ -5374,6 +5374,10 @@ export function openApiDocument(version: string): OpenApiDocument {
             'longer exists, which the team found takes over. Recording an ' +
             'opponent id alone leaves the row `unchanged`: the answer ' +
             'describes the game.\n\n' +
+            '**A new opponent:** `newName` makes a placeholder team of that ' +
+            'name and looks for none by it, unless a team already holds its ' +
+            '`externalId`: that team is the opponent, name and all. The team ' +
+            'made takes the id. On a matched game it needs an `externalId`.\n\n' +
             "**A matched game's opponent:** only a placeholder opponent " +
             'changes; a game against a regular team keeps it. An undecided opponent ' +
             '`name`, saying the opponent is not known yet (one starting ' +
@@ -5463,6 +5467,29 @@ export function openApiDocument(version: string): OpenApiDocument {
                                 required: ['name'],
                                 properties: {
                                   name: {
+                                    type: 'string',
+                                    minLength: 1,
+                                    maxLength: 120
+                                  },
+                                  externalId: {
+                                    type: 'object',
+                                    required: ['system', 'kind', 'id'],
+                                    properties: {
+                                      system: {
+                                        type: 'string',
+                                        pattern: '^[a-z][a-zA-Z0-9]{0,31}$'
+                                      },
+                                      kind: { type: 'string', minLength: 1 },
+                                      id: { type: 'string', minLength: 1 }
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                type: 'object',
+                                required: ['newName'],
+                                properties: {
+                                  newName: {
                                     type: 'string',
                                     minLength: 1,
                                     maxLength: 120

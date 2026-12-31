@@ -33,6 +33,8 @@ describe('API traffic budgets', () => {
       ['GET', '/teams/abc/roster', 'aggregate'],
       ['GET', '/events/abc/info', 'aggregate'],
       ['GET', '/events', 'aggregate'],
+      // Import API v1's lookup, which reads each person it finds.
+      ['GET', '/people', 'aggregate'],
       ['GET', '/chat/conversations', 'aggregate'],
       ['PUT', '/groups/team/abc', 'aggregate'],
       ['GET', '/teams/abc/games/', 'aggregate'],

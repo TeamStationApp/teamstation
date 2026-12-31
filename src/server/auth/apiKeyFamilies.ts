@@ -10,7 +10,10 @@ import type { ApiKeyArea, ApiKeyPermission } from '../../common/apiKeys'
  * and every mounted route to exactly one place: a family here, `ANY_READ`,
  * `KEYLESS` or `KEPT_REFUSED`. A new route in none of them fails it.
  */
-export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
+export const API_KEY_FAMILIES: Record<
+  Exclude<ApiKeyArea, 'import'>,
+  readonly string[]
+> = {
   account: [
     'GET /me/account',
     'PUT /me/account/name',
@@ -333,6 +336,29 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
 }
 
 /**
+ * The `import` area: Import API v1's routes, below `IMPORT_PREFIX`, but its
+ * own document and `IMPORT_REFUSED`. No other permission opens one, and
+ * `import` opens nothing else. `apiKeyFamilies.test.ts` holds it to the routes the server mounts.
+ */
+export const IMPORT_FAMILY: readonly string[] = [
+  'GET /games',
+  'POST /games',
+  'GET /people',
+  'POST /games/{gameId}/people',
+  'PUT /games/{gameId}/plays',
+  'POST /games/{gameId}/plays'
+]
+
+/**
+ * Import API v1's routes no key may call: a team's people come with their
+ * names, and a key's tool asks for the ids it knows at `GET /people`.
+ */
+export const IMPORT_REFUSED: readonly string[] = ['GET /teams/{teamId}/people']
+
+/** Import API v1's own document, which ignores the key. */
+export const IMPORT_KEYLESS: readonly string[] = ['GET /openapi.json']
+
+/**
  * What no key may call, whatever it holds. `*` is any method, and a path
  * ending `/**` is that path and everything below it. These belong to the
  * signed-in person, or to the node: who they are and how they sign in, their
@@ -383,13 +409,17 @@ export const KEPT_REFUSED: readonly string[] = [
 ]
 
 /**
- * Routes a key may call with any read it holds. GraphQL is one: each field
- * is then read from its own REST route, which asks that field's family.
+ * Routes a key may call with any read it holds but `import:read`. GraphQL is
+ * one: each field is then read from its own REST route, which asks that
+ * field's family.
  */
 export const ANY_READ: readonly string[] = ['POST /graphql']
 
 /** Where the API mounts. The route lists here are below it. */
 export const API_PREFIX = '/api/v1'
+
+/** Where Import API v1 mounts. `IMPORT_FAMILY` is below it. */
+export const IMPORT_PREFIX = '/api/import/v1'
 
 /**
  * Public reads that answer everybody alike, so `withActor` does not look up
@@ -439,6 +469,8 @@ const REFUSED_ENTRIES = KEPT_REFUSED.map(route => entryOf(route, null))
 const KEYLESS_ENTRIES = KEYLESS.map(route => entryOf(route, null))
 const SESSIONLESS_ENTRIES = SESSIONLESS.map(route => entryOf(route, null))
 const ANY_READ_ENTRIES = ANY_READ.map(route => entryOf(route, null))
+const IMPORT_ENTRIES = IMPORT_FAMILY.map(route => entryOf(route, 'import'))
+const IMPORT_KEYLESS_ENTRIES = IMPORT_KEYLESS.map(route => entryOf(route, null))
 /** The most literal first, so `/teams/search` is not `/teams/{id}`. */
 const ENTRIES: Entry[] = (
   Object.entries(API_KEY_FAMILIES) as Array<[ApiKeyArea, readonly string[]]>
@@ -505,4 +537,30 @@ export function keyNeeds(
   const entry = ENTRIES.find(matches)
   if (entry?.area == null) return null
   return `${entry.area}:${accessOf(method.toUpperCase())}`
+}
+
+/** `keyNeeds`, of `method path` below `IMPORT_PREFIX`. */
+export function importKeyNeeds(
+  method: string,
+  path: string
+): ApiKeyPermission | 'keyless' | null {
+  const routed = asRouted(method)
+  const matches = (entry: Entry): boolean =>
+    entry.method === routed && entry.pattern.test(path)
+  if (IMPORT_KEYLESS_ENTRIES.some(matches)) return 'keyless'
+  return IMPORT_ENTRIES.some(matches)
+    ? `import:${accessOf(method.toUpperCase())}`
+    : null
+}
+
+/** What a key needs for a request, by its whole path. */
+export function keyNeedsAt(
+  method: string,
+  path: string
+): ApiKeyPermission | 'keyless' | 'anyRead' | null {
+  const below = belowApiPrefix(path)
+  if (below != null) return keyNeeds(method, below)
+  return path.startsWith(`${IMPORT_PREFIX}/`)
+    ? importKeyNeeds(method, path.slice(IMPORT_PREFIX.length))
+    : null
 }

@@ -33,7 +33,7 @@ import { notifyGameChange, notifyPlaysChanged } from '../socket/gameChanges'
 import { noteGameFigures, noteScopeChange } from '../socket/syncRevision'
 import { requestGameStats } from '../statsBuilder/request'
 import { followMerges } from '../teams/followMerges'
-import { resolveOpponent } from '../teams/resolveOpponent'
+import { newOpponent, resolveOpponent } from '../teams/resolveOpponent'
 import { isUndeterminedName, teamNameKey } from '../teams/teamNames'
 import { recheckUmpireAssignments } from '../umpires/assignments'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
@@ -139,6 +139,8 @@ interface Context {
   divisions: TeamDivision[]
   rights: ScheduleRights
   actor: Actor
+  /** Import API v1's: nothing is inferred (`scheduleGames`). */
+  exact: boolean
   previous?: GameIntent
   withdrawn?: boolean
 }
@@ -155,6 +157,12 @@ type Applied = { result: 'created' | 'updated' | 'unchanged' } & {
  * order, so one refused row neither stops the others nor half-applies. The
  * caller has already settled that `rights` may write this team's schedule at
  * all; each row is judged again against the division it lands in.
+ *
+ * `exact`, for Import API v1, infers nothing a row leaves out: a held game is
+ * found by its external id's system, kind and id alone, a new game's division
+ * is the one the row names, a game another id already holds for these teams at
+ * that moment is refused rather than taken for this one, and a row whose game
+ * is not between the teams it names is refused.
  */
 export async function scheduleGames(
   db: Kysely<Database>,
@@ -163,6 +171,7 @@ export async function scheduleGames(
     rows: unknown[]
     actor?: Actor
     rights?: ScheduleRights
+    exact?: boolean
   }
 ): Promise<ScheduleGamesResponse> {
   const { teamId } = options
@@ -174,6 +183,7 @@ export async function scheduleGames(
   const context: Omit<Context, 'actor'> = {
     teamId,
     teamName: team.name,
+    exact: options.exact === true,
     divisions: [],
     rights: {
       siteAdmin: false,
@@ -337,6 +347,41 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/**
+ * Refuses an exact row whose id is on a game that is not the one it names:
+ * the same home and away teams, and the division when it gives one. Locks the
+ * game, so its teams stay as read.
+ */
+async function mustBeTheGame(
+  trx: Transaction<Database>,
+  context: Context,
+  row: ScheduleGameRow,
+  gameId: string
+): Promise<void> {
+  if (row.opponent == null || !('teamId' in row.opponent) || row.side == null)
+    throw new RowError('invalid', 'Name both teams by id')
+  const [home, away] =
+    row.side === 'home'
+      ? [context.teamId, row.opponent.teamId]
+      : [row.opponent.teamId, context.teamId]
+  const game = await trx
+    .selectFrom('games')
+    .select(['home_team_id', 'away_team_id', 'division_id'])
+    .where('id', '=', gameId)
+    .forUpdate()
+    .executeTakeFirstOrThrow()
+  if (game.home_team_id !== home || game.away_team_id !== away)
+    throw new RowError(
+      'conflict',
+      `Game ${gameId} is ${game.away_team_id} at ${game.home_team_id}, not ${away} at ${home}`
+    )
+  if (row.divisionId != null && row.divisionId !== game.division_id)
+    throw new RowError(
+      'conflict',
+      `Game ${gameId} is in ${game.division_id ?? 'no division'}, not ${row.divisionId}`
+    )
+}
+
 async function requirePublicationReady(db: Kysely<Database>): Promise<void> {
   if (!(await hierarchyReady(db)))
     throw new RowError(
@@ -366,7 +411,7 @@ async function applyRow(
   await lockKeys(trx, keys)
 
   if (externalId != null) {
-    const held = await trx
+    let holding = trx
       .selectFrom('external_ids')
       .innerJoin('games', 'games.id', 'external_ids.entity_id')
       .select([
@@ -388,7 +433,9 @@ async function applyRow(
       .where('external_ids.entity_type', '=', 'game')
       .where('external_ids.system', '=', externalId.system)
       .where('external_ids.external_id', '=', externalId.id)
-      .executeTakeFirst()
+    if (context.exact)
+      holding = holding.where('external_ids.kind', '=', externalId.kind)
+    const held = await holding.executeTakeFirst()
     if (held != null) {
       context.withdrawn = systemCancelled(held.cancellation_reason)
       context.previous = {
@@ -408,10 +455,12 @@ async function applyRow(
           `${externalId.system} ${externalId.id} is on a game ${context.teamName} does not play in`
         )
       }
+      if (context.exact) await mustBeTheGame(trx, context, row, held.id)
       mustMaySchedule(context, held.division_id)
       if (
         opponentKey != null &&
         row.opponent != null &&
+        !('newName' in row.opponent) &&
         !('name' in row.opponent && isUndeterminedName(row.opponent.name))
       ) {
         // Only when the row finds the game's own opponent — by its id, or by
@@ -448,14 +497,9 @@ async function applyRow(
       }
       // Whatever its status: a game imported against a placeholder gets its
       // real opponent once the schedule knows it, plays and score and all.
-      const opponentChanged = await changeOpponent(
-        trx,
-        context,
-        held,
-        row,
-        startAt,
-        known
-      )
+      const opponentChanged =
+        !context.exact &&
+        (await changeOpponent(trx, context, held, row, startAt, known))
       if (held.status === 'inProgress' || held.status === 'final') {
         return {
           result: opponentChanged ? 'updated' : 'unchanged',
@@ -475,6 +519,8 @@ async function applyRow(
     }
   }
 
+  if (context.exact && row.divisionId == null)
+    throw new RowError('noDivision', 'A new game needs its divisionId')
   const resolved = resolveDivision(context, row, startAt)
   mustMaySchedule(context, resolved.id, resolved.name)
   const opponentId =
@@ -503,8 +549,9 @@ async function applyRow(
   if (externalId != null && opponentId != null) {
     // The other team of the game may have scheduled it already, under its
     // own id: the same two teams, the same moment, in either team's division,
-    // the only two Counts in may put it in.
-    const twin = await trx
+    // the only two Counts in may put it in. An exact row's is any game of
+    // theirs then, wherever it counts.
+    let twins = trx
       .selectFrom('games')
       .select([
         'id',
@@ -517,10 +564,6 @@ async function applyRow(
         'fence_distance_ft',
         'exhibition',
         'timezone'
-      ])
-      .where('division_id', 'in', [
-        resolved.id,
-        ...(otherDivision == null ? [] : [otherDivision])
       ])
       .where('start_at', '=', startAt)
       .where(eb =>
@@ -540,7 +583,17 @@ async function applyRow(
       // copy is the one its feed has kept.
       .orderBy(sql`division_id = ${resolved.id}`, 'desc')
       .orderBy('created_at')
-      .executeTakeFirst()
+    if (!context.exact)
+      twins = twins.where('division_id', 'in', [
+        resolved.id,
+        ...(otherDivision == null ? [] : [otherDivision])
+      ])
+    const twin = await twins.executeTakeFirst()
+    if (context.exact && twin != null)
+      throw new RowError(
+        'conflict',
+        `Game ${twin.id} is already scheduled between these teams at this time`
+      )
     // A twin outside the row's division takes the row's id, as one in it
     // does, when the caller administers the twin's division and the row
     // changes nothing in it, so the game's next reschedule finds it by that
@@ -915,6 +968,12 @@ async function changeOpponent(
   const opponent = row.opponent
   if (opponent == null) return false
   if ('name' in opponent && isUndeterminedName(opponent.name)) return false
+  // Without an id, each import would make another.
+  if ('newName' in opponent && opponent.externalId == null)
+    throw new RowError(
+      'invalid',
+      'A new opponent for a game that is there needs an externalId'
+    )
   if (
     'name' in opponent &&
     teamNameKey(opponent.name) === teamNameKey(context.teamName)
@@ -1311,16 +1370,30 @@ async function resolveRowOpponent(
         `${key.system} ${key.id} is ${context.teamName} itself`
       )
     }
-    if (await idStandsForName(trx, id, opponent.name, { teamId, divisionId })) {
+    if (
+      'newName' in opponent ||
+      (await idStandsForName(trx, id, opponent.name, { teamId, divisionId }))
+    ) {
       return id
     }
   }
 
-  const resolved = await resolveOpponent(trx, opponent.name, {
-    divisionTeams: await divisionTeamsOf(trx, divisionId),
-    known,
-    createdFrom: 'api'
-  })
+  // A new team no id could find again would be made once per import.
+  if ('newName' in opponent && key != null && holder?.free === false)
+    throw new RowError(
+      'conflict',
+      `${key.system} ${key.id} already names something that is not a team`
+    )
+
+  const name = 'newName' in opponent ? opponent.newName : opponent.name
+  const resolved =
+    'newName' in opponent
+      ? await newOpponent(trx, name, 'api')
+      : await resolveOpponent(trx, name, {
+          divisionTeams: await divisionTeamsOf(trx, divisionId),
+          known,
+          createdFrom: 'api'
+        })
   const id = await followMerges(trx, resolved.id)
   if (resolved.found === 'created') {
     await trx
@@ -1333,16 +1406,14 @@ async function resolveRowOpponent(
       .execute()
   }
   if (id === teamId) {
-    throw new RowError(
-      'conflict',
-      `${opponent.name} is ${context.teamName} itself`
-    )
+    throw new RowError('conflict', `${name} is ${context.teamName} itself`)
   }
-  // A placeholder names no team, so it takes no team's id.
+  // A placeholder names no team, so it takes no team's id, but one the row
+  // says to make keeps the id it is found by the next time.
   if (
     key != null &&
     holder?.free === true &&
-    !isUndeterminedName(opponent.name)
+    ('newName' in opponent || !isUndeterminedName(name))
   ) {
     await recordOnExternalTeam(trx, id, key, holder, context.actor)
   }

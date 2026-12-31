@@ -17,10 +17,16 @@ import {
   type GuardianFixture,
   guardianFixture
 } from '../../test/guardianFixture'
+import { apiRoutes } from '../../test/routeTable'
 import { jpegBytes, pngBytes } from '../../test/sponsorMedia'
+import { keyNeeds } from '../auth/apiKeyFamilies'
 import { hashToken, makeToken } from '../auth/tokens'
 import { apiKeyRoutes } from '../routes/apiKeys'
 import { followRoutes } from '../routes/follows'
+import {
+  isLegacySeasonAddress,
+  LEGACY_SEASON_MESSAGE
+} from '../routes/legacySeasons'
 import { liveRoutes } from '../routes/live'
 import { seasonRoutes } from '../routes/seasons'
 import { sponsorRoutes } from '../routes/sponsors'
@@ -412,6 +418,63 @@ describe('the API key ceiling', function () {
     expect(await following(reader)).not.includes(f.rookies)
   })
 
+  it('opens no route of the app’s API with Import games alone', async function () {
+    const key = await keyFor(101, ['import:write'])
+    const open: string[] = []
+    for (const route of [...new Set(apiRoutes())]) {
+      const [method, spelled] = route.split(' ')
+      const path = spelled.replace(/\{[^}]+\}/g, 'x')
+      if (keyNeeds(method, path) === 'keyless') continue
+      // A 1.x address tells anybody to update.
+      const old = isLegacySeasonAddress({ method, path, query: {} })
+      await f.h.resetLimits()
+      const answer = await f.h.request(
+        method,
+        path,
+        method === 'GET' ? undefined : {},
+        key
+      )
+      const text = await answer.text()
+      const refused = old
+        ? answer.status === 503 && text.includes(LEGACY_SEASON_MESSAGE)
+        : answer.status === 403 && text.includes('This API key cannot do that')
+      if (!refused) open.push(`${route}: ${answer.status}`)
+    }
+    expect(open).deep.equals([])
+  })
+
+  it('makes a key with Import games only for somebody who scores a team’s games', async function () {
+    const ask = async (
+      person: number,
+      permissions: string[]
+    ): Promise<Response> => {
+      await f.h.resetLimits()
+      return await f.h.request(
+        'POST',
+        '/me/api-keys',
+        { name: 'Importer', permissions },
+        person
+      )
+    }
+    for (const permission of ['import:read', 'import:write']) {
+      const refused = await ask(f.people.follower, ['team:read', permission])
+      expect(refused.status, permission).equals(403)
+      expect(((await refused.json()) as { message: string }).message).equals(
+        'Only someone who scores a team’s games can give a key Import games'
+      )
+    }
+    expect(
+      await f.h.db.selectFrom('user_api_keys').select('id').execute()
+    ).deep.equals([])
+    expect((await ask(f.people.follower, ['team:read'])).status).equals(201)
+    const made = await ask(101, ['import:write'])
+    expect(made.status).equals(201)
+    expect(asApiKey(await made.json()).permissions).deep.equals([
+      'import:read',
+      'import:write'
+    ])
+  })
+
   it('refuses a key with every permission what no key may do', async function () {
     const all = API_KEY_AREAS.map(area => `${area}:write` as const)
     const key = await keyFor(101, all)
@@ -442,7 +505,11 @@ describe('the API key ceiling', function () {
     ])
       await refusal(method, path, key, method === 'GET' ? undefined : {})
     // And it reads no more than its owner does.
-    const coach = await keyFor(104, all)
+    // A coach scores nothing here, so may not give Import games.
+    const coach = await keyFor(
+      104,
+      all.filter(permission => permission !== 'import:write')
+    )
     for (const path of [
       `/teams/${f.rookies}/stats`,
       `/manage/team/${f.rookies}`,

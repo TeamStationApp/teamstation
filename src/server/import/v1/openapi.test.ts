@@ -83,6 +83,7 @@ describe('import API v1 document', function () {
         'GET /openapi.json',
         'GET /games',
         'POST /games',
+        'GET /people',
         'GET /teams/{teamId}/people',
         'POST /games/{gameId}/people',
         'PUT /games/{gameId}/plays',
@@ -91,10 +92,16 @@ describe('import API v1 document', function () {
     )
   })
 
-  it('says API keys are refused', function () {
-    expect(document.info.description).to.match(/API key is refused with 403/)
-    expect(document.components.securitySchemes.bearer.description).to.match(
-      /API keys are refused/
+  it('says which API keys may call it', function () {
+    for (const said of [
+      document.info.description,
+      document.components.securitySchemes.bearer.description
+    ])
+      expect(said)
+        .to.match(/`import:read`/)
+        .and.to.match(/`import:write`/)
+    expect(document.info.description).to.match(
+      /any other key is refused with 403/
     )
   })
 

@@ -8,6 +8,7 @@ import {
   type ApiKeyArea,
   type ApiKeyPermission,
   asApiKeyCreate,
+  isImportPermission,
   MAX_API_KEYS
 } from '../../common/apiKeys'
 import {
@@ -18,6 +19,7 @@ import {
   unavailable
 } from '../../common/errors'
 import { makeId } from '../../common/ids'
+import { roleScopes, scoresAnyTeam } from '../access'
 import { checkLimits, type LimitRule, recordAttempts } from '../auth/rateLimit'
 import { isHumanSession, USER_API_KEY_PREFIX } from '../auth/sessions'
 import { hashToken, makeToken } from '../auth/tokens'
@@ -73,6 +75,15 @@ export function apiKeyRoutes(
       const body = cleanBody(asApiKeyCreate, req.body)
       if (options.sessionSecret === '')
         throw unavailable('API keys are not set up on this server')
+      // Nobody gives a key what they may not do: importing takes a team
+      // whose games they score. Each import asks again of its own game.
+      if (
+        body.permissions.some(isImportPermission) &&
+        !scoresAnyTeam(await roleScopes(db, userId, false))
+      )
+        throw forbidden(
+          'Only someone who scores a team’s games can give a key Import games'
+        )
       const secret = `${USER_API_KEY_PREFIX}${makeToken()}`
       const key = await db.transaction().execute(async tx => {
         // One create at a time per account, so two at once cannot both pass

@@ -74,18 +74,24 @@ export async function resolveOpponent(
     return { id: match.id, name: match.name, found: 'external' }
   }
 
+  const made =
+    options.dryRun === true
+      ? { id: makeId('team'), name: rawName, found: 'created' as const }
+      : await newOpponent(db, rawName, options.createdFrom)
+  known?.set(wantedName, made.id)
+  return made
+}
+
+/** Makes an external team of this name, whatever other teams are called. */
+export async function newOpponent(
+  db: Kysely<Database> | Transaction<Database>,
+  name: string,
+  createdFrom: TeamCreatedFrom
+): Promise<ResolvedOpponent> {
   const id = makeId('team')
-  known?.set(wantedName, id)
-  if (options.dryRun !== true) {
-    await db
-      .insertInto('teams')
-      .values({
-        id,
-        name: rawName,
-        kind: 'external',
-        created_from: options.createdFrom
-      })
-      .execute()
-  }
-  return { id, name: rawName, found: 'created' }
+  await db
+    .insertInto('teams')
+    .values({ id, name, kind: 'external', created_from: createdFrom })
+    .execute()
+  return { id, name, found: 'created' }
 }

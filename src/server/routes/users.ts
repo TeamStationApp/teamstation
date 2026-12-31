@@ -265,12 +265,17 @@ async function describe(
   })
 }
 
-async function usersByExternalId(
+/**
+ * The people who hold these ids in another app, each with the ones asked for,
+ * of those the caller may see: a merged account answers as the one it is now.
+ */
+export async function usersByExternalId(
   db: Kysely<Database>,
   externalIds: string[],
   scopes: VisibleScopes,
   actorUserId: string,
-  system?: string
+  system?: string,
+  kind?: string
 ): Promise<Array<Pick<UserMatch, 'userId' | 'externalIds'>>> {
   let query = db
     .selectFrom('external_ids')
@@ -279,6 +284,7 @@ async function usersByExternalId(
     .where('entity_type', '=', 'user')
     .where('external_id', 'in', externalIds)
   if (system != null) query = query.where('system', '=', system)
+  if (kind != null) query = query.where('kind', '=', kind)
   const rows = await query.execute()
 
   const held: Array<{ userId: string; externalId: string }> = []

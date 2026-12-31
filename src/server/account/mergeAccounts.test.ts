@@ -42,14 +42,17 @@ describe('the proof an account merge takes', function () {
 })
 
 describe('a key that proves an account', function () {
-  const all = API_KEY_AREAS.flatMap((area): ApiKeyPermission[] => [
-    `${area}:read`,
-    `${area}:write`
-  ])
+  // Import is not one anybody may give, so no key is short for want of it.
+  const all = API_KEY_AREAS.filter(area => area !== 'import').flatMap(
+    (area): ApiKeyPermission[] => [`${area}:read`, `${area}:write`]
+  )
 
   it('holds every permission there is', function () {
     expect(holdsEveryPermission(all)).equals(true)
     expect(holdsEveryPermission([...all].reverse())).equals(true)
+    expect(
+      holdsEveryPermission([...all, 'import:read', 'import:write'])
+    ).equals(true)
   })
 
   it('is short with any one of them missing', function () {

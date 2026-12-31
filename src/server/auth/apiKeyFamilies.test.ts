@@ -5,16 +5,24 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import type { ApiKeyArea } from '../../common/apiKeys'
-import { apiRoutes } from '../../test/routeTable'
+import { apiRoutes, routesOf } from '../../test/routeTable'
+import type { PooledDatabase } from '../db/database'
+import { importRoutes } from '../import/v1/routes'
 import {
   ANY_READ,
   API_KEY_FAMILIES,
   belowApiPrefix,
   ignoresSession,
+  IMPORT_FAMILY,
+  IMPORT_KEYLESS,
+  IMPORT_PREFIX,
+  IMPORT_REFUSED,
+  importKeyNeeds,
   KEPT_REFUSED,
   keptRefused,
   KEYLESS,
   keyNeeds,
+  keyNeedsAt,
   SESSIONLESS
 } from './apiKeyFamilies'
 
@@ -370,6 +378,60 @@ describe('what an API key may call', function () {
     expect(keyNeeds('HEAD', '/time')).equals('keyless')
     expect(keyNeeds('GET', '/openapi.json')).equals('keyless')
     expect(keyNeeds('POST', '/health')).equals(null)
+  })
+
+  it('puts every Import API v1 route under Import games, but its document and what no key may read', function () {
+    const imported = routesOf(importRoutes({} as unknown as PooledDatabase))
+    expect(imported.map(shape).sort()).deep.equals(
+      [...IMPORT_FAMILY, ...IMPORT_KEYLESS, ...IMPORT_REFUSED].map(shape).sort()
+    )
+    for (const route of IMPORT_REFUSED) {
+      const [method, path] = route.split(' ')
+      expect(importKeyNeeds(method, concrete(path)), route).equals(null)
+    }
+    expect(imported.length).greaterThan(5)
+    for (const route of IMPORT_FAMILY) {
+      const [method, path] = route.split(' ')
+      const needs = `import:${method === 'GET' ? 'read' : 'write'}`
+      expect(importKeyNeeds(method, concrete(path)), route).equals(needs)
+      expect(
+        keyNeedsAt(method, `${IMPORT_PREFIX}${concrete(path)}`),
+        route
+      ).equals(needs)
+    }
+    expect(keyNeedsAt('GET', '/api/import/v1/openapi.json')).equals('keyless')
+    // `HEAD` reads, and Express answers a trailing slash.
+    expect(keyNeedsAt('HEAD', '/api/import/v1/games')).equals('import:read')
+    expect(keyNeedsAt('GET', '/api/import/v1/people/')).equals('import:read')
+  })
+
+  it('opens nothing else with Import games, wherever a path stands', function () {
+    // No `/api/v1` route asks for it, whichever way its place is found.
+    for (const route of routes) {
+      const [method, path] = route.split(' ')
+      expect(
+        String(keyNeedsAt(method, `/api/v1${concrete(path)}`)),
+        route
+      ).not.match(/^import:/)
+    }
+    // And its own routes are its own only below its own mount.
+    for (const path of [
+      '/games',
+      '/api/games',
+      '/api/v1/import/v1/games',
+      '/api/import/games',
+      '/api/import/v1',
+      '/api/import/v10/games',
+      '/api/import/v2/games',
+      '/api/import/v1/games/x',
+      '/api/import/v1/games/x/plays/1',
+      '/api/import/v1//games',
+      '/api/import/v1/../v1/games'
+    ])
+      expect(keyNeedsAt('GET', path), path).equals(null)
+    expect(keyNeedsAt('DELETE', '/api/import/v1/games')).equals(null)
+    expect(keyNeedsAt('GET', '/api/import/v1/games/x/plays')).equals(null)
+    expect(keyNeedsAt('GET', '/api/v1/users')).equals(null)
   })
 
   it('lets any read send a GraphQL query, which asks each field’s family itself', function () {

@@ -1001,6 +1001,96 @@ describe('scheduling a team’s games', function () {
     expect(await holders('sk-5')).deep.equals([])
   })
 
+  it('makes a new opponent by newName without looking for one by name, once per external id', async function () {
+    const named = async (name: string): Promise<string[]> =>
+      (
+        await db!
+          .selectFrom('teams')
+          .select('id')
+          .where('name', '=', name)
+          .orderBy('created_at')
+          .execute()
+      ).map(row => row.id)
+    const externalId = { system: 'scoreKeeper', kind: 'opponent', id: 'new-1' }
+    const event = { system: 'scoreKeeper', kind: 'event', id: 'new-game-1' }
+    const row = (opponent: object, change: object = {}): object => ({
+      opponent,
+      side: 'home',
+      startAt: nextStart(),
+      ...change
+    })
+    const old = makeId('team')
+    await db!
+      .insertInto('teams')
+      .values({ id: old, name: 'New Gulls', kind: 'external' })
+      .execute()
+
+    // A team of that name is there, and is not taken for it.
+    const startAt = nextStart()
+    const first = { startAt, externalId: event }
+    const made = await post([
+      row({ newName: 'New Gulls', externalId }, first),
+      // The same id in the same call: the team just made.
+      row({ newName: 'New Gulls, again', externalId })
+    ])
+    expect(made.counts.created).equals(2)
+    const [gulls, again] = await Promise.all(
+      made.results.map(async each => (await game(idOf(each))).away_team_id)
+    )
+    expect(gulls).not.equals(old)
+    expect(again).equals(gulls)
+    expect((await named('New Gulls')).sort()).deep.equals([old, gulls].sort())
+    expect(await named('New Gulls, again')).deep.equals([])
+
+    // Sent again, the game that is there keeps the opponent its id names.
+    const resent = await post([
+      row({ newName: 'New Gulls', externalId }, first)
+    ])
+    expect(resent.results[0]).deep.include({
+      result: 'unchanged',
+      gameId: idOf(made.results[0])
+    })
+    // One that is there takes a new opponent only with an id to know it by.
+    const refused = await post([row({ newName: 'New Gulls' }, first)])
+    expect(refused.results[0]).nested.include({ 'error.code': 'invalid' })
+    const moved = await post([
+      row(
+        {
+          newName: 'New Gulls',
+          externalId: { ...externalId, id: 'new-2' }
+        },
+        first
+      )
+    ])
+    expect(moved.results[0]).deep.include({ result: 'updated' })
+    const third = (await game(idOf(made.results[0]))).away_team_id
+    expect([old, gulls]).not.include(third)
+    expect(await named('New Gulls')).lengthOf(3)
+
+    // A name that says nothing keeps its id too: one team, however often sent.
+    const unknown = row(
+      { newName: 'TBD', externalId: { ...externalId, id: 'new-tbd' } },
+      { startAt: nextStart(), externalId: { ...event, id: 'new-game-tbd' } }
+    )
+    const tbds = (await named('TBD')).length
+    const [tbd, same] = [await post([unknown]), await post([unknown])]
+    expect(tbd.results[0]).deep.include({ result: 'created' })
+    expect(same.results[0]).deep.include({ result: 'unchanged' })
+    expect(await named('TBD')).lengthOf(tbds + 1)
+    // An id that is on something else could not find the team again.
+    const taken = await post([row({ newName: 'New Terns', externalId: event })])
+    expect(taken.results[0]).nested.include({ 'error.code': 'conflict' })
+    expect(await named('New Terns')).deep.equals([])
+
+    // Without an id, each new game's opponent is a team of its own.
+    const twice = await post([
+      row({ newName: 'New Plovers' }),
+      row({ newName: 'New Plovers' })
+    ])
+    expect(twice.counts.created).equals(2)
+    expect(await named('New Plovers')).lengthOf(2)
+  })
+
   it('follows a merged team a name finds', async function () {
     const answer = await post([
       { opponent: { name: 'NP5 Ruth' }, side: 'home', startAt: nextStart() }
