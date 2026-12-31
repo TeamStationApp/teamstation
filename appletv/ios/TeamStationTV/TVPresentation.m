@@ -3,6 +3,17 @@
 #import <React/UIView+React.h>
 #import <UIKit/UIKit.h>
 
+// Whether these views follow the system's Reduce Motion and Reduce Transparency
+// settings. Off: they move and stay translucent for everyone, and nothing here
+// asks the system. To support a setting, turn its constant on, then check each
+// caller of the function below it with the setting on. The TypeScript app has
+// its own constants, in useMotionPreference.ts and followsTransparency.ts under
+// src/app/components.
+static const BOOL TVFollowsReduceMotion = NO;
+static const BOOL TVFollowsReduceTransparency = NO;
+static BOOL TVMotionReduced(void) { return TVFollowsReduceMotion && UIAccessibilityIsReduceMotionEnabled(); }
+static BOOL TVTransparencyReduced(void) { return TVFollowsReduceTransparency && UIAccessibilityIsReduceTransparencyEnabled(); }
+
 @interface TVBlurView : UIView
 @property(nonatomic, strong) UIVisualEffectView *blur;
 @property(nonatomic, strong) UIView *tint;
@@ -22,7 +33,7 @@
     _tint = [UIView new]; _focusLight = [UIView new];
     _shade = [UIColor colorWithWhite:0.4 alpha:1]; _tintOpacity = 0.8;
     [self addSubview:_blur]; [self addSubview:_tint]; [self addSubview:_focusLight];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(updateAppearance) name:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+    if (TVFollowsReduceTransparency) [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(updateAppearance) name:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
     [self updateAppearance];
   }
   return self;
@@ -35,7 +46,7 @@
 - (void)setTintOpacity:(CGFloat)value { _tintOpacity = MAX(0, MIN(1, value)); [self updateAppearance]; }
 - (void)setHighlighted:(BOOL)value { _highlighted = value; [self updateAppearance]; }
 - (void)updateAppearance {
-  [self applyReducedTransparency:UIAccessibilityIsReduceTransparencyEnabled()];
+  [self applyReducedTransparency:TVTransparencyReduced()];
 }
 - (void)applyReducedTransparency:(BOOL)solid {
   self.blur.effect = solid ? nil : [UIBlurEffect effectWithStyle:UIBlurEffectStyleRegular];
@@ -89,12 +100,12 @@ RCT_EXPORT_VIEW_PROPERTY(highlighted, BOOL)
     [self.previewSheen.layer addSublayer:light];
     [self addSubview:self.previewSurface];
     [self updateMotion];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(updateMotion) name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+    if (TVFollowsReduceMotion) [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(updateMotion) name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
   }
   return self;
 }
 - (void)updateMotion {
-  self.adjustsImageWhenAncestorFocused = !UIAccessibilityIsReduceMotionEnabled();
+  self.adjustsImageWhenAncestorFocused = !TVMotionReduced();
   [self updatePreviewFocus];
 }
 - (void)layoutSubviews {
@@ -153,7 +164,7 @@ RCT_EXPORT_VIEW_PROPERTY(highlighted, BOOL)
 - (void)updatePreviewFocus {
   // A thumbnail still loading its image has no artwork for UIKit to lift.
   self.backgroundColor = [UIColor colorWithWhite:self.previewFocused ? 0.45 : 0.18 alpha:1];
-  BOOL raised = self.previewFocused && !UIAccessibilityIsReduceMotionEnabled();
+  BOOL raised = self.previewFocused && !TVMotionReduced();
   self.previewSurface.transform = raised ? CGAffineTransformMakeScale(1.1,1.1) : CGAffineTransformIdentity;
   self.previewSheen.alpha = raised ? 1 : 0;
   for (UIMotionEffect *effect in self.previewSurface.motionEffects) [self.previewSurface removeMotionEffect:effect];
@@ -168,7 +179,7 @@ RCT_EXPORT_VIEW_PROPERTY(highlighted, BOOL)
 - (void)setPreviewFocused:(BOOL)previewFocused {
   if (_previewFocused == previewFocused) return;
   _previewFocused = previewFocused;
-  [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.2
+  [UIView animateWithDuration:TVMotionReduced() ? 0 : 0.2
                         delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                    animations:^{ [self updatePreviewFocus]; } completion:nil];
 }
@@ -240,7 +251,7 @@ RCT_EXPORT_VIEW_PROPERTY(previewFocused, BOOL)
   [coordinator addCoordinatedAnimations:^{ [self applyFocus:self.focused]; } completion:nil];
 }
 - (void)applyFocus:(BOOL)focused {
-  self.transform = focused && !UIAccessibilityIsReduceMotionEnabled() ? CGAffineTransformMakeScale(1.035, 1.035) : CGAffineTransformIdentity;
+  self.transform = focused && !TVMotionReduced() ? CGAffineTransformMakeScale(1.035, 1.035) : CGAffineTransformIdentity;
   self.contentView.backgroundColor = [UIColor colorWithWhite:focused ? 0.85 : 0.7 alpha:focused ? 0.45 : 0.2];
   self.contentView.layer.borderColor = UIColor.whiteColor.CGColor;
   self.contentView.layer.borderWidth = focused ? 3 : 0;
