@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, before, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Dimensions } from 'react-native'
+import { Dimensions, Platform } from 'react-native'
 
 import { type RosterEntry, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -1292,5 +1292,21 @@ describe('the Plays tab stream, reopened and ended', function () {
     observer.disconnect()
     expect(watched.length).greaterThan(0)
     expect(draws).equals(0)
+  })
+
+  it('opens what comes to a phone from a box that measures it at its own height', async () => {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', { ...os, value: 'ios' })
+    try {
+      const { become } = await stream(games.start, { status: 'inProgress' })
+      await become(games.stored)
+      // Not measured yet: it is as short as it ever is.
+      const box = smoothBox(games.stored.currentPlay!.about.atBatIndex)
+      expect(box.style.overflowY).equals('scroll')
+      expect(parseFloat(box.style.height)).greaterThan(0)
+      expect(parseFloat(box.style.height)).lessThan(1)
+    } finally {
+      Object.defineProperty(Platform, 'OS', os)
+    }
   })
 })
