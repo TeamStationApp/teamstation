@@ -98,19 +98,32 @@ export function gameTabs(input: GameTabsInput): GameTabPill[] {
 }
 
 /**
- * Where a section's pill stands in the strip, for which way its page slides.
+ * Where a section's pill stands in the strip, from 1, for which way its page
+ * slides; -1 where it has none.
  * A pill that has just gone still counts, where it was among those `before`:
  * the section that takes over from it then has a place of its own beside it,
- * and slides in as for a tap.
+ * and slides in as for a tap. A section that takes over from another `shown`
+ * as the strip changes its order stands to the side of it that the new order
+ * has it on, even where the two have the same place, as the first before and
+ * the first after.
  */
 export function sectionIndex(
   before: readonly GameTabPill[],
   pills: readonly GameTabPill[],
-  id: GameTab
+  id: GameTab,
+  shown?: { id: GameTab; index: number }
 ): number {
-  return withLeaving(before, pills, pill => pill.id).findIndex(
-    pill => pill.id === id
-  )
+  const order = withLeaving(before, pills, pill => pill.id)
+  const place = (of: GameTab): number =>
+    order.findIndex(pill => pill.id === of) + 1
+  const index = place(id)
+  if (index === 0) return -1
+  const from = shown == null || shown.id === id ? 0 : place(shown.id)
+  if (shown == null || from === 0) return index
+  const right = index > from
+  if (index > shown.index === right && index !== shown.index) return index
+  // Halved to the left: a place is never below nothing, which is none.
+  return right ? shown.index + 1 : shown.index / 2
 }
 
 /**
@@ -146,13 +159,15 @@ export function heroCoachSides(
   )
 }
 
-/** Hero actions require an assigned role as well as the existing capability. */
+/**
+ * Hero actions require an assigned role as well as the existing capability.
+ * A finished game has none of them, whoever looks.
+ */
 export function gameActions(input: GameTabsInput): GameAction[] {
   const { game, onRecordGame, onCoachGame, onDjGame } = input
-  if (game.eventKind === 'event') return []
+  if (game.eventKind === 'event' || game.status === 'final') return []
   const actions: GameAction[] = []
   const assigned = [...game.assignedRoles.away, ...game.assignedRoles.home]
-  // Preserve Score's existing availability, including reopening our own games.
   const scoringAvailable =
     scoringEntry(game) != null || game.scoreboard?.open === true
   if (scoringAvailable && game.canScore && assigned.includes('scorekeeper'))
