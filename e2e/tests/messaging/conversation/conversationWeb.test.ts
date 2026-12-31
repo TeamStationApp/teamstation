@@ -411,7 +411,12 @@ describe('conversationWeb: a browser page through Mason', function () {
     const waiting = { form: true, busy: false }
     const gone = { form: false, busy: false }
     expect(await run([gone])).deep.equals([0, 0])
-    expect(await run([busy, waiting, busy, waiting, gone])).deep.equals([2, 2])
+    expect(
+      await run([busy, busy, waiting, busy, busy, waiting, gone])
+    ).deep.equals([2, 2])
+    // Signed in, or no longer refused, by the end of the wait: no press.
+    expect(await run([busy, gone])).deep.equals([0, 0])
+    expect(await run([busy, waiting, gone])).deep.equals([0, 0])
     // Another refusal keeps the form up: nothing is sent again.
     expect(await run([waiting])).deep.equals([0, 0])
   })

@@ -132,8 +132,13 @@ export async function submitWhileBusy(
       await new Promise(resolve =>
         setTimeout(resolve, pauseMs * (1 + Math.random()))
       )
-      await submit()
-      again++
+      // The page may have signed in during the wait: read it again, so the
+      // press never lands on what came after the form.
+      const now = await ui.dom(READ_SIGN_IN)
+      if (now.form === true && now.busy === true) {
+        await submit()
+        again++
+      }
     }
     await new Promise(resolve => setTimeout(resolve, pauseMs / 4))
   }
