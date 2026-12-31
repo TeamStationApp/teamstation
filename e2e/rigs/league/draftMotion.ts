@@ -403,17 +403,18 @@ async function boardOf(
   return read.body
 }
 
-/** Starts the draft through the API, as the signed-in administrator. */
+/** Starts the draft through the API, or resumes it, as the signed-in administrator. */
 export async function startByApi(
   web: WebSession,
-  board: string
+  board: string,
+  action: 'start' | 'resume' = 'start'
 ): Promise<void> {
   const { version } = await boardOf(web, board)
   const started = await api(web, 'POST', board + '/state', {
     version,
-    action: 'start'
+    action
   })
-  expect(started.status, 'start').eq(200)
+  expect(started.status, action).eq(200)
 }
 
 /**
