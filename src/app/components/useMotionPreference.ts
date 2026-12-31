@@ -3,6 +3,24 @@ import { createContext, useContext, useSyncExternalStore } from 'react'
 import { AccessibilityInfo } from 'react-native'
 
 /**
+ * Whether the app follows the system's Reduce Motion setting. Off: motion
+ * plays in full for everyone, and nothing here asks the system. To support
+ * the setting, turn this on, then check each caller of this module with it on.
+ */
+const FOLLOWS_SYSTEM = false
+
+/** The unit tests' setup sets the global: they stub the system's answer. */
+let follows =
+  (globalThis as { TS_FOLLOW_REDUCE_MOTION?: boolean })
+    .TS_FOLLOW_REDUCE_MOTION ?? FOLLOWS_SYSTEM
+
+/**
+ * With the setting not followed: whether the first views that ask have been
+ * committed (`launchDrawn`).
+ */
+let drawn = false
+
+/**
  * The system's Reduce Motion setting, kept once for the whole app: one
  * `reduceMotionChanged` subscription and one query, shared by every view
  * that asks, however many rows of a list mount. It subscribes when the first
@@ -69,7 +87,14 @@ function stopWatch(): void {
   stopping?.subscription.remove()
 }
 
+/** For a view with nothing to follow. */
+const watchNothing = (): (() => void) => () => undefined
+
 function subscribe(view: () => void): () => void {
+  if (!follows) {
+    drawn = true
+    return watchNothing()
+  }
   // A test that replaces the module's functions while views are mounted gets
   // a watch through the new ones.
   const replaced =
@@ -92,18 +117,49 @@ function subscribe(view: () => void): () => void {
 
 /** Until this watch has heard the setting, a view assumes reduced motion. */
 const current = (): boolean =>
-  watch?.settled === true ? (known ?? true) : true
+  follows && (watch?.settled === true ? (known ?? true) : true)
 
 /**
  * The last answer heard, or reduced motion before there is one: for a view
  * that reads it as it starts to move, with no listener of its own.
  */
 export function reducedMotionNow(): boolean {
-  return known ?? true
+  return follows && (known ?? true)
 }
 
-/** For a view that is handed the answer: it follows nothing of its own. */
-const watchNothing = (): (() => void) => () => undefined
+/** What is read of the page, typed here: the phone's build has no DOM library. */
+interface MotionPage {
+  matchMedia?: (query: string) => { matches: boolean }
+}
+
+/**
+ * The page's own answer, or reduced motion where the browser does not say:
+ * for a view of the web's that reads it at once, as it comes, with no
+ * listener. `useMotionPreference` answers only after the first frame.
+ */
+export function pageReducedMotion(): boolean {
+  if (!follows) return false
+  const page = (globalThis as { window?: MotionPage }).window
+  return (
+    typeof page?.matchMedia !== 'function' ||
+    page.matchMedia('(prefers-reduced-motion: reduce)').matches
+  )
+}
+
+/** Whether the system's setting decides, for `LibraryMotion`. */
+export function followsSystemMotion(): boolean {
+  return follows
+}
+
+/**
+ * Whether the launch has been drawn: the first views that ask have been
+ * committed. What that first commit holds stands as it is, and only what
+ * comes later may play an entrance. While the app follows the system it is
+ * always so, as a view then waits for the system's answer instead.
+ */
+export function launchDrawn(): boolean {
+  return follows || drawn
+}
 
 /**
  * The setting as a list follows it, for the views in its rows: they take it
@@ -114,7 +170,9 @@ export const SharedMotionPreference = createContext<boolean | undefined>(
 )
 
 /**
- * Observe live accessibility changes without a stale initial query winning.
+ * Whether motion is reduced: never, unless the app follows the system
+ * (`FOLLOWS_SYSTEM`). Then it observes live accessibility changes without a
+ * stale initial query winning, as follows.
  *
  * Until the app's watch has heard the setting a view assumes reduced motion.
  * One that is `remembered` starts from the last answer instead, so a view
@@ -133,9 +191,15 @@ export function useMotionPreference(rememberedAnswer = false): boolean {
   return shared ?? own
 }
 
-/** Forgets the watch and the last answer: for tests only. */
+/** Sets whether the system's setting decides: for tests only. */
+export function followSystemMotion(value: boolean): void {
+  follows = value
+}
+
+/** Forgets the watch, the last answer and the launch: for tests only. */
 export function resetMotionPreference(): void {
   stopWatch()
   views.clear()
   known = undefined
+  drawn = false
 }

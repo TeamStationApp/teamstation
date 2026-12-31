@@ -1,5 +1,26 @@
 import standardConfig from 'eslint-config-standard-kit'
 
+// Every modal of the app's is counted while on show (`modalPresence`), so
+// the ask about notifications never stacks on one: React Native's own
+// `Modal` is drawn only through the app's.
+const appModal = {
+  // By name, so the TV code's `import * as ReactNative` stays allowed.
+  selector:
+    "ImportDeclaration[source.value='react-native'] > ImportSpecifier[imported.name='Modal']",
+  message: "Use the app's Modal (src/app/components/Modal)."
+}
+
+// One module decides whether motion is reduced: nothing else in the app asks
+// the system, the page or Reanimated.
+const oneMotionAnswer =
+  'Ask src/app/components/useMotionPreference whether motion is reduced.'
+const motionReads = [
+  'Identifier[name=/^(useReducedMotion|isReduceMotionEnabled)$/]',
+  "Literal[value='reduceMotionChanged']",
+  'Literal[value=/prefers-reduced-motion/]',
+  'TemplateElement[value.raw=/prefers-reduced-motion/]'
+].map(selector => ({ selector, message: oneMotionAnswer }))
+
 export default [
   ...standardConfig({
     prettier: true,
@@ -30,6 +51,7 @@ export default [
       'src/test/chatWakeCases.ts',
       'src/test/fakeScoreboardSocket.ts',
       'src/test/gridDraws.ts',
+      'src/test/ignoredReduceMotion.tsx',
       'src/test/PagedListStandIn.tsx',
       'src/test/responderDrag.ts',
       'src/test/scoringHelpers.ts',
@@ -43,23 +65,20 @@ export default [
     }
   },
 
-  // Every modal of the app's is counted while on show (`modalPresence`), so
-  // the ask about notifications never stacks on one: React Native's own
-  // `Modal` is drawn only through the app's.
+  // The app's own code. A later entry replaces the rule whole for the file it
+  // names, so each lists all that file must keep to.
   {
     files: ['src/app/**/*.ts', 'src/app/**/*.tsx'],
-    ignores: ['src/app/components/Modal.tsx', 'src/app/**/*.test.*'],
-    rules: {
-      // By name, so the TV code's `import * as ReactNative` stays allowed.
-      'no-restricted-syntax': [
-        'error',
-        {
-          selector:
-            "ImportDeclaration[source.value='react-native'] > ImportSpecifier[imported.name='Modal']",
-          message: "Use the app's Modal (src/app/components/Modal)."
-        }
-      ]
-    }
+    ignores: ['src/app/**/*.test.*'],
+    rules: { 'no-restricted-syntax': ['error', appModal, ...motionReads] }
+  },
+  {
+    files: ['src/app/components/Modal.tsx'],
+    rules: { 'no-restricted-syntax': ['error', ...motionReads] }
+  },
+  {
+    files: ['src/app/components/useMotionPreference.ts'],
+    rules: { 'no-restricted-syntax': ['error', appModal] }
   },
 
   // The server and its tests read their types from the server's own project,

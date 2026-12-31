@@ -17,6 +17,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 
 import { EASE_OUT } from '../components/presenceMotion'
 import { useLeaving } from '../components/Reveal'
+import { pageReducedMotion } from '../components/useMotionPreference'
 import { SIDE_MIN_HEIGHT } from '../field/scoringFrame'
 import { glassStyle } from '../field/useFieldSurface'
 import { lstrings } from '../locales/strings'
@@ -25,7 +26,7 @@ import { useTheme } from '../theme/ThemeContext'
 
 // The cover fades in where it stands while its card grows to its size, and
 // goes back the same way, a little faster; with Reduce Motion on it only
-// fades. `prefersReducedMotion` chose, so Reanimated's own reading of the
+// fades. `pageReducedMotion` chose, so Reanimated's own reading of the
 // setting must not skip it.
 const COME = {
   duration: 160,
@@ -188,18 +189,6 @@ export function RotateToPortrait(): React.ReactElement | null {
   )
 }
 
-/**
- * Whether Reduce Motion is on, or true where the browser does not say. Read
- * as the cover comes, and at once: `useMotionPreference` answers only after
- * the first frame, and listens for as long as its component is mounted.
- */
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window.matchMedia !== 'function' ||
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  )
-}
-
 /** The cover: going, it takes no touch and is not read out. */
 function Cover({
   shown,
@@ -209,7 +198,8 @@ function Cover({
   onGone: () => void
 }): React.ReactElement {
   const theme = useTheme()
-  const [reduced] = useState(prefersReducedMotion)
+  // Read once, as the cover comes.
+  const [reduced] = useState(pageReducedMotion)
   const progress = useSharedValue(0)
   const ended = useRef(onGone)
   ended.current = onGone
