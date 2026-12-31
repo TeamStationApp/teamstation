@@ -465,9 +465,9 @@ export function DefensiveField({
                 >
                   {card}
                 </RosterDrag>
-                {/* Another player here, or none: the old card fades out over
-                    the new one. */}
-                <FadingOver layerKey={String(id ?? '')} atOnce={atOnce}>
+                {/* Another player here, or none, or his name or jersey
+                    corrected: the old card fades out over the new one. */}
+                <FadingOver layerKey={`${id ?? ''}:${name}`} atOnce={atOnce}>
                   {card}
                 </FadingOver>
               </View>

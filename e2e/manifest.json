@@ -89106,7 +89106,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 25,
+      "minutes": 40,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -89146,7 +89146,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 25,
+      "minutes": 40,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -89186,7 +89186,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 25,
+      "minutes": 40,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -89226,7 +89226,47 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 25,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/roster-live/two-scorekeepers",
+      "file": "e2e/tests/scoring/roster-live/two-scorekeepers.e2e.ts"
+    },
+    {
+      "id": "scoring/roster-live/two-scorekeepers#other-team-shown-live",
+      "title": "Two scorekeepers on one game see each other’s rosters and pitches live",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/rosterLive.tsx",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/RosterSelector.tsx",
+        "src/app/scoring/RosterDrag.tsx",
+        "src/server/scoring/rosterWrites.ts",
+        "src/server/scoring/mergeConflicts.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "lineup-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -89266,7 +89306,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 25,
+      "minutes": 40,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -89306,7 +89346,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 25,
+      "minutes": 40,
       "guards": [],
       "faults": [],
       "manual": false,

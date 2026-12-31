@@ -1155,6 +1155,46 @@ export function lineupSideKey(setup: GameSetup, side: Side): string {
   return JSON.stringify([team.players, team.battingOrder, team.defense])
 }
 
+/**
+ * The lineups held until the play ends that name a side, each with that side's
+ * part of it alone: it can name the other side too, and list its people in
+ * another order.
+ */
+export function deferredFor(
+  session: GameState,
+  side: Side
+): NonNullable<GameState['deferredLineups']> {
+  const teamId = session.gameData.teams[side].id
+  return (session.deferredLineups ?? [])
+    .filter(({ effectiveSides, side: named }) =>
+      (effectiveSides ?? (named == null ? ['away', 'home'] : [named])).includes(
+        side
+      )
+    )
+    .map(queued => {
+      const own = { ...queued, effectiveSides: [side] }
+      if (own.setup == null) return own
+      const { players, sides } = own.setup
+      const team = {
+        ...sides[side],
+        players: [...sides[side].players].sort((a, b) => a - b)
+      }
+      return {
+        ...own,
+        setup: {
+          ...own.setup,
+          players: Object.fromEntries(
+            Object.entries(players).filter(
+              ([, player]) => player.teamId === teamId
+            )
+          ),
+          sides: { away: team, home: team },
+          tagOrder: []
+        }
+      }
+    })
+}
+
 const asTeam = asObject({
   logoUrl: asOptional(asNullable(asString)),
   id: asString,

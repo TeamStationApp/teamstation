@@ -128,6 +128,15 @@ export function rosterHand(value: RosterEntry['bats']): string {
         ? 'S'
         : '—'
 }
+/** The line under a card's name: his hands and his positions. */
+export const rosterDetails = (
+  row: Pick<EditRosterRow, 'bats' | 'throws' | 'positions'>
+): string =>
+  [
+    `B:${rosterHand(row.bats)}`,
+    `T:${rosterHand(row.throws)}`,
+    ...row.positions
+  ].join(' · ')
 export function editRosterLabel(row: EditRosterRow): string {
   return `${row.name}, ${row.jersey === '' ? 'no jersey number' : `jersey ${row.jersey}`}, bats ${row.bats ?? 'unknown'}, throws ${row.throws ?? 'unknown'}, ${row.positions.length === 0 ? '' : `positions ${row.positions.join(', ')}, `}${row.userId == null ? 'game-only player, ' : ''}edit settings`
 }

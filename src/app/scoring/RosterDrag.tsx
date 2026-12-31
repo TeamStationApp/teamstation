@@ -163,6 +163,11 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   // keyboard is let go, as Escape lets it go, and its insertion line goes.
   if (props.onReorder == null && grab != null) setGrab(undefined)
   if (props.onDropPlayer == null && hover !== false) setHover(false)
+  const grabbed = grab != null
+  useEffect(
+    () => (grabbed ? engine.grab(source) : undefined),
+    [engine, source, grabbed]
+  )
   // A keyboard drop moves no card before it, unlike a pointer drag, which
   // has made room by then. So each card of the list remembers where it was
   // drawn at the drop, and once the new order is laid out the cards that
@@ -627,6 +632,12 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
         if (childButton(event.target)) return
         if (!moved.current && props.disabled !== true) props.onTap?.()
         moved.current = false
+      }}
+      onBlur={event => {
+        // Left, the card is no longer held: the keys that would drop it or
+        // put it back no longer reach it. Its own buttons are still the card.
+        if (!event.currentTarget.contains(event.relatedTarget))
+          setGrab(undefined)
       }}
       onKeyUp={event => {
         // React Native Web's Modal also dismisses on keyup, after our keydown.

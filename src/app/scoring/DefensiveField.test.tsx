@@ -195,6 +195,54 @@ describe('compact defensive field', function () {
       host.remove()
     }
   })
+  it('fades out the old words of a fielder whose name or jersey is corrected, and of no other', async function () {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const draw = async (words: Record<number, string>): Promise<void> => {
+      await act(async () => {
+        root.render(
+          <ThemeProvider>
+            <RosterDragGroup>
+              <DefensiveField
+                positions={POSITIONS}
+                defense={{ P: 1, C: 2 }}
+                display={id => words[id]}
+                onPlace={() => undefined}
+                onClear={() => undefined}
+              />
+            </RosterDragGroup>
+          </ThemeProvider>
+        )
+      })
+    }
+    /** Every card drawn at a position, those on their way out last. */
+    const drawn = (position: string): string[] =>
+      [
+        ...host.querySelectorAll(`[data-testid="Defense ${position} card"]`)
+      ].map(each => each.textContent ?? '')
+    try {
+      await draw({ 1: '#7 Mookie Betts', 2: '#2 Will Smith' })
+      expect(drawn('P')).deep.equals(['P#7 Mookie Betts'])
+      await draw({ 1: '#7 Mookie Betts', 2: '#2 Will Smith' })
+      expect(drawn('P')).has.length(1)
+      for (const [old, now] of [
+        ['#7 Mookie Betts', '#50 Mookie Betts'],
+        ['#50 Mookie Betts', '#50 Shohei Ohtani']
+      ]) {
+        await draw({ 1: now, 2: '#2 Will Smith' })
+        expect(drawn('P')).to.have.members([`P${now}`, `P${old}`])
+        expect(drawn('C')).deep.equals(['C#2 Will Smith'])
+        await pass(400)
+        expect(drawn('P')).deep.equals([`P${now}`])
+      }
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
   it('never shrinks a card’s name: a name too wide for its card is cut, at the card’s own size', async function () {
     const host = document.createElement('div')
     document.body.appendChild(host)

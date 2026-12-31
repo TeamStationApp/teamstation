@@ -135,10 +135,12 @@ import {
   battingWarningKey,
   emptyDefensePlayers,
   fielderRefOf,
+  heldSides,
   lineupCountMessage,
   missingDefense,
   setupEditable,
   shortPlayerNames,
+  sideChangedSince,
   withRosterDetails,
   withUnchangedSidesFrom,
   withVisibleLineups
@@ -4034,8 +4036,20 @@ function ScoringPanel(props: {
     dispatch({ type: 'END_GAME' })
     closeSheet()
   }
-  const rosterConflict =
-    sheet === 'rosters' && rosterChanged && rosterLive.conflict
+  // Another device's change of a team he has left alone overwrites nothing:
+  // the open editor follows it, and Save Rosters keeps it.
+  const teamTaken = useMemo(() => {
+    const { base, draft, runners, nextBatter } = rosterInitial ?? {}
+    return (
+      rosterLive.conflict &&
+      base != null &&
+      draft != null &&
+      heldSides(base, draft, runners, nextBatter).some(side =>
+        sideChangedSince(base, state.session, side)
+      )
+    )
+  }, [rosterLive.conflict, rosterInitial, state.session])
+  const rosterConflict = sheet === 'rosters' && rosterChanged && teamTaken
   const notice = scoringNotice({
     held,
     rule: ruleNotice.notice,

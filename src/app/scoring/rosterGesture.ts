@@ -141,6 +141,37 @@ export class RosterGesture {
 
   private setHeld(held: boolean): void {
     for (const listener of this.heldListeners) listener(held)
+    this.tellBusy()
+  }
+
+  /** Told as `busy` changes. */
+  readonly busyListeners = new Set<(busy: boolean) => void>()
+  /** The cards grabbed from the keyboard, by their sources. */
+  private readonly grabs = new Set<string>()
+  private wasBusy = false
+  /**
+   * Whether a card is held, by a drag or by the keyboard's grab, or is on its
+   * way back to a place that has to stay where it was.
+   */
+  get busy(): boolean {
+    return this.active != null || this.grabs.size > 0 || this.returning.size > 0
+  }
+
+  private tellBusy(): void {
+    const { busy } = this
+    if (busy === this.wasBusy) return
+    this.wasBusy = busy
+    for (const listener of this.busyListeners) listener(busy)
+  }
+
+  /** A card is grabbed from the keyboard, until the function answered. */
+  grab(source: string): () => void {
+    this.grabs.add(source)
+    this.tellBusy()
+    return () => {
+      this.grabs.delete(source)
+      this.tellBusy()
+    }
   }
 
   /**
@@ -162,6 +193,14 @@ export class RosterGesture {
     if (this.returning.get(source)?.id !== id) return
     this.returning.delete(source)
     for (const listener of this.returnListeners) listener()
+    this.tellBusy()
+  }
+
+  /** The group is going: nothing is left to carry a card back. */
+  stopCarrying(): void {
+    this.carries = false
+    this.returning.clear()
+    this.tellBusy()
   }
 
   /** Where everything stands after a drag that changes no place. */
@@ -526,6 +565,7 @@ export class RosterGesture {
       this.reopenedAt = Date.now() + REOPEN_MS
       this.sendBack(rest, drag.moved)
       for (const listener of this.returnListeners) listener()
+      this.tellBusy()
     }
     return drag.moved
   }
