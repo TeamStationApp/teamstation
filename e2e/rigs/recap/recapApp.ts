@@ -206,11 +206,12 @@ export interface PillFrame {
 /**
  * What changes with a game's score or its end beside the recap, at once as it
  * always has: the card over the pills (its state, its names, records, totals
- * and button).
+ * and button). The status's box takes the width of what it says now, and draws
+ * nothing of its own.
  */
 export const GAME_CARD = [
   /^(FINAL|IN PROGRESS|Live|live|Live now|Replay)$/,
-  /^(game-hero-replay|settings-pill-tab)$/,
+  /^(game-hero-replay|game-hero-status|settings-pill-tab)$/,
   /^\d+$/,
   /^(Home|Away) · /,
   /^\d+ H · \d+ BB · /,
