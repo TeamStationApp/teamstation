@@ -10882,7 +10882,12 @@ describe('the phone outbox', function () {
      * first. The phone's own swap is queued behind it. `direct`: the save
      * was out at once, and answered only once the swap was queued.
      */
-    async function staleBehindSwap(direct: boolean): Promise<{
+    async function staleBehindSwap(
+      direct: boolean,
+      swaps: ReadonlyArray<'swap' | 'reset'> = ['reset'],
+      /** Told as the rebuilt save's answer sets out. */
+      onRebuilt: () => void = () => undefined
+    ): Promise<{
       p: ReturnType<typeof phone>
       saved: () => Promise<unknown>
       swapped: () => boolean
@@ -10938,7 +10943,9 @@ describe('the phone outbox', function () {
         }
         if (direct) await gate
         digest = 'D1'
-        return (sent.body as SaveChange).lineupsBase === digest
+        const taken = (sent.body as SaveChange).lineupsBase === digest
+        if (taken) onRebuilt()
+        return taken
           ? { body: events() }
           : refusal(409, 'conflict', 'Somebody else changed the lineups', {
               stale: true
@@ -10975,8 +10982,8 @@ describe('the phone outbox', function () {
       const flushed = session.flush()
       if (direct) await until(() => p.posts().length === 1)
       else await flushed
-      await p.client.queueSwap('g1', 'reset')
-      expect(p.rows()).length(2)
+      for (const swap of swaps) await p.client.queueSwap('g1', swap)
+      expect(p.rows()).length(1 + swaps.length)
       const drain = async (): Promise<void> => {
         p.clock.now += 120_000
         p.client.wakeOutbox(true)
@@ -11034,6 +11041,69 @@ describe('the phone outbox', function () {
         expect(rebuilt.key).not.equals(save.idempotency_key)
         expect((rebuilt.body as SaveChange).lineupsBase).equals('D1')
       })
+
+    for (const [behind, swaps] of [
+      ['no swap (control)', []],
+      ['a swap', ['swap']],
+      ['a Reset and Swap', ['reset']],
+      ['a Reset and Swap, then a swap', ['reset', 'swap']]
+    ] as const)
+      it(`keeps the game's plays on the sides the phone shows while a save refused for a coach's lineup is rebuilt with ${behind} behind it`, async function () {
+        const stored = (): unknown[] => {
+          const read = (key: string): Record<string, unknown> =>
+            JSON.parse(String(p.document(key)!.body)) as Record<string, unknown>
+          const events = read(eventsKey('g1'))
+          const { about, ...current } = events.currentPlay as CurrentPlay
+          // When it was written says nothing of whose sides it is on.
+          const { startTime: _written, ...rest } = about as unknown as Record<
+            string,
+            unknown
+          >
+          return [
+            read(gameKey('g1')).homeTeamId,
+            events.generation,
+            events.plays,
+            { ...current, about: rest }
+          ]
+        }
+        const during: unknown[][] = []
+        const { p, drain, letGo } = await staleBehindSwap(false, swaps, () =>
+          during.push(stored())
+        )
+        const before = stored()
+        expect(before[0]).equals(
+          swaps.length === 1 ? gameFixture.awayTeamId : gameFixture.homeTeamId
+        )
+        await letGo()
+        await drain()
+        expect(during).deep.equals([before])
+      })
+
+    it('keeps the phone’s own lineups digest on the plays, with a pitch behind the swap, while a save refused for a coach’s lineup is rebuilt', async function () {
+      const digest = (key: string, field: string): unknown =>
+        (JSON.parse(String(p.document(key)!.body)) as Record<string, unknown>)[
+          field
+        ]
+      const during: unknown[] = []
+      const { p, drain, letGo } = await staleBehindSwap(false, ['reset'], () =>
+        during.push(digest(eventsKey('g1'), 'lineupsDigest'))
+      )
+      const own = digest(lineupsKey('g1'), 'digest')
+      expect(own).match(/^local/)
+      await p.client.saveGameEvents('g1', {
+        plays: [play(0)],
+        remove: [],
+        currentPlay: null,
+        generation: 2,
+        scoringBase: null,
+        scoringMutation: { at: 9, id: 'after', revision: 0, frontier: 1 },
+        lineupsBase: String(own)
+      })
+      await letGo()
+      await drain()
+      // The rebuilt save's answer; the pitch's own, after the swap, follows.
+      expect(during[0]).equals(own)
+    })
 
     it('tells the scoring the head of a run carried was rejected', async function () {
       const s = scoringServer()
