@@ -110,33 +110,21 @@ export const HR_OVER_LIMIT = 'ts_hr_over_limit'
 export const AUTOMATIC_OUT = 'ts_automatic_out'
 
 /**
- * What a play's rules wrote in its TeamStation detail
- * (`teamStation.detail`): a two-strike foul that struck the batter out, and
- * the outs a limit added to end the half. An absent or malformed field reads
- * as absent.
+ * The outs the home run limit added to end the half, as the play's
+ * TeamStation detail (`teamStation.detail`) holds them. An absent or
+ * malformed field is none.
  */
-export function ruleDetail(play: unknown): {
-  foulOut: boolean
-  halfEndedBy: 'homeRunLimit' | null
-  outsAdded: number
-} {
+export function outsAddedBy(play: unknown): number {
   const stamp = isRecord(play) ? play.teamStation : null
   const detail = isRecord(stamp) && isRecord(stamp.detail) ? stamp.detail : {}
-  const halfEndedBy =
-    detail.halfEndedBy === 'homeRunLimit' ? detail.halfEndedBy : null
   const added = detail.outsAdded
-  return {
-    foulOut: detail.foulOut === true,
-    halfEndedBy,
-    outsAdded:
-      halfEndedBy != null &&
-      typeof added === 'number' &&
-      Number.isInteger(added) &&
-      added >= 1 &&
-      added <= 3
-        ? added
-        : 0
-  }
+  return detail.halfEndedBy === 'homeRunLimit' &&
+    typeof added === 'number' &&
+    Number.isInteger(added) &&
+    added >= 1 &&
+    added <= 3
+    ? added
+    : 0
 }
 
 /**
@@ -592,10 +580,9 @@ export function gameStatLines(
     const outsAtStart = outsBefore
     // The half still ends at 3 for the next play; the outs a limit added to
     // end it, and an automatic out's, are no pitcher's.
-    const detail = ruleDetail(play)
     const autoOut = eventType === AUTOMATIC_OUT
     const allOuts = outsAfter - outsBefore
-    const outsDelta = autoOut ? 0 : Math.max(0, allOuts - detail.outsAdded)
+    const outsDelta = autoOut ? 0 : Math.max(0, allOuts - outsAddedBy(play))
     outsBefore = outsAfter
 
     // An out made before a pitching change in the middle of a plate

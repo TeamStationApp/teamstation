@@ -1,4 +1,4 @@
-import type { GameRules } from '../gameRules/types'
+import { type GameRules, isSoftball } from '../gameRules/types'
 import { type CurrentPlay, type GumboPlay, isRealPlay } from '../gumboPlay'
 import { pitchCode } from '../pitchStrike'
 import type { Destination, ResultType, ScoringAction } from './actions'
@@ -1396,8 +1396,13 @@ function playActions(game: Converting, play: GumboPlay): void {
   // A walk comes from the count, as when scored: the balls it was not given
   // are added until the count awards it. One recorded with no pitch at all is
   // put at three balls first, so only its deciding ball is counted thrown,
-  // not four the scorer never recorded.
-  if (play.result.eventType === 'walk' && !inPlay) {
+  // not four the scorer never recorded. A softball batter hit by a pitch whom
+  // the document has on first walked there: the pitch that hit him is a ball.
+  const walked =
+    play.result.eventType === 'walk' ||
+    (play.result.eventType === 'hit_by_pitch' &&
+      isSoftball(rulesOf(game.state).rules))
+  if (walked && !inPlay) {
     const due = dueOf(game.state)
     const line = game.state.liveData.linescore
     if (

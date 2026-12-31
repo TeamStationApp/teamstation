@@ -36,9 +36,10 @@ function gameSettingText(
  * A softball game's rules, read only, in its Game Settings: the set and the
  * six settings as the game is scored by them. It grows in with their read;
  * a Baseball game has no such section. `revision` reads them again, once the
- * game's teams or division moved.
+ * game's teams or division moved. Memoized: its page draws again on every
+ * keystroke.
  */
-export function GameRulesSection({
+export const GameRulesSection = React.memo(function GameRulesSection({
   client,
   gameId,
   revision,
@@ -96,7 +97,7 @@ export function GameRulesSection({
       )}
     </Reveal>
   )
-}
+})
 
 const getStyles = cacheStyles((theme: Theme) => ({
   section: { gap: theme.rem(0.75) }

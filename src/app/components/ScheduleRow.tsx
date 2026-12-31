@@ -1,5 +1,5 @@
-import React, { useRef } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useLayoutEffect, useRef, useState } from 'react'
+import { Pressable, Text, View, type ViewStyle } from 'react-native'
 
 import type { OfficialResult } from '../../common/officialResult'
 import { officialStatus, scheduleDate } from '../screens/format'
@@ -55,6 +55,56 @@ export interface ScheduleRowProps {
   onPress?: () => void
 }
 
+interface BadgeShown {
+  label?: string
+  tone: BadgeTone
+}
+
+/**
+ * A row's badge, which fades and grows as it comes, goes or changes. Few on a
+ * list ever do, so one is a plain badge until then. Its motion is mounted on
+ * the badge as it stood and given the new one before that is painted.
+ */
+function RowBadge({
+  label,
+  tone,
+  boxStyle
+}: BadgeShown & { boxStyle: ViewStyle }): React.ReactElement | null {
+  const [first] = useState<BadgeShown>({ label, tone })
+  const [moves, setMoves] = useState(false)
+  const changed =
+    label !== first.label || (label != null && tone !== first.tone)
+  useLayoutEffect(() => {
+    if (changed) setMoves(true)
+  }, [changed])
+  const now: BadgeShown = moves ? { label, tone } : first
+  // Going, the badge is drawn as it last was.
+  const drawn = useRef({ label: '', tone })
+  if (now.label != null) drawn.current = { label: now.label, tone: now.tone }
+  const badge = <Badge label={drawn.current.label} tone={drawn.current.tone} />
+  if (!moves && !changed)
+    return label == null ? null : (
+      <View style={boxStyle} testID="schedule-badge">
+        {badge}
+      </View>
+    )
+  return (
+    <Reveal
+      eases
+      shown={now.label != null}
+      boxStyle={boxStyle}
+      testID="schedule-badge"
+    >
+      <InPlaceFade
+        id={`${drawn.current.tone} ${drawn.current.label}`}
+        anchor="end"
+      >
+        {badge}
+      </InPlaceFade>
+    </Reveal>
+  )
+}
+
 /**
  * One game on a schedule.
  *
@@ -107,9 +157,6 @@ export function ScheduleRow(props: ScheduleRowProps): React.ReactElement {
       : live
         ? 'live'
         : (result?.tone ?? 'neutral')
-  // Going, the badge is drawn as it last was.
-  const badge = useRef({ label: '', tone: badgeTone })
-  if (badgeLabel != null) badge.current = { label: badgeLabel, tone: badgeTone }
   const teams = second == null ? first : `${first} ${second}`
 
   const calendar = (
@@ -180,19 +227,7 @@ export function ScheduleRow(props: ScheduleRowProps): React.ReactElement {
         {props.isUmpire === true && !cancelled && (
           <Badge label="UMP" tone="umpire" />
         )}
-        <Reveal
-          eases
-          shown={badgeLabel != null}
-          boxStyle={styles.badge}
-          testID="schedule-badge"
-        >
-          <InPlaceFade
-            id={`${badge.current.tone} ${badge.current.label}`}
-            anchor="end"
-          >
-            <Badge label={badge.current.label} tone={badge.current.tone} />
-          </InPlaceFade>
-        </Reveal>
+        <RowBadge label={badgeLabel} tone={badgeTone} boxStyle={styles.badge} />
       </View>
       {second != null && (
         <Text style={styles.team} numberOfLines={1}>

@@ -1819,6 +1819,39 @@ describe('forfeiting a game', function () {
     return said
   }
 
+  it('frees the rules of a game whose only pitch was taken back under its forfeit, once that is undone, and keeps a scored game’s', async function () {
+    const locked = async (id: string): Promise<boolean> =>
+      (
+        await f.h.db
+          .selectFrom('games')
+          .select(['locked_at', 'locked_rules', 'home_division_id'])
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).locked_at != null
+    const id = await makeGame({
+      home: TEAMS.home.id,
+      away: TEAMS.away.id,
+      divisionId: f.playoffs
+    })
+    const session = await open(id)
+    await score(session, session => [confirmed(session), ball])
+    expect(await locked(id)).equals(true)
+    expect((await forfeit(id, { both: true }, LEAGUE_ADMIN)).status).equals(200)
+    expect(session.undo()).not.equals(null)
+    await session.flush()
+    expect(session.problem).equals(null)
+    expect(await locked(id), 'held under the forfeit').equals(true)
+    expect((await undo(id, LEAGUE_ADMIN)).status).equals(200)
+    expect(await locked(id)).equals(false)
+
+    const scored = await scoredGame()
+    expect(
+      (await forfeit(scored.id, { both: true }, LEAGUE_ADMIN)).status
+    ).equals(200)
+    expect((await undo(scored.id, LEAGUE_ADMIN)).status).equals(200)
+    expect(await locked(scored.id)).equals(true)
+  })
+
   it('lets an admin of either team’s division or its league forfeit a game a person made, undo it, and replace the other’s forfeit', async function () {
     const w = await between()
     // Filed in either team's division.

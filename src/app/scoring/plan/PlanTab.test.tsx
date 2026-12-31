@@ -1150,6 +1150,28 @@ describe('the game plan tab', function () {
     expect(byId('Plan pick SF')).equals(null)
   })
 
+  it('takes SF typed and pasted for a ten-fielder team, and names it in a refusal', async function () {
+    await mount({ context: { ...NO_RULES, gameRules: ipride() } })
+    await press(cell(2, 1))
+    await key('s')
+    await key('f')
+    expect(cells()[1][0]).equals('SF')
+    await press(cell(2, 2))
+    await clipboard('paste', 'sf')
+    expect(cells()[1][1]).equals('SF')
+    await clipboard('paste', 'X')
+    expect(byId('Plan refusal')!.textContent).includes('RF, SF, DH')
+  })
+
+  it('refuses SF for a Baseball team, and does not name it', async function () {
+    await mount()
+    await press(cell(2, 2))
+    await clipboard('paste', 'SF')
+    expect(cells()[1][1]).equals('')
+    expect(byId('Plan refusal')!.textContent).includes('SF is not a position')
+    expect(byId('Plan refusal')!.textContent).not.includes('RF, SF')
+  })
+
   it('lists SF among a ten-fielder inning’s missing positions', async function () {
     await mount({
       context: ruled({}, { gameRules: ipride() }),

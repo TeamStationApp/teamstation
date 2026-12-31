@@ -6,7 +6,7 @@ import { pregameRecord } from '../../common/scoring/sideSwap'
 import { foldsAlike } from '../../common/servedGameRules'
 import type { Database } from '../db/database'
 import { type ResolvedGame, resolvedGame } from './loadGameRules'
-import { type LockColumns, lockedRulesOf } from './lockedRules'
+import { isLocked, type LockColumns, lockedRulesOf } from './lockedRules'
 
 /**
  * A game's rules are locked in the transaction that first stores anything
@@ -128,6 +128,30 @@ export async function lockGameRules(
   // Somebody else locked it since `held`, or since the read above.
   const since = await read()
   return (since == null ? null : lockedRulesOf(gameId, since)) ?? rules
+}
+
+/**
+ * Clears the game's lock when it stores nothing scored, for a write that
+ * leaves its plays alone. A game with any keeps it.
+ */
+export async function releaseUnscored(
+  trx: Kysely<Database>,
+  gameId: string
+): Promise<void> {
+  const game = await trx
+    .selectFrom('games')
+    .select(['currentPlay', 'locked_rules', 'locked_at'])
+    .where('id', '=', gameId)
+    .executeTakeFirst()
+  if (game == null || !isLocked(game)) return
+  const plays = await trx
+    .selectFrom('events')
+    .select('id')
+    .where('gameId', '=', gameId)
+    .limit(1)
+    .execute()
+  if (!storesScoring(plays, game.currentPlay))
+    await releaseGameRules(trx, gameId)
 }
 
 /** Clears the game's lock, so the next first pitch locks afresh. */

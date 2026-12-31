@@ -5,8 +5,7 @@ import { useTheme } from '../theme/ThemeContext'
 
 /**
  * The gap between a notice card's lines and its row of actions: the card
- * dropped from the top of the scoring screen (the plan sync card, the rules
- * card).
+ * dropped from the top of the scoring screen (the plan sync card).
  */
 export const NOTICE_CARD_GAP = 10
 
@@ -41,8 +40,7 @@ export function NoticeCardActions({
 
 /**
  * One of a notice card's actions: its words alone (Accept, Dismiss), or
- * `filled`, the card's main action on the safe colour (Try again, Game
- * rules).
+ * `filled`, the card's main action on the safe colour (Try again).
  */
 export function NoticeCardAction({
   label,

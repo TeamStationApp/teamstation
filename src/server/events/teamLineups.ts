@@ -29,6 +29,7 @@ import type { SideTeams } from '../../common/scoring/teamRecord'
 import { teamsOfRow } from '../../common/teamLists'
 import type { Database } from '../db/database'
 import { loadGameRules } from '../gameRules/loadGameRules'
+import { type LockColumns, lockedRulesOf } from '../gameRules/lockedRules'
 import { fenceDistanceFor } from '../games/fenceDistance'
 import { resolveGumboIds } from '../scoring/gumboIds'
 import { namesMergedAccounts, resolveScoringGame } from '../scoring/openRow'
@@ -39,10 +40,18 @@ import { readPlays } from './postPlays'
 
 type Trx = Kysely<Database>
 
-/** A game's teams, as the replay names them, and the rules it folds with. */
+/**
+ * A game's teams, as the replay names them, and the rules it folds with. A
+ * caller of many games hands over each one's lock with its row, and only one
+ * not locked yet has its rules read.
+ */
 export async function lineupContext(
   db: Trx,
-  game: { id: string; home_team_id: string; away_team_id: string }
+  game: {
+    id: string
+    home_team_id: string
+    away_team_id: string
+  } & Partial<LockColumns>
 ): Promise<LineupContext> {
   const rows = await db
     .selectFrom('teams')
@@ -58,7 +67,11 @@ export async function lineupContext(
       home: { id: game.home_team_id, name: nameOf(game.home_team_id) }
     },
     fenceDistanceFt: await fenceDistanceFor(db, game.id),
-    rules: await loadGameRules(db, game.id)
+    rules:
+      lockedRulesOf(game.id, {
+        locked_rules: game.locked_rules ?? null,
+        locked_at: game.locked_at ?? null
+      }) ?? (await loadGameRules(db, game.id))
   }
 }
 
@@ -78,7 +91,7 @@ export async function gameLineups(
     away_team_id: string
     currentPlay: unknown
     pregame?: unknown
-  },
+  } & Partial<LockColumns>,
   options: { reader?: Reader } = {}
 ): Promise<Record<Side, TeamSideLineups>> {
   const context = await lineupContext(db, game)
@@ -119,7 +132,7 @@ export async function lineupsAnswer(
 }
 
 /** The game row's fields `lineupsAnswer` reads the lineups from. */
-export interface LineupsGame {
+export interface LineupsGame extends Partial<LockColumns> {
   id: string
   home_team_id: string
   away_team_id: string

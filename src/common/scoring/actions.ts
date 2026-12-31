@@ -198,7 +198,7 @@ export const BASE_RUNNING_KINDS = [
 ] as const
 export type BaseRunningKind = (typeof BASE_RUNNING_KINDS)[number]
 
-/** `illegal_pitch` is softball's: a ball, and a base for each runner as the rules say. */
+/** `illegal_pitch` is softball's: a ball, and no runner moves. */
 export const BATTERY_KINDS = [
   'wild_pitch',
   'passed_ball',
@@ -618,9 +618,8 @@ export function dictatedAction(
  * files the batter's row on a fielder's choice whose putout made the third
  * out. 8 keeps the runners on an override that leaves out the bases
  * (`keepBases`). 9 plays a game by its rules: the count, two-strike calls, a
- * hit batter as a ball or strike, bunts, illegal pitches, the home-run and run
- * limits, the extra-inning runner the rules place, and whom he is charged to,
- * and the automatic outs of empty spots in the order.
+ * hit batter as a ball or strike, bunts, illegal pitches, the home-run
+ * limit, and the automatic outs of empty spots in the order.
  */
 export const FOLD_VERSION = 9
 
@@ -1318,7 +1317,7 @@ function batteryDescription(kinds: readonly BatteryKind[]): string {
     ? ', and where each runner went'
     : ''
   const illegal = kinds.includes('illegal_pitch')
-    ? ' On an illegal pitch the game adds the ball and moves the runners as the rules say.'
+    ? ' On an illegal pitch the game adds the ball, and no runner moves.'
     : ''
   return `${listed.charAt(0).toUpperCase()}${listed.slice(1)}${advances}.${illegal}`
 }

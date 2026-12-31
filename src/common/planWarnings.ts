@@ -206,8 +206,8 @@ export function planWarnings(input: PlanWarningsInput): PlanWarning[] {
     rules.startingBatteryExemptFromMinimums && battery.has(row.key)
   const sittingExempt = (row: { key: string }): boolean =>
     rules.startingBatteryExemptFromSitting && battery.has(row.key)
-  // 1B, 2B, SS and 3B are always infield, and LF, CF and RF outfield; P
-  // and C are as the rules say.
+  // 1B, 2B, SS and 3B are always infield, and LF, CF, RF and a ten-fielder
+  // team's SF outfield; P and C are as the rules say.
   const infieldSet = new Set<string>([
     '1B',
     '2B',
@@ -218,6 +218,7 @@ export function planWarnings(input: PlanWarningsInput): PlanWarning[] {
   ])
   const outfieldSet = new Set<string>([
     ...OUTFIELD_POSITIONS,
+    ...(positions.includes('SF') ? ['SF'] : []),
     ...(rules.catcherCountsAs === 'outfield' ? ['C'] : [])
   ])
   const infield = (cell: Judged): boolean =>

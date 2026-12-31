@@ -6,7 +6,8 @@ import { rulesOf } from '../../common/scoring/gameRules'
 import {
   EMPTY_SPOT,
   isEmptySpot,
-  isSelfPitch
+  isSelfPitch,
+  positionsFor
 } from '../../common/scoring/state'
 import { asGumboId } from '../../common/userId'
 import type { GameChangerLineup, GameChangerPlayer } from './lineupQrCodec'
@@ -38,9 +39,20 @@ export const FIELD_CODES: Readonly<Record<number, Position>> = {
   10: 'SS'
 }
 
-/** The place a code puts a player on the field; Roamer, EH and DH have none. */
-export function fieldPosition(code: number): Position | undefined {
-  return FIELD_CODES[code >= 100 ? code - 100 : code]
+/** GameChanger's Roamer, the short fielder of a team that fields ten. */
+export const ROAMER = 9
+
+/**
+ * The place a code puts a player on the field, among the `fielded` ones; EH
+ * and DH have none, nor the Roamer of a team that fields nine.
+ */
+export function fieldPosition(
+  code: number,
+  fielded: readonly Position[]
+): Position | undefined {
+  const place = code >= 100 ? code - 100 : code
+  if (place === ROAMER) return fielded.includes('SF') ? 'SF' : undefined
+  return FIELD_CODES[place]
 }
 
 export interface LineupQrResult {
@@ -308,8 +320,9 @@ export async function applyLineupQr(
     const holder = team.defense[position]
     if (holder != null && scanned.has(holder)) team.defense[position] = null
   }
+  const fielded = positionsFor(rulesOf(state).rules)
   for (const { id, scanned: player } of [...batters, ...fielders]) {
-    const position = fieldPosition(player.p)
+    const position = fieldPosition(player.p, fielded)
     if (position == null) continue
     // A scanned player who already took this place (a half-built code can
     // name two pitchers) loses it to the later one but stays in the order.
@@ -324,7 +337,7 @@ export async function applyLineupQr(
     for (const position of Object.keys(team.defense) as Position[])
       if (team.defense[position] === id) team.defense[position] = null
   }
-  // A fielder who does not bat and found no place (a Roamer, or a place a
+  // A fielder who does not bat and found no place (a nine's Roamer, or a place a
   // later player took) is on the bench, and is counted there.
   const fielding = new Set(Object.values(team.defense))
   for (const { id } of fielders)

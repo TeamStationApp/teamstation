@@ -10,8 +10,8 @@ import {
   type ChargedPlay,
   eventTypeCounts,
   gameStatLines,
-  type PlayerGameLine,
-  ruleDetail
+  outsAddedBy,
+  type PlayerGameLine
 } from './gumboStats'
 
 const teams = { homeTeamId: 'home', awayTeamId: 'away' }
@@ -1674,11 +1674,7 @@ describe('gameStatLines counts what softball’s rules make', function () {
         JSON.stringify(marker)
       ).equals(3)
     }
-    expect(ruleDetail({ teamStation: 'nothing' })).deep.equals({
-      foulOut: false,
-      halfEndedBy: null,
-      outsAdded: 0
-    })
+    expect(outsAddedBy({ teamStation: 'nothing' })).equals(0)
   })
 
   it('counts an illegal pitch for its runners only', function () {

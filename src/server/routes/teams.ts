@@ -833,7 +833,7 @@ export function teamRoutes(
         // The rules the game folds with: its locked ones once it has stored
         // anything scored, else what it resolves to today. A scorer also
         // reads those of the two teams the other way round.
-        ...(await gameRulesBothWays(db, gameId, mayScore)),
+        ...(await gameRulesBothWays(db, game, mayScore)),
         assignedRoles: {
           away: assigned?.get(game.away_team_id)?.get(actor!.userId) ?? [],
           home: assigned?.get(game.home_team_id)?.get(actor!.userId) ?? []

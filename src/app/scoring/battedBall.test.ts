@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import type { BallInPlayAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import type { Position } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
@@ -517,5 +518,38 @@ describe('a home run under a home-run limit', function () {
     )
     expect(landed(initial()).pendingPlay?.fielder).equals(undefined)
     expect(result(hit(inPark))).equals('home_run')
+  })
+})
+
+describe('a corner outfielder tapped where he is drawn', function () {
+  const placedAt = (
+    id: number,
+    from: { x: number; z: number },
+    rules = softballGame()
+  ): unknown => {
+    const start = initial()
+    start.session.gameData.rules = rules
+    const located = scoringReducer(
+      scoringReducer(start, { type: 'OUTCOME', outcome: 'Ball Caught' }),
+      { type: 'FIELDER', id, point: from, generation: 0 }
+    )
+    return located.pendingPlay?.location
+  }
+
+  it('fields the ball where he plays, in baseball and softball', function () {
+    for (const rules of [BASEBALL_GAME_RULES, softballGame()])
+      for (const [id, side] of [
+        [16, -1],
+        [18, 1]
+      ])
+        for (const slip of [0, 0.3])
+          expect(
+            placedAt(id, { x: side * 39.6 + slip, z: -77.8 }, rules)
+          ).deep.equals({ x: side * 44, z: -69 })
+  })
+
+  it('keeps the point of one dragged, and every other fielder’s tap', function () {
+    expect(placedAt(16, { x: -39.6, z: -75 })).deep.equals({ x: -39.6, z: -75 })
+    expect(placedAt(14, { x: -20, z: -60 })).deep.equals({ x: -20, z: -60 })
   })
 })

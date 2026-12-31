@@ -1115,6 +1115,42 @@ describe('Coach Game (U25)', function () {
     }
   })
 
+  it('keeps an empty spot in the order through a refused save, and saves it again', async function () {
+    const rules = softballGame({ missingBatter: 'out' })
+    const held = server({ rules })
+    const store = memoryStore()
+    const scored = await ScoringSession.open(store, held.game.id, {
+      gamePk: held.game.id,
+      teams: teamsOf(held.game),
+      setup: startingSetup(held.game, roster('away'), roster('home')),
+      rules
+    })
+    const setup = setupOf(scored.resumable().state)
+    setup.sides.home.battingOrder[1] = EMPTY_SPOT
+    const applied = scored.apply({ type: 'lineup', kind: 'roster', setup })
+    expect(applied.problems, JSON.stringify(applied.problems)).deep.equals([])
+    await scored.flush()
+    held.client.gameEvents = async () => {
+      held.reads.events++
+      return store.games.get(held.game.id)!
+    }
+    held.answer = async () => {
+      throw new HttpError('conflict', 'Finish the current play first')
+    }
+    await coach(held)
+    await stageChange()
+    for (const saves of [1, 2]) {
+      await click('Save Rosters')
+      await waitFor(
+        () =>
+          held.saved.length === saves &&
+          document.body.textContent!.includes('Finish the current play first'),
+        'the refusal'
+      )
+      expect(held.saved.at(-1)!.battingOrder).includes(EMPTY_SPOT)
+    }
+  })
+
   it('keeps a later save on screen when an earlier one is refused, and reads the server’s lineups', async function () {
     const held = server()
     let refuse!: () => void

@@ -10338,6 +10338,59 @@ describe('the phone outbox', function () {
       expect(await scored()).equals(undefined)
     })
 
+    it('reads one queued row for the rules of a game whose newest save was scored, however many wait', async function () {
+      // The reads of each transaction that asks for a chain's newest row.
+      const asks: string[][] = []
+      const r = await rig({}, IPRIDE_C, store => ({
+        ...store,
+        atomically: async work =>
+          await store.atomically(async tx => {
+            const reads: string[] = []
+            const done = await work({
+              ...tx,
+              outbox: async () => {
+                reads.push('all')
+                return await tx.outbox()
+              },
+              newestOf: async (chain, seq) => {
+                reads.push('one')
+                return await tx.newestOf(chain, seq)
+              }
+            })
+            if (reads.includes('one')) asks.push(reads)
+            return done
+          })
+      }))
+      await r.save({ rules: IPRIDE_A, scoringMutation: mutation(1) })
+      await r.save({
+        plays: [play(2)],
+        rules: IPRIDE_A,
+        scoringBase: mutation(1),
+        scoringMutation: mutation(2)
+      })
+      await r.p.client.saveLineups('g1', lineupSave('D0'))
+      asks.splice(0)
+      expect(await r.p.client.scoredRules('g1')).deep.equals(IPRIDE_A)
+      // The lineup save ahead of it, then the newest scored save.
+      expect(asks).deep.equals([['one', 'one']])
+    })
+
+    it('lets go of an older read of a game’s rules when the game is read with others, and keeps the same ones', async function () {
+      const r = await rig()
+      const answer = (rules: GameRulesForGame): object => ({
+        locked: false,
+        rules,
+        summary: 'iPride'
+      })
+      r.reads['/games/g1/rules'] = answer(IPRIDE_C)
+      await r.p.client.gameRules('g1')
+      await r.p.client.serverRead('/games/g1')
+      expect(r.p.document(gameRulesKey('g1'))).not.equals(undefined)
+      r.reads['/games/g1'] = detailWith(IPRIDE_A)
+      await r.p.client.serverRead('/games/g1')
+      expect(r.p.document(gameRulesKey('g1'))).equals(undefined)
+    })
+
     it('writes the swapped game with no rules, on the phone and in its answer', async function () {
       const r = await rig()
       const { swapped } = await r.p.client.queueSwap('g1', 'swap')

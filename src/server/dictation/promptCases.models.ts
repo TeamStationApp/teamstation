@@ -2133,6 +2133,35 @@ async function sayIpride(state: GameState, said: string): Promise<Turn> {
       ).deep.equals(['pitch F'])
     })
 
+    it('credits "Flies out to the short fielder." to the short fielder, with no direction made up', async function () {
+      const state = iprideGame({})
+      const SHORT_FIELDER = 19
+      const left = state.liveData.linescore.defense.LF!
+      state.gameData.players[SHORT_FIELDER] = {
+        ...state.gameData.players[left.id],
+        id: SHORT_FIELDER,
+        fullName: 'Mookie Betts',
+        jersey: '50'
+      }
+      state.liveData.linescore.defense.SF = playerRef(state, SHORT_FIELDER)
+      const turn = await sayIpride(state, 'Flies out to the short fielder.')
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      const ball = actions.find(action => action.type === 'ballInPlay')
+      expect(ball?.type === 'ballInPlay' && ball.fielder, dumped).equals(
+        SHORT_FIELDER
+      )
+      expect(
+        actions.some(
+          action =>
+            action.type === 'result' &&
+            action.eventType === 'field_out' &&
+            action.outBy === 'catch'
+        ),
+        dumped
+      ).equals(true)
+    })
+
     it('scores "Illegal pitch." as the illegal pitch, not a balk', async function () {
       const turn = await sayIpride(
         iprideGame({ runnerOnFirst: true }),

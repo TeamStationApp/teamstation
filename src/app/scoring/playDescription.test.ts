@@ -1195,6 +1195,24 @@ describe('the history counts by the game’s rules', function () {
     expect(told(game(), hit)?.primary).equals('Chase L. hit by pitch')
   })
 
+  it('under iPride C, an illegal pitch is a ball, and ball four walks him', function () {
+    const illegal: ScoringAction = {
+      type: 'batteryEvent',
+      kind: 'illegal_pitch'
+    }
+    expect(told(iprideGame([1, 1]), illegal)).deep.equals({
+      primary: 'Illegal pitch'
+    })
+    expect(told(iprideGame([3, 1]), illegal)).deep.equals({
+      primary: 'Chase L. walks',
+      secondary: 'On illegal pitch'
+    })
+    expect(told(iprideGame([2, 1]), pitch('B'), illegal)).deep.equals({
+      primary: 'Chase L. walks',
+      secondary: 'On ball, illegal pitch'
+    })
+  })
+
   it('under iPride C, each finished at-bat with a hit batter in it says how it ended', function () {
     const opening = iprideGame([1, 1]).session
     const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }

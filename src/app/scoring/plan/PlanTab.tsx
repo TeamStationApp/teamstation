@@ -27,6 +27,7 @@ import {
   type PlanCell,
   planCellEntry,
   planCellOf,
+  planCellsFor,
   planHasPositions,
   planPositionErrors,
   removeInning
@@ -629,16 +630,24 @@ function PlanSheet({
     highlight.inning < aligned.innings
       ? highlight
       : undefined
+  const gridCells = planCellsFor(gameRules)
   const focusGrid = (): void => {
     ;(grid.current as unknown as { focus: () => void } | null)?.focus()
   }
   const refuse = (at: PlanCellAddress, text: string): void => {
     setRefused({ ...at })
-    setRefusal(sprintf(lstrings.plan_refused, text))
+    setRefusal(
+      sprintf(
+        gridCells.includes('SF')
+          ? lstrings.plan_refused_ten
+          : lstrings.plan_refused,
+        text
+      )
+    )
   }
   /** The letter being typed, written as it stands: C is the catcher. */
   const finishEditing = (): void => {
-    const cell = planCellOf(editing)
+    const cell = planCellOf(editing, gridCells)
     if (lit != null && editing !== '' && cell != null) setCell(lit, cell)
     setEditing('')
   }
@@ -698,7 +707,7 @@ function PlanSheet({
     }
     if (event.key.length !== 1) return
     event.preventDefault()
-    const entry = planCellEntry(editing, event.key)
+    const entry = planCellEntry(editing, event.key, gridCells)
     if ('commit' in entry) {
       setEditing('')
       // Typed whole, the picture has done its part, and no longer covers
@@ -723,7 +732,7 @@ function PlanSheet({
     if (lit == null) return
     event.preventDefault()
     const text = (event.clipboardData?.getData('text') ?? '').trim()
-    const cell = planCellOf(text)
+    const cell = planCellOf(text, gridCells)
     setEditing('')
     if (cell == null) refuse(lit, text)
     else {

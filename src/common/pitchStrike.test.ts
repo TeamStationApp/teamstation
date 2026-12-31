@@ -114,3 +114,10 @@ describe('recorded deliveries', function () {
     expect(pitchCall({ isStrike: true })).equals('strike')
   })
 })
+
+describe('a strikeout on the batter’s own ball', function () {
+  it('is not a strikeout looking', function () {
+    expect(strikeoutLooking({ call: { code: 'U' } })).equals(0)
+    expect(strikeoutLooking({ call: { code: 'C' } })).equals(1)
+  })
+})

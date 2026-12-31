@@ -20,6 +20,7 @@ import {
 } from '../../migrate/testDatabase'
 import { gameOf, ipride, usaSoftball } from '../../test/softballRules'
 import type { Database } from '../db/database'
+import { lineupContext } from '../events/teamLineups'
 import { groupLevels } from './chain'
 import {
   gameRulesBothWays,
@@ -161,6 +162,21 @@ describe('a game’s Game Rules, through each team’s division chain', function
       .executeTakeFirstOrThrow()
   const teamRules = async (id: string): Promise<GameRules> =>
     resolveGameRules(await groupLevels(live(), { kind: 'team', id })).rules
+
+  /** As the game's page asks, with the row it read. */
+  const bothWays = async (
+    id: string,
+    scores: boolean
+  ): ReturnType<typeof gameRulesBothWays> =>
+    await gameRulesBothWays(
+      live(),
+      await live()
+        .selectFrom('games')
+        .selectAll()
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow(),
+      scores
+    )
 
   it('takes the home team’s rules, and each side’s limit through the division it plays in', async function () {
     const { rules, divisions } = await resolvedGame(live(), 'gam_across')
@@ -368,9 +384,9 @@ describe('a game’s Game Rules, through each team’s division chain', function
           'update games set home_run_rule = $1, cross_division_id = $2 where id = $3',
           [answer, cross ?? null, id]
         )
-        const both = await gameRulesBothWays(live(), id, true)
+        const both = await bothWays(id, true)
         expect(both.rules).deep.equals(await loadGameRules(live(), id))
-        expect(await gameRulesBothWays(live(), id, false)).deep.equals({
+        expect(await bothWays(id, false)).deep.equals({
           rules: both.rules
         })
         // As the swap writes the row.
@@ -392,27 +408,42 @@ describe('a game’s Game Rules, through each team’s division chain', function
     await team('tem_ball_one')
     await team('tem_ball_two')
     await game('gam_ways_ball', 'tem_ball_one', 'tem_ball_two', null)
-    expect(await gameRulesBothWays(live(), 'gam_ways_ball', true)).deep.equals({
+    expect(await bothWays('gam_ways_ball', true)).deep.equals({
       rules: BASEBALL_GAME_RULES
     })
     await lockGameRules(live(), 'gam_ways_ball', null)
-    expect(await gameRulesBothWays(live(), 'gam_ways_ball', true)).deep.equals({
+    expect(await bothWays('gam_ways_ball', true)).deep.equals({
       rules: BASEBALL_GAME_RULES
     })
 
     await game('gam_ways_lock', 'tem_home', 'tem_away', 'div_a')
     const posted = gameOf(ipride({ homeRunLimit: 2 }))
     await lockGameRules(live(), 'gam_ways_lock', posted)
-    const locked = await gameRulesBothWays(live(), 'gam_ways_lock', true)
+    const locked = await bothWays('gam_ways_lock', true)
     expect(locked.rules).deep.equals(posted)
     expect(locked.swappedRules?.homeRunLimit).deep.equals({ home: 3, away: 5 })
-    let missing: unknown
-    await gameRulesBothWays(live(), 'gam_none', true).catch(
-      (error: unknown) => {
-        missing = error
-      }
-    )
-    expect(missing).instanceOf(HttpError)
+  })
+
+  it('takes a lineup’s rules from the lock its row carries, reading none, and reads those of a game not locked', async function () {
+    await game('gam_context', 'tem_home', 'tem_away', 'div_a')
+    const row = {
+      id: 'gam_context',
+      home_team_id: 'tem_home',
+      away_team_id: 'tem_away'
+    }
+    const own = await loadGameRules(live(), row.id)
+    expect((await lineupContext(live(), row)).rules).deep.equals(own)
+    // Not the game's: only the row handed over says so.
+    const held = gameOf(ipride({ homeRunLimit: 7 }))
+    expect(
+      (
+        await lineupContext(live(), {
+          ...row,
+          locked_rules: held,
+          locked_at: new Date(0)
+        })
+      ).rules
+    ).deep.equals(held)
   })
 
   it('takes the game’s division for a guest team', async function () {

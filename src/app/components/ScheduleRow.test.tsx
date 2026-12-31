@@ -100,6 +100,28 @@ describe('ScheduleRow', function () {
       badges.filter(each => !going.includes(each)).map(each => each.textContent)
     ).deep.equals(['DBL FORFEIT'])
   })
+  it('draws a badge that never changed as a plain one, and fades in one that comes later', async function () {
+    const container = await render(row())
+    const badge = (): Element =>
+      container.querySelector('[data-testid="schedule-badge"]')!
+    expect(badge().children).has.length(1)
+    expect(badge().firstElementChild!.getAttribute('data-testid')).equals(
+      'settings-pill-badge'
+    )
+    await act(async () => {
+      root!.unmount()
+    })
+    const later = await render(
+      row({ status: 'scheduled', awayScore: null, homeScore: null })
+    )
+    expect(later.querySelector('[data-testid="schedule-badge"]')).equals(null)
+    await act(async () => {
+      root!.render(<ThemeProvider>{row()}</ThemeProvider>)
+    })
+    expect(
+      later.querySelector('[data-testid="settings-pill-badge"]')!.textContent
+    ).equals('4–0')
+  })
   it('draws no badge for a game with nothing to say', async function () {
     const container = await render(
       row({ status: 'scheduled', awayScore: null, homeScore: null })

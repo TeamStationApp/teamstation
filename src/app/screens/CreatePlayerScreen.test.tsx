@@ -7,8 +7,11 @@ import { AccessibilityInfo, Platform, TextInput } from 'react-native'
 
 import { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import type { GameRules } from '../../common/gameRules/types'
 import type { NewRosterPlayer } from '../../common/playerSettings'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
+import { ipride } from '../../test/softballRules'
 import {
   createModalPresence,
   type ModalPresence,
@@ -155,7 +158,8 @@ function pending(): {
 
 async function open(
   create: (teamId: string, body: NewRosterPlayer) => Promise<void> = async () =>
-    undefined
+    undefined,
+  rules: GameRules = BASEBALL_GAME_RULES.rules
 ): Promise<{
   sent: unknown[]
   created: Array<[string, boolean]>
@@ -169,6 +173,7 @@ async function open(
   const sent: unknown[] = []
   const created: Array<[string, boolean]> = []
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
+  client.teamRules = async () => ({ rules })
   client.createRosterPlayer = async (teamId, body) => {
     sent.push({ teamId, body })
     await create(teamId, body)
@@ -217,6 +222,25 @@ describe('team settings Create Player', function () {
     document.body.innerHTML = ''
     for (const put of restore.reverse()) put()
     restore = []
+  })
+
+  it('offers SF to a team that fields ten and saves it, and not to a Baseball team', async function () {
+    const { sent } = await open(undefined, ipride())
+    await type('First name', 'Mookie')
+    await type('Last name', 'Betts')
+    await click('Player position SF')
+    await click('Create Player')
+    expect(sent).has.length(1)
+    expect((sent[0] as { body: NewRosterPlayer }).body.positions).deep.equals([
+      'SF'
+    ])
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    document.body.innerHTML = ''
+    await open()
+    expect(node('Player position SF')).equals(null)
   })
 
   it('creates the player from the form, and says so on the way back', async () => {

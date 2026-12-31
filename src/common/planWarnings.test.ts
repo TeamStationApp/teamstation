@@ -700,6 +700,18 @@ describe('plan warnings', function () {
       ).deep.equals([{ level: 'red', players: [RUTH] }])
     })
 
+    it('counts SF innings toward the outfield for a team that fields ten', function () {
+      const outfield = {
+        requireMinimumOutfield: true,
+        outfieldInningsRequired: 2
+      }
+      expect(warnings([['SF', 'SF', 'P']], outfield, TEN)).deep.equals([])
+      expect(
+        of(warnings([['SF', 'SF', 'P']], outfield), 'requireMinimumOutfield')
+          .length
+      ).equals(1)
+    })
+
     it('counts a row’s SF innings as fielded for a team that fields ten', function () {
       expect(warnings([['SF', 'SF', '']], inInnings(2), TEN)).deep.equals([])
       expect(

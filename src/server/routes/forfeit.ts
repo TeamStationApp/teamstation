@@ -29,6 +29,7 @@ import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { loadGameRules } from '../gameRules/loadGameRules'
+import { releaseUnscored } from '../gameRules/lock'
 import {
   OFFICIAL_CLEARED,
   OFFICIAL_COLUMNS,
@@ -491,6 +492,9 @@ export function forfeitRoutes(db: Kysely<Database>): Router {
             }))
             .where('id', '=', gameId)
             .execute()
+          // The first pitch taken back under the forfeit left the rules
+          // locked with nothing scored: they are free again without it.
+          await releaseUnscored(trx, gameId)
         })
       )
     })

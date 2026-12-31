@@ -6,6 +6,7 @@ import type { PlayerFormValue } from '../../common/playerForm'
 import type { PlayerPosition } from '../../common/playerSettings'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
+import { InPlaceFade } from './InPlaceFade'
 import { PositionFieldPicker } from './PositionFieldPicker'
 import { TextField } from './TextField'
 import { useEasedPill } from './useEased'
@@ -246,18 +247,23 @@ export function PlayerForm({
           <Text style={label}>
             {lstrings.player_form_positions.toUpperCase()}
           </Text>
-          <PositionFieldPicker
-            positions={value.positions}
-            offered={offeredPositions}
-            disabled={disabled}
-            onToggle={position => {
-              set({
-                positions: value.positions.includes(position)
-                  ? value.positions.filter(held => held !== position)
-                  : [...value.positions, position]
-              })
-            }}
-          />
+          {/* A team's rules, read after the form is drawn, can add SF. */}
+          <InPlaceFade
+            id={offeredPositions?.includes('SF') === true ? 'ten' : 'nine'}
+          >
+            <PositionFieldPicker
+              positions={value.positions}
+              offered={offeredPositions}
+              disabled={disabled}
+              onToggle={position => {
+                set({
+                  positions: value.positions.includes(position)
+                    ? value.positions.filter(held => held !== position)
+                    : [...value.positions, position]
+                })
+              }}
+            />
+          </InPlaceFade>
         </View>
       )}
     </View>

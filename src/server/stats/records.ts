@@ -9,9 +9,9 @@ import { officialScoreSql, playedSql } from '../games/officialResult'
  * Only a finished game with both scores counts: a scheduled or abandoned one
  * has no result to record. A final game's official result (a forfeit, a
  * double forfeit) counts by its kind with its official scores, and an
- * exhibition is one flagged so or locked under rules that say so. Nothing is stored, so a game that becomes final, a
- * score that is corrected, a game moved between divisions and a team merge all
- * show on the next read, and no script has to be run to catch up.
+ * exhibition is one flagged so. Nothing is stored, so a game that becomes
+ * final, a score that is corrected, a game moved between divisions and a team
+ * merge all show on the next read, and no script has to be run to catch up.
  */
 export interface TeamRecord {
   teamId: string

@@ -150,16 +150,16 @@ class Words {
   }
 }
 
-/** The pitches of the edit as a scorer would read them. */
 type PitchAction = Extract<ScoringAction, { type: 'pitch' }>
 
-/** The pitches that hit a batter where the rules count them as a ball or a strike. */
-const HIT_BATTER = new WeakSet<PitchAction>()
+/** Softball's pitches that are no plain call, by the words they are read as. */
+const SAID_AS = new WeakMap<PitchAction, string>()
 
 /**
  * The actions as the game counts them: softball's `hit_by_pitch` is the
  * pitch the engine counts, a strike when it was in his zone, and he stays at
- * bat. Baseball's actions are returned as they are.
+ * bat; its illegal pitch is a ball. Baseball's actions are returned as they
+ * are.
  */
 function countedActions(
   game: GameState,
@@ -167,23 +167,28 @@ function countedActions(
 ): readonly ScoringAction[] {
   if (!isSoftball(rulesOf(game).rules)) return actions
   return actions.map(action => {
+    if (action.type === 'batteryEvent' && action.kind === 'illegal_pitch') {
+      const pitch: PitchAction = { type: 'pitch', call: 'B' }
+      SAID_AS.set(pitch, 'illegal pitch')
+      return pitch
+    }
     if (action.type !== 'result' || action.eventType !== 'hit_by_pitch')
       return action
     const pitch: PitchAction = {
       type: 'pitch',
       call: action.inZone === true ? 'C' : 'B'
     }
-    HIT_BATTER.add(pitch)
+    SAID_AS.set(
+      pitch,
+      `hit by pitch, a ${pitch.call === 'C' ? 'strike' : 'ball'}`
+    )
     return pitch
   })
 }
 
+/** The pitches of the edit as a scorer would read them. */
 function pitchWords(pitches: readonly PitchAction[]): string {
-  const words = pitches.map(pitch =>
-    HIT_BATTER.has(pitch)
-      ? `hit by pitch, a ${pitch.call === 'C' ? 'strike' : 'ball'}`
-      : PITCHES[pitch.call]
-  )
+  const words = pitches.map(pitch => SAID_AS.get(pitch) ?? PITCHES[pitch.call])
   return capital(words.join(', '))
 }
 
@@ -240,7 +245,7 @@ function pitchEnding(
     } else if (counted.add === 'strike') {
       strikes++
       if (strikes >= STRIKES_FOR_OUT)
-        return counted.detail != null || HIT_BATTER.has(pitch)
+        return counted.detail != null || SAID_AS.has(pitch)
           ? 'strikes out'
           : pitch.call === 'C'
             ? 'strikes out looking'
@@ -505,10 +510,11 @@ export function describePlay(
         batter == null ? undefined : pitchEnding(before, count, pitches)
       if (ending != null && batter != null) {
         primary = `${words.name(batter)} ${ending}`
-        // One pitch that hit him says so, not to read as a ball four.
+        // One pitch that hit him, or an illegal one, says so, not to read as a
+        // plain ball four.
         if (
           includePitchClause &&
-          (pitches.length > 1 || HIT_BATTER.has(pitches[0]))
+          (pitches.length > 1 || SAID_AS.has(pitches[0]))
         )
           secondary.push(`on ${pitchWords(pitches).toLowerCase()}`)
       } else primary = pitchWords(pitches)

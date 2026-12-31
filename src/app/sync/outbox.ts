@@ -972,6 +972,13 @@ function logOfRow(row: OutboxRow): SessionLog | undefined {
   return { actions: raw.actions, times: raw.times }
 }
 
+/**
+ * Whether a queued row swaps a game's sides, by its path alone: a save's body
+ * holds the game's every play so far, too much to parse for its kind.
+ */
+const isSwapRow = (row: Pick<OutboxRow, 'method' | 'path'>): boolean =>
+  row.method === 'POST' && SWAP_PATH.test(row.path)
+
 /** The call a queued row is. */
 function callOfRow(row: OutboxRow): QueuedCall {
   const body = parsed(row.body)
@@ -1975,13 +1982,16 @@ export class Outbox {
   async scoredRules(gameId: string): Promise<GameRulesForGame | undefined> {
     const store = await this.options.store()
     return await store?.atomically(async tx => {
-      const chain = (await tx.outbox()).filter(
-        row => row.chain === `game:${gameId}`
-      )
-      for (const row of chain.reverse()) {
-        const { kind } = callOfRow(row)
-        if (kind === 'swapSides') return undefined
-        if (kind !== 'events') continue
+      // One row at a time, newest first: each save holds the game's every play
+      // so far, and the newest is nearly always the answer.
+      const chain = `game:${gameId}`
+      for (
+        let row = await tx.newestOf(chain);
+        row != null;
+        row = await tx.newestOf(chain, row.seq)
+      ) {
+        if (isSwapRow(row)) return undefined
+        if (!EVENTS_PATH.test(row.path)) continue
         const { plays, currentPlay, rules } = parsed(row.body)
         if (
           (Array.isArray(plays) && plays.length > 0) ||
@@ -2602,9 +2612,7 @@ export class Outbox {
     // saves there are rebuilt from (`recoverRules`).
     if (log != null) {
       const own = rows.filter(other => other.chain === chainOf(call))
-      const swap = own.findLastIndex(
-        other => callOfRow(other).kind === 'swapSides'
-      )
+      const swap = own.findLastIndex(isSwapRow)
       for (const other of own.slice(swap + 1))
         if (other.log != null) await tx.update(other.id, { log: null })
     }
@@ -4969,8 +4977,12 @@ export class Outbox {
     let before: SaveChange | null
     let after: SaveChange | null
     try {
-      before = await rebuild(call.gameId, log, out.signal, posted, homeTeamId)
-      after = await rebuild(call.gameId, log, out.signal, rules, homeTeamId)
+      ;[before, after] = await Promise.all(
+        [posted, rules].map(
+          async under =>
+            await rebuild(call.gameId, log, out.signal, under, homeTeamId)
+        )
+      )
     } catch (error) {
       if (!out.signal.aborted) throw error
       return await this.cutRead(store, row)

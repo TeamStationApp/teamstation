@@ -124,6 +124,9 @@ describe('rules given only to the sentences that call for them', function () {
     expect(given('Flies out to the pitcher')).deep.equals([
       'A FIELDER AND NO PLACE'
     ])
+    expect(given('Flies out to the short fielder')).deep.equals([
+      'A FIELDER AND NO PLACE'
+    ])
     expect(given('Pop fly caught by the catcher')).deep.equals([
       'A FIELDER AND NO PLACE'
     ])

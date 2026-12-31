@@ -673,7 +673,7 @@ describe('scoring actions', function () {
     expect(props('batteryEvent').kind.enum).deep.equals(['illegal_pitch'])
     expect(props('batteryEvent')).not.have.property('advances')
     expect(battery.description).equals(
-      'An illegal pitch. On an illegal pitch the game adds the ball and moves the runners as the rules say.'
+      'An illegal pitch. On an illegal pitch the game adds the ball, and no runner moves.'
     )
     const result = toolOf('result')!
     expect(props('result').eventType.enum).deep.equals(

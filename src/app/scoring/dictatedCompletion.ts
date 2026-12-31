@@ -3,6 +3,7 @@ import {
   startCountOf,
   STRIKES_FOR_OUT
 } from '../../common/gameRules/play'
+import { isSoftball } from '../../common/gameRules/types'
 import type {
   Destination,
   DictatedAction as ScoringAction,
@@ -488,8 +489,8 @@ function fairBearing(
   if (position == null || position === 'C' || position === 'P') return 0
   const standing = fieldPlayersFor(game).find(
     player => player.team === 'defense' && player.playerId === ball.fielder
-  )?.position
-  return standing == null ? 0 : bearingOf(standing)
+  )
+  return standing == null ? 0 : bearingOf(playsFrom(standing))
 }
 
 /**
@@ -522,7 +523,7 @@ function trajectorySaid(transcript: string): Trajectory | undefined {
 }
 
 /** The outfield's positions. */
-const OUTFIELDERS: ReadonlySet<string> = new Set(['LF', 'CF', 'RF'])
+const OUTFIELDERS: ReadonlySet<string> = new Set(['LF', 'CF', 'RF', 'SF'])
 
 /**
  * Each fielder as the words name him, and the base an infielder is named by
@@ -533,7 +534,8 @@ const FIELDER_NOUNS: ReadonlyArray<[string, Position, string?]> = [
   ['pitcher', 'P'],
   ['first baseman', '1B', 'first'],
   ['second baseman', '2B', 'second'],
-  ['shortstop|short(?! (?:left|right|center))', 'SS'],
+  ['shortstop|short(?! (?:left|right|center|fielder))', 'SS'],
+  ['short fielder', 'SF'],
   ['third baseman', '3B', 'third'],
   ['left fielder', 'LF'],
   ['center fielder', 'CF'],
@@ -2277,6 +2279,7 @@ function choiceRelayLocations(
 const GROUND_WORD =
   'ground(?:er| ?ball)?|grabber|chopper|roller|hopper|bunt(?:s|ed)?|sacrifice(?: bunt)?|sac bunt|tapper|tapped'
 const GROUND_AT: Record<string, Position> = {
+  'short fielder': 'SF',
   shortstop: 'SS',
   short: 'SS',
   pitcher: 'P',
@@ -2295,7 +2298,7 @@ const GROUND_AT: Record<string, Position> = {
  */
 function groundFielder(transcript: string): Position | undefined {
   const match = new RegExp(
-    `\\b(?:${GROUND_WORD})\\b(?:(?!\\b(?:and|but|he|she|they|runner|throw|thrown|throws|tags?|tagged|goes|went|out|safe)\\b)[^.;]){0,40}?\\b(?:to|toward|towards)\\s+(?:the\\s+)?(third baseman|second baseman|first baseman|shortstop|pitcher|catcher|short|first|second|third)(?:\\s+base)?\\b`,
+    `\\b(?:${GROUND_WORD})\\b(?:(?!\\b(?:and|but|he|she|they|runner|throw|thrown|throws|tags?|tagged|goes|went|out|safe)\\b)[^.;]){0,40}?\\b(?:to|toward|towards)\\s+(?:the\\s+)?(third baseman|second baseman|first baseman|shortstop|pitcher|catcher|short fielder|short|first|second|third)(?:\\s+base)?\\b`,
     'i'
   ).exec(transcript)
   const word = match?.[1]?.toLowerCase()
@@ -2435,7 +2438,7 @@ function creditThrowOuts(
       positions.clear()
       for (const player of fieldPlayersFor(game))
         if (player.team === 'defense')
-          positions.set(player.playerId, player.position)
+          positions.set(player.playerId, playsFrom(player))
       if (thrower != null) {
         const point = action.location ?? positions.get(thrower)
         if (point != null) {
@@ -2515,10 +2518,21 @@ function afterStrikeThree(
   let struckOut = false
   const kept: ScoringAction[] = []
   for (const action of actions) {
-    if (action.type === 'pitch') {
+    // Softball's hit batter is a pitch the game counts: a strike in his zone.
+    const call =
+      action.type === 'pitch'
+        ? action.call
+        : action.type === 'result' &&
+            action.eventType === 'hit_by_pitch' &&
+            isSoftball(rules)
+          ? action.inZone === true
+            ? 'C'
+            : 'B'
+          : undefined
+    if (call != null) {
       const counted = countAfterPitch(
         { strikes, courtesyFoulsUsed },
-        action.call,
+        call,
         rules
       )
       if (counted.courtesyFoulUsed === true) courtesyFoulsUsed++

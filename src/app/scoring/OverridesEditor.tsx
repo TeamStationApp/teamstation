@@ -64,7 +64,6 @@ export function OverridesEditor({
   const [batters, setBatters] = useState(false)
   const [runnerBase, setRunnerBase] = useState<number | null>(null)
   const session = state.session
-  // The count ends at the game's walk and strikeout, one short of each.
   const team = session.liveData.boxscore.teams[draft.top ? 'away' : 'home']
   const error = useMemo(() => overrideProblem(state, draft), [state, draft])
   const labels = {

@@ -258,7 +258,8 @@ function presented(
 
 /**
  * `game` with only the players `stays` keeps on `side`, at bat and in the
- * field too. A team pitching to itself goes on doing so.
+ * field too. A team pitching to itself goes on doing so, and an empty spot in
+ * the order stays one.
  */
 function withOnly(
   game: GameState,
@@ -268,7 +269,9 @@ function withOnly(
   const kept = copyState(game)
   const team = kept.liveData.boxscore.teams[side]
   team.players = team.players.filter(stays)
-  team.battingOrder = team.battingOrder.filter(stays)
+  team.battingOrder = team.battingOrder.filter(
+    id => isEmptySpot(id) || stays(id)
+  )
   for (const position of ALL_POSITIONS) {
     const id = team.defense[position]
     if (id != null && !isSelfPitch(id) && !stays(id))

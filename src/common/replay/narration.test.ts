@@ -753,11 +753,51 @@ describe('narration under a game’s rules', function () {
     { type: 'result', eventType: 'home_run' }
   ]
 
-  it('under iPride C, an illegal pitch: “Illegal pitch.”', function () {
+  it('under iPride C, an illegal pitch and the ball it is, ball four included', function () {
     const onFirst = after(gameUnder(IPRIDE_C), ball, ball, ball, close)
     expect(
       say(onFirst, { type: 'batteryEvent', kind: 'illegal_pitch' }).text
-    ).equals('Illegal pitch.')
+    ).equals('Illegal pitch. Ball two, two and one.')
+    const three = after(onFirst, ball, ball)
+    expect(
+      say(three, { type: 'batteryEvent', kind: 'illegal_pitch' }).text
+    ).match(/^Illegal pitch\. Ball four, .+ walks\.$/)
+  })
+
+  it('under iPride C, a hit batter as the ball or strike he stays at bat on', function () {
+    const start = gameUnder(IPRIDE_C)
+    const hit = (inZone: boolean): ScoringAction => ({
+      type: 'result',
+      eventType: 'hit_by_pitch',
+      inZone
+    })
+    expect(say(start, hit(false)).text).match(
+      /is hit by the pitch\. Ball two, two and one\.$/
+    )
+    expect(say(start, hit(true)).text).match(
+      /is hit by the pitch\. Strike two, one and two\.$/
+    )
+    expect(say(after(start, ball, ball), hit(false), close).text).match(
+      /is hit by the pitch\. Ball four, .+ walks\.$/
+    )
+    expect(say(after(start, strike), hit(true)).text).match(
+      /is hit by the pitch\. Strike three, .+ strikes out\.$/
+    )
+  })
+
+  it('names the short fielder as he moves and as he errs', function () {
+    const start = gameUnder(softballGame())
+    const moved = narrateStep(
+      start,
+      {
+        actions: [
+          { type: 'lineup', kind: 'position', player: 16, position: 'SF' }
+        ]
+      },
+      start,
+      []
+    )
+    expect(moved.text).match(/ moves to short fielder\.$/)
   })
 
   it('under iPride C, a foul after the courtesy foul: “Foul ball, he’s out.”', function () {

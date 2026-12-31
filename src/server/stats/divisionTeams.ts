@@ -208,7 +208,7 @@ export async function schedulingTeamsOf(
  * holds an official result, so a forfeit with no plays is a result too; its
  * `officialResult` says how it counts, from its game's start: one entered ahead
  * of the start is not played until then. A game is an exhibition when it is
- * flagged so or its locked rules say so (a division pair's).
+ * flagged so.
  */
 export async function divisionResults(
   db: Kysely<Database>,

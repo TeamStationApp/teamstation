@@ -133,7 +133,7 @@ export function currentSetupError(
     acceptedLineup !== battingLineupKey(state)
   )
     return 'Accept the current batting lineup before scoring.'
-  // A choice the division pair left to game start decides the game's rules,
+  // A home run limit the league leaves to game start decides the game's rules,
   // which lock at its first pitch.
   if (rulesOf(state).pending.length > 0 && !begun(state))
     return 'Select game rule choices before scoring'

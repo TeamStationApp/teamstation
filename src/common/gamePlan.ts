@@ -42,7 +42,7 @@ export const PLAN_CELLS = [
 ] as const
 /**
  * Every cell a stored plan can hold: the baseball cells with softball's short
- * fielder and extra fielder after RF. A team's grid offers `planCellsFor`.
+ * fielder after RF. A team's grid offers `planCellsFor`.
  */
 export const STORED_PLAN_CELLS = [
   'P',

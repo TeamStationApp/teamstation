@@ -466,13 +466,13 @@ export const SENTENCE_RULES: ReadonlyArray<{
     // A ball in the air a named fielder took, with no part of the field said.
     said: transcript => {
       const named =
-        /\b(?:pitcher|catcher|(?:first|second|third) baseman|shortstop|(?:left|center|right) fielder)\b/i
+        /\b(?:pitcher|catcher|(?:first|second|third) baseman|shortstop|(?:left|center|right|short) fielder)\b/i
       const inTheAir =
         /\b(?:fly|flies|flied|pop|pops|popped|popup|liner|lines|lined|caught|catch)\b/i
       const place =
         /\b(?:left|right|center|centre|middle|gap|alley|line|corner|hole|side)\b/i
       const withoutFielders = transcript.replace(
-        /\b(?:left|center|right) fielder\b/gi,
+        /\b(?:left|center|right|short) fielder\b/gi,
         'fielder'
       )
       // A sentence that says how deep is taught its depth instead.
@@ -2248,7 +2248,6 @@ export class Interpretation {
   }
 }
 
-/** A runner's move as a key: who, what kind, to where, out or not. */
 /** The play an action is, by `ruledOut`'s names, when the rules can turn it off. */
 function playOf(action: ScoringAction): RuledOutPlay | undefined {
   if (action.type === 'baseRunning') return BASE_RUNNING_PLAY[action.kind]

@@ -475,6 +475,46 @@ describe('records for imported plays', function () {
     ])
   })
 
+  it('puts a softball batter hit by a pitch on first where the document has him, and counts the pitch once', function () {
+    const plays = [
+      play({
+        index: 0,
+        batter: 1,
+        eventType: 'hit_by_pitch',
+        outs: 0,
+        events: [pitch('H')],
+        runners: [runner({ id: 1, end: '1B', event: 'hit_by_pitch' })]
+      }),
+      play({
+        index: 1,
+        batter: 2,
+        eventType: 'strikeout',
+        outs: 1,
+        events: [pitch('S'), pitch('S'), pitch('S')],
+        runners: [runner({ id: 2, out: true, event: 'strikeout' })]
+      })
+    ]
+    const converted = convert(
+      plays,
+      false,
+      softballGame({ startCount: '0-0', fielders: 9 })
+    )
+    expect(converted.state.liveData.linescore.offense.first?.id).equals(1)
+    expect(
+      converted.records
+        .get(0)
+        ?.actions.filter(
+          action =>
+            action.type === 'result' && action.eventType === 'hit_by_pitch'
+        )
+    ).has.length(1)
+    expect(
+      converted.state.liveData.plays.allPlays.map(
+        item => item.matchup.batter.id
+      )
+    ).deep.equals([1, 2])
+  })
+
   it('moves runners on hits, outs, errors and home runs as stored', function () {
     const plays = [
       play({

@@ -50,6 +50,7 @@ import {
   fallbackKeyOf,
   foundWords,
   gameKey,
+  gameRulesKey,
   HOME_TEAMS,
   isProviderOutage,
   keepsPointThrough,
@@ -273,6 +274,30 @@ const asQueuedSwap: Cleaner<QueuedSwap> = raw => {
   } catch {
     return { answer }
   }
+}
+
+/**
+ * When the document just stored under `key` is a game as the server has it,
+ * lets go of the phone's copy of the game's `/rules` answer if its rules are
+ * others: read with no signal, the older answer would hide a choice the game
+ * now waits for. One a queued write holds stays.
+ */
+async function dropOlderRules(
+  store: DocumentStore | undefined,
+  key: string,
+  body: string
+): Promise<void> {
+  const gameId = /^game\.(.+)$/.exec(key)?.[1]
+  if (store == null || gameId == null) return
+  const rulesKey = gameRulesKey(gameId)
+  const held = await store.read(rulesKey)
+  if (held == null) return
+  const rulesIn = (text: string): string =>
+    JSON.stringify((JSON.parse(text) as { rules?: unknown } | null)?.rules)
+  if (rulesIn(held.body) !== rulesIn(body))
+    await store.atomically(async tx => {
+      await tx.forget(rulesKey)
+    })
 }
 
 /** The digest a stored answer carries, for a queued write to build on. */
@@ -1924,7 +1949,10 @@ export class CachingClient extends TeamStationClient {
     document: Omit<StoredDocument, 'pending'>
   ): Promise<StoredDocument | undefined> {
     try {
-      return await (await store)?.store(key, document)
+      const opened = await store
+      const kept = await opened?.store(key, document)
+      await dropOlderRules(opened, key, document.body)
+      return kept
     } catch {
       return undefined
     }
@@ -1937,7 +1965,9 @@ export class CachingClient extends TeamStationClient {
     document: ServerDocument
   ): Promise<void> {
     try {
-      await (await store)?.storeServer(key, document)
+      const opened = await store
+      await opened?.storeServer(key, document)
+      await dropOlderRules(opened, key, document.body)
     } catch {
       // Kept as it was: the next answer from the server replaces it.
     }

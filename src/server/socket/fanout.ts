@@ -516,6 +516,8 @@ function lineupsGameOf(game: Selectable<GamesTable>): LineupsGame {
     currentPlay: game.currentPlay,
     pregame: game.pregame,
     lineups_digest: game.lineups_digest,
+    locked_rules: game.locked_rules,
+    locked_at: game.locked_at,
     play_generation: game.play_generation
   }
 }

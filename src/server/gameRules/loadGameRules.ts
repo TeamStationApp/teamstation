@@ -17,7 +17,7 @@ import { isSoftball } from '../../common/gameRules/types'
 import type { Database } from '../db/database'
 import { teamDivisionForGame } from '../seasons/teamDivision'
 import { divisionChain, teamLevels } from './chain'
-import { lockedRulesOf } from './lockedRules'
+import { type LockColumns, lockedRulesOf } from './lockedRules'
 
 /** What a game resolves to today, and the division each side plays it for. */
 export interface ResolvedGame {
@@ -165,22 +165,23 @@ export async function gameRulesState(
  * would take with home and away swapped, for a phone that swaps them with no
  * connection: each team keeps its division, so its side's levels are the same
  * either way round. A locked game's are what it would take after the reset
- * such a swap needs. Left out where neither order is a softball game.
+ * such a swap needs. Left out where neither order is a softball game. `game`
+ * is the row the caller read, and `db` no transaction: the sides are read at
+ * once.
  */
 export async function gameRulesBothWays(
   db: Kysely<Database>,
-  gameId: string,
+  game: GameRow & LockColumns & { id: string },
   scores: boolean
 ): Promise<{ rules: GameRulesForGame; swappedRules?: GameRulesForGame }> {
-  if (!scores) return { rules: await loadGameRules(db, gameId) }
-  const game = await db
-    .selectFrom('games')
-    .select([...GAME_COLUMNS, 'locked_rules', 'locked_at'])
-    .where('id', '=', gameId)
-    .executeTakeFirst()
-  if (game == null) throw notFound('Game not found')
-  const { home, away } = await sidesOf(db, game)
-  const rules = lockedRulesOf(gameId, game) ?? rulesBetween(home, away, game)
+  const locked = lockedRulesOf(game.id, game)
+  if (!scores && locked != null) return { rules: locked }
+  const [home, away] = await Promise.all([
+    sideOf(db, game, game.home_team_id),
+    sideOf(db, game, game.away_team_id)
+  ])
+  const rules = locked ?? rulesBetween(home, away, game)
+  if (!scores) return { rules }
   const swappedRules = rulesBetween(away, home, game)
   return isSoftball(rules.rules) || isSoftball(swappedRules.rules)
     ? { rules, swappedRules }

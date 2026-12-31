@@ -6,7 +6,7 @@ import {
   packPlayerId,
   packTeamId
 } from './lineupQrIds'
-import { FIELD_CODES } from './lineupQrImport'
+import { FIELD_CODES, ROAMER } from './lineupQrImport'
 import type {
   Position,
   ScoringPlayer,
@@ -14,8 +14,6 @@ import type {
   Side
 } from './scoringTypes'
 
-/** GameChanger's Roamer: its one field code `FIELD_CODES` leaves out. */
-const ROAMER = 9
 const EH = 11
 const DH = 12
 
