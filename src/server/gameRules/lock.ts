@@ -41,6 +41,19 @@ export const storesScoring = (
   currentPlay: unknown
 ): boolean => plays.length > 0 || !pregameRecord(currentPlay)
 
+/**
+ * Whether these are only the score a game was reopened with (`carriedScore`)
+ * and nothing scored on it. Such a game does not lock the rules while its
+ * league's question is open: it is asked before the first thing scored.
+ */
+export const onlyCarriesScore = (
+  plays: ReadonlyArray<{ result: { eventType?: string } }>,
+  currentPlay: unknown
+): boolean =>
+  plays.length > 0 &&
+  plays.every(play => play.result.eventType === 'score_correction') &&
+  pregameRecord(currentPlay)
+
 /** The lock's columns, cleared: what a reset and a take-back of the first pitch write. */
 export const RELEASED_LOCK = Object.freeze({
   locked_rules: null,

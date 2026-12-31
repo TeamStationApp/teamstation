@@ -1116,6 +1116,21 @@ export function begun(state: GameState): boolean {
 }
 
 /**
+ * Something has been scored in the game itself: it has `begun`, with more
+ * than the score it was reopened with (`carriedScore`). What a league leaves
+ * to game start is still asked until then.
+ */
+export function scoredOn(state: GameState): boolean {
+  const { allPlays } = state.liveData.plays
+  return (
+    allPlays.some(play => play.result.eventType !== 'score_correction') ||
+    state.liveData.plays.currentPlay?.playEvents.some(
+      event => event.isSubstitution !== true
+    ) === true
+  )
+}
+
+/**
  * A pitch has been thrown in the game: any event of a finished play or of
  * the play under way is a pitch. From then the lineup is locked to
  * replacements in place, and a saved order keeps each side's batting slot.

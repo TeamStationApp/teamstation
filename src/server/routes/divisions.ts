@@ -19,7 +19,7 @@ import { teamEventSchedule } from '../events/eventInfo'
 import type { SchedulePageAsk } from '../events/eventListQuery'
 import { gameIsLive } from '../games/gameLive'
 import { officialResultOf, officialScoreSql } from '../games/officialResult'
-import { hasScoringEventsSql } from '../games/scoringActivity'
+import { showsScoringSql } from '../games/scoringActivity'
 import { leaguePictures } from '../groups/leaguePictures'
 import { imageUrl } from '../media/imageUrls'
 import type { MediaContext } from '../media/mediaContext'
@@ -457,7 +457,7 @@ export async function scheduleOf(
     .select(officialScoreSql('home').as('homeScore'))
     .select(officialScoreSql('away').as('awayScore'))
     .select(eb => eb.fn.count<number>('videos.id').as('videoCount'))
-    .select(hasScoringEventsSql.as('hasScoringEvents'))
+    .select(showsScoringSql.as('hasScoringEvents'))
     // The longest video of the game: on a multi-camera game that is the
     // full broadcast rather than whichever clip happens to sort first.
     .select(eb => eb.fn.max('videos.duration_sec').as('durationSec'))
