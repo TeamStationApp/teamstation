@@ -6392,9 +6392,10 @@ describe('the phone outbox', function () {
        * swap behind it, and refused for that, or changed as `row` says.
        */
       async function stuck(
-        row: { set?: string; swap?: 'swap' | 'reset' | null } = {}
+        row: { set?: string; swap?: 'swap' | 'reset' | null } = {},
+        team: 'home' | 'away' = 'home'
       ): Promise<Awaited<ReturnType<typeof addNotTaken>>> {
-        const g = await addNotTaken('held')
+        const g = await addNotTaken('held', team)
         const { p, server } = g
         await g.addPlayer()
         const { swap = 'reset' } = row
@@ -6404,7 +6405,7 @@ describe('the phone outbox', function () {
         await g.drain()
         server.guestsLost = false
         p.sql(
-          `UPDATE outbox SET ${row.set ?? `state = 'dead', message = '${REFUSED_IN_SQL}'`}, body = json_set(body, '$.side', 'away') WHERE path = '${GUESTS}'`
+          `UPDATE outbox SET ${row.set ?? `state = 'dead', message = '${REFUSED_IN_SQL}'`}, body = json_set(body, '$.side', '${team === 'home' ? 'away' : 'home'}') WHERE path = '${GUESTS}'`
         )
         return g
       }
@@ -6437,6 +6438,13 @@ describe('the phone outbox', function () {
           '/games/g1/events'
         ])
         expect(p.summaries.at(-1)?.games).deep.equals({})
+      })
+
+      it('takes the away side when its team is the away one there', async function () {
+        const { p, drain, posts } = await stuck({}, 'away')
+        await drain()
+        expect(p.rows()).deep.equals([])
+        expect(posts()[0].body).deep.include({ side: 'away', teamId: 'away' })
       })
 
       it('is changed in its side alone, and nothing behind it', async function () {
