@@ -64,23 +64,28 @@ export interface RowsFrame {
   lines: SeenLine[]
   /** The section's header, and the top of the title in it. */
   header: { height: number; titleTop: number }
-  /** The top of the heading under the section. */
-  below: number
+  /** The height of what holds the section's rows, 0 while it has nobody. */
+  card: number
+  /** The same of what holds the add under an empty section's header. */
+  add: number
+  /** The top of the heading under the section; none where nothing is asked for. */
+  below: number | null
 }
 
 /**
- * Records the section headed `heading`, with `below` the heading after it, as
- * each frame draws it, until the function answered is called. Frames in which
- * the list is not laid out (another screen over it) are left out.
+ * Records the section headed `heading`, whoever is in it, with `below` the
+ * heading after it (`null` for the last section), as each frame draws it,
+ * until the function answered is called. Frames in which the list is not laid
+ * out (another screen over it) are left out.
  */
 export async function watchRows(
   web: Pick<WebSession, 'web'>,
   heading: string,
-  below: string
+  below: string | null
 ): Promise<() => Promise<RowsFrame[]>> {
   // No ?? or ?. in the page: sucrase turns them into helpers it lacks.
   await web.web.evaluate(
-    (own: string, next: string) => {
+    (own: string, next: string | null) => {
       const page = window as unknown as { __rowFrames: RowsFrame[] | null }
       const frames: RowsFrame[] = []
       page.__rowFrames = frames
@@ -95,15 +100,13 @@ export async function watchRows(
         [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
           node => node.textContent === text && node.offsetParent !== null
         )
-      /** The box around a heading and its people. */
-      const sectionOf = (title: Element): Element | null => {
-        let section = title.parentElement
-        while (section !== null && section.querySelector(person) === null)
-          section = section.parentElement
-        return section
+      /** The height of the section's part that holds `css`, but its header. */
+      const partHeight = (header: Element, css: string): number => {
+        const part = [...header.parentElement!.children].find(
+          each => each !== header && each.querySelector(css) !== null
+        )
+        return part === undefined ? 0 : part.getBoundingClientRect().height
       }
-      const allOf = (section: Element | null, css: string): Element[] =>
-        section === null ? [] : [...section.querySelectorAll(css)]
       const seen = (row: Element): SeenRow => {
         const box = row.getBoundingClientRect()
         // What the row shows now, and over it, as it changes, its old look.
@@ -172,17 +175,16 @@ export async function watchRows(
       const painted = new MessageChannel()
       painted.port1.onmessage = () => {
         const title = leafOf(own)
-        const after = leafOf(next)
+        const after = next === null ? null : leafOf(next)
         if (title === undefined || after === undefined) return
-        const section = sectionOf(title)
-        const header =
-          section === null
-            ? title
-            : [...section.children].find(each => each.contains(title))!
+        const header = title.parentElement!
+        const section = header.parentElement!
         frames.push({
           t: performance.now(),
-          rows: allOf(section, person).map(seen),
-          lines: allOf(section, '[data-testid="person-line"]').map(line => ({
+          rows: [...section.querySelectorAll(person)].map(seen),
+          lines: [
+            ...section.querySelectorAll('[data-testid="person-line"]')
+          ].map(line => ({
             id: idOf(line),
             top: topOf(line),
             under: idOf(line.previousElementSibling!)
@@ -191,7 +193,9 @@ export async function watchRows(
             height: header.getBoundingClientRect().height,
             titleTop: topOf(title)
           },
-          below: topOf(after)
+          card: partHeight(header, person),
+          add: partHeight(header, '[data-testid^="people-add-"]'),
+          below: after === null ? null : topOf(after)
         })
       }
       const look = (): void => {
