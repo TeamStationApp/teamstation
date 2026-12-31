@@ -6,19 +6,17 @@ import {
   easeReach,
   type Emblem,
   emblemArrives,
-  fieldTopPerFrame,
   type Frame,
   lineLevels,
   motionFile,
   motionOf,
-  patchOf,
-  patchTopPerFrame,
   restRow,
   type RowMove,
   rowMove,
   rowPicture,
   rowShows,
-  rowTopPerFrame
+  rowTopPerFrame,
+  typedFieldPerFrame
 } from './keyboardMotion'
 
 /** A frame dark above `edge` and light from it down, with a little noise. */
@@ -86,58 +84,66 @@ describe('keyboard motion in a recording of the screen', function () {
     expect(() => restRow(10, 0, 100)).throws('no height')
   })
 
-  it('follows the edge down the centre column, frame to frame', function () {
-    const edges = [150, 150, 140, 120, 100, 90, 90]
-    expect(
-      fieldTopPerFrame(
-        edges.map(e => frame(e)),
-        150
-      )
-    ).deep.equals(edges)
-    // Webcam shimmer does not move it.
-    expect(
-      fieldTopPerFrame(
-        edges.map(e => frame(e, 9)),
-        150
-      )
-    ).deep.equals(edges)
-  })
-
-  it('keeps up with a fast keyboard on a tall crop', function () {
-    // 1500 rows tall: 120 rows a frame, more than a fixed 60 could follow.
-    const edges = [1300, 1300, 1180, 1060, 940, 820, 760, 760]
-    expect(
-      fieldTopPerFrame(
-        edges.map(e => frame(e, 0, 20, 1500)),
-        1300
-      )
-    ).deep.equals(edges)
-  })
-
-  it('finds a thing by its look however far it goes between two frames', function () {
-    // A tile of 30 rows with a stripe of its own, on a page of even light.
-    const page = (top?: number): Frame => {
+  it('follows a field through what is typed in it', function () {
+    // The field's 30 rows have a stripe; typed in, it is a longer, darker one.
+    const page = (top: number, typed: boolean): Frame => {
       const data = new Uint8Array(20 * 400).fill(240)
-      if (top != null) {
-        data.fill(200, top * 20, (top + 30) * 20)
-        data.fill(60, (top + 12) * 20, (top + 16) * 20)
-      }
+      data.fill(200, top * 20, (top + 30) * 20)
+      data.fill(typed ? 0 : 120, (top + 8) * 20, (top + 20) * 20)
       return { width: 20, height: 400, data }
     }
-    const patch = patchOf(page(300), 300, 30)
-    expect([patch.width, patch.height]).deep.equals([20, 30])
-    expect(
-      patchTopPerFrame(
-        [undefined, 100, 190, 270, 300].map(page),
-        patch,
-        100,
-        300
-      )
-    ).deep.equals([undefined, 100, 190, 270, 300])
-    // Outside the rows it is looked for in, it is not there.
-    expect(patchTopPerFrame([page(90)], patch, 150, 300)).deep.equals([
-      undefined
+    const film = [
+      page(300, false),
+      page(200, false),
+      page(100, false),
+      page(100, true),
+      page(210, true),
+      page(300, true)
+    ]
+    expect(typedFieldPerFrame(film, 300, 30)).deep.equals([
+      300, 200, 100, 100, 210, 300
     ])
+    // A blank strip of the page, much like the empty field, passes over the
+    // field at rest with its text: the field is the better likeness.
+    const strip = page(300, true)
+    strip.data.fill(200, 150 * 20, 180 * 20)
+    strip.data.fill(130, 158 * 20, 170 * 20)
+    const passing = [...film.slice(0, 5), strip, page(300, true)]
+    expect(typedFieldPerFrame(passing, 300, 30)).deep.equals([
+      300, 200, 100, 100, 210, 300, 300
+    ])
+    // Above the highest the field goes, the same strip is not the field.
+    const alone = page(150, false)
+    const over = [...film.slice(0, 5), alone, page(300, true)]
+    expect(typedFieldPerFrame(over, 300, 30)[5]).equals(150)
+    expect(typedFieldPerFrame(over, 300, 30, 160)[5]).equals(undefined)
+    // The keyboard's space bar, below the field's rest, looks just like the
+    // field; the raised field, drawn a little otherwise, is still the one.
+    const raised = page(100, false)
+    for (let i = 100 * 20; i < 130 * 20; i++) raised.data[i] += 3
+    raised.data.set(film[0].data.slice(300 * 20, 330 * 20), 340 * 20)
+    const keyed = [...film.slice(0, 2), raised, ...film.slice(3)]
+    expect(typedFieldPerFrame(keyed, 300, 30)[2]).equals(100)
+  })
+
+  it('reads the way down from the last time the edge is raised', function () {
+    // The keyboard goes and comes again over frames, then goes in one.
+    const { up, down } = motionOf([
+      150, 130, 110, 90, 110, 130, 150, 130, 110, 91, 150, 150
+    ])
+    expect(up.animated).equals(false)
+    expect(down.animated).equals(false)
+    expect(down.between).deep.equals([])
+  })
+
+  it('reads the way up to the first time the edge is raised', function () {
+    // Up in one frame, a row short of where it stands once it comes again.
+    const { up, down } = motionOf([
+      800, 401, 401, 550, 700, 550, 400, 400, 600, 700, 800
+    ])
+    expect(up.animated).equals(false)
+    expect(up.between).deep.equals([])
+    expect(down.between).deep.equals([600, 700])
   })
 
   it('calls a ramp up and back animated, and a jump not', function () {

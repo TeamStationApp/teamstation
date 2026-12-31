@@ -2,18 +2,12 @@ import { writeFileSync } from 'node:fs'
 
 import { launchAppFresh } from '../../core/cloudPhone'
 import type { HarnessContext } from '../../core/spec'
-import { frames, recordScreen, videoSize } from '../../core/video'
+import { frames, recordMeasured, videoSize } from '../../core/video'
 import {
   flatten as flattenNodes,
   type Node as CoachNode
 } from '../coach/coachApp'
-import {
-  fieldTopPerFrame,
-  motionOf,
-  patchOf,
-  patchTopPerFrame,
-  restRow
-} from './keyboardMotion'
+import { motionOf, restRow, typedFieldPerFrame } from './keyboardMotion'
 import { navTab, navTabId } from './navTab'
 import { pointAtStack } from './pointAtStack'
 
@@ -196,6 +190,9 @@ export async function openSearch(
   }
 }
 
+/** How far a place scaled from a hierarchy's points can be off, in rows. */
+const ROUNDING = 12
+
 /** How long a recording runs before and after the measured action. */
 const LEAD_MS = 1500
 
@@ -232,31 +229,33 @@ export function captureUnavailable(error: unknown): boolean {
  * finds) through maestro-d's recording of the device's screen around
  * `action`. A device maestro-d cannot record says so and measures nothing.
  *
- * `byLook` follows the whole element and not its edge: a phone filmed at 10
+ * The whole element is followed and not its edge: a phone filmed at 10
  * to 20 frames a second has it further from one frame to the next than an
  * edge is looked for, and past the keyboard's own. Two places on the way are
  * then enough on Android, whose film leaves no more of a quarter second.
+ * `action` answers where it saw the element raised, and nothing above that is
+ * taken for it.
  */
 export async function measure(
   ctx: HarnessContext,
   device: any,
   name: string,
-  action: () => Promise<void>,
-  rest: (device: any) => Promise<Box> = boxOfField,
-  byLook = false
+  action: (() => Promise<Box>) | (() => Promise<void>),
+  rest: (device: any) => Promise<Box> = boxOfField
 ): Promise<{ up: boolean; down: boolean } | null> {
   const nodes = flatten((await device.hierarchy()) as Node)
   const at = await rest(device)
   const screen = screenPoints(nodes)
   let acted = false
+  let raised: Box | undefined
   let file: string
   try {
     file = (
-      await recordScreen(device, ctx.runDir, `motion-${name}`, async () => {
+      await recordMeasured(device, ctx.runDir, `motion-${name}`, async () => {
         acted = true
         // The edge at rest first, and the whole animation back after.
         await wait(LEAD_MS)
-        await action()
+        raised = (await action()) ?? undefined
         await wait(LEAD_MS)
       })
     ).file
@@ -271,18 +270,16 @@ export async function measure(
   const size = videoSize(file)
   const film = await frames(file, { ...size, x: 0, y: 0 })
   const start = restRow(at.y, screen, size.height)
-  const positions = byLook
-    ? patchTopPerFrame(
-        film,
-        patchOf(film[0], start, Math.round((at.height * size.height) / screen)),
-        0,
-        size.height
-      ).filter(y => y != null)
-    : fieldTopPerFrame(film, start)
-  const motion = motionOf(
-    positions,
-    byLook && ctx.surface === 'android-app' ? 2 : 3
-  )
+  const positions = typedFieldPerFrame(
+    film,
+    start,
+    Math.round((at.height * size.height) / screen),
+    // A hierarchy's points are rounded: a few rows over its top.
+    raised == null
+      ? 0
+      : Math.max(0, restRow(raised.y, screen, size.height) - ROUNDING)
+  ).filter(y => y != null)
+  const motion = motionOf(positions, ctx.surface === 'android-app' ? 2 : 3)
   const log = [
     `$ keyboardMotion ${name} on ${ctx.device('phone')} (${positions.length} frames of ${size.width}x${size.height})`,
     `field top per frame: ${positions.join(' ')}`,

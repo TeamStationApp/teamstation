@@ -132,7 +132,7 @@ describe("the spec's source", () => {
       'e2e/rigs/c/index.ts',
       'export const c = m => m.uninstallApp(id) // and addMedia again\n'
     )
-    write('e2e/rigs/d.ts', 'export const d = m => recordScreen(m)\n')
+    write('e2e/rigs/d.ts', 'export const d = m => recordMeasured(m)\n')
     const steps = scanSource(join(checkout, 'e2e/tests/b.e2e.ts'), { checkout })
     assert.deepEqual(steps.map(row => row.step).sort(), [
       'addMedia',

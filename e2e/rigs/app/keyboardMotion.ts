@@ -30,61 +30,21 @@ export function restRow(
   return Math.min(Math.max(row, 1), picturePixels - 1)
 }
 
-/** The mean brightness of a row across the few columns at the centre. */
-function rowLevel(frame: Frame, y: number, half = 3): number {
-  const centre = Math.floor(frame.width / 2)
-  let sum = 0
-  for (let x = centre - half; x <= centre + half; x++)
-    sum += frame.data[y * frame.width + x]
-  return sum / (half * 2 + 1)
-}
-
-/**
- * The field's top edge in each frame: the strongest change in brightness
- * down the centre column within a twelfth of the picture's height (60 rows
- * at least) of where it was in the frame before, starting from its place at rest. A camera frame is 30 a second,
- * and a keyboard's animation a quarter of a second, so an edge that moves
- * moves no more than a few dozen rows from one frame to the next.
- */
-export function fieldTopPerFrame(all: Frame[], start: number): number[] {
-  const positions: number[] = []
-  let last = start
-  for (const frame of all) {
-    // A keyboard crosses a third of a phone's height in a quarter second:
-    // eight frames at 30 a second, so a frame's step is a twelfth of it.
-    const near = Math.max(60, Math.round(frame.height / 12))
-    let best = last
-    let strongest = -1
-    const from = Math.max(1, last - near)
-    const to = Math.min(frame.height - 1, last + near)
-    for (let y = from; y <= to; y++) {
-      const step = Math.abs(rowLevel(frame, y) - rowLevel(frame, y - 1))
-      if (step > strongest) {
-        strongest = step
-        best = y
-      }
-    }
-    positions.push(best)
-    last = best
-  }
-  return positions
-}
-
 /**
  * Where a thing that moves down the picture stands in each frame: the row,
  * from `from` to `to`, at which the frame looks most like `patch`, the thing
  * itself cut from a frame. Followed by its look and not by one edge, it is
  * found however far it goes from one frame to the next, as in a film of ten
  * frames a second. A frame it is not in, by `alike` levels of brightness a
- * pixel, has none.
+ * pixel, has none. Answers how far apart they look there too.
  */
-export function patchTopPerFrame(
+function patchPerFrame(
   all: Frame[],
   patch: Frame,
   from: number,
   to: number,
   alike = 6
-): Array<number | undefined> {
+): Array<{ y: number; apart: number } | undefined> {
   return all.map(frame => {
     let best: number | undefined
     let least = alike * patch.data.length
@@ -99,7 +59,32 @@ export function patchTopPerFrame(
         best = y
       }
     }
-    return best
+    return best == null ? undefined : { y: best, apart: least }
+  })
+}
+
+/**
+ * Where a field that starts and ends the film at `top` stands in each frame,
+ * by its look at either end: what is typed in it in between changes the look
+ * it began with. The better likeness of the two is the field, and nothing
+ * above `highest`, the farthest up it goes: the blank between two results
+ * passing over the page is much like a field with nothing in it. Nor is
+ * anything below `top`, where the keyboard's space bar is as much like one: a
+ * field the keyboard lifts stands no lower than its rest.
+ */
+export function typedFieldPerFrame(
+  all: Frame[],
+  top: number,
+  height: number,
+  highest = 0
+): Array<number | undefined> {
+  const [empty, typed] = [all[0], all[all.length - 1]].map(frame =>
+    patchPerFrame(all, patchOf(frame, top, height), highest, top)
+  )
+  return empty.map((found, i) => {
+    const other = typed[i]
+    if (found == null || other == null) return (found ?? other)?.y
+    return other.apart < found.apart ? other.y : found.y
   })
 }
 
@@ -425,8 +410,8 @@ export interface Motion {
 
 /**
  * Whether an edge moved from where it starts to the farthest place it
- * reaches and back, through at least `minimum` places between each way
- * (rather than one jump). `tolerance` absorbs the camera's own shimmer.
+ * reaches, the first time it is there, and, from the last time it is there, back, through at least
+ * `minimum` places between each way (rather than one jump). `tolerance` absorbs the camera's own shimmer.
  */
 export function motionOf(
   positions: number[],
@@ -436,7 +421,10 @@ export function motionOf(
   if (positions.length === 0) throw new Error('no frames to read')
   const rest = positions[0]
   const raised = positions.reduce((a, b) => (b < a ? b : a), rest)
-  const peak = positions.indexOf(raised)
+  // The way up is the first one and the way down the last: a keyboard that
+  // goes and comes again while it is typed on must not answer for either.
+  const peak = positions.findIndex(y => y <= raised + tolerance)
+  const left = positions.findLastIndex(y => y <= raised + tolerance)
   const between = (run: number[]): number[] => [
     ...new Set(run.filter(y => y > raised + tolerance && y < rest - tolerance))
   ]
@@ -446,7 +434,7 @@ export function motionOf(
   }
   return {
     up: leg(positions.slice(0, peak + 1)),
-    down: leg(positions.slice(peak))
+    down: leg(positions.slice(left))
   }
 }
 
