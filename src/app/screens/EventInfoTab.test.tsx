@@ -337,8 +337,11 @@ describe('event Info location and family controls', () => {
       await new Promise(resolve => setTimeout(resolve, 0))
     })
     expect(keys).deep.equals(['/events/g1/info'])
+    // The spinner fades out over what came.
     expect(
-      document.querySelector('[aria-label="Loading event information"]')
+      document.querySelector(
+        '[aria-label="Loading event information"]:not([aria-hidden="true"] *)'
+      )
     ).equals(null)
     expect(document.body.textContent).contains('Babe R')
     await act(async () => {

@@ -8,6 +8,7 @@ import { withoutNames } from '../../../common/scoring/storedNames'
 import { MAIN_FIELD } from '../../../common/venues'
 import {
   asImported,
+  asImportedWithPitches,
   finalGame,
   inProgressGame,
   scored
@@ -63,10 +64,11 @@ export const TOTALS_ONLY = { away: 2, home: 6 }
  * - `scoreOnlyFinal`, no plays, a line score through the bottom of the 6th;
  *   the last game to start, within the hour;
  * - `totalsOnlyFinal`, two totals and the lineups saved before it;
- * - `importedFinal`, an outside scorer's plays, one of whose batters has no
- *   id, so none of them was given a TeamStation record;
- * - `convertedFinal`, the same plays with every batter named, so each has a
- *   record and End Game is in the last one's; started within the hour;
+ * - `importedFinal`, an outside scorer's plays with their pitches, one of
+ *   whose batters has no id, so none was given a TeamStation record;
+ * - `convertedFinal`, the same at-bats with every batter named and no
+ *   pitches, so each has a record and End Game is in the last one's; started
+ *   within the hour;
  * - `unpitchedFinal`, ended in TeamStation before its first pitch; started
  *   within the hour, so its end time is ahead.
  *
@@ -159,13 +161,21 @@ export async function runReopenGames(
     .where('id', '=', totalsOnlyFinal)
     .execute()
 
-  const imported = sides
-    .ours(final.plays)
-    .map(play => withoutNames(asImported(play)))
+  const theirs = sides.ours(final.plays)
   const importedFinal = await game(-3 * DAY_MS)
-  await postImport(context, importedFinal, imported.map(unnamedBatter))
+  await postImport(
+    context,
+    importedFinal,
+    theirs
+      .map(play => withoutNames(asImportedWithPitches(play)))
+      .map(unnamedBatter)
+  )
   const convertedFinal = await game(-40 * MINUTE_MS)
-  await postImport(context, convertedFinal, imported)
+  await postImport(
+    context,
+    convertedFinal,
+    theirs.map(play => withoutNames(asImported(play)))
+  )
 
   const unpitchedFinal = await game(-50 * MINUTE_MS)
   await postScoredGame(
