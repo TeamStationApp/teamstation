@@ -6,6 +6,7 @@ import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
+import { scrollIntoClearView } from '../../../rigs/app/clearView'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
 import { WALK_UP_SEARCH } from '../../../rigs/appFieldIds'
 import {
@@ -169,6 +170,14 @@ function walkUpPhone(m: any): {
     }
     throw new Error(`The jog wheel did not bring the clip to ${startMs} ms`)
   }
+  /** Brings the node `text` names clear of the bars, then taps its middle. */
+  const tapClear = async (text: string, settle: number): Promise<void> => {
+    const b = await scrollIntoClearView(m, { text })
+    await m.tapOn({
+      point: `${Math.round(b.x + b.width / 2)},${Math.round(b.y + b.height / 2)}`
+    })
+    await sleep(settle)
+  }
   const openPlayer = async (name: string): Promise<void> => {
     const until = Date.now() + 8000
     while (Date.now() < until && !(await texts()).includes('Tigers')) {
@@ -251,7 +260,8 @@ function walkUpPhone(m: any): {
       })
       await sleep(600)
     }
-    await tap(node => node.type === 'View' && textOf(node) === 'Walk-up', 2500)
+    await expectText('Walk-up')
+    await tapClear('Walk-up', 2500)
   }
   return {
     texts,
@@ -401,10 +411,14 @@ export default defineHarness({
         await sleep(2500)
         // The phone's own storage, which the picker always lists: by the
         // free space under its name where it shows one, else (Android 16's
-        // picker shows none) the drawer's one root that is neither a kind of
-        // file nor an app's, named for the phone ("Pixel 10"). Its Audio
-        // root comes and goes; the drawer's roots list holds the roots, the
-        // recent files behind it are not read.
+        // picker shows none) the drawer's topmost root that is not a kind of
+        // file, named for the phone ("Pixel 10", or the name its owner gave
+        // it). The drawer lists the kinds of file, then the storage, then the
+        // apps that offer files (Bug reports, OneDrive, Drive), so the first
+        // root past the kinds is the storage even with an app the list
+        // below does not name. Its Audio root comes and goes; the drawer's
+        // roots list holds the roots, the recent files behind it are not
+        // read.
         const storage = async (): Promise<Rect | undefined> => {
           const nodes = flatten(await m.hierarchy())
           const free = nodes.find(node =>
@@ -414,16 +428,28 @@ export default defineHarness({
           const list = nodes.find(
             node => node.id?.endsWith(':id/roots_list') === true
           )
-          const roots = (list == null ? [] : flatten(list)).filter(
-            node =>
-              node.id === 'android:id/title' && !NOT_STORAGE.has(textOf(node))
-          )
-          return roots.length === 1 ? roots[0].bounds : undefined
+          const roots = (list == null ? [] : flatten(list))
+            .filter(
+              node =>
+                node.id === 'android:id/title' &&
+                node.bounds != null &&
+                !NOT_STORAGE.has(textOf(node))
+            )
+            .sort((a, b) => a.bounds!.y - b.bounds!.y)
+          return roots[0]?.bounds
         }
         for (let i = 0; i < 3 && (await storage()) == null; i++) {
           await phone.tap(node => textOf(node) === 'Show roots')
         }
-        const root = await storage()
+        // The drawer slides in and its roots load as it does: two reads in a
+        // row that find the same one.
+        let root: Rect | undefined
+        for (let i = 0, last = await storage(); i < 8 && root == null; i++) {
+          await sleep(500)
+          const now = await storage()
+          if (now != null && now.x === last?.x && now.y === last.y) root = now
+          last = now
+        }
         if (root == null) {
           const list = flatten(await m.hierarchy()).find(
             node => node.id?.endsWith(':id/roots_list') === true
