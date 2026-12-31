@@ -494,6 +494,52 @@ describe('the phone outbox', function () {
     stop()
   })
 
+  it('tells the game of an answer that came late where nothing can be stored', async function () {
+    const warn = console.warn
+    console.warn = () => undefined
+    let answer!: () => void
+    const gate = new Promise<void>(resolve => {
+      answer = resolve
+    })
+    const client = new CachingClient({
+      baseUrl: 'http://x/api/v1',
+      token: 'token-1',
+      fetch: async () => {
+        await gate
+        return new Response(
+          JSON.stringify({ lineup: null, fromGameId: null, setAt: null })
+        )
+      },
+      openCache: async () => {
+        throw new Error('no disk')
+      }
+    })
+    client.openFor('usr_2')
+    const told: string[] = []
+    const stop = client.onStoredChanged('g1', change => {
+      told.push(change)
+    })
+    try {
+      let refused: unknown
+      try {
+        await client.defaultLineup('away', {
+          storedOrNothing: { gameId: 'g1' }
+        })
+      } catch (error) {
+        refused = error
+      }
+      expect(refused).instanceOf(HttpError)
+      expect((refused as HttpError).code).equals('notStored')
+      expect(told).deep.equals([])
+      answer()
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(told).deep.equals(['details'])
+    } finally {
+      stop()
+      console.warn = warn
+    }
+  })
+
   it('takes no stored plain roster for a full-name one it could not ask for offline, and asks again once the signal is back (4.harness-review.1)', async function () {
     let online = true
     const p = phone(async sent => {
