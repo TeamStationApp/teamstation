@@ -11590,6 +11590,45 @@ describe('the phone outbox', function () {
       expect(game.told()).deep.equals([])
     })
 
+    for (const [name, play, lands] of [
+      ['alone', undefined, false],
+      ['with a steal', move(first, '2B'), true],
+      ['with a pitch that lost', pitch('C'), false]
+    ] as const)
+      it(`keeps the home order another scorer saved, unheard here, under an away roster saved offline ${name}`, async () => {
+        const game = await rivals()
+        game.online.value = false
+        // Set Team Rosters submits both teams, the home one as this phone
+        // last had it.
+        const setup = setupOf(game.a.state)
+        setup.sides.away.battingOrder = swapped(start.sides.away.battingOrder)
+        game.a.apply({
+          type: 'lineup',
+          kind: 'roster',
+          setup,
+          confirmed: ['away', 'home'],
+          keepSlot: true
+        })
+        if (play != null) game.a.apply(play)
+        await game.a.flush()
+        expect(game.p.rows()).has.length(1)
+        const order = swapped(start.sides.home.battingOrder)
+        await game.rival(
+          { type: 'lineup', kind: 'battingOrder', side: 'home', order },
+          pitch('B')
+        )
+        await game.reconnect()
+        expect(game.p.rows()).deep.equals([])
+        const held = await game.server()
+        const { sides } = setupOf(held.state)
+        expect(sides.home.battingOrder).deep.equals(order)
+        expect(sides.away.battingOrder).deep.equals(reorder.order)
+        expect(playsOf(held).slice(2)).deep.equals(
+          lands ? [pitch('B'), play] : [pitch('B')]
+        )
+        expect(game.told()).deep.equals([])
+      })
+
     describe('with a roster saved between the plays', () => {
       const spare = 9001
       const pinch: Action = {
