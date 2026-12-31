@@ -389,7 +389,8 @@ async function playsIn(
   await rows(
     ctx,
     `insert into division_teams (division_id, team_id, active)
-     values ($1, $2, true)`,
+     values ($1, $2, true)
+     on conflict (division_id, team_id) do update set active = true`,
     [division, team]
   )
 }
