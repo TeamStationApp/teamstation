@@ -23,6 +23,7 @@ import {
   setupOf,
   type Side
 } from '../../common/scoring/state'
+import { playForWire } from '../../common/scoring/wireRecord'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   coachColumn,
@@ -92,7 +93,8 @@ import {
   NEWER_LINEUP_MESSAGE,
   type OutboxNotice,
   type OutboxSummary,
-  PENDING_APPROVAL_MESSAGE
+  PENDING_APPROVAL_MESSAGE,
+  PLAYS_CHANGED
 } from './outbox'
 import {
   OFFLINE_BANNER,
@@ -3957,6 +3959,121 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
     await settle(100)
     expect(await rows()).has.length(0)
     expect(document.body.textContent).includes('1 balls 0 strikes')
+  })
+
+  describe('Reset and Swap once another scorer scored (#920)', function () {
+    const swapRow = async (
+      rows: () => Promise<Array<Record<string, unknown>>>
+    ): Promise<unknown[]> =>
+      (await rows()).map(row => [row.path, row.state, row.message])
+    const HELD = [['/games/g1/swap-sides', 'dead', PLAYS_CHANGED]]
+
+    /** Another scorer's strike is taken, with nothing said to this phone. */
+    async function peerStrikes(
+      phone: Awaited<ReturnType<typeof preparedPhone>>
+    ): Promise<void> {
+      const { first, stored, net } = phone
+      first.apply({ type: 'pitch', call: 'C' })
+      await first.flush()
+      const { offline } = net
+      net.offline = false
+      const answer = await net.fetch('http://x/api/v1/games/g1/events', {
+        method: 'POST',
+        body: JSON.stringify({
+          plays: [],
+          remove: [],
+          currentPlay: playForWire(stored.games.get('g1')!.currentPlay, {
+            away: { id: gameFixture.awayTeamId },
+            home: { id: gameFixture.homeTeamId }
+          }),
+          scoringMutation: { at: 5, id: 'peer', revision: 0, frontier: 0 }
+        })
+      })
+      expect(answer.status).equals(200)
+      net.offline = offline
+    }
+    async function openSwap(): Promise<void> {
+      await click('Open scoring menu')
+      await click('Swap Home and Away')
+      await settle()
+    }
+    async function signalBack(client: CachingClient): Promise<void> {
+      client.wakeOutbox(true)
+      await act(async () => {
+        await client.drainOutbox()
+      })
+      await settle(100)
+    }
+    /** Held with nothing sent; Use Server's Copy then shows their strike. */
+    async function expectHeld(
+      phone: Awaited<ReturnType<typeof preparedPhone>>
+    ): Promise<void> {
+      const { net, rows } = phone
+      expect(await swapRow(rows)).deep.equals(HELD)
+      expect(net.writes).not.includes('POST /games/g1/swap-sides')
+      expect(
+        document.querySelector('[data-testid="heldGameMessage"]')?.textContent
+      ).equals(`Not sent: ${PLAYS_CHANGED}`)
+      await click('Unsent changes')
+      await click(USE_SERVER_COPY)
+      for (let i = 0; i < 100 && hasLabel(USE_SERVER_COPY); i++) await settle()
+      await settle(200)
+      expect(await rows()).deep.equals([])
+      expect(document.body.textContent).includes('1 balls 1 strikes')
+    }
+
+    it('keeps their strike when it was made while this phone had no signal, and says why', async function () {
+      const phone = await preparedPhone()
+      const { client, net } = phone
+      await open(client)
+      net.offline = true
+      await openSwap()
+      await click('Reset and Swap')
+      await settle(100)
+      await peerStrikes(phone)
+      net.offline = false
+      await signalBack(client)
+      await expectHeld(phone)
+    })
+
+    it('keeps their strike when it beat this phone’s pitch with the sheet open, and the screen had not shown it', async function () {
+      const phone = await preparedPhone()
+      const { client, net, rows } = phone
+      await open(client)
+      net.offline = true
+      await click('Ball')
+      await settle(80)
+      await openSwap()
+      await peerStrikes(phone)
+      net.offline = false
+      net.superseded = true
+      await signalBack(client)
+      expect(await rows()).deep.equals([])
+      net.superseded = false
+      await click('Reset and Swap')
+      await settle(100)
+      await signalBack(client)
+      await expectHeld(phone)
+    })
+
+    for (const signal of [true, false])
+      it(`goes through ${signal ? 'at once' : 'with the signal back'} when nobody else scored`, async function () {
+        const { client, net, rows } = await preparedPhone()
+        await open(client)
+        await click('Ball')
+        await settle(80)
+        net.offline = !signal
+        await openSwap()
+        await click('Reset and Swap')
+        await settle(100)
+        net.offline = false
+        await signalBack(client)
+        expect(await rows()).deep.equals([])
+        expect(net.writes.at(-1)).equals('POST /games/g1/swap-sides')
+        expect(
+          await (await net.fetch('http://x/api/v1/games/g1')).json()
+        ).deep.include({ homeTeamId: 'away', generation: 1 })
+      })
   })
 
   for (const reopen of [false, true])

@@ -492,6 +492,7 @@
 - fixed: Tests: the league Teams card test in Safari on the iPhone sets its league up without a desktop browser it never declared, so it can run
 - fixed: Tests: phone tests bring a row clear of the tab bar and the system bars before they tap it, follow the docked search field by its look, and tell a recording that began late from a wrong screen
 - fixed: Tests: the sign-up funnel test waits for its search to be counted, and the sponsor reel test's recording carries its game's sponsor logos, as an upload does
+- fixed: A Reset and Swap made without a signal no longer deletes what another scorer has scored since; the game says that its plays changed
 
 ## 1.6.2 (2026-12-18)
 
