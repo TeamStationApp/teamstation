@@ -333,7 +333,10 @@ describe("the event card's press grid (U14)", function () {
   const W = 400
   const H = 200
 
-  async function card(live = false): Promise<{
+  async function card(
+    live = false,
+    seekWaits = false
+  ): Promise<{
     video: ReturnType<typeof fakeVideo>
     muted: boolean[]
     opened: () => number
@@ -351,6 +354,7 @@ describe("the event card's press grid (U14)", function () {
         videoRef={ref}
         player={video}
         live={live}
+        seekWaits={seekWaits}
         width={W}
         height={H}
         muted={mute}
@@ -693,6 +697,30 @@ describe("the event card's press grid (U14)", function () {
       })
       expect(c.video.currentTime).equals(550)
     }
+  })
+
+  it('takes no slow motion or jump to present until the picture is in, and opens all the same', async function () {
+    const c = await card(true, true)
+    Object.defineProperty(c.video, 'seekableEnd', { get: () => 500 })
+    await c.press(W * 0.5, 10)
+    await c.press(W - 5, H * 0.5, 700)
+    // Slow motion would have played it.
+    expect(c.video.calls).deep.equals([])
+    const line = document.querySelector('[data-testid="gameVideoScrubLine"]')!
+    const before = line.textContent
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('[data-testid="jumpToPresent"]')!
+        .click()
+    })
+    expect(c.video.currentTime).equals(2)
+    expect(line.textContent).equals(before)
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('[data-testid="gameVideoOpen"]')!
+        .click()
+    })
+    expect(c.opened()).equals(1)
   })
 
   it('omits jump to present on recorded video', async function () {
@@ -1714,6 +1742,7 @@ describe('the card on the game clock (M4)', function () {
               seekWaits={options.waits?.()}
               onViewerSeek={() => {
                 moves += 1
+                return false
               }}
               holdWall={() => hold}
             >
@@ -2095,7 +2124,7 @@ describe('the card on the game clock (M4)', function () {
     expect(card.video.paused).equals(false)
   })
 
-  it('takes no skip, scrub or slow motion until the picture is in, and plays and opens all the same', async function () {
+  it('takes no skip or scrub until the picture is in, and plays all the same', async function () {
     let waits = true
     const card = await gameCard({
       clock: twoAngles,

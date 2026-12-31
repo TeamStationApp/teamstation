@@ -344,8 +344,11 @@ interface Landing {
   opens?: 'start' | 'live'
   /** Looks again whether the source can say where its moment is. */
   look: () => void
-  /** Gives it up: the viewer has gone somewhere else since. */
-  drop?: () => void
+  /**
+   * Gives it up: the viewer has gone somewhere else since. Says whether it
+   * was to play.
+   */
+  drop?: () => boolean
 }
 
 /**
@@ -1670,10 +1673,14 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     if (goal.wallMs == null) return goal.sec ?? 0
     return landingSec(of, inlineMapping(of), goal.wallMs) ?? 0
   }
-  /** The viewer moves the picture: whatever was still landing is given up. */
-  const viewerMoved = useCallback((): void => {
-    landing.current?.drop?.()
-  }, [])
+  /**
+   * The viewer moves the picture: whatever was still landing is given up, and
+   * their move plays on if that was to play.
+   */
+  const viewerMoved = useCallback(
+    (): boolean => landing.current?.drop?.() === true,
+    []
+  )
   /** The wall time it is on its way to, for the card's label and line. */
   const holdWall = useCallback((): number | null => {
     // Nothing on its way in the player that is up: the picture's own.
@@ -1793,7 +1800,11 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       viewerWants.current = true
     }
     const onPause = (): void => {
-      if (!suspended.current && !recovering.current) viewerWants.current = false
+      if (suspended.current || recovering.current) return
+      viewerWants.current = false
+      // Paused on its way to a moment, it lands there paused.
+      const waits = landing.current
+      if (waits != null) waits.goal = { ...waits.goal, playing: false }
     }
     element.addEventListener('timeupdate', onTime)
     element.addEventListener('play', onPlay)
@@ -2176,7 +2187,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         seekTo(element, target, 'restore')
         if (plays) play()
       }
-      const waits: Landing = { goal, look: land, drop: finish }
+      const drop = (): boolean => {
+        const plays = landingPlays(waits)
+        finish()
+        return plays
+      }
+      const waits: Landing = { goal, look: land, drop }
       landing.current = waits
       for (const name of events) element.addEventListener(name, land)
       unwait = () => {

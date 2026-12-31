@@ -2790,7 +2790,11 @@ describe('the videos page on the game clock (M4)', function () {
       at(video, 150)
     })
 
-    it(`takes the viewer’s move over a moment a live picture has yet to reach, ${as}`, async function () {
+    /** A live camera, loaded, that is still 40 s behind its link's moment. */
+    const behind = async (): Promise<{
+      video: HTMLVideoElement
+      reaches: { end: number }
+    }> => {
       const live = [a, b].map(one => ({
         ...one,
         status: 'live' as const,
@@ -2813,17 +2817,51 @@ describe('the videos page on the game clock (M4)', function () {
       const reaches = { end: 60 }
       const video = player(reaches)
       await loaded(video)
+      return { video, reaches }
+    }
+
+    it(`takes the viewer’s move over a moment a live picture has yet to reach, ${as}`, async function () {
+      const { video, reaches } = await behind()
       expect(video.currentTime).equals(0)
       expect(held().highlight).equals(true)
       // It has had its time: the picture is the viewer's to move.
       await pause(2200)
       expect(held().highlight).equals(false)
+      // On from the moment the label shows, playing from there if the link
+      // was to.
+      expect(label()).equals('0:01:40')
+      const play = video.play.bind(video)
+      const playedFrom: number[] = []
+      video.play = async () => {
+        playedFrom.push(video.currentTime)
+        await play()
+      }
       await skip()
-      expect(video.currentTime).closeTo(10, 0.6)
+      at(video, 140)
+      expect(playedFrom).deep.equals(plays ? [140] : [])
       reaches.end = 300
       await loaded(video)
-      expect(video.currentTime).closeTo(10, 0.6)
+      at(video, 140)
     })
+
+    for (const skips of [true, false])
+      it(`leaves a picture the viewer paused on its way to a moment paused, ${as}, ${
+        skips ? 'as they skip' : 'as it lands'
+      }`, async function () {
+        const { video, reaches } = await behind()
+        await pause(2200)
+        await act(async () => {
+          await video.play()
+          video.dispatchEvent(new window.Event('play'))
+          video.pause()
+          video.dispatchEvent(new window.Event('pause'))
+        })
+        if (skips) await skip()
+        reaches.end = 300
+        await loaded(video)
+        expect(video.currentTime).closeTo(skips ? 140 : 130, 0.6)
+        expect(video.paused).equals(true)
+      })
 
     it(`holds a highlight while its video’s address is asked for on a phone that counts as offline, opened ${as}`, async function () {
       let answer = (): void => undefined
