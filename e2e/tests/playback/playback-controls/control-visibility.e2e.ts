@@ -89,6 +89,42 @@ async function drag(s: PlayerWeb, b: Box): Promise<void> {
   })
 }
 
+/**
+ * `first` on hidden controls, which only shows them, and `second` on the
+ * shown ones. The app hides them two seconds after `first`, and each command
+ * takes its time to reach the browser, so the page notes when both landed: a
+ * pair further apart tested nothing (its `second` only showed the controls
+ * again), and is made once more, after they have hidden.
+ */
+async function hiddenThenShown(
+  s: PlayerWeb,
+  full: boolean,
+  first: () => Promise<void>,
+  second: () => Promise<void> = first
+): Promise<{ hidden: State; shown: State }> {
+  const gaps: number[] = []
+  for (let tries = 0; tries < 3; tries++) {
+    await pause(2300)
+    const hidden = await state(s, full)
+    await s.page.evaluate(`(() => {
+      if (window.__presses == null)
+        for (const type of ['pointerdown', 'keydown'])
+          addEventListener(type, () => window.__presses.push(performance.now()), true)
+      window.__presses = []
+    })()`)
+    await first()
+    const shown = await state(s, full)
+    await second()
+    const presses = (await s.page.evaluate('window.__presses')) as number[]
+    expect(presses.length, 'presses the page saw').equals(2)
+    gaps.push(Math.round(presses[1] - presses[0]))
+    if (presses[1] - presses[0] < 2000) return { hidden, shown }
+  }
+  throw new Error(
+    `no second press came while the controls still showed: ${gaps.join(', ')} ms after the first`
+  )
+}
+
 async function ready(
   s: PlayerWeb,
   full: boolean,
@@ -211,36 +247,43 @@ function controls(count: number, width: number, height: number) {
       await s.shot(`${count === 0 ? 'videos' : `fullscreen${count}`}-after.png`)
     expect(shown.icons, 'a tap shows the icons').equals(true)
     expect(shown.line, 'a tap shows the line').equals(true)
-    await pause(2300)
-    let prior = await state(s, full)
-    expect(prior.icons, 'the icons hide again').equals(false)
-    expect(prior.line, 'the line hides again').equals(false)
-    await tapIn(s, scrub, 0.7)
-    let next = await state(s, full)
-    expect(next.seeks, 'hidden scrub tap').equals(prior.seeks)
-    expect(next.time, 'hidden scrub position').closeTo(prior.time, 0.15)
-    expect(next.icons && next.line, 'both revealed').equals(true)
-    await tapIn(s, scrub, 0.7)
+    const scrubTap = async (): Promise<void> => await tapIn(s, scrub, 0.7)
+    const tapped = await hiddenThenShown(s, full, scrubTap)
+    expect(tapped.hidden.icons, 'the icons hide again').equals(false)
+    expect(tapped.hidden.line, 'the line hides again').equals(false)
+    expect(tapped.shown.seeks, 'hidden scrub tap').equals(tapped.hidden.seeks)
+    expect(tapped.shown.time, 'hidden scrub position').closeTo(
+      tapped.hidden.time,
+      0.15
+    )
+    expect(tapped.shown.icons && tapped.shown.line, 'both revealed').equals(
+      true
+    )
     await pause(300)
     expect((await state(s, full)).seeks, 'visible scrub tap').greaterThan(
-      prior.seeks
+      tapped.hidden.seeks
     )
-    await pause(2300)
-    prior = await state(s, full)
-    await drag(s, scrub)
-    next = await state(s, full)
-    expect(next.seeks, 'hidden scrub drag').equals(prior.seeks)
-    await drag(s, scrub)
+    const dragged = await hiddenThenShown(
+      s,
+      full,
+      async () => await drag(s, scrub)
+    )
+    expect(dragged.shown.seeks, 'hidden scrub drag').equals(
+      dragged.hidden.seeks
+    )
     await pause(300)
     expect((await state(s, full)).seeks, 'visible scrub drag').greaterThan(
-      prior.seeks
+      dragged.hidden.seeks
     )
-    await pause(2300)
-    prior = await state(s, full)
-    await tapIn(s, reveal)
-    expect((await state(s, full)).muted, 'hidden audio').equals(prior.muted)
-    await tapIn(s, reveal)
-    expect((await state(s, full)).muted, 'visible audio').equals(!prior.muted)
+    const muted = await hiddenThenShown(
+      s,
+      full,
+      async () => await tapIn(s, reveal)
+    )
+    expect(muted.shown.muted, 'hidden audio').equals(muted.hidden.muted)
+    expect((await state(s, full)).muted, 'visible audio').equals(
+      !muted.hidden.muted
+    )
     // A mouse hover refreshes both controls; it does not remove the line.
     // The pointer reads as a mouse's while it hovers, as it is one.
     await s.m.evalBrowserScript({ script: 'window.__touchControls = false' })
@@ -258,14 +301,19 @@ function controls(count: number, width: number, height: number) {
       full ? '[aria-label="Close"]' : '[data-testid="gameVideoOpen"]',
       full
     )
-    await pause(2300)
-    await tapIn(s, corner)
-    expect(
-      await s.page.evaluate(`${GRID_VIDEOS}.length`),
-      'hidden corner'
-    ).equals(count)
     // A visible button held beyond the hide deadline still activates.
-    await hold(s, corner)
+    await hiddenThenShown(
+      s,
+      full,
+      async () => {
+        await tapIn(s, corner)
+        expect(
+          await s.page.evaluate(`${GRID_VIDEOS}.length`),
+          'hidden corner'
+        ).equals(count)
+      },
+      async () => await hold(s, corner)
+    )
     await s.page.waitForFunction(
       `${GRID_VIDEOS}.length ${full ? '===' : '>'} 0`,
       { timeout: 10000 }
@@ -319,17 +367,17 @@ async function liveJump(ctx: HarnessContext): Promise<void> {
           await tapIn(s, back)
           await pause(100)
         }
-        await pause(2300)
-        const prior = await state(s, full)
-        await tapIn(s, jump)
-        expect((await state(s, full)).seeks, 'hidden live jump').equals(
-          prior.seeks
+        const { hidden, shown } = await hiddenThenShown(
+          s,
+          full,
+          async () => await tapIn(s, jump),
+          async () => await hold(s, jump)
         )
-        await hold(s, jump)
+        expect(shown.seeks, 'hidden live jump').equals(hidden.seeks)
         await pause(500)
         const next = await state(s, full)
         expect(next.time, 'jump advances toward present').greaterThan(
-          prior.time + 5
+          hidden.time + 5
         )
         await s.page.waitForFunction(
           `(() => { const v=${videos(full)}[0];return !v.seeking && v.readyState>=2 })()`,
@@ -364,11 +412,17 @@ function keyboard(key: 'enter' | 'space') {
       await focused(),
       'hidden fullscreen remains in the tab order'
     ).equals(true)
-    expect((await state(s, false)).icons).equals(false)
-    await s.m.pressKey({ key })
-    expect((await state(s, false)).icons).equals(true)
-    expect(await s.page.evaluate(`${GRID_VIDEOS}.length`)).equals(0)
-    await s.m.pressKey({ key })
+    const { hidden, shown } = await hiddenThenShown(
+      s,
+      false,
+      async () => {
+        await s.m.pressKey({ key })
+        expect(await s.page.evaluate(`${GRID_VIDEOS}.length`)).equals(0)
+      },
+      async () => await s.m.pressKey({ key })
+    )
+    expect(hidden.icons, 'hidden while it has the focus').equals(false)
+    expect(shown.icons, 'a key on the hidden button shows it').equals(true)
     await s.page.waitForFunction(`${GRID_VIDEOS}.length > 0`, {
       timeout: 10000
     })
