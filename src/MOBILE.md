@@ -460,10 +460,11 @@ which refracts and highlights what passes beneath it; earlier versions draw
 `systemThinMaterial`, which is what the CSS `backdrop-filter` was imitating.
 
 No tint crosses the bridge by default: the effect adapts to what is behind
-it, and a tint on top reads as coloured plastic. Where somebody has asked for
-less transparency the JavaScript draws a filled view and never mounts the
-glass — the same branch a browser without `backdrop-filter` takes, and what
-Android gets too.
+it, and a tint on top reads as coloured plastic. The JavaScript takes its
+answer on reduced transparency from `followsTransparency.ts`, which is off
+today, so the glass is mounted whatever somebody has asked for. Turned on, it
+draws a filled view for them and never mounts the glass — the same branch a
+browser without `backdrop-filter` takes, and what Android gets too.
 
 The one tinted glass is the glass tab strip's pill (`GlassTabs`, which every
 `PillTabs` strip draws): `GlassView`'s `tint` (`#RRGGBB` or `#RRGGBBAA`, iOS
