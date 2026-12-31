@@ -605,14 +605,39 @@ class Web {
 
 async function setUp(
   ctx: HarnessContext,
-  { holdHealth = false } = {}
+  { holdHealth = false, observeNetwork = false } = {}
 ): Promise<{ fixture: Lineup; coach: Web }> {
   const fixture = await lineupWorld(ctx)
   const session = withReader(
-    await ctx.browser({ width: WIDTH, height: HEIGHT })
+    await ctx.browser(
+      { width: WIDTH, height: HEIGHT },
+      observeNetwork ? { observeNetwork } : undefined
+    )
   )
   session.page.setDefaultTimeout(30000)
   return { fixture, coach: new Web(ctx, session, fixture, holdHealth) }
+}
+
+/** Waits until the page has been told of saved lineups over the game socket. */
+async function lineupsHeard(
+  network: WebSession['network'],
+  since: Awaited<ReturnType<WebSession['network']['mark']>>,
+  words: string
+): Promise<{ seq: number }> {
+  for (let left = 60; left > 0; left--) {
+    await sleep(250)
+    const [frame] = await network.frames(
+      {
+        url: '/socket',
+        where: ({ direction, payload }) =>
+          direction === 'received' &&
+          String(payload).includes('"kind":"lineups"')
+      },
+      { since }
+    )
+    if (frame != null) return frame
+  }
+  throw new Error(`Not so: ${words}`)
 }
 
 /** One change of a walk: made as it is, measured, or filmed. */
@@ -1478,6 +1503,191 @@ export default defineHarness({
         }
       )
       await stop()
+    },
+
+    // The scorekeeper changes only the other team under a coach's edit: first
+    // with the game's first save, then once both sides have a record.
+    'c14-other-team-no-warning': async ctx => {
+      const { fixture, coach } = await setUp(ctx, { observeNetwork: true })
+      const { network } = coach.session
+      await coach.as('headCoach')
+      await coach.coachGame()
+      await coach.tap('Lineup', 'tab')
+      await coach.page.waitForSelector('[data-roster-target="lineup-0"]')
+      await coach.tap('Remove Canha')
+      await coach.page.waitForSelector('[aria-label="Remove Canha"]', {
+        hidden: true
+      })
+      const mine = await coach.lineup()
+      expect(mine).deep.equals(HOSTS.filter(name => name !== 'Canha'))
+      const api = await clientAs(ctx, fixture, 'headCoach')
+      expect((await api.gameLineups(fixture.gameId)).home.current).equals(null)
+      const visitors = async (): Promise<string[]> =>
+        (await api.gameLineups(fixture.gameId)).away.current.batters.map(
+          (player: any) =>
+            VISITORS.find(name => String(player.name).includes(name))
+        )
+      let theirs = VISITORS
+      for (const nth of ['first', 'second']) {
+        await network.settled({ idleMs: 500 })
+        const since = await network.mark()
+        theirs = [theirs[1], theirs[2], theirs[0], ...theirs.slice(3)]
+        await score(ctx, fixture, game => {
+          const order = [...game.liveData.boxscore.teams.away.battingOrder]
+          order.splice(2, 0, order.shift())
+          return [{ type: 'lineup', kind: 'battingOrder', side: 'away', order }]
+        })
+        const { seq } = await lineupsHeard(
+          network,
+          since,
+          `the ${nth} change was heard`
+        )
+        await network.settled({ idleMs: 1000 })
+        await coach.shot(`opponent-change-${nth}.png`)
+        expect(
+          await coach.page.$('[data-testid="Roster conflict"]'),
+          `a warning after the ${nth} change`
+        ).equals(null)
+        const reads = await network.exchanges(
+          {
+            url: `/api/v1/games/${fixture.gameId}/lineups`,
+            method: 'GET',
+            where: request => request.seq > seq
+          },
+          { since }
+        )
+        expect(reads.length, 'reads of the lineups after it').equals(0)
+        expect(await coach.lineup()).deep.equals(mine)
+        expect(await coach.saveDisabled()).equals(false)
+        expect(await visitors()).deep.equals(theirs)
+      }
+      await coach.tapEnabled('Save Rosters')
+      await coach.waitSave(true)
+      await network.settled({ idleMs: 1000 })
+      const stored = await api.gameLineups(fixture.gameId)
+      expect(
+        stored.home.current.batters.map((player: any) =>
+          HOSTS.find(name => String(player.name).includes(name))
+        )
+      ).deep.equals(mine)
+      expect(await visitors()).deep.equals(theirs)
+    },
+
+    // The game's first save leaves the coach's team in roster order, and his
+    // default is another: put there by a scorekeeper who was shown that
+    // default, it warns him, and left there by the visitors' coach, who may
+    // not see it, it does not. The visitors' default is not their roster
+    // order either, so each save changes them too in what he can tell.
+    'c15-first-save-in-roster-order': async ctx => {
+      const { startingSetup } =
+        await import('../../../../src/common/scoring/startingSetup')
+      for (const chosen of [true, false]) {
+        const { fixture, coach } = await setUp(ctx, { observeNetwork: true })
+        const saver = new Web(
+          ctx,
+          withReader(await ctx.browser({ width: WIDTH, height: HEIGHT })),
+          fixture
+        )
+        saver.page.setDefaultTimeout(30000)
+        try {
+          const reader = await clientAs(ctx, fixture, 'scorekeeper')
+          const game = await reader.game(fixture.gameId)
+          const { battingOrder, defense } = startingSetup(
+            game,
+            await reader.roster(game.awayTeamId),
+            await reader.roster(game.homeTeamId)
+          ).sides.home
+          const player = (id: number): Player =>
+            fixture.players.home.find(({ gumboId }) => gumboId === id)!
+          const inOrder = battingOrder.map(id => player(id).name)
+          const byDefault = [inOrder[1], inOrder[0], ...inOrder.slice(2)]
+          const person = (id: number | null): unknown =>
+            id == null ? null : { gumboId: id, jersey: player(id).jersey }
+          await stackSql(
+            ctx,
+            'update teams set default_lineup = $1::jsonb where id = $2',
+            [
+              JSON.stringify({
+                lineup: {
+                  batters: byDefault.map(name =>
+                    person(battingOrder[inOrder.indexOf(name)])
+                  ),
+                  defense: Object.fromEntries(
+                    Object.entries(defense).map(([position, id]) => [
+                      position,
+                      person(id)
+                    ])
+                  )
+                },
+                fromGameId: null,
+                setAt: new Date().toISOString()
+              }),
+              fixture.teams.home
+            ]
+          )
+          const api = await clientAs(ctx, fixture, 'headCoach')
+          const stored = async (): Promise<string[] | undefined> =>
+            (await api.gameLineups(fixture.gameId)).home.current?.batters.map(
+              ({ gumboId }: { gumboId: number }) => player(gumboId).name
+            )
+          await coach.as('headCoach')
+          await coach.coachGame()
+          await coach.tap('Lineup', 'tab')
+          await coach.waitLineup(byDefault)
+          await coach.tap('Remove Canha')
+          const mine = byDefault.filter(name => name !== 'Canha')
+          await coach.waitLineup(mine)
+          expect(await stored()).equals(undefined)
+          const { network } = coach.session
+          await network.settled({ idleMs: 500 })
+          const since = await network.mark()
+          if (chosen) {
+            await saver.as('scorekeeper')
+            await saver.scoreGame()
+            await saver.openRosters()
+            await saver.waitLineup(byDefault)
+            await saver.dragAfter(0, 1)
+            await saver.waitLineup(inOrder)
+            await saver.tapEnabled('Save Rosters')
+            await saver.page.waitForSelector('[aria-label="Save Rosters"]', {
+              hidden: true
+            })
+          } else {
+            await saver.as('awayCoach')
+            await saver.coachGame()
+            await swapLastBatters(saver.page, async label => {
+              await saver.tap(label)
+            })
+            await saver.tapEnabled('Save Rosters')
+            await saver.waitSave(true)
+          }
+          await lineupsHeard(network, since, 'the first save was heard')
+          await network.settled({ idleMs: 1000 })
+          expect(await stored()).deep.equals(inOrder)
+          expect(await coach.lineup()).deep.equals(mine)
+          await coach.shot(
+            `first-save-${chosen ? 'chosen' : 'unseen'}-roster-order.png`
+          )
+          if (chosen) {
+            await coach.page.waitForSelector('[data-testid="Roster conflict"]')
+            await coach.tap('Cancel')
+            await coach.waitLineup(inOrder)
+            expect(await stored()).deep.equals(inOrder)
+          } else {
+            const warning = await coach.page.$(
+              '[data-testid="Roster conflict"]'
+            )
+            expect(warning).equals(null)
+            await coach.tapEnabled('Save Rosters')
+            await coach.waitSave(true)
+            await network.settled({ idleMs: 1000 })
+            expect(await stored()).deep.equals(mine)
+          }
+        } finally {
+          await coach.session.close()
+          await saver.session.close()
+        }
+      }
     },
 
     // E7: nothing edited, the coach's bar is Save Rosters, dark, and the
