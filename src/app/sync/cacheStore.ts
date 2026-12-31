@@ -380,9 +380,14 @@ export interface DocumentStore {
   read: (key: string) => Promise<StoredDocument | undefined>
   /**
    * Stores a server answer for `key`, unless a queued write holds it, and
-   * answers what the key holds afterwards.
+   * answers what the key holds afterwards. With `outdated` saying so as it
+   * is written, the answer is not stored either.
    */
-  store: (key: string, document: ServerDocument) => Promise<StoredDocument>
+  store: (
+    key: string,
+    document: ServerDocument,
+    outdated?: () => boolean
+  ) => Promise<StoredDocument | undefined>
   /**
    * Records a server answer for `key` as the server's (`serverDigest`,
    * `serverBody`) even while a queued write holds it; the body too when
@@ -1057,10 +1062,10 @@ export async function openCacheStore(
 
   return {
     read: async key => await serially(async tx => await readIn(tx, key)),
-    store: async (key, document) =>
+    store: async (key, document, outdated) =>
       await serially(async tx => {
         const held = await readIn(tx, key)
-        if (held?.pending === true) return held
+        if (held?.pending === true || outdated?.() === true) return held
         await tx.execute(
           `INSERT INTO documents
              (key, body, revision, server_digest, pending, server_body,

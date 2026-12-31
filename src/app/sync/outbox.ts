@@ -1208,6 +1208,8 @@ export class Outbox {
   private idle = false
   private readonly listeners = new Set<OutboxListener>()
   private readonly noticeListeners = new Set<OutboxNoticeListener>()
+  /** How many of this phone's swaps the server took, by the plays' document. */
+  private readonly swapsTaken = new Map<string, number>()
   /**
    * Rows written for a direct send in flight: they hold their chain's place,
    * and the drain neither sends them nor takes their lease back.
@@ -1763,6 +1765,15 @@ export class Outbox {
     if (landing.reads.length > 0) await this.reread(landing.reads)
     for (const notice of landing.notices)
       for (const listener of this.noticeListeners) listener(notice)
+  }
+
+  /**
+   * How many of this phone's own swaps of the game whose plays `key` holds
+   * the server has taken since the app opened. A read of the plays asked for
+   * before one and answered after it may be of the old sides.
+   */
+  swapsUnder(key: string): number {
+    return this.swapsTaken.get(key) ?? 0
   }
 
   /** The queue as it stands. */
@@ -3294,6 +3305,10 @@ export class Outbox {
     landing: Landing,
     rejectedScoring?: ScoringMutation
   ): Promise<void> {
+    // In the transaction that ends the phone's hold on the plays, so no
+    // answer from before the swap is stored after it.
+    const plays = eventsKey(call.gameId)
+    this.swapsTaken.set(plays, this.swapsUnder(plays) + 1)
     const digest =
       isJson(answer) && typeof answer.lineupsDigest === 'string'
         ? answer.lineupsDigest
@@ -4778,18 +4793,29 @@ export class Outbox {
         })
       })
       let document = read.events as Json
-      const pending = (await tx.outbox()).filter(
-        other => other.chain === row.chain && callOfRow(other).kind === 'events'
-      )
-      for (const other of pending)
-        document = appliedEvents(document, parsed(other.body), {
-          gameId: call.gameId,
-          plays: `local-${other.id}`,
-          lineups: winner.lineupsDigest ?? null,
-          newPlayId: () => this.makeId(),
-          names: namesOfRow(other)
-        })
-      await tx.write(eventsKey(call.gameId), {
+      // Every write of the plays still waiting goes back on the answer, a
+      // swap too: the stored game is already on its sides. A save behind one
+      // keeps the phone's own digest of those sides, which the server's
+      // answer to the swap replaces.
+      let swapped = false
+      const own = eventsKey(call.gameId)
+      for (const other of await tx.outbox()) {
+        if (other.chain !== row.chain) continue
+        const write = callOfRow(other)
+        if (!documentsOf(write).some(doc => doc.key === own)) continue
+        document =
+          write.kind === 'events' && !swapped
+            ? appliedEvents(document, parsed(other.body), {
+                gameId: call.gameId,
+                plays: `local-${other.id}`,
+                lineups: winner.lineupsDigest ?? null,
+                newPlayId: () => this.makeId(),
+                names: namesOfRow(other)
+              })
+            : await this.reapplied(tx, write, own, document, parsed(other.body))
+        if (write.kind === 'swapSides') swapped = true
+      }
+      await tx.write(own, {
         body: JSON.stringify(document),
         revision: '0',
         serverDigest: winner.lineupsDigest ?? null,

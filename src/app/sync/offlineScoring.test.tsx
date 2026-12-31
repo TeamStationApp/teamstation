@@ -5661,6 +5661,164 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
             expect(homeOf()).equals('Hawks 0 · Owls 0')
           })
 
+        // How often the plays are asked for in all: no more for a late answer.
+        for (const [then, reads] of [
+          ['the signal stays', 3],
+          ['the signal goes as it lands', 3],
+          ['two more swaps land behind it', 5]
+        ] as const)
+          for (const late of [false, true])
+            it(`goes on scoring when the plays asked for while its own Reset and Swap was on its way are answered ${late ? 'after it, as they were before it' : 'before it (control)'}, and ${then}`, async function () {
+              const phone = await preparedPhone()
+              const { client, net, rows, first, document: kept } = phone
+              // An order changed in play names its side's own players, so these
+              // plays cannot be read on the other sides.
+              expect(
+                first.apply({
+                  type: 'lineup',
+                  kind: 'battingOrder',
+                  side: 'home',
+                  order: [11, 10, 12, 13, 14, 15, 16, 17, 18]
+                }).problems
+              ).deep.equals([])
+              await first.flush()
+              const { plays, currentPlay } = phone.stored.games.get('g1')!
+              await net.fetch(`http://x/api/v1${EVENTS}`, {
+                method: 'POST',
+                body: JSON.stringify({ plays, currentPlay, remove: [] })
+              })
+              net.writes.length = 0
+              await prepareOffline(client)
+              const { socket, resync } = testSocket()
+              await open(client, socket, undefined, OWN_NOTICE_MS)
+              await settle(200)
+              net.offline = true
+              await ownSwap()
+              if (then === 'two more swaps land behind it') {
+                await ownSwap()
+                await ownSwap()
+              }
+              let take: () => void = () => undefined
+              net.holdSwaps = new Promise<void>(resolve => {
+                take = resolve
+              })
+              net.offline = false
+              client.wakeOutbox(true)
+              const drain = client.drainOutbox()
+              for (
+                let i = 0;
+                i < 100 && !net.writes.includes(`POST ${SWAP}`);
+                i++
+              )
+                await settle(20)
+              expect(net.writes).includes(`POST ${SWAP}`)
+              let answer: () => void = () => undefined
+              net.lateRead = {
+                path: EVENTS,
+                until: new Promise<void>(resolve => {
+                  answer = resolve
+                })
+              }
+              const asked = net.requested.length
+              await resync()
+              await settle(200)
+              net.lateRead = undefined
+              const playsAsked = (): number =>
+                net.requested.slice(asked).filter(path => path === EVENTS)
+                  .length
+              expect(playsAsked()).equals(1)
+              if (!late) {
+                answer()
+                await settle(200)
+              }
+              const goes = then === 'the signal goes as it lands'
+              if (goes) net.offline = true
+              take()
+              await act(async () => {
+                await drain
+              })
+              expect(await rows()).deep.equals([])
+              const before = (await kept('events.g1'))!.body
+              answer()
+              await settle(goes ? 50 : 500)
+              if (goes) {
+                // The late answer is not kept.
+                expect((await kept('events.g1'))!.body).deep.equals(before)
+              }
+              await settle(500)
+              expect(text()).not.includes('could not be read back')
+              expect(homeOf()).equals('Hawks 0 · Owls 0')
+              expect(text()).includes('0 balls')
+              expect(playsAsked()).equals(reads)
+              net.offline = false
+              await click('Ball')
+              await drained(client)
+              expect(text()).includes('1 balls')
+              expect(await rows()).deep.equals([])
+            })
+
+        it('answers no plays, rather than those from before its own swap, when the phone has no copy of its own', async function () {
+          const { client, net, rows } = await preparedPhone(undefined, false)
+          net.offline = true
+          await client.queueSwap('g1', 'swap')
+          let take: () => void = () => undefined
+          net.holdSwaps = new Promise<void>(resolve => {
+            take = resolve
+          })
+          net.offline = false
+          client.wakeOutbox(true)
+          const drain = client.drainOutbox()
+          for (let i = 0; i < 100 && !net.writes.includes(`POST ${SWAP}`); i++)
+            await settle(20)
+          let answer: () => void = () => undefined
+          net.lateRead = {
+            path: EVENTS,
+            until: new Promise<void>(resolve => {
+              answer = resolve
+            })
+          }
+          const read = client.gameEvents('g1').then(
+            () => 'plays',
+            (error: unknown) => (error as HttpError).code
+          )
+          await settle(50)
+          net.lateRead = undefined
+          net.offline = true
+          take()
+          await drain
+          expect(await rows()).deep.equals([])
+          await sql(
+            executors.at(-1)!,
+            "DELETE FROM documents WHERE key = 'events.g1'"
+          )
+          answer()
+          expect(await read).equals('offline')
+          expect(
+            await sql(
+              executors.at(-1)!,
+              "SELECT key FROM documents WHERE key = 'events.g1'"
+            )
+          ).deep.equals([])
+        })
+
+        it('asks for the plays as often as before while a scorer with a signal goes on scoring', async function () {
+          const { client, net, rows } = await preparedPhone()
+          const { socket, resync } = testSocket()
+          await open(client, socket, undefined, OWN_NOTICE_MS)
+          await settle(200)
+          const asked = net.requested.length
+          for (const pitch of ['Ball', 'Called Strike', 'Ball']) {
+            await click(pitch)
+            await resync()
+            await drained(client)
+          }
+          expect(await rows()).deep.equals([])
+          const reads = net.requested
+            .slice(asked)
+            .filter(path => path === EVENTS).length
+          expect(reads).equals(3)
+        })
+
         /** A pitch the server refused, with no swap of this phone's behind it. */
         async function heldPitch(
           phone: Awaited<ReturnType<typeof preparedPhone>>

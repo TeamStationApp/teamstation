@@ -1454,6 +1454,8 @@ export class CachingClient extends TeamStationClient {
       return value
     }
 
+    const swaps = this.outbox.swapsUnder(key)
+    const overtaken = (): boolean => this.outbox.swapsUnder(key) !== swaps
     let answered: { raw: unknown } | undefined
     let value: T
     try {
@@ -1530,13 +1532,29 @@ export class CachingClient extends TeamStationClient {
         await this.forgetIn(opened.store, key)
       return value
     }
-    const kept = await this.storeTo(opened.store, key, {
-      body: JSON.stringify(answered.raw),
-      // Answers carry no revision; the column stays for phones' files.
-      revision: '0',
-      serverDigest: digestOf(answered.raw)
-    })
+    const kept = await this.storeTo(
+      opened.store,
+      key,
+      {
+        body: JSON.stringify(answered.raw),
+        // Answers carry no revision; the column stays for phones' files.
+        revision: '0',
+        serverDigest: digestOf(answered.raw)
+      },
+      overtaken
+    )
     await this.keepOneDivision(opened, key, answered.raw)
+    // Plays asked for before a swap of this phone's own was taken, and
+    // answered after it, may be the old sides': the phone's copy, which is on
+    // the new ones, is the answer, as with no signal.
+    if (overtaken()) {
+      if (kept == null)
+        throw new HttpError(
+          'offline',
+          'Cannot reach TeamStation. Check your connection and try again.'
+        )
+      return cleaner(JSON.parse(kept.body))
+    }
     if (kept?.pending !== true) return value
     try {
       return cleaner(JSON.parse(kept.body))
@@ -1954,10 +1972,11 @@ export class CachingClient extends TeamStationClient {
   private async storeTo(
     store: Promise<DocumentStore | undefined>,
     key: string,
-    document: Omit<StoredDocument, 'pending'>
+    document: Omit<StoredDocument, 'pending'>,
+    outdated?: () => boolean
   ): Promise<StoredDocument | undefined> {
     try {
-      return await (await store)?.store(key, document)
+      return await (await store)?.store(key, document, outdated)
     } catch {
       return undefined
     }
