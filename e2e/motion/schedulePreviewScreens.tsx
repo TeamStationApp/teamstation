@@ -162,7 +162,7 @@ let stored: SchedulePreview = {
     name: id,
     venueName: 'Example Park',
     byVenue: false,
-    sizes: ['46/60'],
+    sizes: ['46/60', '50/70'],
     timezone: 'UTC'
   })),
   practiceFields: FIELDS.map(id => ({
@@ -391,6 +391,19 @@ function Page(): React.ReactElement {
     />
   )
 }
+
+// The season's first day is today, whenever this runs: a date picker opens on it.
+const RealDate = Date
+const ahead = RealDate.parse('2027-03-01T12:00:00.000Z') - RealDate.now()
+window.Date = new Proxy(RealDate, {
+  construct: (target, args) =>
+    Reflect.construct(
+      target,
+      args.length === 0 ? [target.now() + ahead] : args
+    ) as Date,
+  get: (target, key) =>
+    key === 'now' ? () => target.now() + ahead : Reflect.get(target, key)
+})
 
 AppRegistry.registerComponent('screens', () => () => (
   <ThemeProvider>

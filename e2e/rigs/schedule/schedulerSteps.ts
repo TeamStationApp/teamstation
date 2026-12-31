@@ -552,7 +552,9 @@ export async function wheelTo(
 /**
  * Wheels the page down as far as it goes, then waits for the scroller the
  * wheel turned to hold at its end and for the page to stop moving: a page's
- * foot, its last card and the space below it.
+ * foot, its last card and the space below it. A list that measures its rows as
+ * they come into sight grows past the end the wheel reached, so it is taken to
+ * its new end until it holds.
  */
 export async function toPageEnd(web: WebSession): Promise<void> {
   await wheel(web.m, 100_000)
@@ -572,9 +574,13 @@ export async function toPageEnd(web: WebSession): Promise<void> {
         node === null || node === document.body
           ? document.documentElement
           : node
-      return (
-        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+      if (
+        scroller.scrollTop + scroller.clientHeight >=
+        scroller.scrollHeight - 1
       )
+        return true
+      scroller.scrollBy(0, scroller.scrollHeight)
+      return false
     },
     { timeout: 15000 }
   )

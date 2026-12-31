@@ -328,10 +328,10 @@ async function watchLog(s: Session): Promise<void> {
     const seen: string[] = []
     Object.assign(window, { __logSeen: seen })
     const read = (): void => {
-      const box = document.querySelector('[data-testid="schedule-build-log"]')
-      for (const line of String(box?.textContent ?? '').split(
-        /(?=\d+:\d\d {2})/
-      )) {
+      const full = document.querySelector(
+        '[data-testid="schedule-build-log-full"]'
+      )
+      for (const line of String(full?.textContent ?? '').split('\n')) {
         const text = line.replace(/^\d+:\d\d {2}/, '')
         if (text !== '' && !seen.includes(text)) seen.push(text)
       }

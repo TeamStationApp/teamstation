@@ -791,6 +791,18 @@ describe('scheduler steps: a Mason browser’s page', function () {
     await toPageEnd(listAt(400, html => meshSession(here(fakeWeb(html!)))))
   })
 
+  it('follows a page that grows as its end comes into sight', async function () {
+    const web = listAt(400)
+    const { window } = web.dom
+    const list = window.document.getElementById('list')!
+    let wheels = 0
+    window.Element.prototype.scrollBy = function (this: Element) {
+      this.scrollTop = wheels++ === 0 ? 200 : 400
+    }
+    await toPageEnd(web)
+    expect([wheels, list.scrollTop]).deep.equals([2, 400])
+  })
+
   it('fails when the page never gets to its end', async function () {
     const web = listAt(200)
     let error: unknown

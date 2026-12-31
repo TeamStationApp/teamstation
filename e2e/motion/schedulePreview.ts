@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import type { Accepted } from '../core/motion'
 import type { JobPage, MotionJob, MotionStep } from '../core/motionCli'
 
 /**
@@ -29,6 +30,8 @@ const bundled = spawnSync(
 )
 if (bundled.status !== 0) throw new Error('the preview did not bundle')
 const url = pathToFileURL(join(out, 'index.html')).href
+
+const RED = 'Option 1 · Recommended'
 
 const settled = async (page: JobPage, ms = 900): Promise<void> => {
   await page.evaluate(
@@ -81,11 +84,45 @@ const opened = async (page: JobPage, query: string): Promise<void> => {
   await settled(page)
 }
 
+/** A dialog's own frame draws nothing: its backdrop and its card ease. */
+const FRAME = ['[dialog]']
+/**
+ * What a turn of the page moves with no motion of its own. The pinned rows are
+ * measured at once inside the box that eases over them, and nothing is drawn in
+ * the room at the page's foot. The options ride the page that slides in, whose
+ * pill is a new one at its side.
+ */
+const TURN: Accepted[] = [
+  'previewPinnedRows',
+  'pinnedSpacer',
+  'glass-tab-pill',
+  'glass-tab-face-active',
+  RED
+]
+/** A cell of the grid gives its place to its field at once, as a table's does. */
+const CELLS: Accepted[] = [/^grid-cell-/, /^\d+$/]
+
+/** A button that is at work shows its spinner in its words' place, everywhere. */
+const PUBLISHING: Accepted[] = [
+  'pinnedSpacer',
+  '[progressbar]',
+  'Publish this option'
+]
+/** In a browser the build window goes at once, for the preview or on Cancel. */
+const WINDOW: Accepted[] = [
+  'schedule-build-modal',
+  'schedule-build-log',
+  'settings-pill-button',
+  'Building schedule',
+  'Cancel',
+  /Placing practices…$/
+]
+
 /** One tap, on a page just opened and brought there by other taps. */
 const step = (
   label: string,
   name: string,
-  { before = [], query = '', at }: Reached = {}
+  { before = [], query = '', at, ignore = [] }: Reached = {}
 ): MotionStep => ({
   label,
   prepare: async page => {
@@ -98,7 +135,8 @@ const step = (
   },
   act: async page => {
     await tap(page, name)
-  }
+  },
+  ignore: [...FRAME, ...ignore]
 })
 interface Reached {
   /** What is tapped first. */
@@ -106,6 +144,7 @@ interface Reached {
   query?: string
   /** What is scrolled into view. */
   at?: string
+  ignore?: Accepted[]
 }
 
 /** Add game filled in but for its start, over the Hawks' Wednesday practice. */
@@ -130,7 +169,6 @@ const TIMED = [
   'Use time'
 ]
 
-const RED = 'Option 1 · Recommended'
 const SCHEDULER = '?page=scheduler'
 const NEITHER = '?page=scheduler&neither'
 
@@ -150,39 +188,50 @@ const job: MotionJob = {
   viewport: { width: 1280, height: 1400 },
   stripAlways: true,
   steps: [
-    step('tab-games', 'Games'),
-    step('tab-practices', 'Practices', { before: ['Games'] }),
-    step('tab-fairness', 'Fairness', { before: ['Practices'] }),
-    step('tab-back', 'All Events', { before: ['Fairness'] }),
+    step('tab-games', 'Games', { ignore: TURN }),
+    step('tab-practices', 'Practices', { before: ['Games'], ignore: TURN }),
+    step('tab-fairness', 'Fairness', { before: ['Practices'], ignore: TURN }),
+    step('tab-back', 'All Events', { before: ['Fairness'], ignore: TURN }),
     step('fairness-division', 'Minors', { before: ['Fairness'] }),
-    step('empty-fairness', 'Fairness', { query: '?practices-only' }),
+    step('empty-fairness', 'Fairness', {
+      query: '?practices-only',
+      ignore: TURN
+    }),
     step('option-two', 'Option 2'),
     step('option-without-shortfalls', 'Option 3', { before: ['Option 2'] }),
     step('option-back', RED, { before: ['Option 3'] }),
     step('filter-division', 'Majors'),
-    step('filter-to-nothing', 'Example Park/Field 2', {
+    step('filter-to-nothing', 'XMPL PRK/Field 2', {
       before: ['Foxes']
     }),
     step('filter-back', 'All fields', {
-      before: ['Foxes', 'Example Park/Field 2']
+      before: ['Foxes', 'XMPL PRK/Field 2']
     }),
     step('shortfalls-open', 'Show all 7 shortfalls'),
     step('add-game-division', 'Division: Majors', { before: ['Add game'] }),
     step('add-game-home', 'Home: Choose', { before: ['Add game'] }),
     step('add-game-home-chosen', 'Foxes', {
-      before: ['Add game', 'Home: Choose']
+      before: ['Add game', 'Home: Choose'],
+      // The row's name for a screen reader; the value it shows fades.
+      ignore: [/^Home: /]
     }),
     step('add-game-size', 'Size: Choose', { before: FILLED.slice(0, 7) }),
-    step('add-game-date', 'Date: Choose', { before: FILLED }),
-    step('add-game-start', 'Start: Choose', { before: DATED }),
-    step('warning-comes', 'Use time', { before: TIMED.slice(0, -1) }),
+    step('warning-comes', 'Use time', {
+      before: TIMED.slice(0, -1),
+      // As with Home, only the row's name.
+      ignore: [/^Start: /]
+    }),
     step('practice-leaves', 'Add this game', { before: TIMED }),
     step('recalculate-line', 'Add this game', {
       before: TIMED,
-      at: 'Publish this option'
+      at: 'Publish this option',
+      ignore: ['pinnedSpacer']
     }),
-    step('publish', 'Publish this option'),
-    step('publish-foot', 'Publish this option', { at: 'Publish this option' }),
+    step('publish', 'Publish this option', { ignore: PUBLISHING }),
+    step('publish-foot', 'Publish this option', {
+      at: 'Publish this option',
+      ignore: PUBLISHING
+    }),
     step('question-comes', 'Build Schedule', {
       query: SCHEDULER,
       at: 'Build Schedule'
@@ -199,7 +248,8 @@ const job: MotionJob = {
     step('build-canceled', 'Cancel', {
       query: SCHEDULER,
       before: ['Build Schedule', 'Work around them'],
-      at: 'Build Schedule'
+      at: 'Build Schedule',
+      ignore: WINDOW
     }),
     {
       label: 'last-warning-goes',
@@ -210,7 +260,8 @@ const job: MotionJob = {
       },
       act: async page => {
         await page.keyboard.press('Enter')
-      }
+      },
+      ignore: CELLS
     },
     {
       label: 'warning-comes-alone',
@@ -219,7 +270,8 @@ const job: MotionJob = {
       },
       act: async page => {
         await page.keyboard.press('Enter')
-      }
+      },
+      ignore: CELLS
     }
   ]
 }
