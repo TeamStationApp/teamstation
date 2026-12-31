@@ -1,5 +1,5 @@
 import React, { useLayoutEffect, useMemo, useReducer, useRef } from 'react'
-import { Platform, View } from 'react-native'
+import { Platform, type View } from 'react-native'
 import Animated from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
@@ -14,7 +14,7 @@ import { COPY_FRAMES, EasedRow, type RowWait } from './EasedRow'
 import { ListRow } from './ListRow'
 import { PersonAffiliationLine } from './PersonAffiliationLine'
 import { useReorderedRows } from './presenceMotion'
-import { useLeaving } from './Reveal'
+import { Reveal, useLeaving } from './Reveal'
 import { positionLabel } from './roleLabels'
 import { SectionHeader } from './SectionHeader'
 import { slidesInSight } from './slidesInSight'
@@ -65,7 +65,11 @@ export interface PeopleAdd {
  * Family members, Spectators and Followers. The server decides who is in
  * which section; this draws them in order and leaves out an empty one,
  * unless it is `kept`. Read again while it shows, each section's rows ease to
- * what changed (`PeopleCard`).
+ * what changed (`PeopleCard`), a section grows in with its first person and
+ * collapses with its last, and one that is kept exchanges its card for its
+ * add. What is drawn first stands at once.
+ *
+ * For a page that spaces its parts `spaceLgRem` apart, as every group's does.
  */
 export function PeopleList({
   people,
@@ -84,16 +88,32 @@ export function PeopleList({
     }
     return found
   }, [people])
+  // Whether any section has been drawn, for one to join.
+  const started = useRef(false)
+  const joins = started.current
+  useLayoutEffect(() => {
+    started.current ||= people.length > 0 || kept.length > 0
+  })
+  const gap = theme.rem(theme.spaceMdRem)
   return (
     <>
       {PEOPLE_SECTIONS.map(([section, heading]) => {
         const listed = sections.get(section) ?? NOBODY
-        if (listed.length === 0 && !kept.includes(section)) return null
+        const shown = listed.length > 0 || kept.includes(section)
+        if (!shown && !joins) return null
         const add = adds[section]
         const testID = `people-add-${section}`
         return (
-          <View key={section} style={styles.section}>
+          <Reveal
+            key={section}
+            shown={shown}
+            appear={joins}
+            gapBefore={theme.rem(theme.spaceLgRem)}
+            followsWidth
+            style={styles.section}
+          >
             <SectionHeader
+              easesHeight
               title={lstrings[heading]}
               note={String(listed.length)}
               noteActions={
@@ -102,8 +122,11 @@ export function PeopleList({
                   : [{ ...add, testID }]
               }
             />
-            {listed.length === 0 ? (
-              add == null ? null : (
+            <Reveal shown={listed.length > 0} gapBefore={gap} followsWidth>
+              <PeopleCard people={listed} keyOf={userIdOf} onOpen={onOpen} />
+            </Reveal>
+            <Reveal shown={listed.length === 0 && add != null} gapBefore={gap}>
+              {add != null && (
                 <ActionButton
                   label={add.label}
                   accessibilityLabel={add.accessibilityLabel}
@@ -113,11 +136,9 @@ export function PeopleList({
                     add.onPress()
                   }}
                 />
-              )
-            ) : (
-              <PeopleCard people={listed} keyOf={userIdOf} onOpen={onOpen} />
-            )}
-          </View>
+              )}
+            </Reveal>
+          </Reveal>
         )
       })}
     </>

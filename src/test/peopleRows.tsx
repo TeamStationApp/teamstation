@@ -4,7 +4,7 @@ import Animated, { type BaseAnimationBuilder } from 'react-native-reanimated'
 import { standing } from './fadingCopy'
 import { propsAbove, propsOf } from './fiberProps'
 
-/** What the suites that draw a `PeopleCard` read of its rows. */
+/** What the suites that draw a people list read of its sections and rows. */
 
 /** Whether a text is on show as `name`: not one that is leaving. */
 const shows = (node: HTMLElement, name: string): boolean =>
@@ -109,6 +109,39 @@ export const drawnAt = (box: HTMLElement): number => {
   const given = Number.parseFloat(box.style.height)
   return Number.isNaN(given) ? natural(inFlow(box)) : given
 }
+
+/**
+ * For `revealDom`'s `layOutEach`: a view as tall as its style has it, or else as what is in
+ * it needs, side by side in a row and one under another anywhere else.
+ */
+export function stackedHeight(node: Element): number {
+  const style = getComputedStyle(node)
+  const px = (value: string): number => {
+    const given = Number.parseFloat(value)
+    return Number.isNaN(given) ? 0 : given
+  }
+  const own = Number.parseFloat(style.height)
+  if (!Number.isNaN(own)) return own
+  const parts = [...node.children].flatMap(child => {
+    const { position, marginTop, marginBottom } = getComputedStyle(child)
+    return position === 'absolute'
+      ? []
+      : [stackedHeight(child) + px(marginTop) + px(marginBottom)]
+  })
+  const inside =
+    style.flexDirection === 'row'
+      ? Math.max(0, ...parts)
+      : parts.reduce((sum, part) => sum + part, 0) +
+        px(style.gap) * Math.max(0, parts.length - 1)
+  return Math.max(
+    px(style.minHeight),
+    inside + px(style.paddingTop) + px(style.paddingBottom)
+  )
+}
+
+/** The height a header that `easesHeight` is held at by its strut now, in px. */
+export const strutHeight = (header: Element): number =>
+  stackedHeight(header.querySelector('[data-testid="section-header-strut"]')!)
 
 /** A row's box as Reanimated measures it for a slide. */
 export interface Measured {
