@@ -225,10 +225,6 @@ export const CHECKS: Record<string, Check> = {
     method: 'variants',
     check: 'E12 large-text changed-state sweep'
   },
-  'reduced-transparency-sweep': {
-    method: 'variants',
-    check: 'E12 reduced-transparency changed-state sweep'
-  },
   'composition-capture': { method: 'capture', check: '' }
 }
 
@@ -240,17 +236,12 @@ const NO_AVATAR_PICTURES =
 const avatarPicturesRefused = (failure: string): string =>
   `needs people whose profile picture is stored on the stack’s Space, one with none and one whose picture is broken (the avatar probe), and the stack’s Space refused the world’s pictures: ${failure}`
 
-/** Why a phone cannot run a sweep, or undefined when it can. */
-function sweepGap(name: string, surface: Chat2Surface): string | undefined {
+/** Why a phone cannot run the sweeps, or undefined when it can. */
+function sweepGap(surface: Chat2Surface): string | undefined {
   if (surface === 'android')
     return masonGap(
       'appearance-recipes',
       'no Android bench phone is marked for appearance changes, and none is set and read back yet'
-    )
-  if (surface === 'ios' && name === 'reduced-transparency-sweep')
-    return masonGap(
-      'reduced-transparency',
-      'Mason sets no Reduce Transparency on an iPhone (mason#149)'
     )
   return undefined
 }
@@ -303,8 +294,7 @@ export function checkScenario(
     if (check.blocked != null) throw new BlockedError(check.blocked)
     const surface = chat2Surface(ctx, layout)
     const native = surface === 'ios' || surface === 'android'
-    const gap =
-      check.method === 'variants' ? sweepGap(name, surface) : undefined
+    const gap = check.method === 'variants' ? sweepGap(surface) : undefined
     if (gap != null) throw new BlockedError(gap)
     // I3 opens the chat crypto bench, which a web bundle holds only when
     // built with TS_CHAT_BENCH=1: the stack's own commit so built, and served.

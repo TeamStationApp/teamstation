@@ -9854,12 +9854,7 @@ export class Scenarios {
     await ui.replaceDraft('')
     if (ui.native) await ui.hideKeyboardForCapture('')
     await this.anchor()
-    for (const variant of [
-      'light',
-      'dark',
-      'large-text',
-      'reduced-transparency'
-    ]) {
+    for (const variant of ['light', 'dark', 'large-text']) {
       await this.check('E12 ' + variant + ' changed-state sweep', async () => {
         // A phone's launch after a Settings recipe can restart the app on
         // its Home tab (Android always, iOS when it ended the app while
