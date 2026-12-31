@@ -32,12 +32,16 @@ export interface PixelBox {
 
 /**
  * How tall an iPhone's status bar is, in points, by its portrait window: iOS's
- * top safe area. Mason reports a phone's size but not its safe area.
+ * top safe area, the tallest among the phones of a size. Mason reports a
+ * phone's size but not its safe area.
  */
 const IPHONE_STATUS_BARS = new Map([
+  ['375x812', 50],
   ['390x844', 47],
   ['393x852', 59],
   ['402x874', 62],
+  ['414x896', 48],
+  ['420x912', 68],
   ['428x926', 47],
   ['430x932', 59],
   ['440x956', 62]
