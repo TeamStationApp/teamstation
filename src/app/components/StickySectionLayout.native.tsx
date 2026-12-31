@@ -5,7 +5,7 @@ import React, {
   useMemo,
   useRef
 } from 'react'
-import { useWindowDimensions, View } from 'react-native'
+import { Platform, useWindowDimensions, View } from 'react-native'
 import Animated, {
   useAnimatedReaction,
   useAnimatedScrollHandler,
@@ -13,7 +13,7 @@ import Animated, {
   useComposedEventHandler,
   useSharedValue
 } from 'react-native-reanimated'
-import { scheduleOnRN } from 'react-native-worklets'
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { edgeMarginRem } from '../layout/margins'
 import { useInsets } from '../platform/safeArea'
@@ -31,6 +31,9 @@ import { useScreenBottom } from './Screen'
 import type { StickySectionLayoutProps } from './stickySectionLayoutProps'
 import { useBreakpoint } from './useBreakpoint'
 import { usePageKeyboard } from './usePageKeyboard'
+
+/** A shift too small to see, in points, that has a place drawn again. */
+const HAIR = 0.01
 
 /**
  * Native counterpart of CSS sticky, measured against the overlaid header.
@@ -73,26 +76,52 @@ export function StickySectionLayout({
   const bottom = useScreenBottom()
   const observeNavScroll = useNavCompactScroll()
   const forNav = useNavAnimatedScroll(observeNavScroll)
-  const handleScroll = useAnimatedScrollHandler(event => {
-    scrollY.value = event.contentOffset.y
+  /** Added to the section's place for one frame, to have it drawn again. */
+  const again = useSharedValue(0)
+  // An iPhone's section is moved straight on its view, frame by frame. A
+  // change React began during the scroll holds the place of that moment, and
+  // if it is drawn after the scroll's last frame it puts the section back
+  // there for good. This runs on the JS thread, so after any such change.
+  const placeAgain = useCallback((): void => {
+    scheduleOnUI(() => {
+      again.value = HAIR
+      requestAnimationFrame(() => {
+        again.value = 0
+      })
+    })
+  }, [again])
+  const ios = Platform.OS === 'ios'
+  const handleScroll = useAnimatedScrollHandler({
+    onScroll: event => {
+      scrollY.value = event.contentOffset.y
 
-    scheduleOnRN(onScroll)
+      scheduleOnRN(onScroll)
+    },
+    onEndDrag: () => {
+      if (ios) scheduleOnRN(placeAgain)
+    },
+    // A scroll the app asked for ends with this too.
+    onMomentumEnd: () => {
+      if (ios) scheduleOnRN(placeAgain)
+    }
   })
   const pageScroll = useComposedEventHandler([handleScroll, forNav])
   const pegStyle = useAnimatedStyle(() => ({
     ...(lead.value == null ? undefined : IN_STEP),
     transform: [
       {
-        translateY: Math.min(
-          Math.max(
-            0,
-            (lead.value ?? scrollY.value) + headerHeight - sectionTop.value
-          ),
-          Math.max(
-            0,
-            contentHeight.value - sectionTop.value - sectionHeight.value
+        translateY:
+          again.value +
+          Math.min(
+            Math.max(
+              0,
+              (lead.value ?? scrollY.value) + headerHeight - sectionTop.value
+            ),
+            Math.max(
+              0,
+              contentHeight.value - sectionTop.value - sectionHeight.value
+            )
           )
-        )
       }
     ]
   }))
