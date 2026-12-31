@@ -1260,9 +1260,8 @@ export async function buildAddon(ctx: Stage): Promise<void> {
     env: rustEnvironment()
   })
   await ctx.sh('shasum -a 256 src/common/chatCrypto/node/chat_crypto.node')
-  await ctx.artifacts.save(
-    'chat-crypto-node',
-    'src/common/chatCrypto/node/chat_crypto.node'
+  await ctx.sh(
+    'gzip -9 -c src/common/chatCrypto/node/chat_crypto.node | base64 -b 100 | sed "s/^/ADDON /"'
   )
 }
 
