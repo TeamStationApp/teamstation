@@ -13,6 +13,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { withSecureSource } from '../../test/secureSource'
 import {
   scrollFrom,
   scrollState,
@@ -180,6 +181,52 @@ describe('search-only city selection', () => {
     await press('Cancel')
     expect(f.canceled).length(1)
     expect(f.saves).length(0)
+  })
+  it('keeps one session over a search’s lookups and its choice, a version 4 UUID from the secure source', async () => {
+    const f = fixture()
+    let drawn = 0
+    await withSecureSource(
+      piece => piece.fill(++drawn),
+      async () => {
+        await open(f)
+        expect(drawn, 'drawn before anything is looked up').equals(0)
+        for (const typed of ['au', 'aus', 'aust']) {
+          await fill('City', typed)
+          await settle(300)
+        }
+        await press('Choose Austin, Texas, United States')
+        await settle()
+        await fill('City', 'tor')
+        await settle(300)
+      },
+      { mathRandom: true }
+    )
+    const first = '01010101-0101-4101-8101-010101010101'
+    expect(f.searches.map(({ session }) => session)).deep.equals([
+      first,
+      first,
+      first,
+      '02020202-0202-4202-8202-020202020202'
+    ])
+    expect(f.details).deep.equals([first])
+  })
+  it('says the lookup is unavailable with no secure source, and looks up once there is one', async () => {
+    const f = fixture()
+    await withSecureSource(
+      undefined,
+      async () => {
+        await open(f)
+        await fill('City', 'aus')
+        await settle(300)
+      },
+      { mathRandom: true }
+    )
+    expect(text()).includes('City lookup is unavailable. Try again.')
+    expect(f.searches).deep.equals([])
+    await fill('City', 'aust')
+    await settle(300)
+    expect(text()).not.includes('City lookup is unavailable')
+    expect(f.searches).length(1)
   })
   it('shows lookup failure in the list and leaves saving failures recoverable', async () => {
     const f = fixture()
