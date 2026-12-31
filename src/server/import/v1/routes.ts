@@ -24,6 +24,8 @@ import { externalIdsAsked } from '../../routes/divisions'
 import { tellGameWritten } from '../../routes/gameWritten'
 import { usersByExternalId } from '../../routes/users'
 import { scheduleGames } from '../../schedule/scheduleGames'
+import { type ImportLimit, importLimit } from './importLimit'
+import { IMPORT_MAX } from './limits'
 import { importOpenApiDocument } from './openapi'
 import { importPlays, ImportRefusal } from './replay'
 
@@ -44,6 +46,8 @@ import { importPlays, ImportRefusal } from './replay'
 export interface ImportRouteOptions {
   /** Told each game an import wrote, as the scoring routes tell it. */
   onGameWritten?: (gameId: string) => void
+  /** What an account may ask of the plays routes; the worker's own, by default. */
+  limit?: ImportLimit
 }
 
 /** A game as v1 answers it. */
@@ -168,6 +172,7 @@ export function importRoutes(
   options: ImportRouteOptions = {}
 ): Router {
   const router = Router()
+  const limit = options.limit ?? importLimit()
 
   router.get('/openapi.json', (_req, res) => {
     res.json(importOpenApiDocument())
@@ -378,18 +383,23 @@ export function importRoutes(
             'Only someone who can score this game may import its plays'
           )
         try {
-          const answer = await importPlays(db, gameId, req.body, {
-            dryRun,
-            mode: method === 'put' ? 'replace' : 'append',
-            userId: actor.userId,
-            // Asked again of the locked row, as every scoring post is.
-            authorize: async (trx, locked) => {
-              if (!(await mayScore(trx, actor, locked)))
-                throw forbidden(
-                  'Only someone who can score this game may import its plays'
-                )
-            }
-          })
+          const answer = await limit.run(
+            res,
+            actor.userId,
+            async () =>
+              await importPlays(db, gameId, req.body, {
+                dryRun,
+                mode: method === 'put' ? 'replace' : 'append',
+                userId: actor.userId,
+                // Asked again of the locked row, as every scoring post is.
+                authorize: async (trx, locked) => {
+                  if (!(await mayScore(trx, actor, locked)))
+                    throw forbidden(
+                      'Only someone who can score this game may import its plays'
+                    )
+                }
+              })
+          )
           if (!dryRun) tellGameWritten(options.onGameWritten, gameId)
           res.json(answer)
         } catch (error) {
@@ -552,6 +562,8 @@ function asPeopleBody(raw: unknown): {
 } {
   const people = (raw as { people?: unknown } | null)?.people
   if (!Array.isArray(people)) throw badRequest('people must be a list')
+  if (people.length > IMPORT_MAX.people)
+    throw badRequest(`people takes at most ${IMPORT_MAX.people}`)
   return {
     people: people.map((person: unknown, i: number) => {
       const held = (person ?? {}) as Record<string, unknown>

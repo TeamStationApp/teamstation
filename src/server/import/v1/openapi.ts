@@ -8,6 +8,7 @@
  *
  * It speaks TeamStation's own model and names no source app.
  */
+import { IMPORT_MAX, IMPORT_RATE } from './limits'
 
 const ref = (name: string): { $ref: string } => ({
   $ref: `#/components/schemas/${name}`
@@ -395,7 +396,11 @@ const setupSchemas = {
     additionalProperties: false,
     required: ['players', 'tagOrder', 'sides'],
     properties: {
-      players: { type: 'array', items: ref('SetupPlayerV1') },
+      players: {
+        type: 'array',
+        items: ref('SetupPlayerV1'),
+        maxItems: IMPORT_MAX.people
+      },
       tagOrder: players,
       sides: {
         type: 'object',
@@ -476,6 +481,18 @@ const error = {
   content: { 'application/json': { schema: ref('ErrorV1') } }
 }
 
+const tooMany = {
+  description:
+    'Too many requests of this account, or another replay of its still running: send it again after `Retry-After` seconds.',
+  headers: {
+    'Retry-After': {
+      description: 'Seconds to wait.',
+      schema: { type: 'integer' }
+    }
+  },
+  content: { 'application/json': { schema: ref('ErrorV1') } }
+}
+
 const gameIdParam = {
   name: 'gameId',
   in: 'path',
@@ -510,7 +527,9 @@ const playsOperation = (summary: string, description: string): object => ({
     '403': error,
     '404': error,
     '409': error,
-    '422': refusal
+    '413': error,
+    '422': refusal,
+    '429': tooMany
   }
 })
 
@@ -524,6 +543,7 @@ export function importOpenApiDocument(): Record<string, unknown> {
       description:
         'How a tool brings a game from another app into TeamStation. v1 is promised for as long as it is offered: a change that would break it is v2, offered beside it. It takes plays as TeamStation scoring actions, which the server replays through its own scoring, so an imported game is stored exactly as a game scored in TeamStation, plus `importedFrom`, which nothing behaves differently on. The server never adds or changes an action to make a play come out right: every answer gives each play’s state, and the tool checks it against its source and fixes its own actions.\n\n' +
         '**Who may call.** A signed-in session’s bearer token, for an account allowed to score the game (a scorekeeper of either team, which every administrator of it is). A user API key calls it as its owner when it holds `import:read` (the `GET`s) or `import:write` (everything); any other key is refused with 403. A key may not read `GET /teams/{teamId}/people`.\n\n**Nothing is guessed.** No route compares names, jerseys, positions or dates to find a team, a game or a player. A game names its teams, and its division when it is made, by TeamStation id; a play names each player by user id. An id nobody holds is refused, and the answer names it. Another app’s id is matched whole: `system`, `kind` and `id`. A person or a game is made only by the call that makes one, and only when nothing holds the external id it gives; the answer says whether it was made or found. A team is made through `/api/v1`.\n\n' +
+        `**Limits for import requests.** A body of plays takes at most ${IMPORT_MAX.plays} plays, ${IMPORT_MAX.playActions} actions in a play, ${IMPORT_MAX.actions} actions in all, ${IMPORT_MAX.people} players in a lineup and ${IMPORT_MAX.bytes / 2 ** 20} MB, several times the largest game stored; one action takes at most ${IMPORT_MAX.actionBytes / 1000} KB. A longer game goes on by \`POST\`, up to ${IMPORT_MAX.gamePlays} plays and ${IMPORT_MAX.gameActions} actions. An account sends plays at most ${60_000 / IMPORT_RATE[0]} times a minute, ${IMPORT_RATE[1]} at once after a pause, a dry run or a refused request counted as any other, and has one replay running at a time. A request over a rate answers 429 with \`Retry-After\`.\n\n` +
         'Team, division, roster, player, adult and logo setup are made through `/api/v1`.'
     },
     servers: [{ url: '/api/import/v1' }],
@@ -571,12 +591,17 @@ export function importOpenApiDocument(): Record<string, unknown> {
               type: 'integer',
               description: 'The play’s place: from 0 in a `PUT`, with no gap.'
             },
-            actions: { type: 'array', items: ref('ScoringActionV1') },
+            actions: {
+              type: 'array',
+              items: ref('ScoringActionV1'),
+              maxItems: IMPORT_MAX.playActions
+            },
             actionTimes: {
               type: 'array',
               description:
                 'When each action was taken, as ISO 8601 date-times: one per action. Every stored play keeps these moments.',
-              items: { type: 'string', format: 'date-time' }
+              items: { type: 'string', format: 'date-time' },
+              maxItems: IMPORT_MAX.playActions
             }
           }
         },
@@ -586,7 +611,12 @@ export function importOpenApiDocument(): Record<string, unknown> {
           required: ['importedFrom', 'plays'],
           properties: {
             importedFrom: ref('ImportedFromV1'),
-            plays: { type: 'array', items: ref('PlayV1') }
+            plays: {
+              type: 'array',
+              description: `At most ${IMPORT_MAX.actions} actions in all.`,
+              items: ref('PlayV1'),
+              maxItems: IMPORT_MAX.plays
+            }
           }
         },
         ImportedFromV1: {
@@ -1035,7 +1065,11 @@ export function importOpenApiDocument(): Record<string, unknown> {
                   additionalProperties: false,
                   required: ['people'],
                   properties: {
-                    people: { type: 'array', items: ref('GuestV1') }
+                    people: {
+                      type: 'array',
+                      items: ref('GuestV1'),
+                      maxItems: IMPORT_MAX.people
+                    }
                   }
                 }
               }
@@ -1070,7 +1104,7 @@ export function importOpenApiDocument(): Record<string, unknown> {
         ),
         post: playsOperation(
           'Append plays to a game in progress',
-          'For a live import: the plays are replayed after the stored ones and added. Their first index is the game’s next play. A game with no lineups yet needs an opening `lineup` `roster` action, as a `PUT` does (`422 malformed` otherwise). A final game answers 409 `This game is final`. `?dryRun=1` replays and writes nothing.'
+          'For a live import: the plays are replayed after the stored ones and added. Their first index is the game’s next play. A game with no scored plays yet takes its first ones by `PUT`, with the lineups it starts from (`422 malformed` here). A final game answers 409 `This game is final`. `?dryRun=1` replays and writes nothing.'
         )
       }
     }

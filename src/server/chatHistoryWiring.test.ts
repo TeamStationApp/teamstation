@@ -69,6 +69,8 @@ describe('server history recovery wiring', () => {
         return { sharedBudgets: () => services }
       if (name === './middleware/apiRateLimits')
         return { apiRateLimits: () => services }
+      if (name === './import/v1/importLimit')
+        return { importLimit: () => services }
       if (name === './media/mediaContext')
         return {
           FeedHolder: function FeedHolder() {

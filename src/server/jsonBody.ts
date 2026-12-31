@@ -1,6 +1,7 @@
 import express, { type RequestHandler } from 'express'
 
-import { badRequest, unauthorized } from '../common/errors'
+import { badRequest, tooLarge, unauthorized } from '../common/errors'
+import { IMPORT_MAX } from './import/v1/limits'
 
 /** Most bodies: a sign-in, a setting, a batch of log lines. */
 const smallBody = express.json({ limit: '1mb' })
@@ -32,6 +33,23 @@ const parsedByRoute: RequestHandler = (_req, _res, next) => {
 
 /** One post of a game's plays is the whole game. */
 const gameBody = express.json({ limit: '32mb' })
+
+/**
+ * An import's plays: actions alone, without the documents a post carries.
+ * The largest game stored has under 1 MB of them.
+ */
+const importJson = express.json({ limit: IMPORT_MAX.bytes })
+const importBody = signedInOnly((req, res, next) => {
+  importJson(req, res, (error?: unknown) => {
+    next(
+      (error as { type?: unknown } | undefined)?.type === 'entity.too.large'
+        ? tooLarge(
+            `An import's body takes at most ${IMPORT_MAX.bytes / 2 ** 20} MB`
+          )
+        : error
+    )
+  })
+})
 
 /**
  * One picture: 10 MiB of bytes is 13.4 MiB of base64, and the JSON around
@@ -143,15 +161,14 @@ const LARGE_BODIES: ReadonlyArray<{
     parser: gameBody
   },
   {
-    // An import's plays are a whole game too.
     method: 'PUT',
     path: /^\/api\/import\/v1\/games\/[^/]+\/plays$/,
-    parser: gameBody
+    parser: importBody
   },
   {
     method: 'POST',
     path: /^\/api\/import\/v1\/games\/[^/]+\/plays$/,
-    parser: gameBody
+    parser: importBody
   },
   {
     // A whole game's events, as large as the plays they go on.

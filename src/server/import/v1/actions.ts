@@ -17,6 +17,7 @@ import {
 } from '../../../common/scoring/state'
 import type { Database } from '../../db/database'
 import { gameAvailability } from '../../games/rosterAvailability'
+import { IMPORT_MAX } from './limits'
 
 /**
  * Import API v1's actions, mapped to the engine of the day. Kept for as long
@@ -121,6 +122,11 @@ export function setupFromV1(raw: unknown, people: GamePeople): GameSetup {
     throw new ActionProblem(
       'malformed',
       'setup needs players, tagOrder and sides'
+    )
+  if (raw.players.length > IMPORT_MAX.people)
+    throw new ActionProblem(
+      'malformed',
+      `A lineup takes at most ${IMPORT_MAX.people} players`
     )
   const id = (value: unknown, field: string): number =>
     playerId(value, `setup.${field}`, people)

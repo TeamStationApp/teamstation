@@ -39,6 +39,9 @@ describe('API traffic budgets', () => {
       ['PUT', '/groups/team/abc', 'aggregate'],
       ['GET', '/teams/abc/games/', 'aggregate'],
       ['POST', '/TEAMS/other/GAMES', 'expensive'],
+      // Import API v1 makes one game with the same work.
+      ['POST', '/Games/', 'expensive'],
+      ['GET', '/games', 'ordinary'],
       ['POST', '/graphql', 'expensive'],
       ['POST', '/admin/analytics/query', 'expensive'],
       ['PUT', '/leagues/one/umpires', 'expensive'],
@@ -507,6 +510,44 @@ describe('API traffic budgets', () => {
         await limits.request('192.0.2.1', 'one', apiCost('POST', path))
       ).equals(0)
     expect(await importRows('one', Array(200))).equals(200)
+  })
+
+  it('counts a game an import makes as one of the schedule rows its account and address have', async () => {
+    let now = 0
+    const limits = apiRateLimits(
+      localBudgets(() => now),
+      'enforce'
+    )
+    const res = { set: () => undefined } as unknown as ExpressResponse
+    const status = async (
+      handler: typeof limits.scheduleGame,
+      userId: string | undefined,
+      body: unknown
+    ): Promise<number> =>
+      await new Promise(resolve => {
+        handler(
+          {
+            body,
+            actor: userId == null ? undefined : { userId },
+            ip: '192.0.2.9'
+          } as unknown as Request,
+          res,
+          (error?: unknown) => {
+            resolve(error instanceof HttpError ? error.status : 200)
+          }
+        )
+      })
+    const game = { homeTeamId: 'one', awayTeamId: 'two' }
+    expect(await status(limits.scheduleGame, undefined, game)).equals(200)
+    // The batch route and the import's spend the same rows.
+    expect(
+      await status(limits.scheduleBatch, 'one', { games: Array(199) })
+    ).equals(200)
+    expect(await status(limits.scheduleGame, 'one', game)).equals(200)
+    expect(await status(limits.scheduleGame, 'one', game)).equals(429)
+    expect(await status(limits.scheduleGame, 'two', game)).equals(200)
+    now += 1000
+    expect(await status(limits.scheduleGame, 'one', game)).equals(200)
   })
 
   it('refills enough for a Tess confirmation and its inner import on an exhausted account', async () => {

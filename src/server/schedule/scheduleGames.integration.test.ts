@@ -432,6 +432,47 @@ describe('scheduling a team’s games', function () {
     expect(await gamesCount()).equals(count)
   })
 
+  it('takes the game that holds an id under the row’s own kind before one that holds it under another', async function () {
+    const held: Record<string, string> = {}
+    for (const kind of ['event', 'match']) {
+      const id = makeId('game')
+      held[kind] = id
+      await db!
+        .insertInto('games')
+        .values({
+          id,
+          home_team_id: harbor,
+          away_team_id: rival,
+          division_id: summer,
+          start_at: new Date(nextStart())
+        })
+        .execute()
+      await db!
+        .insertInto('external_ids')
+        .values({
+          id: makeId('externalId'),
+          entity_type: 'game',
+          entity_id: id,
+          system: 'acme',
+          kind,
+          external_id: 'ext-two-kinds'
+        })
+        .execute()
+    }
+    for (const kind of ['event', 'match']) {
+      const answer = await post([
+        {
+          startAt: (await game(held[kind])).start_at.toISOString(),
+          externalId: { system: 'acme', id: 'ext-two-kinds', kind }
+        }
+      ])
+      expect(answer.results[0]).deep.include({
+        result: 'unchanged',
+        gameId: held[kind]
+      })
+    }
+  })
+
   it('moves, re-venues, cancels and restores a held game, and records a new kind', async function () {
     const externalId = { system: 'otherLeague', id: 'ol-move' }
     const created = await post([

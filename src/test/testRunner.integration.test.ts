@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { globSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
@@ -42,6 +42,7 @@ describe('default rendered test runner', function () {
   })
 
   it('retains the focused setup and independent roster-edit bundles', () => {
+    const started = Date.now()
     execFileSync(process.execPath, [
       'scripts/build-scoring-tests.mjs',
       '--current-setup',
@@ -58,6 +59,48 @@ describe('default rendered test runner', function () {
         true
       )
     }
+    // Every roster-edit file has a bundle of its own, which holds no other's
+    // tests: the script builds several bundles at once.
+    const files = globSync([
+      'src/app/App*.test.tsx',
+      'src/app/navigation/*.test.tsx',
+      'src/app/screens/PlayerScreen.test.tsx',
+      'src/app/screens/PlayerSettingsTab.test.tsx',
+      'src/app/screens/fullName.test.tsx'
+    ])
+    expect(files.length).greaterThan(0)
+    const strictness = new Set<boolean>()
+    const bundled = files.map((_, index) => {
+      const path = `lib/roster-edit-${index}-tests.cjs.map`
+      // This run's, not one an earlier run left in lib. The first is written
+      // seconds after the start, so a file clock's coarse ticks do not matter.
+      expect(statSync(path).mtimeMs, path).greaterThan(started)
+      const map = JSON.parse(readFileSync(path, 'utf8')) as {
+        sources: string[]
+      }
+      const own = map.sources
+        .map(source => relative('', resolve('lib', source)))
+        .filter(source => files.includes(source))
+      expect(own, `roster-edit-${index}`).lengthOf(1)
+      // Built alone, a bundle has PagedListStandIn strict only when its own
+      // test imports it. Built beside a test that does, it would be strict
+      // whatever its own does: the script batches such tests apart.
+      const standIn =
+        /"src\/test\/PagedListStandIn\.tsx"\(\) \{\n\s*("use strict";)?/.exec(
+          readFileSync(path.slice(0, -'.map'.length), 'utf8')
+        )
+      if (standIn != null) {
+        const strict = standIn[1] != null
+        expect(strict, `${own[0]} has PagedListStandIn strict`).equals(
+          /from '[^']*\/PagedListStandIn'/.test(readFileSync(own[0], 'utf8'))
+        )
+        strictness.add(strict)
+      }
+      return own[0]
+    })
+    expect(bundled).members(files)
+    // Both kinds were there to check.
+    expect([...strictness]).members([true, false])
   })
 
   it('splits the app tests into bundles of consecutive files by their bytes', () => {

@@ -16,7 +16,7 @@ export type ApiCost = 'ordinary' | 'aggregate' | 'expensive'
 // requests an idle caller can make immediately. A tier is shared across paths.
 type Budget = readonly [intervalMs: number, burst: number]
 export type RateMode = ServerConfig['apiRateLimitMode']
-export type RateTier = ApiCost | 'arrival' | 'rows'
+export type RateTier = ApiCost | 'arrival' | 'rows' | 'import'
 export type RateScope = 'arrivalIp' | 'guestIp' | 'signedInIp' | 'account'
 export type Transport = 'http' | 'upgrade' | 'search'
 export interface Bucket {
@@ -24,6 +24,7 @@ export interface Bucket {
   budget: Budget
   scope: RateScope
   tier: RateTier
+  /** What it takes, one by default; negative gives back what was taken. */
   units?: number
 }
 export type StoreFault =
@@ -70,7 +71,8 @@ export function apiCost(method: string, path: string): ApiCost {
     /^\/(leagues\/[^/]+\/)?(schedule|practice)-previews(\/|$)/.test(p) ||
     (method === 'POST' &&
       /^\/leagues\/[^/]+\/schedule-(clearings|sends)$/.test(p)) ||
-    (method === 'POST' && /^\/teams\/[^/]+\/games$/.test(p)) ||
+    // One game or a batch of them: `/games` is the import's own.
+    (method === 'POST' && /^\/(teams\/[^/]+\/)?games$/.test(p)) ||
     // Under the lock every scoring post waits for.
     (method === 'POST' && /^\/(me\/merges|member-merges)$/.test(p)) ||
     (method === 'DELETE' &&
@@ -137,6 +139,8 @@ export interface ApiRateLimits {
   beforeAuth: RequestHandler
   afterAuth: RequestHandler
   scheduleBatch: RequestHandler
+  /** A request that makes one game: one row of a batch. */
+  scheduleGame: RequestHandler
 }
 
 // A loopback writer can retry only when admission refused it before the handler.
@@ -254,6 +258,32 @@ export function apiRateLimits(
       res.set('Cache-Control', 'no-store')
       next(rateLimited('Too many requests. Try again shortly.', wait))
     })
+  /** What the schedule's rows cost: each game made or changed is one. */
+  const chargeRows = async (req: Request, units: number): Promise<number> => {
+    const userId = req.actor?.userId
+    if (userId == null) return 0
+    return await charge(
+      [
+        {
+          key: 'account:' + userId + ':schedule-rows',
+          budget: [1000, SCHEDULE_GAMES_MAX],
+          scope: 'account',
+          tier: 'rows',
+          units
+        },
+        {
+          key: 'ip:' + ipKey(req.ip) + ':schedule-rows',
+          budget: [200, 2 * SCHEDULE_GAMES_MAX],
+          scope: 'signedInIp',
+          tier: 'rows',
+          units
+        }
+      ],
+      'rows',
+      'http',
+      req
+    )
+  }
   return {
     request,
     upgrade: async (
@@ -275,36 +305,13 @@ export function apiRateLimits(
     },
     scheduleBatch: gate(async req => {
       const rows: unknown = req.body?.games
-      const userId = req.actor?.userId
-      if (
-        userId == null ||
-        !Array.isArray(rows) ||
+      return !Array.isArray(rows) ||
         rows.length === 0 ||
         rows.length > SCHEDULE_GAMES_MAX
-      )
-        return 0
-      return await charge(
-        [
-          {
-            key: 'account:' + userId + ':schedule-rows',
-            budget: [1000, SCHEDULE_GAMES_MAX],
-            scope: 'account',
-            tier: 'rows',
-            units: rows.length
-          },
-          {
-            key: 'ip:' + ipKey(req.ip) + ':schedule-rows',
-            budget: [200, 2 * SCHEDULE_GAMES_MAX],
-            scope: 'signedInIp',
-            tier: 'rows',
-            units: rows.length
-          }
-        ],
-        'rows',
-        'http',
-        req
-      )
+        ? 0
+        : await chargeRows(req, rows.length)
     }),
+    scheduleGame: gate(async req => await chargeRows(req, 1)),
     beforeAuth: gate(async req => {
       if (
         mode === 'observe' &&

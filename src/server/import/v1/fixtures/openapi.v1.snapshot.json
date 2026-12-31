@@ -3,7 +3,7 @@
   "info": {
     "title": "TeamStation Import API",
     "version": "1",
-    "description": "How a tool brings a game from another app into TeamStation. v1 is promised for as long as it is offered: a change that would break it is v2, offered beside it. It takes plays as TeamStation scoring actions, which the server replays through its own scoring, so an imported game is stored exactly as a game scored in TeamStation, plus `importedFrom`, which nothing behaves differently on. The server never adds or changes an action to make a play come out right: every answer gives each play’s state, and the tool checks it against its source and fixes its own actions.\n\n**Who may call.** A signed-in session’s bearer token, for an account allowed to score the game (a scorekeeper of either team, which every administrator of it is). A user API key calls it as its owner when it holds `import:read` (the `GET`s) or `import:write` (everything); any other key is refused with 403. A key may not read `GET /teams/{teamId}/people`.\n\n**Nothing is guessed.** No route compares names, jerseys, positions or dates to find a team, a game or a player. A game names its teams, and its division when it is made, by TeamStation id; a play names each player by user id. An id nobody holds is refused, and the answer names it. Another app’s id is matched whole: `system`, `kind` and `id`. A person or a game is made only by the call that makes one, and only when nothing holds the external id it gives; the answer says whether it was made or found. A team is made through `/api/v1`.\n\nTeam, division, roster, player, adult and logo setup are made through `/api/v1`."
+    "description": "How a tool brings a game from another app into TeamStation. v1 is promised for as long as it is offered: a change that would break it is v2, offered beside it. It takes plays as TeamStation scoring actions, which the server replays through its own scoring, so an imported game is stored exactly as a game scored in TeamStation, plus `importedFrom`, which nothing behaves differently on. The server never adds or changes an action to make a play come out right: every answer gives each play’s state, and the tool checks it against its source and fixes its own actions.\n\n**Who may call.** A signed-in session’s bearer token, for an account allowed to score the game (a scorekeeper of either team, which every administrator of it is). A user API key calls it as its owner when it holds `import:read` (the `GET`s) or `import:write` (everything); any other key is refused with 403. A key may not read `GET /teams/{teamId}/people`.\n\n**Nothing is guessed.** No route compares names, jerseys, positions or dates to find a team, a game or a player. A game names its teams, and its division when it is made, by TeamStation id; a play names each player by user id. An id nobody holds is refused, and the answer names it. Another app’s id is matched whole: `system`, `kind` and `id`. A person or a game is made only by the call that makes one, and only when nothing holds the external id it gives; the answer says whether it was made or found. A team is made through `/api/v1`.\n\n**Limits for import requests.** A body of plays takes at most 500 plays, 150 actions in a play, 3000 actions in all, 200 players in a lineup and 2 MB, several times the largest game stored; one action takes at most 100 KB. A longer game goes on by `POST`, up to 1000 plays and 6000 actions. An account sends plays at most 20 times a minute, 8 at once after a pause, a dry run or a refused request counted as any other, and has one replay running at a time. A request over a rate answers 429 with `Retry-After`.\n\nTeam, division, roster, player, adult and logo setup are made through `/api/v1`."
   },
   "servers": [
     {
@@ -84,7 +84,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/SetupPlayerV1"
-            }
+            },
+            "maxItems": 200
           },
           "tagOrder": {
             "type": "array",
@@ -1261,7 +1262,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ScoringActionV1"
-            }
+            },
+            "maxItems": 150
           },
           "actionTimes": {
             "type": "array",
@@ -1269,7 +1271,8 @@
             "items": {
               "type": "string",
               "format": "date-time"
-            }
+            },
+            "maxItems": 150
           }
         }
       },
@@ -1286,9 +1289,11 @@
           },
           "plays": {
             "type": "array",
+            "description": "At most 3000 actions in all.",
             "items": {
               "$ref": "#/components/schemas/PlayV1"
-            }
+            },
+            "maxItems": 500
           }
         }
       },
@@ -2208,7 +2213,8 @@
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/GuestV1"
-                    }
+                    },
+                    "maxItems": 200
                   }
                 }
               }
@@ -2385,6 +2391,16 @@
               }
             }
           },
+          "413": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            }
+          },
           "422": {
             "description": "An action the replay refused: nothing of the request is written. `play` and `action` are indexes in the body.",
             "content": {
@@ -2394,12 +2410,30 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many requests of this account, or another replay of its still running: send it again after `Retry-After` seconds.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            }
           }
         }
       },
       "post": {
         "summary": "Append plays to a game in progress",
-        "description": "For a live import: the plays are replayed after the stored ones and added. Their first index is the game’s next play. A game with no lineups yet needs an opening `lineup` `roster` action, as a `PUT` does (`422 malformed` otherwise). A final game answers 409 `This game is final`. `?dryRun=1` replays and writes nothing.",
+        "description": "For a live import: the plays are replayed after the stored ones and added. Their first index is the game’s next play. A game with no scored plays yet takes its first ones by `PUT`, with the lineups it starts from (`422 malformed` here). A final game answers 409 `This game is final`. `?dryRun=1` replays and writes nothing.",
         "security": [
           {
             "bearer": []
@@ -2501,12 +2535,40 @@
               }
             }
           },
+          "413": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
+                }
+              }
+            }
+          },
           "422": {
             "description": "An action the replay refused: nothing of the request is written. `play` and `action` are indexes in the body.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RefusalV1"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests of this account, or another replay of its still running: send it again after `Retry-After` seconds.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait.",
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorV1"
                 }
               }
             }

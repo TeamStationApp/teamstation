@@ -32,6 +32,7 @@ import { testRedisUrl } from '../test/scoreboardKit'
 import { eventually, scaledBudgetMs } from '../test/testTime'
 import { createSession } from './auth/sessions'
 import { makeDatabase } from './db/database'
+import { IMPORT_RATE } from './import/v1/limits'
 import type { HealthBody } from './routes/health'
 import { ratePrefix } from './valkey/apiBudgets'
 
@@ -733,6 +734,54 @@ describe('the server process', function () {
           const nextBatch = await batch('missing-two')
           expect(nextBatch.status).equals(429)
           expect(Number(nextBatch.headers.get('retry-after'))).greaterThan(190)
+
+          // A game's plays count against the account before their body is
+          // read, whatever the method, the case or the end of the path.
+          const imported = async (
+            method: string,
+            path: string,
+            i: number
+          ): Promise<number> =>
+            (
+              await fetch(base + path, {
+                method,
+                headers: {
+                  'content-type': 'application/json',
+                  authorization: 'Bearer ' + (i % 2 === 0 ? a : b).token,
+                  'x-forwarded-for': ip
+                },
+                ...(method === 'HEAD' ? {} : { body: 'not json' })
+              })
+            ).status
+          const plays = '/api/import/v1/games/missing-fixture/plays'
+          const asked = [
+            ['PUT', plays],
+            ['POST', plays + '/'],
+            ['PUT', plays.toUpperCase()],
+            ['HEAD', plays]
+          ]
+          const playsKey =
+            ratePrefix(prefix, 'enforce') +
+            'account:' +
+            userId +
+            ':import-plays'
+          const statuses: number[] = []
+          for (let i = 0; i < IMPORT_RATE[1]; i++) {
+            const [method, path] = asked[i % asked.length]
+            statuses.push(await imported(method, path, i))
+          }
+          expect(statuses).not.includes(429)
+          expect(statuses[0]).equals(400)
+          const owed = Number(await client.get(playsKey))
+          expect(owed - Date.now()).greaterThan(0)
+          // At its limit, by the clock both workers share.
+          await client.set(
+            playsKey,
+            String(Date.now() + IMPORT_RATE[0] * IMPORT_RATE[1] + 5000),
+            { PX: 60000 }
+          )
+          for (const [i, [method, path]] of asked.slice(0, 3).entries())
+            expect(await imported(method, path, i), path).equals(429)
 
           // Admission leads to the configured dictation handler's own authentication.
           const dictation = new WebSocket(

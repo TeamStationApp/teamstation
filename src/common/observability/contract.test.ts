@@ -424,6 +424,24 @@ describe('sponsor analytics contract', () => {
       parseEvent(sample('sponsor_reel_viewed', { ...reel, lg: 'srl_x' }), NOW)
     ).throws('Invalid event property')
   })
+  it('takes the rate counts of imports as those of any other tier', () => {
+    const demand = {
+      mode: 'enforce',
+      scope: 'account',
+      windowSec: 60,
+      n: 2,
+      p50: 1,
+      p95: 1,
+      max: 1
+    }
+    for (const tier of ['rows', 'import'])
+      expect(
+        parseEvent(sample('api_rate_demand', { ...demand, tier }), NOW).P.tier
+      ).equals(tier)
+    expect(() =>
+      parseEvent(sample('api_rate_demand', { ...demand, tier: 'other' }), NOW)
+    ).throws('Invalid event property')
+  })
   it('maps each sponsor property to the type its rule needs', () => {
     for (const key of ['rp', 'rr', 'er', 'gm', 'lg', 'dv'])
       expect(PROPERTY_TYPES[key], key).equals('keyword')

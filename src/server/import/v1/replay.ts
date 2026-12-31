@@ -1,3 +1,5 @@
+import { setImmediate as nextTurn } from 'node:timers/promises'
+
 import type { Kysely } from 'kysely'
 
 import { liveEventsBody } from '../../../common/api'
@@ -22,6 +24,7 @@ import {
   storedChange,
   type StoredGame
 } from '../../../common/scoring/session'
+import { pregameRecord } from '../../../common/scoring/sideSwap'
 import type { GameState } from '../../../common/scoring/state'
 import type { Database } from '../../db/database'
 import { atBatOf } from '../../events/atBatInProgress'
@@ -44,6 +47,7 @@ import {
   refOf,
   setupFromV1
 } from './actions'
+import { IMPORT_MAX, IMPORT_TURN_MS } from './limits'
 
 /**
  * Import API v1's replay: a body's plays, as TeamStation scoring actions,
@@ -128,7 +132,7 @@ export interface ImportOptions {
   authorize?: (trx: Kysely<Database>, game: PostedGame) => Promise<void>
 }
 
-/** A v1 body, checked for its shape: what its plays must be to replay. */
+/** A v1 body, checked for its size and shape: what its plays must be to replay. */
 export function asImportBodyV1(raw: unknown): ImportBodyV1 {
   if (raw == null || typeof raw !== 'object' || Array.isArray(raw))
     throw badRequest('The body must be an object')
@@ -147,6 +151,9 @@ export function asImportBodyV1(raw: unknown): ImportBodyV1 {
       'importedFrom must name the system and its eventId for the game'
     )
   if (!Array.isArray(body.plays)) throw badRequest('plays must be a list')
+  if (body.plays.length > IMPORT_MAX.plays)
+    throw badRequest(`An import takes at most ${IMPORT_MAX.plays} plays`)
+  let actionCount = 0
   const plays = body.plays.map((raw: unknown, i: number) => {
     const play = raw as Record<string, unknown> | null
     if (play == null || typeof play !== 'object')
@@ -160,12 +167,37 @@ export function asImportBodyV1(raw: unknown): ImportBodyV1 {
         'malformed',
         `Play ${i} needs actions and actionTimes`
       )
+    if (play.actions.length > IMPORT_MAX.playActions)
+      throw new ImportRefusal(
+        i,
+        IMPORT_MAX.playActions,
+        'malformed',
+        `Play ${i}: a play takes at most ${IMPORT_MAX.playActions} actions`
+      )
+    actionCount += play.actions.length
+    if (actionCount > IMPORT_MAX.actions)
+      throw new ImportRefusal(
+        i,
+        0,
+        'malformed',
+        `An import takes at most ${IMPORT_MAX.actions} actions`
+      )
     if (play.actions.length !== play.actionTimes.length)
       throw new ImportRefusal(
         i,
         0,
         'malformed',
         `Play ${i}: one time for each action`
+      )
+    const large = play.actions.findIndex(
+      action => sizeOf(action) > IMPORT_MAX.actionBytes
+    )
+    if (large >= 0)
+      throw new ImportRefusal(
+        i,
+        large,
+        'malformed',
+        `Play ${i}: an action takes at most ${IMPORT_MAX.actionBytes / 1000} KB`
       )
     const actionTimes = play.actionTimes.map((time: unknown, j: number) => {
       try {
@@ -197,6 +229,33 @@ export function asImportBodyV1(raw: unknown): ImportBodyV1 {
   return {
     importedFrom: { system: from.system, eventId: from.eventId },
     plays
+  }
+}
+
+/** Refuses a `POST` that would leave the game longer than an import may. */
+function refuseLongGame(held: StoredGame, body: ImportBodyV1): void {
+  const actionsOf = (play: GumboPlay | CurrentPlay | null): number =>
+    storedRecordOf(play)?.actions.length ?? 0
+  const plays = held.plays.length + body.plays.length
+  const actions =
+    actionsOf(held.currentPlay) +
+    held.plays.reduce((sum, play) => sum + actionsOf(play), 0) +
+    body.plays.reduce((sum, play) => sum + play.actions.length, 0)
+  if (plays > IMPORT_MAX.gamePlays || actions > IMPORT_MAX.gameActions)
+    throw new ImportRefusal(
+      0,
+      0,
+      'malformed',
+      `A game that a POST adds to holds at most ${IMPORT_MAX.gamePlays} plays and ${IMPORT_MAX.gameActions} actions`
+    )
+}
+
+/** An action's size as JSON: past every limit when it nests too deep to say. */
+function sizeOf(action: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(action) ?? '')
+  } catch {
+    return Infinity
   }
 }
 
@@ -277,7 +336,7 @@ export interface ImportDeps {
   >
   /** The game's people, by user id. */
   people: (db: Kysely<Database>, gameId: string) => Promise<GamePeople>
-  /** The context a game with no TeamStation record opens with. */
+  /** The game's teams and fence, on a context whose lineups a `PUT` replaces. */
   starting: (
     db: Kysely<Database>,
     gameId: string,
@@ -343,8 +402,8 @@ export async function importPlays(
 
   // Where the replay starts: a `PUT` from the lineups its opening `roster`
   // action gives, never from the stored plays; a `POST` from the stored
-  // records, or, when it has none, the lineups its opening `roster` action
-  // gives: nobody bats or fields by a guess from the roster.
+  // plays' records. A game with none takes its first plays by `PUT`: lineups
+  // saved before the game may leave a side in roster order, a guess.
   let context: SessionContext
   let loaded: StoredGame
   let skip = 0
@@ -370,18 +429,31 @@ export async function importPlays(
   } else {
     const stored = await deps.stored(db, gameId, game)
     loaded = stored.loaded
-    if (
-      stored.context == null &&
-      body.plays.length > 0 &&
-      !isRosterAction(opening)
-    )
+    const begun = loaded.plays.length > 0 || !pregameRecord(loaded.currentPlay)
+    if (!begun)
       throw new ImportRefusal(
         0,
         0,
         'malformed',
-        'This game has no lineups yet: the first action is a lineup roster action with the starting setup'
+        'This game has no scored plays to follow: a PUT sends its first ones, with the lineups it starts from'
       )
-    context = stored.context ?? (await deps.starting(db, gameId, game))
+    if (stored.context == null)
+      throw new ImportRefusal(
+        0,
+        0,
+        'malformed',
+        "This game's plays were not scored in TeamStation: a POST cannot follow them"
+      )
+    refuseLongGame(loaded, body)
+    context = stored.context
+  }
+
+  // The worker answers others between a long replay's actions.
+  let turn = performance.now()
+  const pause = async (): Promise<void> => {
+    if (performance.now() - turn <= IMPORT_TURN_MS) return
+    await nextTurn()
+    turn = performance.now()
   }
 
   // The replay's clock is the source's: each action's time.
@@ -444,6 +516,7 @@ export async function importPlays(
   }
   const session = await ScoringSession.open(store, gameId, context, {
     now: () => clock,
+    pause,
     setTimer: () => null,
     clearTimer: () => undefined
   })
@@ -482,9 +555,10 @@ export async function importPlays(
     } else if (body.plays.length > 0 && body.plays[0].index !== 0)
       throw new ImportRefusal(0, 0, 'malformed', 'Plays are indexed from 0')
     const states: PlayStateV1[] = []
-    body.plays.forEach((play, i) => {
-      play.actions.forEach((raw, j) => {
-        if (i === 0 && j < skip) return
+    for (const [i, play] of body.plays.entries()) {
+      for (const [j, raw] of play.actions.entries()) {
+        if (i === 0 && j < skip) continue
+        await pause()
         const action = ((): ScoringAction => {
           try {
             return actionFromV1(raw, people)
@@ -497,9 +571,9 @@ export async function importPlays(
         const problems = session.apply(action, { time }).problems
         if (problems.length > 0)
           throw new ImportRefusal(i, j, problems[0].code, problems[0].message)
-      })
+      }
       states.push(stateOf(play.index, session.state, people))
-    })
+    }
     if (options.dryRun === true) return { gameId, dryRun: true, plays: states }
 
     if (append) {

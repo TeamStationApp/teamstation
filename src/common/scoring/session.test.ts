@@ -299,6 +299,25 @@ async function open(
 }
 
 describe('a scoring session', function () {
+  it('pauses between the actions it replays when asked to, and opens the same game', async () => {
+    const { session: writer, store } = await open()
+    for (const action of [ball, strike, ball]) writer.apply(action)
+    await writer.flush()
+    let pauses = 0
+    const paused = await ScoringSession.open(store, 'g1', context, {
+      ...new Clock().options,
+      pause: async () => {
+        pauses += 1
+      }
+    })
+    const { session: straight } = await open(store)
+    expect(paused.actions).deep.equals([ball, strike, ball])
+    expect(paused.state).deep.equals(straight.state)
+    expect(paused.picture()).deep.equals(straight.picture())
+    // Once for each action read back, and once for each replayed.
+    expect(pauses).equals(6)
+  })
+
   it('reads a store with no authorship as an unattributed confirmed history', async () => {
     const { session: writer, store } = await open()
     for (const action of [ball, strike]) writer.apply(action)

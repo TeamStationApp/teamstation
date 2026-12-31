@@ -369,6 +369,7 @@ const rateTier = choice(
   'aggregate',
   'expensive',
   'rows',
+  'import',
   'arrival'
 )
 const rateScope = choice(

@@ -382,6 +382,33 @@ async function mustBeTheGame(
     )
 }
 
+/**
+ * Refuses an exact row's game at a time these two teams already play each
+ * other, wherever that game counts. A cancelled game holds no time.
+ */
+async function refuseTwin(
+  trx: Transaction<Database>,
+  teams: [string, string],
+  startAt: Date,
+  except?: string
+): Promise<void> {
+  let twins = trx
+    .selectFrom('games')
+    .select('id')
+    .where('start_at', '=', startAt)
+    .where('home_team_id', 'in', teams)
+    .where('away_team_id', 'in', teams)
+    .where('status', '!=', 'cancelled')
+    .orderBy('created_at')
+  if (except != null) twins = twins.where('id', '!=', except)
+  const twin = await twins.executeTakeFirst()
+  if (twin != null)
+    throw new RowError(
+      'conflict',
+      `Game ${twin.id} is already scheduled between these teams at this time`
+    )
+}
+
 async function requirePublicationReady(db: Kysely<Database>): Promise<void> {
   if (!(await hierarchyReady(db)))
     throw new RowError(
@@ -433,6 +460,8 @@ async function applyRow(
       .where('external_ids.entity_type', '=', 'game')
       .where('external_ids.system', '=', externalId.system)
       .where('external_ids.external_id', '=', externalId.id)
+      // An id held under two kinds, on two games: the row's own kind first.
+      .orderBy(sql`external_ids.kind = ${externalId.kind}`, 'desc')
     if (context.exact)
       holding = holding.where('external_ids.kind', '=', externalId.kind)
     const held = await holding.executeTakeFirst()
@@ -507,6 +536,18 @@ async function applyRow(
           status: held.status
         }
       }
+      if (
+        context.exact &&
+        (row.status ?? held.status) !== 'cancelled' &&
+        (held.status === 'cancelled' ||
+          held.start_at.getTime() !== startAt.getTime())
+      )
+        await refuseTwin(
+          trx,
+          [held.home_team_id, held.away_team_id],
+          startAt,
+          held.id
+        )
       const idWritten = await recordExternalId(trx, 'game', held.id, externalId)
       return await updateHeld(
         trx,
@@ -546,12 +587,14 @@ async function applyRow(
       ? otherDivision
       : resolved.id
 
-  if (externalId != null && opponentId != null) {
+  if (context.exact && opponentId != null) {
+    if (row.status !== 'cancelled')
+      await refuseTwin(trx, [teamId, opponentId], startAt)
+  } else if (externalId != null && opponentId != null) {
     // The other team of the game may have scheduled it already, under its
     // own id: the same two teams, the same moment, in either team's division,
-    // the only two Counts in may put it in. An exact row's is any game of
-    // theirs then, wherever it counts.
-    let twins = trx
+    // the only two Counts in may put it in.
+    const twin = await trx
       .selectFrom('games')
       .select([
         'id',
@@ -564,6 +607,10 @@ async function applyRow(
         'fence_distance_ft',
         'exhibition',
         'timezone'
+      ])
+      .where('division_id', 'in', [
+        resolved.id,
+        ...(otherDivision == null ? [] : [otherDivision])
       ])
       .where('start_at', '=', startAt)
       .where(eb =>
@@ -583,17 +630,7 @@ async function applyRow(
       // copy is the one its feed has kept.
       .orderBy(sql`division_id = ${resolved.id}`, 'desc')
       .orderBy('created_at')
-    if (!context.exact)
-      twins = twins.where('division_id', 'in', [
-        resolved.id,
-        ...(otherDivision == null ? [] : [otherDivision])
-      ])
-    const twin = await twins.executeTakeFirst()
-    if (context.exact && twin != null)
-      throw new RowError(
-        'conflict',
-        `Game ${twin.id} is already scheduled between these teams at this time`
-      )
+      .executeTakeFirst()
     // A twin outside the row's division takes the row's id, as one in it
     // does, when the caller administers the twin's division and the row
     // changes nothing in it, so the game's next reschedule finds it by that
@@ -678,8 +715,14 @@ async function applyRow(
         'UTC'
     })
     .execute()
-  if (externalId != null)
-    await recordExternalId(trx, 'game', gameId, externalId)
+  if (externalId != null) {
+    const recorded = await recordExternalId(trx, 'game', gameId, externalId)
+    if (context.exact && !recorded)
+      throw new RowError(
+        'conflict',
+        `${externalId.system} ${externalId.id} already names something that is not a game`
+      )
+  }
   // A new game on its division's row and its teams' lists.
   await noteGameFigures(trx, gameId)
   return { result: 'created', gameId, status }

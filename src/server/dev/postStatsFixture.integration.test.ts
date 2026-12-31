@@ -197,8 +197,8 @@ describe('postStatsFixture', function () {
       }
     }
     const app = express()
-    app.use(jsonBody)
     app.use(withActor(db))
+    app.use(jsonBody)
     app.use('/api/v1', teamRoutes(db, media))
     app.use('/api/v1', eventRoutes(db))
     app.use('/api/import/v1', importRoutes(db))

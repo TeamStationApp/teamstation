@@ -78,7 +78,7 @@ export const API_KEY_AREA_LABELS: Record<
   import: {
     title: 'Import games',
     subtext:
-      'Bring in games, their players, and their plays from another app, for teams you score'
+      'Bring in games, their players, and their plays from another app, or replace the plays, for teams you score'
   }
 }
 

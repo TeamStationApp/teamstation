@@ -14,7 +14,7 @@ Each cell gives **sustained requests per minute / immediate burst after idle**. 
 | Expensive operations | 20 / 8 | 240 / 64 | 6 / 4 |
 | Games submitted to the batch scheduling endpoint, **rows** per minute / burst | 60 / 200 | 300 / 400 | Sign-in required |
 
-An aggregate or expensive operation consumes both its general allowance and its specific tier. Each tier is shared among all operations assigned to it. A denied tier check leaves the caller's other operation budgets available. The earlier IP arrival is still counted. A batch of up to 200 games also consumes one unit per submitted row before the schedule handler begins. A full import can start from idle, and the next full import from that account earns its rows back in 200 seconds.
+An aggregate or expensive operation consumes both its general allowance and its specific tier. Each tier is shared among all operations assigned to it. A denied tier check leaves the caller's other operation budgets available. The earlier IP arrival is still counted. A batch of up to 200 games also consumes one unit per submitted row before the schedule handler begins, and a game made through the import API is one row. Sending a game's plays through the import API has limits of its own, kept in every mode and shared by all of an account's keys (in `off` mode each worker counts for itself): see [api.md](api.md). A full import can start from idle, and the next full import from that account earns its rows back in 200 seconds.
 
 ## What the database measurements showed
 

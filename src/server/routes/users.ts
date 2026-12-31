@@ -4,12 +4,12 @@ import type { Kysely } from 'kysely'
 import { badRequest, unauthorized } from '../../common/errors'
 import { asUserId } from '../../common/userId'
 import {
-  canSeePerson,
   guardedPlayers,
+  openablePeople,
   type VisibleScopes,
   visibleScopes
 } from '../access'
-import { onePerson, survivorsOf } from '../admin/people'
+import { survivorsOf } from '../admin/people'
 import {
   assessmentCandidates,
   reviewRegistrationMatches
@@ -36,7 +36,6 @@ import {
   seasonCandidates
 } from '../users/seasonCandidates'
 import { externalIdsAsked } from './divisions'
-import { teamsOf } from './players'
 
 /** One person another service knows, and which of the asked ids are theirs. */
 export interface UserMatch {
@@ -312,13 +311,16 @@ export async function usersByExternalId(
     bySurvivor.set(survivor, ids)
   }
 
-  const out: Array<Pick<UserMatch, 'userId' | 'externalIds'>> = []
-  for (const [userId, ids] of bySurvivor) {
-    const person = await onePerson(db, userId)
-    const teams = await teamsOf(db, person.userIds)
-    const isSelf = person.userIds.includes(actorUserId)
-    if (!canSeePerson(scopes, isSelf, teams)) continue
-    out.push({ userId, externalIds: [...ids].sort() })
-  }
-  return out.sort((a, b) => a.userId.localeCompare(b.userId))
+  // Whom they guard is another question: only their own rows and their teams'
+  // people answer here.
+  const seen = await openablePeople(
+    db,
+    { ...scopes, guardedIds: new Set() },
+    actorUserId,
+    [...bySurvivor.keys()]
+  )
+  return [...bySurvivor]
+    .filter(([userId]) => seen.has(userId))
+    .map(([userId, ids]) => ({ userId, externalIds: [...ids].sort() }))
+    .sort((a, b) => a.userId.localeCompare(b.userId))
 }

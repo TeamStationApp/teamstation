@@ -49,6 +49,7 @@ import {
   mergedNoticeSender,
   sendInvitation
 } from './email/sendMail'
+import { importLimit } from './import/v1/importLimit'
 import { importRoutes } from './import/v1/routes'
 import { jsonBody } from './jsonBody'
 import { DIRECTOR_CLAIM_LABEL } from './live/streamKeys'
@@ -842,8 +843,12 @@ function runWorker(): void {
     scheduleOAuthPrune(db)
     app.use('/oauth', provider.callback())
   }
+  // Before their body is read, which this counts whatever it holds.
+  const imports = importLimit(rateStore.spend, metrics)
+  app.use('/api/import/v1/games/:gameId/plays', imports.admit)
   app.use(jsonBody)
   app.post('/api/v1/teams/:teamId/games', limits.scheduleBatch)
+  app.post('/api/import/v1/games', limits.scheduleGame)
   app.use(withAudit(db))
   // A 1.x app's season addresses, told to update before any router reads them.
   app.use('/api/v1', legacySeasonRoutes())
@@ -1026,7 +1031,7 @@ function runWorker(): void {
       minimumProtocol: serverConfig.gameSocketMinimumProtocol
     })
   )
-  app.use('/api/import/v1', importRoutes(db, { onGameWritten }))
+  app.use('/api/import/v1', importRoutes(db, { onGameWritten, limit: imports }))
   app.use(
     '/api/v1',
     lineupRoutes(db, {

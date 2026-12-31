@@ -6,7 +6,7 @@ import {
   statSync,
   writeFileSync
 } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 
 import { build } from 'esbuild'
 
@@ -50,15 +50,17 @@ const files =
       : // `--tier=integration` bundles the app files that need a server; the default
         // is the unit tier's.
         appFiles(tierOf(process.argv.slice(2)))
-const extraFiles = rosterEdit
-  ? globSync([
-      'src/app/App*.test.tsx',
-      'src/app/navigation/*.test.tsx',
-      'src/app/screens/PlayerScreen.test.tsx',
-      'src/app/screens/PlayerSettingsTab.test.tsx',
-      'src/app/screens/fullName.test.tsx'
-    ])
-  : []
+// Chunk mode writes its own bundles alone.
+const extraFiles =
+  rosterEdit && chunkBytes === 0
+    ? globSync([
+        'src/app/App*.test.tsx',
+        'src/app/navigation/*.test.tsx',
+        'src/app/screens/PlayerScreen.test.tsx',
+        'src/app/screens/PlayerSettingsTab.test.tsx',
+        'src/app/screens/fullName.test.tsx'
+      ])
+    : []
 /**
  * `--chunk-bytes=B` splits the files, in order of their paths, into bundles in
  * `--chunk-dir` (lib) of about B bytes of test source each, for
@@ -98,125 +100,185 @@ const entries =
             (currentSetup
               ? 'lib/current-setup-tests.cjs'
               : 'lib/scoring-tests.cjs')
-        },
-        ...extraFiles.map((file, index) => ({
-          files: [file],
-          outfile: `lib/roster-edit-${index}-tests.cjs`
-        }))
+        }
       ]
+/**
+ * Each file loads inside a suite of its own, untitled so test titles and
+ * --grep match as before. A hook a file declares outside its describe
+ * blocks then runs for that file's tests, not for every test bundled.
+ */
+function entrySource(files) {
+  return [
+    "import { describe } from 'mocha'",
+    ...files.map(file => `describe('', () => {\n  require('./${file}')\n})`)
+  ].join('\n')
+}
+const options = {
+  ...webSettings,
+  plugins: [
+    ...webSettings.plugins,
+    chatCoreResolvePlugin(),
+    pagedListStandInPlugin(),
+    {
+      name: 'native-initials-measurement-unit',
+      setup(build) {
+        // `phoneDefensiveField` is the field with the phones' drag card: a
+        // second copy of it beside the web's.
+        build.onResolve({ filter: /\/DefensiveField$/ }, args =>
+          args.importer.endsWith('/test/phoneDefensiveField.tsx')
+            ? {
+                path: resolve('src/app/scoring/DefensiveField.tsx'),
+                suffix: '?phone'
+              }
+            : undefined
+        )
+        build.onLoad({ filter: /\/DefensiveField\.tsx$/ }, args =>
+          args.suffix === '?phone'
+            ? {
+                contents: readFileSync(args.path, 'utf8').replace(
+                  "from './RosterDrag'",
+                  "from './RosterDrag.native'"
+                ),
+                loader: 'tsx'
+              }
+            : undefined
+        )
+        build.onLoad({ filter: /app\/tv\/remote\.ts$/ }, args => ({
+          contents: readFileSync(args.path, 'utf8').replace(
+            "import * as ReactNative from 'react-native'",
+            "import * as ReactNative from '../../test/tvRemoteRuntime'"
+          ),
+          loader: 'ts'
+        }))
+        build.onLoad({ filter: /FittedInitials\.native\.tsx$/ }, args => ({
+          contents: readFileSync(args.path, 'utf8').replace(
+            "from 'react-native'",
+            "from '../../test/nativeInitialsTextStub'"
+          ),
+          loader: 'tsx'
+        }))
+      }
+    }
+  ],
+  // Native SVG adapter tests use the package's web renderer and web asset registry.
+  alias: {
+    ...webSettings.alias,
+    'react-native/Libraries/Utilities/DevLoadingView':
+      './src/test/tvDevLoadingStub.ts',
+    'react-native-webview': './src/test/eventWebViewStub.tsx',
+    'react-native-maps': './src/test/eventNativeMapStub.tsx',
+    '@react-native-clipboard/clipboard': './src/test/eventClipboardStub.ts',
+    '@react-native-community/geolocation': './src/test/geolocationStub.ts',
+    '@react-native/assets-registry/registry':
+      'react-native-web/dist/modules/AssetRegistry'
+  },
+  platform: 'node',
+  format: 'cjs',
+  bundle: true,
+  jsx: 'automatic',
+  external: [
+    'react',
+    'react-dom',
+    'three',
+    '@react-three/fiber',
+    '@react-three/test-renderer',
+    'jsdom',
+    'mocha',
+    'esbuild',
+    'chai',
+    // Its Node build finds its own WebAssembly by import.meta.url, which a
+    // CommonJS bundle empties: it is required at run time instead.
+    '@sqlite.org/sqlite-wasm'
+  ],
+  sourcemap: true,
+  define: {
+    __DEV__: 'true',
+    TS_CHAT_NODE_ADDON: JSON.stringify(
+      resolve('src/common/chatCrypto/node/chat_crypto.node')
+    ),
+    TS_SCHEDULER_NODE_ADDON: JSON.stringify(
+      resolve('src/common/scheduler/node/scheduler.node')
+    ),
+    TS_API_BASE_URL: JSON.stringify('/api/v1'),
+    // Tests never report; they hand startSentry a DSN and an SDK of their own.
+    'process.env.TS_SENTRY_DSN': JSON.stringify(''),
+    'process.env.TS_SENTRY_CRASH_DSN': JSON.stringify(''),
+    'process.env.NODE_ENV': JSON.stringify('test')
+  },
+  // The crowd's sounds as files beside the bundle, as the web build has them.
+  loader: ASSET_LOADER
+}
 const bundle = async entry =>
   await build({
-    ...webSettings,
-    plugins: [
-      ...webSettings.plugins,
-      chatCoreResolvePlugin(),
-      pagedListStandInPlugin(),
-      {
-        name: 'native-initials-measurement-unit',
-        setup(build) {
-          // `phoneDefensiveField` is the field with the phones' drag card: a
-          // second copy of it beside the web's.
-          build.onResolve({ filter: /\/DefensiveField$/ }, args =>
-            args.importer.endsWith('/test/phoneDefensiveField.tsx')
-              ? {
-                  path: resolve('src/app/scoring/DefensiveField.tsx'),
-                  suffix: '?phone'
-                }
-              : undefined
-          )
-          build.onLoad({ filter: /\/DefensiveField\.tsx$/ }, args =>
-            args.suffix === '?phone'
-              ? {
-                  contents: readFileSync(args.path, 'utf8').replace(
-                    "from './RosterDrag'",
-                    "from './RosterDrag.native'"
-                  ),
-                  loader: 'tsx'
-                }
-              : undefined
-          )
-          build.onLoad({ filter: /app\/tv\/remote\.ts$/ }, args => ({
-            contents: readFileSync(args.path, 'utf8').replace(
-              "import * as ReactNative from 'react-native'",
-              "import * as ReactNative from '../../test/tvRemoteRuntime'"
-            ),
-            loader: 'ts'
-          }))
-          build.onLoad({ filter: /FittedInitials\.native\.tsx$/ }, args => ({
-            contents: readFileSync(args.path, 'utf8').replace(
-              "from 'react-native'",
-              "from '../../test/nativeInitialsTextStub'"
-            ),
-            loader: 'tsx'
-          }))
-        }
-      }
-    ],
-    // Native SVG adapter tests use the package's web renderer and web asset registry.
-    alias: {
-      ...webSettings.alias,
-      'react-native/Libraries/Utilities/DevLoadingView':
-        './src/test/tvDevLoadingStub.ts',
-      'react-native-webview': './src/test/eventWebViewStub.tsx',
-      'react-native-maps': './src/test/eventNativeMapStub.tsx',
-      '@react-native-clipboard/clipboard': './src/test/eventClipboardStub.ts',
-      '@react-native-community/geolocation': './src/test/geolocationStub.ts',
-      '@react-native/assets-registry/registry':
-        'react-native-web/dist/modules/AssetRegistry'
-    },
+    ...options,
     stdin: {
-      // Each file loads inside a suite of its own, untitled so test titles and
-      // --grep match as before. A hook a file declares outside its describe
-      // blocks then runs for that file's tests, not for every test bundled.
-      contents: [
-        "import { describe } from 'mocha'",
-        ...entry.files.map(
-          file => `describe('', () => {\n  require('./${file}')\n})`
-        )
-      ].join('\n'),
+      contents: entrySource(entry.files),
       resolveDir: process.cwd(),
       sourcefile: 'scoring-test-entry.ts'
     },
-    outfile: entry.outfile,
-    platform: 'node',
-    format: 'cjs',
-    bundle: true,
-    jsx: 'automatic',
-    external: [
-      'react',
-      'react-dom',
-      'three',
-      '@react-three/fiber',
-      '@react-three/test-renderer',
-      'jsdom',
-      'mocha',
-      'esbuild',
-      'chai',
-      // Its Node build finds its own WebAssembly by import.meta.url, which a
-      // CommonJS bundle empties: it is required at run time instead.
-      '@sqlite.org/sqlite-wasm'
-    ],
-    sourcemap: true,
-    define: {
-      __DEV__: 'true',
-      TS_CHAT_NODE_ADDON: JSON.stringify(
-        resolve('src/common/chatCrypto/node/chat_crypto.node')
-      ),
-      TS_SCHEDULER_NODE_ADDON: JSON.stringify(
-        resolve('src/common/scheduler/node/scheduler.node')
-      ),
-      TS_API_BASE_URL: JSON.stringify('/api/v1'),
-      // Tests never report; they hand startSentry a DSN and an SDK of their own.
-      'process.env.TS_SENTRY_DSN': JSON.stringify(''),
-      'process.env.TS_SENTRY_CRASH_DSN': JSON.stringify(''),
-      'process.env.NODE_ENV': JSON.stringify('test')
-    },
-    // The crowd's sounds as files beside the bundle, as the web build has them.
-    loader: ASSET_LOADER
+    outfile: entry.outfile
   })
 
-// Each bundle loads the app graph; building them together multiplies peak memory.
+/**
+ * How many roster-edit bundles one build makes. The bundles of a build share
+ * one parse of the app, and are all in memory together: more at a time is
+ * faster and takes more memory.
+ */
+const ROSTER_EDIT_BATCH = 8
+/**
+ * The roster-edit files' indexes in batches, each of files from one folder. A
+ * build keeps one copy of a module for all its bundles, and PagedListStandIn is
+ * strict in it when a test imports it directly, as some screens' tests do, but
+ * not when only the app does. With today's imports, keeping the folders apart
+ * gives every bundle the code it has built alone. A direct import in an app
+ * test would add "use strict" to that module in its batch's other bundles.
+ */
+function rosterEditBatches() {
+  const batches = []
+  let folder
+  for (const [index, file] of extraFiles.entries()) {
+    const last = batches.at(-1)
+    if (dirname(file) === folder && last.length < ROSTER_EDIT_BATCH)
+      last.push(index)
+    else batches.push([index])
+    folder = dirname(file)
+  }
+  return batches
+}
+/** The entry of each roster-edit bundle, by its file's index: nothing on disk. */
+const rosterEditEntries = {
+  name: 'roster-edit-entries',
+  setup(build) {
+    build.onResolve({ filter: /^roster-edit-entry-\d+\.ts$/ }, args => ({
+      path: resolve(args.path)
+    }))
+    build.onLoad({ filter: /[\\/]roster-edit-entry-\d+\.ts$/ }, args => ({
+      contents: entrySource([
+        extraFiles[Number(/-(\d+)\.ts$/.exec(args.path)[1])]
+      ]),
+      resolveDir: process.cwd(),
+      loader: 'ts'
+    }))
+  }
+}
+/** Bundles of their own for these roster-edit files, by index, in one build. */
+const bundleRosterEdit = async indexes =>
+  await build({
+    ...options,
+    // First, so no other plugin claims an entry by its path.
+    plugins: [rosterEditEntries, ...options.plugins],
+    entryPoints: indexes.map(index => ({
+      in: `roster-edit-entry-${index}.ts`,
+      out: `roster-edit-${index}-tests`
+    })),
+    outdir: 'lib',
+    outExtension: { '.js': '.cjs' }
+  })
+
+// Each of these builds parses the app; at once, they would multiply peak memory.
 for (const entry of entries) await bundle(entry)
+// A batch shares one parse; one batch at a time bounds the bundles in memory.
+for (const batch of rosterEditBatches()) await bundleRosterEdit(batch)
 if (chunkBytes > 0)
   writeFileSync(
     `${chunkDir}/scoring-tests-chunks.json`,

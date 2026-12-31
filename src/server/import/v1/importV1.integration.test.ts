@@ -1857,6 +1857,91 @@ describe('import API v1', function () {
     ).deep.equals([])
   })
 
+  it('holds one game at a time between two teams, a cancelled one aside', async function () {
+    const [first, second] = [keyedHour(), keyedHour()].map(hour =>
+      new Date(START + hour).toISOString()
+    )
+    const post = async (
+      id: string,
+      startAt: string,
+      more: Record<string, unknown> = {}
+    ): Promise<Answer> =>
+      await call('POST', '/api/import/v1/games', {
+        homeTeamId: home,
+        awayTeamId: away,
+        startAt,
+        divisionId: division,
+        externalId: { system: 'demo', kind: 'event', id },
+        ...more
+      })
+    const idOf = (answer: Answer): string =>
+      (answer.body.game as { id: string }).id
+    const one = await post('slot-1', first)
+    const two = await post('slot-2', second)
+    expect([one.status, two.status]).deep.equals([201, 201])
+
+    // Moved onto the other game's time: refused, and left where it was.
+    const moved = await post('slot-2', first)
+    expect(moved.status).equals(409)
+    expect(moved.body.message).includes(idOf(one))
+    expect(
+      (
+        await db
+          .selectFrom('games')
+          .select('start_at')
+          .where('id', '=', idOf(two))
+          .executeTakeFirstOrThrow()
+      ).start_at.toISOString()
+    ).equals(second)
+
+    // Cancelled, the first leaves its time free, and cannot come back to it.
+    expect(
+      (await post('slot-1', first, { status: 'cancelled' })).status
+    ).equals(200)
+    expect((await post('slot-3', first)).status).equals(201)
+    expect((await post('slot-1', first)).status).equals(200)
+    expect(
+      (await post('slot-1', first, { status: 'scheduled' })).status
+    ).equals(409)
+    // One first sent as cancelled holds no time either.
+    expect(
+      (await post('slot-4', first, { status: 'cancelled' })).status
+    ).equals(201)
+  })
+
+  it('makes no game under an id that already names something else', async function () {
+    const id = 'taken-1'
+    await db
+      .insertInto('external_ids')
+      .values({
+        id: makeId('externalId'),
+        entity_type: 'team',
+        entity_id: home,
+        system: 'demo',
+        kind: 'event',
+        external_id: id,
+        created_at: new Date()
+      })
+      .execute()
+    const startAt = new Date(START + keyedHour())
+    const answer = await call('POST', '/api/import/v1/games', {
+      homeTeamId: home,
+      awayTeamId: away,
+      startAt: startAt.toISOString(),
+      divisionId: division,
+      externalId: { system: 'demo', kind: 'event', id }
+    })
+    expect(answer.status).equals(409)
+    expect(answer.body.message).includes(id)
+    expect(
+      await db
+        .selectFrom('games')
+        .select('id')
+        .where('start_at', '=', startAt)
+        .execute()
+    ).deep.equals([])
+  })
+
   it('never moves a game to another outside opponent, nor to the other side', async function () {
     const [gulls, terns] = ['Outside Gulls', 'Outside Terns'].map(name => ({
       id: makeId('team'),
@@ -1903,17 +1988,49 @@ describe('import API v1', function () {
     }
   })
 
-  it('appends to a game with no lineups only from an opening roster, and never makes one up', async function () {
+  it('takes the first plays of a game by PUT alone, its lineups saved or not, and stores them as sent', async function () {
     const gameId = await newGame()
-    const before = await everything(gameId)
     const sent = structuredClone(body) as {
       plays: Array<{ actions: unknown[]; actionTimes: string[] }>
     }
     sent.plays[0].actions.shift()
     sent.plays[0].actionTimes.shift()
-    const answer = await plays(gameId, sent, { method: 'POST' })
-    expect(answer.status).equals(422)
-    expect(answer.body).deep.include({ play: 0, action: 0, code: 'malformed' })
-    expect(await everything(gameId)).deep.equals(before)
+    const refused = async (): Promise<void> => {
+      const before = await everything(gameId)
+      for (const given of [sent, body]) {
+        const answer = await plays(gameId, given, { method: 'POST' })
+        expect(answer.status).equals(422)
+        expect(answer.body).deep.include({
+          play: 0,
+          action: 0,
+          code: 'malformed'
+        })
+      }
+      expect(await everything(gameId)).deep.equals(before)
+    }
+    await refused()
+    // Lineups saved before the game are no plays to follow either.
+    const whole = await imported()
+    const first = recordOf((await rows(whole))[0].gumbo, sides())!
+    const pregame: unknown = JSON.parse(
+      JSON.stringify({
+        ...first,
+        actions: [{ type: 'lineup', kind: 'roster', setup: first.setupBefore }]
+      })
+    )
+    await db
+      .updateTable('games')
+      .set({ pregame })
+      .where('id', '=', gameId)
+      .execute()
+    await refused()
+    const put = await plays(gameId, body)
+    expect(put.status, JSON.stringify(put.body)).equals(200)
+    const records = async (id: string): Promise<unknown> =>
+      comparable(
+        (await rows(id)).map(row => recordOf(row.gumbo, sides())),
+        id
+      )
+    expect(await records(gameId)).deep.equals(await records(whole))
   })
 })

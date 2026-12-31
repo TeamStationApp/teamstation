@@ -6,6 +6,7 @@ import express from 'express'
 import { after, before, describe, it } from 'mocha'
 
 import { userIdOfGumbo } from '../common/userId'
+import { IMPORT_MAX } from './import/v1/limits'
 import { jsonBody, scheduleResultBody } from './jsonBody'
 
 describe('device schedule result body boundary', function () {
@@ -27,12 +28,12 @@ describe('device schedule result body boundary', function () {
     })
     app.use(
       (
-        error: { status?: number },
+        error: { status?: number; message?: string },
         req: express.Request,
         res: express.Response,
         next: express.NextFunction
       ) => {
-        res.status(error.status ?? 500).end()
+        res.status(error.status ?? 500).end(error.message)
       }
     )
     server = app.listen(0, '127.0.0.1')
@@ -111,5 +112,21 @@ describe('device schedule result body boundary', function () {
         JSON.stringify({ data: 'x'.repeat(64 * 1024 * 1024) })
       )
     ).equals(413)
+  })
+
+  it("reads an import's plays up to their limit, names it past that, and reads nobody's who is not signed in", async () => {
+    const path = '/api/import/v1/games/gam_demo/plays'
+    const most = IMPORT_MAX.bytes
+    const body = (bytes: number): string =>
+      JSON.stringify({ data: 'x'.repeat(bytes - 11) })
+    expect(Buffer.byteLength(body(most))).equals(most)
+    for (const method of ['PUT', 'POST']) {
+      expect(await request(path, body(most), true, method)).equals(200)
+      const over = await send(path, body(most + 1), true, method)
+      expect(over.status).equals(413)
+      expect(await over.text()).equals("An import's body takes at most 2 MB")
+      expect(await request(path, '{invalid', true, method)).equals(400)
+      expect(await request(path, '{invalid', false, method)).equals(401)
+    }
   })
 })

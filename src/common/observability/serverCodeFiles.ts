@@ -285,6 +285,8 @@ export const SERVER_CODE_FILES = new Set([
   'server/games/unroster.js',
   'server/games/withdrawn.js',
   'server/import/v1/actions.js',
+  'server/import/v1/importLimit.js',
+  'server/import/v1/limits.js',
   'server/import/v1/openapi.js',
   'server/import/v1/replay.js',
   'server/import/v1/routes.js',

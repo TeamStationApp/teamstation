@@ -347,7 +347,20 @@ export function actionForReplay(
  * the play's index and the action's time where its record holds one: the
  * board timeline reads the board after every action from it.
  */
-export function replayPlays(
+export function replayPlays(...args: Parameters<typeof replaySteps>): Replayed {
+  return finish(replaySteps(...args))
+}
+
+/** Runs `steps` to their end without a pause. */
+export function finish<T>(steps: Generator<void, T>): T {
+  for (;;) {
+    const step = steps.next()
+    if (step.done === true) return step.value
+  }
+}
+
+/** `replayPlays`, pausing before each action so its caller may do other work. */
+export function* replaySteps(
   stored: { plays: GumboPlay[]; currentPlay: CurrentPlay | null },
   context: {
     gamePk: string
@@ -363,7 +376,7 @@ export function replayPlays(
     before: GameState
   ) => void,
   beforeAction?: (state: GameState, action: ScoringAction) => void
-): Replayed {
+): Generator<void, Replayed> {
   const reopened = stored.currentPlay?.about.atBatIndex
   const plays = [...stored.plays]
     .filter(play => play.about.atBatIndex !== reopened)
@@ -403,6 +416,7 @@ export function replayPlays(
     const times: Array<string | undefined> = []
     for (const [i, stored] of record.actions.entries()) {
       if (problems.length > 0) break
+      yield
       const action = actionForReplay(record, state, stored)
       beforeAction?.(state, action)
       // `copyGame` shares the finished plays an earlier copy made, where

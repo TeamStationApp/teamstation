@@ -23,9 +23,10 @@ import {
 import { fenceOf, foldInputsOf, type PlayFolder } from './document'
 import {
   FINAL_INDEX,
+  finish,
   foldFinal,
   playFolder,
-  replayPlays,
+  replaySteps,
   type Segment,
   segmentAfter
 } from './gumbo'
@@ -308,6 +309,8 @@ export interface SessionOptions {
   ) => GameSetup
   /** Live scorekeeping requires current setup; record replay remains compatible. */
   requireCurrentSetup?: boolean
+  /** Awaited between the actions `open` replays, so a server answers others. */
+  pause?: () => Promise<void>
   now?: () => Date
   setTimer?: (run: () => void, ms: number) => unknown
   clearTimer?: (handle: unknown) => void
@@ -990,7 +993,18 @@ export class ScoringSession {
     options: SessionOptions = {}
   ): Promise<ScoringSession> {
     const loaded = await store.load(gameId)
-    const replayed = replayPlays(loaded, loaded.context ?? context)
+    const { pause } = options
+    const inTurns = async <T>(steps: Generator<void, T>): Promise<T> => {
+      if (pause == null) return finish(steps)
+      for (;;) {
+        const step = steps.next()
+        if (step.done === true) return step.value
+        await pause()
+      }
+    }
+    const replayed = await inTurns(
+      replaySteps(loaded, loaded.context ?? context)
+    )
     const session = new ScoringSession(
       store,
       gameId,
@@ -1047,7 +1061,7 @@ export class ScoringSession {
     session.playbackTimes = replayed.segments.flatMap(
       segment => segment.playbackTimes ?? segment.actionTimes
     )
-    session.rebuild()
+    await inTurns(session.rebuildSteps())
     if (replayed.problems.length === 0) session.reconcileCurrent()
     session.savedLog = [...session.log]
     session.acceptedPicture = {
@@ -2667,6 +2681,11 @@ export class ScoringSession {
   }
 
   private rebuild(): void {
+    finish(this.rebuildSteps())
+  }
+
+  /** `rebuild`, pausing before each action it applies. */
+  private *rebuildSteps(): Generator<void, void> {
     while ((this.marks.at(-1)?.logLength ?? 0) > this.log.length)
       this.marks.pop()
     const mark = this.marks.at(-1)
@@ -2678,6 +2697,7 @@ export class ScoringSession {
     const completed = this.completed.slice(0, mark?.completed ?? 0)
     const kept = this.log.slice(0, mark?.logLength ?? 0)
     for (const action of this.log.slice(kept.length)) {
+      yield
       // Each step on a copy that shares the finished plays: a whole copy per
       // action made the replay grow with the game.
       const applied = applyAction(copyGame(game), action, {

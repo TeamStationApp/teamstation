@@ -33,7 +33,7 @@ for i, key in ipairs(KEYS) do
 end
 if wait > 0 then return {math.ceil(wait / 1000), limiting} end
 for i, key in ipairs(KEYS) do
-  redis.call('SET', key, now + debts[i], 'PX', debts[i])
+  redis.call('SET', key, now + debts[i], 'PX', math.max(1, debts[i]))
 end
 return {0, 0}
 `

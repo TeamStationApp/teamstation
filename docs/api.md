@@ -319,6 +319,26 @@ its teams and division, and a play its players, by TeamStation id, another
 app's id is matched whole, and an answer that refuses an id nobody holds says
 which id it is.
 
+A game's first plays come by `PUT`, whose opening `roster` action gives the
+lineups it starts from; `POST` adds to plays the game holds.
+
+Limits for import requests (`src/server/import/v1/limits.ts`):
+
+- An import takes at most 500 plays, 150 actions in a play, 3,000 actions in
+  all and 200 players in a lineup, about four times the largest game stored,
+  in a body of at most 2 MB, one action in at most 100 KB. A longer game goes
+  on by `POST`, up to 1,000 plays and 6,000 actions. A body over 2 MB is
+  answered 413, one over another limit 400 or 422; each names the limit.
+- An account may send a game's plays 20 times a minute, and 8 times at once
+  after a pause. Dry runs, refused and failed requests count, and all of an
+  account's keys count together. Where the server's shared counts are off or
+  away, each of its workers counts for itself.
+- An account has one replay running at a time.
+- Making a game is budgeted as the schedule's own route is: see
+  [api-rate-limits.md](api-rate-limits.md).
+
+A request over a rate is answered 429 with the wait in `Retry-After`.
+
 No key may call what `KEPT_REFUSED` lists there, whatever it holds: signing in
 and out, join codes, passwords, deleting the account, the keys themselves, age
 and SafeSport settings, linking or unlinking a guardian, relationship requests,
