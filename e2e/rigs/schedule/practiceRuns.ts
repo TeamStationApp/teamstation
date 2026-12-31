@@ -1,16 +1,26 @@
 import { expect } from 'chai'
 
-import type { ScheduleSettings } from '../../../src/common/divisionScheduling'
-import type { PracticePreview } from '../../../src/common/practicePreviews'
+import type {
+  ScheduleSettings,
+  ScheduleSetup
+} from '../../../src/common/divisionScheduling'
+import type { PracticeSettings } from '../../../src/common/practiceSettings'
 import type {
   ClearCounts,
   ClearSelection
 } from '../../../src/common/scheduleClearing'
+import type {
+  PreviewOptionPractices,
+  Publication,
+  SchedulePreview
+} from '../../../src/common/schedulePreviews'
+import { placeLabel } from '../../../src/common/venues'
 import { practiceCalendar } from '../../../src/server/dev/fixtures/practiceCalendar'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import {
   api,
   labelCss,
+  must,
   openedPreview,
   openStageWeb,
   pageHolds,
@@ -19,7 +29,13 @@ import {
   tapLabel,
   tapText
 } from './divisionStages'
-import { calendarTo, DESKTOP, readerOf, tapUncovered } from './schedulerSteps'
+import {
+  calendarTo,
+  DESKTOP,
+  readerOf,
+  tapUncovered,
+  toPageEnd
+} from './schedulerSteps'
 
 /**
  * Browser build actions and signed-in read-backs shared by the practices and
@@ -56,16 +72,53 @@ export async function selectDivisions(
     { divisionIds: ids, fieldIds: [world.ids.field] }
   )
 }
+/** Saves some of a division's schedule settings, and leaves the rest. */
+export async function saveSettings(
+  web: WebSession,
+  division: string,
+  change: Partial<ScheduleSettings>
+): Promise<void> {
+  const path = `/divisions/${encodeURIComponent(division)}/schedule-settings`
+  const { settings } = await api<{ settings: ScheduleSettings }>(
+    web,
+    'GET',
+    path
+  )
+  await api(web, 'PUT', path, { ...settings, ...change })
+}
+
+/**
+ * Taps Build Schedule on the scheduler that is open, works around what is
+ * already scheduled when it is asked, and answers the id of the preview that
+ * opens.
+ */
+export async function buildFromPage(
+  web: WebSession,
+  timeout = 120_000
+): Promise<string> {
+  await pageHolds(web, 'Build Schedule', 30_000)
+  await tapText(web, 'Build Schedule')
+  await web.web.waitFor(
+    () =>
+      /\/scheduler\/previews\/[^/]+$/.test(location.pathname) ||
+      String(document.body.innerText).includes('Work around them'),
+    { timeout }
+  )
+  const asked = await web.web.evaluate(
+    () => !/\/scheduler\/previews\/[^/]+$/.test(location.pathname)
+  )
+  if (asked) await tapText(web, 'Work around them')
+  return await openedPreview(web, timeout)
+}
+
+/**
+ * Builds and publishes the regular division's games alone: its practice date
+ * windows are cleared for the build, and put back after it.
+ */
 export async function buildAndPublishGames(
   world: Awaited<ReturnType<typeof openPracticeWorld>>
 ): Promise<string> {
   const { web, ids, visit, on } = world
-  const settingsPath = '/divisions/' + ids.division + '/schedule-settings'
-  const read = await api<{ settings: ScheduleSettings }>(
-    web,
-    'GET',
-    settingsPath
-  )
   const hours = Array.from({ length: 7 }, (_, weekday) => ({
     weekday,
     start: '08:00',
@@ -75,9 +128,8 @@ export async function buildAndPublishGames(
   await api(web, 'PUT', '/venues/' + ids.venue + '/fields/' + ids.field, {
     windows
   })
-  await api(web, 'PUT', settingsPath, {
-    ...read.settings,
-    fieldIds: [ids.field],
+  await saveSettings(web, ids.division, {
+    fieldIds: [must(ids.field, 'field')],
     regularGames: 2,
     exhibitionGames: 0,
     gameMinutes: 60,
@@ -86,45 +138,113 @@ export async function buildAndPublishGames(
     endsOn: on('2027-04-11'),
     windows
   })
+  const path = '/divisions/' + ids.division + '/practice-settings'
+  const practices = await api<PracticeSettings>(web, 'GET', path)
+  await api(web, 'PUT', path, { ...practices, blocks: [] })
   await selectDivisions(world, [ids.division])
   await visit(stagePaths(ids).scheduler)
-  await tapText(web, 'Build schedule')
-  await tapText(web, 'Work around them')
-  const id = await openedPreview(web)
+  const id = await buildFromPage(web)
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
   await pageHolds(web, 'games scheduled')
+  await api(web, 'PUT', path, practices)
   return id
 }
-export async function buildPracticeRun(
-  world: StageWeb
-): Promise<PracticePreview> {
-  const { web, ids, visit } = world
-  await visit(stagePaths(ids).scheduler)
-  await tapText(web, 'Build practices')
-  await web.web.waitFor(
-    () => location.pathname.includes('/practice-previews/'),
-    { timeout: 120000 }
+
+/** The practices of a preview's first option, and the names they are told by. */
+export interface PracticeRun extends Required<
+  Pick<PreviewOptionPractices, 'practices' | 'shortfalls' | 'bookedOver'>
+> {
+  id: string
+  /** Each division's time zone. */
+  timezones: Record<string, string>
+  /** Every team of the run's divisions. */
+  teamNames: Record<string, string>
+  /** Each field practices are on, as Venue/Field. */
+  fieldNames: Record<string, string>
+}
+
+export function practiceRunOf(preview: SchedulePreview): PracticeRun {
+  const [option] = preview.options
+  if (option?.practices === undefined)
+    throw new Error(`The preview ${preview.id} has no practices`)
+  const playing = new Set(
+    preview.divisions.flatMap(({ participants }) => participants)
   )
-  const id = await web.web.evaluate(() =>
-    decodeURIComponent(
-      location.pathname.slice(location.pathname.lastIndexOf('/') + 1)
+  return {
+    id: preview.id,
+    practices: option.practices,
+    shortfalls: option.shortfalls ?? [],
+    bookedOver: option.bookedOver ?? {},
+    timezones: Object.fromEntries(
+      preview.divisions.map(({ id, timezone }) => [id, timezone])
+    ),
+    teamNames: Object.fromEntries(
+      preview.teams
+        .filter(({ id }) => playing.has(id))
+        .map(({ id, name }) => [id, name])
+    ),
+    fieldNames: Object.fromEntries(
+      (preview.practiceFields ?? []).map(field => [field.id, placeLabel(field)])
+    )
+  }
+}
+
+/** Reads the practices of a preview from the API. */
+export async function readPracticeRun(
+  web: WebSession,
+  id: string
+): Promise<PracticeRun> {
+  return practiceRunOf(
+    await api<SchedulePreview>(
+      web,
+      'GET',
+      `/schedule-previews/${encodeURIComponent(id)}`
     )
   )
-  const value = await api<PracticePreview>(
+}
+
+/** Leaves the chosen divisions of a league with practices alone to build. */
+export async function playNoGames(
+  web: WebSession,
+  league: string
+): Promise<void> {
+  const setup = await api<ScheduleSetup>(
     web,
     'GET',
-    '/practice-previews/' + id
+    `/leagues/${encodeURIComponent(league)}/schedule-setup`
+  )
+  for (const { id, settings } of setup.divisions)
+    if (setup.divisionIds.includes(id) && settings.regularGames > 0)
+      await saveSettings(web, id, { regularGames: 0 })
+}
+
+/**
+ * Builds the practices of the league's chosen divisions alone, around all that
+ * is scheduled, and answers those of the open preview's one option.
+ */
+export async function buildPracticeRun(world: StageWeb): Promise<PracticeRun> {
+  const { web, ids, visit } = world
+  await playNoGames(web, must(ids.league, 'league'))
+  await visit(stagePaths(ids).scheduler)
+  const value = await api<SchedulePreview>(
+    web,
+    'GET',
+    `/schedule-previews/${encodeURIComponent(await buildFromPage(web))}`
   )
   expect(value.status).equals('open')
-  return value
+  expect(value.options.flatMap(({ games }) => games)).deep.equals([])
+  return practiceRunOf(value)
 }
+
 export async function publishPracticeRun(
   web: WebSession,
   id: string
-): Promise<{ path: string; status: number; body: PracticePreview }> {
-  const path = '/practice-previews/' + id + '/publications'
+): Promise<{ path: string; status: number; body: Publication }> {
+  const path = '/schedule-previews/' + id + '/publications'
   const since = await web.network.mark()
-  await tapText(web, 'Publish practices')
+  await toPageEnd(web)
+  await tapText(web, 'Publish this option')
   const received = await web.network.waitForResponse(
     {
       url: '/api/v1' + path,
@@ -134,8 +254,8 @@ export async function publishPracticeRun(
     { since, timeout: 60000, need: 'body' }
   )
   expect(received.response.status).equals(200)
-  const body = web.network.json(received) as PracticePreview
-  expect(body).deep.includes({ id, status: 'published' })
+  const body = web.network.json(received) as Publication
+  expect(body.preview).includes({ id, status: 'published' })
   return {
     path: received.path,
     status: received.response.status,

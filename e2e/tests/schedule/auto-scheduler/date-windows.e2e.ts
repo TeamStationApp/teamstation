@@ -42,7 +42,8 @@ import {
   DESKTOP,
   readerOf,
   scrollTo,
-  tapUncovered
+  tapUncovered,
+  toPageEnd
 } from '../../../rigs/schedule/schedulerSteps'
 
 /** Tall enough for a window's card and the first blackout under it. */
@@ -1093,7 +1094,7 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
     ]
   })
   await visit(stagePaths(ids).scheduler)
-  await tapText(web, 'Build schedule')
+  await tapText(web, 'Build Schedule')
   await web.web.waitFor(
     () =>
       location.pathname.includes('/scheduler/previews/') ||
@@ -1136,9 +1137,10 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
     }
   })
   await pageHolds(web, 'Publish this option')
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
   // The notice says the publication went through; the preview says so too.
-  await pageHolds(web, 'games scheduled', 60000)
+  await pageHolds(web, 'Choose Send notifications', 60000)
   const publication = await api<SchedulePreview>(web, 'GET', previewPath)
   expect(publication.status, 'the preview’s status').equals('published')
   const gameIds = (publication.published ?? [])

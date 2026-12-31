@@ -95,7 +95,7 @@ async function build(
   await web.m.openLink({
     link: `${ctx.stack.origin}/groups/league/${league}/scheduler`
   })
-  await tapText(web, 'Build schedule')
+  await tapText(web, 'Build Schedule')
   await web.web.waitFor(
     () =>
       location.pathname.includes('/scheduler/previews/') ||

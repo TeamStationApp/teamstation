@@ -317,7 +317,7 @@ async function constraintToggle(ctx: HarnessContext): Promise<void> {
  */
 async function generate(s: Division): Promise<SchedulePreview> {
   const { web } = s
-  await pressButton(web, 'Build schedule')
+  await pressButton(web, 'Build Schedule')
   await pressButton(web, 'Work around them')
   await waitForCss(web, '[data-testid="preview-game"]', {
     timeout: 180000
