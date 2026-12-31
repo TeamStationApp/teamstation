@@ -21,7 +21,8 @@ import {
 
 /**
  * A mesh browser whose every element is given a drawn box, as JSDOM lays
- * nothing out, except those marked `data-undrawn`.
+ * nothing out, except those marked `data-undrawn`: 20 px wide, or as wide as
+ * its `data-wide` says.
  */
 function drawnWeb(html: string): FakeWeb {
   const web = fakeWeb(html)
@@ -34,7 +35,7 @@ function drawnWeb(html: string): FakeWeb {
       left: 10,
       bottom: 30,
       right: 30,
-      width: size,
+      width: size === 0 ? 0 : Number(this.getAttribute('data-wide') ?? size),
       height: size
     }
     return box as DOMRect
@@ -93,6 +94,23 @@ describe('stableGolden', function () {
       { css: `[${VOLATILE}]`, every: true },
       { css: '.ticker', every: true }
     ])
+  })
+
+  it('masks the box of a line wider than it only with `cutLines`', async function () {
+    const web = drawnWeb(
+      // A line that pans, in a scroller, and one that fits its own.
+      '<div id="long" style="overflow: hidden" data-wide="100"><div>' +
+        '<span id="pans" data-wide="240">Guardian of Josh S n0nce</span></div></div>' +
+        '<div id="short" style="overflow: hidden" data-wide="100">' +
+        '<span data-wide="80">Demo Hawks</span></div>' +
+        // Nothing cuts this one, however wide.
+        '<div id="open" data-wide="100"><span data-wide="240">Demo Owls</span></div>'
+    )
+    await stableGolden(web, 'n0nce', [], [], { cutLines: true })
+    expect(marked(web.dom)).deep.equals(['long'])
+    // Without it, only what the nonce is in.
+    await stableGolden(web, 'n0nce')
+    expect(marked(web.dom)).deep.equals(['pans'])
   })
 })
 
@@ -181,11 +199,11 @@ describe('the group pages', function () {
       }
     } as unknown as HarnessContext
     expect(await signedInPage(ctx, 'leagueAdmin')).equals(web)
-    await signedInPage(ctx, 'coach', PHONE, { still: true })
+    await signedInPage(ctx, 'coach')
     await signedInPage(ctx, 'member', PHONE, { timeZone: 'UTC' })
     expect(asked).deep.equals([
       [PHONE, { touch: PHONE }],
-      [PHONE, { touch: PHONE, reducedMotion: true }],
+      [PHONE, { touch: PHONE }],
       [PHONE, { touch: PHONE, timeZone: 'UTC' }]
     ])
     expect(signed).deep.equals([

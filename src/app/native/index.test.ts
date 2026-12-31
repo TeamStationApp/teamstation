@@ -21,6 +21,7 @@ const paths = {
   gestures: here('react-native-gesture-handler'),
   safeArea: here('react-native-safe-area-context'),
   app: here('../App'),
+  libraryMotion: here('../components/LibraryMotion'),
   addressBar: here('../navigation/useAddressBar'),
   session: here('../platform/sessionStore'),
   cache: here('../sync/cache'),
@@ -57,15 +58,20 @@ interface AppProps {
 function load(options: {
   api: string
   token?: () => Promise<string | undefined>
+  /** Stands in for the provider of the phone's insets. */
+  SafeAreaProvider?: () => null
 }): {
   Root: typeof RootModule.Root
   rendered: AppProps[]
+  /** What was drawn, in order: `LibraryMotion` and `App`. */
+  drawn: string[]
   saved: unknown[]
   seeded: unknown[]
   forget: () => Promise<void>
   openDocumentCache: () => void
 } {
   const rendered: AppProps[] = []
+  const drawn: string[] = []
   const saved: unknown[] = []
   const seeded: unknown[] = []
   const forget = async (): Promise<void> => undefined
@@ -81,10 +87,19 @@ function load(options: {
     View: passThrough
   })
   stand(paths.gestures, { GestureHandlerRootView: passThrough })
-  stand(paths.safeArea, { SafeAreaProvider: passThrough })
+  stand(paths.safeArea, {
+    SafeAreaProvider: options.SafeAreaProvider ?? passThrough
+  })
   stand(paths.app, {
     App: (props: AppProps) => {
       rendered.push(props)
+      drawn.push('App')
+      return null
+    }
+  })
+  stand(paths.libraryMotion, {
+    LibraryMotion: () => {
+      drawn.push('LibraryMotion')
       return null
     }
   })
@@ -110,7 +125,7 @@ function load(options: {
   })
   stand(paths.launch, { launchApi: async () => options.api })
   const { Root } = require('./index') as typeof RootModule
-  return { Root, rendered, saved, seeded, forget, openDocumentCache }
+  return { Root, rendered, drawn, saved, seeded, forget, openDocumentCache }
 }
 
 /** Mounts `Root` and lets its launch settle. */
@@ -166,6 +181,21 @@ describe('the native entry point', function () {
     } finally {
       unmount()
     }
+  })
+
+  it('sets how Reanimated moves before the app is mounted, and before the insets are known', async function () {
+    const api = 'https://stack.example.test/api/v1'
+    const loaded = load({ api })
+    const unmount = await mounted(loaded.Root)
+    expect(loaded.drawn[0]).equals('LibraryMotion')
+    expect(loaded.drawn).includes('App')
+    unmount()
+    // A provider still waiting for the phone's insets draws no children.
+    const waiting = load({ api, SafeAreaProvider: () => null })
+    const unmountWaiting = await mounted(waiting.Root)
+    expect(waiting.drawn).includes('LibraryMotion')
+    expect(waiting.drawn).not.includes('App')
+    unmountWaiting()
   })
 
   it('opens on the built API with nobody when the launch cannot be read', async function () {

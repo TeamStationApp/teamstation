@@ -8,6 +8,7 @@ import type { GameSocket, GameSocketEvent } from '../../common/gameSocket'
 import type { ScoringAction } from '../../common/scoring/actions'
 import type { StoredGame } from '../../common/scoring/session'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import { ignoredReduceMotion } from '../../test/ignoredReduceMotion'
 import { editsBetween, LIVE_READ, liveGames } from '../../test/playsLive'
 import {
   finalGame,
@@ -18,8 +19,9 @@ import {
   replayActions,
   scored
 } from '../../test/replayGameFixture'
+import { steadily } from '../../test/steadyClock'
 import { tsBallpark } from '../theme/tsBallpark'
-import { PlaysTab, samePlain, SHUT_MS, summaryText } from './PlaysTab'
+import { OPEN_MS, PlaysTab, samePlain, SHUT_MS, summaryText } from './PlaysTab'
 import { REREAD_FIRST_MS } from './usePlays'
 
 const game = {
@@ -349,6 +351,55 @@ describe('the Plays tab stream', function () {
     })
     expect(pitchesOf(index)).length(0)
   })
+
+  it(
+    'grows a tapped line’s pitches whatever the system says of Reduce Motion',
+    steadily(async () => {
+      const system = ignoredReduceMotion()
+      try {
+        const { client } = clientFor(async () => final)
+        await mount(
+          <PlaysTab
+            client={client}
+            game={game}
+            signedIn
+            onSignIn={() => undefined}
+          />
+        )
+        const { atBatIndex } = playsOf(final).find(
+          play => play.playEvents.length > 1
+        )!.about
+        await tap(atBatIndex)
+        // The clip whose height opens, over the pitches it measures.
+        let clip = pitchesOf(atBatIndex)[0].parentElement!
+        while (clip.parentElement!.style.height === '')
+          clip = clip.parentElement!
+        const measured = clip as HTMLElement & {
+          __reactLayoutHandler?: (event: unknown) => void
+        }
+        await act(async () => {
+          measured.__reactLayoutHandler!({
+            nativeEvent: { layout: { x: 0, y: 0, width: 320, height: 120 } }
+          })
+        })
+        const box = clip.parentElement!
+        const heights: number[] = []
+        for (let at = 0; at < OPEN_MS + 60; at += 20) {
+          await settle(20)
+          heights.push(parseFloat(box.style.height))
+          expect(box.style.opacity).equals('1')
+        }
+        expect(
+          heights.filter(height => height > 0 && height < 120).length
+        ).at.least(3)
+        expect(heights.at(-1)).equals(120)
+        expect(system.asked).deep.equals([])
+        await unmount()
+      } finally {
+        system.restore()
+      }
+    })
+  )
 
   it('shows speed, pitch type and the exit velocity of the in-play pitch', async () => {
     const clocked = structuredClone(final)

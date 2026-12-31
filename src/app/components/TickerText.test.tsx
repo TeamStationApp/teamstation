@@ -5,6 +5,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Animated, Platform } from 'react-native'
 
+import { ignoredReduceMotion } from '../../test/ignoredReduceMotion'
 import { TickerText } from './TickerText'
 
 let root: Root | undefined
@@ -93,6 +94,32 @@ describe('TickerText', () => {
     })
     root = undefined
     expect(removed).equals(1)
+  })
+  it('pans an overflowing line whatever the system says of Reduce Motion, and does not ask it', async () => {
+    const system = ignoredReduceMotion()
+    try {
+      let starts = 0
+      Object.assign(Animated, {
+        loop: () => ({
+          start: () => {
+            starts++
+          },
+          stop: () => undefined,
+          reset: () => undefined
+        })
+      })
+      await render()
+      await act(async () => {
+        layout('ticker-text', 100)
+        layout('ticker-text-content', 200)
+      })
+      expect(starts).equals(1)
+      expect(system.asked).deep.equals([])
+      await act(async () => root?.unmount())
+      root = undefined
+    } finally {
+      system.restore()
+    }
   })
   it('sizes its box to the line from the first frame, and widens the line to its full width only to pan it', async () => {
     AccessibilityInfo.isReduceMotionEnabled = async () => false

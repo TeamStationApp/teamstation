@@ -14,6 +14,7 @@ import {
 } from '../../common/nodeSettings'
 import type { GameSponsors } from '../../common/sponsors/types'
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
+import { ignoredReduceMotion } from '../../test/ignoredReduceMotion'
 import {
   boardStep,
   layOutBoards,
@@ -737,6 +738,29 @@ describe("the phone's full screen is a sheet that a downward swipe closes (U9)",
       expect(playing).length(1)
       const reached = seen.findIndex(one => one.y >= 873.5)
       expect(reached).within(0, 12)
+    })
+  )
+
+  it(
+    'slides away whatever the system says of Reduce Motion',
+    steadily(async function () {
+      // The app's own answer, not this suite's stand-in for it.
+      tileMotion.reduced = systemMotion
+      const system = ignoredReduceMotion()
+      try {
+        const { closed, drag } = await sheet()
+        await drag([200, 300], [205, 600])
+        const released = drawn().y
+        const seen = await sample(300, drawn)
+        expect(seen.some(({ y }) => y > released && y < 873)).equals(true)
+        // With the setting followed, it would fade out where it is.
+        for (const { opacity } of seen) expect(opacity).equals(1)
+        expect(closed).length(1)
+        expect(system.asked).deep.equals([])
+        await unmount()
+      } finally {
+        system.restore()
+      }
     })
   )
 
