@@ -6,7 +6,11 @@ import type { GumboPlay } from '../../common/gumboPlay'
 import { isRecordedPitch, pitchCall, pitchCode } from '../../common/pitchStrike'
 import { placeholderTeamName } from '../../common/placeholderNames'
 import { actionSentence } from '../../common/scoring/document'
-import { NOBODY, type SaidPlayer } from '../../common/scoring/lineup'
+import {
+  carriesScore,
+  NOBODY,
+  type SaidPlayer
+} from '../../common/scoring/lineup'
 import { SELF_PITCH } from '../../common/scoring/state'
 import { movesOf, saidOfEvent } from '../../common/scoring/storedNames'
 import type { Database } from '../db/database'
@@ -219,6 +223,10 @@ export function recapInput(options: InputOptions): RecapInput {
   const counted = expandedGameStatLines(options.plays, teams, known)
   const plays = options.plays.filter(isRecapPlay)
   const scores = scoresAfter(plays)
+  // A game reopened with its score opens with the plays that carry it, one a
+  // half-inning. They count in the line score and tell of nothing, and the
+  // box score's lines hold only what came after them.
+  const opens = plays.findIndex(play => !carriesScore(play))
   const last = scores.at(-1) ?? { away: 0, home: 0 }
   const nameOf = nameGiver(names, [header.home.name, header.away.name])
   const side = (which: Side, teamId: string): FactsOptions['home'] => ({
@@ -231,15 +239,17 @@ export function recapInput(options: InputOptions): RecapInput {
     facts: recapFacts(plays, {
       away: side('away', teams.awayTeamId),
       home: side('home', teams.homeTeamId),
-      lines: counted.kind === 'lines' ? counted.lines : null,
+      lines: opens <= 0 && counted.kind === 'lines' ? counted.lines : null,
       nameOf
     }),
-    plays: plays.map((play, at) =>
-      recapPlayOf(play, scores[at], {
-        nameOf,
-        teams: { away: header.away.name, home: header.home.name }
-      })
-    )
+    plays: plays
+      .map((play, at) =>
+        recapPlayOf(play, scores[at], {
+          nameOf,
+          teams: { away: header.away.name, home: header.home.name }
+        })
+      )
+      .slice(Math.max(opens, 0))
   }
 }
 

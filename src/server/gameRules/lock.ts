@@ -2,6 +2,7 @@ import type { Kysely } from 'kysely'
 
 import { conflict, type HttpError } from '../../common/errors'
 import type { GameRulesForGame } from '../../common/gameRules/forGame'
+import { carriesScore } from '../../common/scoring/lineup'
 import { pregameRecord } from '../../common/scoring/sideSwap'
 import { foldsAlike } from '../../common/servedGameRules'
 import type { Database } from '../db/database'
@@ -40,6 +41,17 @@ export const storesScoring = (
   plays: readonly unknown[],
   currentPlay: unknown
 ): boolean => plays.length > 0 || !pregameRecord(currentPlay)
+
+/**
+ * Whether these are only the score a game was reopened with (`carriedScore`)
+ * and nothing scored on it. Such a game does not lock the rules while its
+ * league's question is open: it is asked before the first thing scored.
+ */
+export const onlyCarriesScore = (
+  plays: ReadonlyArray<{ result: { eventType?: string } }>,
+  currentPlay: unknown
+): boolean =>
+  plays.length > 0 && plays.every(carriesScore) && pregameRecord(currentPlay)
 
 /** The lock's columns, cleared: what a reset and a take-back of the first pitch write. */
 export const RELEASED_LOCK = Object.freeze({
