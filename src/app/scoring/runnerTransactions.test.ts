@@ -3,9 +3,10 @@ import { describe, it } from 'mocha'
 
 import { completeMotions, singleCorrection } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { BASES } from '../field/fieldModel'
 import { gameFixture } from './isUnscoredGame.test'
 import { initialScoringState, scoringReducer } from './scoringMachine'
-import { playerRef } from './scoringSelectors'
+import { bottomActionsAllowed, playerRef } from './scoringSelectors'
 import { CORRECTION_WINDOW_MS, type ScoringState } from './scoringTypes'
 function initial(): ScoringState {
   const state = initialScoringState(scoringSession(gameFixture))
@@ -97,7 +98,9 @@ describe('atomic runner drafts', function () {
       decision: 'out',
       generation: state.generation
     })
-    const restored = scoringReducer(draft, { type: 'RUNNER_CANCEL' })
+    // The finger lifts after its drop, and the sheet is cancelled after that.
+    const lifted = scoringReducer(draft, { type: 'GESTURE', active: false })
+    const restored = scoringReducer(lifted, { type: 'RUNNER_CANCEL' })
     expect(restored.phase).equals('correctionWindow')
     expect(restored.correctionWindow!.remainingMs).equals(
       CORRECTION_WINDOW_MS - 3850
@@ -114,5 +117,113 @@ describe('atomic runner drafts', function () {
       })
     )
     expect(moved.correctionWindow!.remainingMs).equals(CORRECTION_WINDOW_MS)
+  })
+
+  /** A ground out with runners on first and second, its window open. */
+  function groundOut(): ScoringState {
+    let state = initialScoringState(scoringSession(gameFixture))
+    const { offense, defense } = state.session.liveData.linescore
+    offense.first = playerRef(state.session, 2)
+    offense.second = playerRef(state.session, 3)
+    state = scoringReducer(state, { type: 'OUTCOME', outcome: 'Ground Out' })
+    state = scoringReducer(state, {
+      type: 'FIELDER',
+      id: defense.SS!.id,
+      point: { x: -20, z: -40 },
+      generation: state.generation
+    })
+    state = completeMotions(
+      scoringReducer(state, {
+        type: 'TRAJECTORY',
+        angle: -10,
+        generation: state.generation
+      })
+    )
+    state = completeMotions(
+      scoringReducer(state, {
+        type: 'DEFENDER',
+        id: defense['1B']!.id,
+        point: { ...BASES[1] },
+        generation: state.generation
+      })
+    )
+    state = completeMotions(
+      scoringReducer(state, { type: 'DEFENDER', generation: state.generation })
+    )
+    expect(state.phase).equals('correctionWindow')
+    return state
+  }
+  /** The runner on second dragged back to first, the finger still down. */
+  function sentBack(state: ScoringState): ScoringState {
+    const held = scoringReducer(state, { type: 'GESTURE', active: true })
+    const back = scoringReducer(held, {
+      type: 'RUNNER_DROP',
+      id: 2,
+      to: 1,
+      decision: 'safe',
+      generation: held.generation
+    })
+    expect(back.past).has.length(state.past.length + 1)
+    return back
+  }
+  const lift = (state: ScoringState): ScoringState =>
+    scoringReducer(state, { type: 'GESTURE', active: false })
+  const tick = (state: ScoringState, elapsedMs: number): ScoringState =>
+    scoringReducer(state, {
+      type: 'TIMER_TICK',
+      generation: state.generation,
+      revision: state.correctionWindow!.revision,
+      elapsedMs
+    })
+
+  it('counts the window down and closes it after Back is undone', function () {
+    const undone = scoringReducer(
+      completeMotions(lift(sentBack(groundOut()))),
+      {
+        type: 'UNDO'
+      }
+    )
+    expect(undone.phase).equals('correctionWindow')
+    expect(tick(undone, 1000).correctionWindow!.remainingMs).equals(
+      CORRECTION_WINDOW_MS - 1000
+    )
+    const ranOut = tick(undone, CORRECTION_WINDOW_MS)
+    const done = scoringReducer(undone, { type: 'CLOSE_PLAY' })
+    for (const closed of [ranOut, done]) {
+      expect(closed.correctionWindow).equals(null)
+      expect(closed.session.liveData.linescore.outs).equals(1)
+      // This game's lineup has no next batter: with one, pitches are allowed.
+      expect(closed.phase).equals('awaitingBatter')
+      expect(bottomActionsAllowed({ ...closed, phase: 'ready' })).equals(true)
+    }
+  })
+
+  it('keeps a finger that is down through an Undo, until it lifts', function () {
+    const undone = scoringReducer(sentBack(groundOut()), { type: 'UNDO' })
+    expect(undone.phase).equals('correctionWindow')
+    expect(tick(undone, 1000)).equals(undone)
+    expect(scoringReducer(undone, { type: 'CLOSE_PLAY' })).equals(undone)
+    const lifted = lift(undone)
+    expect(tick(lifted, 1000).correctionWindow!.remainingMs).equals(
+      CORRECTION_WINDOW_MS - 1000
+    )
+    expect(
+      scoringReducer(lifted, { type: 'CLOSE_PLAY' }).correctionWindow
+    ).equals(null)
+  })
+
+  it('keeps no finger in an Undo step or a draft', function () {
+    const back = sentBack(groundOut())
+    for (const { screen } of back.past)
+      expect(screen).not.have.property('activeGesture')
+    const held = scoringReducer(initial(), { type: 'GESTURE', active: true })
+    const runner = drop(held, 'safe').runnerDraft!
+    expect(runner.screen).not.have.property('activeGesture')
+    const more = scoringReducer(initial(), {
+      type: 'MORE',
+      input: { action: 'Wild Pitch', base: 1 }
+    })
+    for (const draft of [more.moreDraft, more.runnerDraft])
+      if (draft != null) expect(draft.screen).not.have.property('activeGesture')
   })
 })

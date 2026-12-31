@@ -61,7 +61,11 @@ import {
   memoryStore,
   type ScoringSource
 } from './scoringSource'
-import { POSITIONS, type ScoringSessionState } from './scoringTypes'
+import {
+  CORRECTION_WINDOW_MS,
+  POSITIONS,
+  type ScoringSessionState
+} from './scoringTypes'
 import { TagBaseLabels } from './TagBaseLabels'
 
 type Props = Parameters<typeof BaseballScreen>[0]
@@ -4182,6 +4186,83 @@ describe('prior-play runner field corrections and scoring sheet', () => {
       expect(document.body.textContent).includes(
         'Runner did not advance on prior play. Sent back to 2nd.'
       )
+    } finally {
+      Object.assign(scoringClock, originalClock)
+    }
+  })
+  it('runs the edit window on, and lets Done close it, after Back is undone', async () => {
+    const originalClock = { ...scoringClock }
+    let time = 0
+    let serial = 0
+    const timers = new Map<number, () => void>()
+    scoringClock.now = () => time
+    scoringClock.schedule = callback => {
+      timers.set(++serial, callback)
+      return serial
+    }
+    scoringClock.cancel = id => {
+      timers.delete(id as number)
+    }
+    const pass = async (ms: number): Promise<void> => {
+      await step(() => {
+        time += ms
+        const due = [...timers.values()]
+        timers.clear()
+        for (const callback of due) callback()
+      })
+    }
+    try {
+      const { session } = priorRunnerFixture('second')
+      expect(session.sync([])).deep.equals([])
+      await mount(
+        { persistent: false, open: async () => session },
+        { away: priorRunnerRoster('away'), home: priorRunnerRoster('home') }
+      )
+      const hit = async (kind: 'Double' | 'Single'): Promise<void> => {
+        const outcome = props().ballInPlayControl as React.ReactElement<{
+          onChoose: (outcome: string) => void
+        }>
+        await step(() => {
+          outcome.props.onChoose(kind)
+        })
+        const fielder = players().find(player => player.playerId === 207)!
+        await step(() => field().onFieldPlacement?.(placement(fielder.id)))
+        await step(() =>
+          field().onTrajectoryAccepted?.(25, field().interaction!.generation)
+        )
+        await settle()
+        expect(props().remainingMs).equals(CORRECTION_WINDOW_MS)
+      }
+      await hit('Double')
+      await pass(10000)
+      await hit('Single')
+      const before = baseIds(session.state)
+      expect(field().interaction!.retreatIds).includes('offense-100')
+      await step(() => field().onGestureActive?.(true))
+      await step(() =>
+        field().onRunnerDrop?.(
+          'offense-100',
+          2,
+          'safe',
+          field().interaction!.generation
+        )
+      )
+      await step(() => field().onGestureActive?.(false))
+      await settle()
+      expect(baseIds(session.state)[1]).equals(100)
+      await step(() => {
+        props().onUndo()
+      })
+      await settle()
+      expect(baseIds(session.state)).deep.equals(before)
+      expect(props().remainingMs).equals(CORRECTION_WINDOW_MS)
+      expect(props().canPitch).equals(false)
+      await pass(1000)
+      expect(props().remainingMs).equals(CORRECTION_WINDOW_MS - 1000)
+      await step(() => props().onFinish?.())
+      await settle()
+      expect(props().remainingMs).equals(undefined)
+      expect(props().canPitch).equals(true)
     } finally {
       Object.assign(scoringClock, originalClock)
     }
