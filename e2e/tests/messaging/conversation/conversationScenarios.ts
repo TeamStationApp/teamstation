@@ -65,6 +65,12 @@ import {
 } from '../../../rigs/framingDrag'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { tapPoint } from '../../../rigs/tapPoint'
+import {
+  fingerSwipe,
+  type PointerSteps,
+  submitWhileBusy,
+  textPoint
+} from './conversationWeb'
 import { readMemberSearch } from './memberSearch'
 
 /** A chat engine acting for one fixture person, with that person's own API session. */
@@ -2145,6 +2151,22 @@ export class Scenarios {
     return this.ui.native || this.ui.metrics().coarse
   }
 
+  /** Swipes the page as its reader does: with a finger on a touch page, from a message's text when `onText`. */
+  async swipe(
+    stroke: { direction: 'UP' | 'DOWN'; duration: number },
+    { onText = false } = {}
+  ): Promise<void> {
+    const { ui } = this
+    if (!ui.native && this.touchActions)
+      await fingerSwipe(
+        ui.device as unknown as PointerSteps,
+        ui.metrics(),
+        stroke,
+        onText ? await textPoint(ui) : undefined
+      )
+    else await ui.device.swipe(stroke)
+  }
+
   get copyLabel(): string {
     return this.touchActions ? 'Copy' : 'Copy text'
   }
@@ -2699,7 +2721,16 @@ export class Scenarios {
     if (retainedI2) {
       await this.accountVisible(actor.accountLabel)
       await ui.present('chat-conversation-list')
-    } else this.observations.push(await submitPasswordSignIn(ui, actor))
+    } else {
+      this.observations.push(await submitPasswordSignIn(ui, actor))
+      if (!ui.native)
+        this.observations.push({
+          submittedAgainWhileBusy: await submitWhileBusy(
+            ui,
+            async () => await ui.device.pressKey({ key: 'ENTER' })
+          )
+        })
+    }
     if (await ui.visible({ text: exactText('Not Now') }, 500))
       await ui.text('Not Now')
     if (ui.native) {
@@ -6861,8 +6892,8 @@ export class Scenarios {
           'conversation',
           'Verified short-message reader anchor on final glass conversation'
         )
-        await ui.device.swipe({ direction: 'UP', duration: 350 })
-        await ui.device.swipe({ direction: 'DOWN', duration: 350 })
+        await this.swipe({ direction: 'UP', duration: 350 })
+        await this.swipe({ direction: 'DOWN', duration: 350 })
         await this.openGroup(
           need(this.f.conversations.dm, 'Owned DM fixture required').id
         )
@@ -7849,7 +7880,7 @@ export class Scenarios {
           'floating-pins',
           'Actual translucent personal pins with target revealed clear of controls'
         )
-        await ui.device.swipe({ direction: 'UP', duration: 350 })
+        await this.swipe({ direction: 'UP', duration: 350 })
         await ui.present('chat-pinned-band')
         await ui.id('chat-pinned-summary')
         await ui.device.assertVisible({ text: exactText('Pinned messages') })
@@ -7967,7 +7998,11 @@ export class Scenarios {
           // desktop reader cancels with the wheel, toward newer posts.
           if (!ui.native && !this.touchActions)
             await ui.device.scroll({ direction: 'DOWN' })
-          else await ui.device.swipe({ direction: 'DOWN', duration: 250 })
+          else
+            await this.swipe(
+              { direction: 'DOWN', duration: 250 },
+              { onText: true }
+            )
           await this.access.control(this.f, 'clear-fault')
           await ui.absent(this.controlId('jumpRetry'))
           await ui.device.assertNotVisible({

@@ -39,6 +39,7 @@ import {
   WORLD as IDENTITY_WORLD
 } from '../../../../src/server/dev/fixtures/identityFullWidthData'
 import { testPasswordKdf } from '../../../../src/test/passwordFixtures'
+import { retryWhileBusy } from '../../../core/busyRetry'
 import type { NetworkLog } from '../../../core/networkLog'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
@@ -183,7 +184,10 @@ export async function conversationRun(
             }
           })
     })
-    await client.signInWithPassword(person.email, person.password)
+    await retryWhileBusy(
+      'a person of the conversation world signs in',
+      async () => await client.signInWithPassword(person.email, person.password)
+    )
     assert(
       (await client.whoAmI())?.id === person.userId,
       'API session belongs to another person'
