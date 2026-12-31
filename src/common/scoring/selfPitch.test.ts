@@ -13,7 +13,7 @@ import { softballGame } from '../../test/softballRules'
 import { gumboViolations } from '../gumbo/validate'
 import type { GumboPlay } from '../gumboPlay'
 import { replayBoxScore } from '../replay/replayBoxScore'
-import type { ScoringAction } from './actions'
+import { promptContext, type ScoringAction } from './actions'
 import { applyAction } from './apply'
 import { rulesOf } from './gameRules'
 import { foldPlay, recordOf } from './gumbo'
@@ -208,6 +208,49 @@ describe('a team pitching to itself', function () {
       responsiblePitcher: null,
       chargedToTeam: true
     })
+  })
+
+  it("credits a ball at P to the position, and to no player's fielding line", function () {
+    const started = after(ipride(), selfPitch)
+    const batted: ScoringAction = {
+      type: 'ballInPlay',
+      contact: 'swing',
+      fielder: 'P'
+    }
+    const caught = after(
+      started,
+      batted,
+      { type: 'result', eventType: 'field_out', outBy: 'catch' },
+      close
+    )
+    expect(caught.liveData.linescore.outs).equals(1)
+    const [out] = caught.liveData.plays.allPlays.at(-1)!.runners
+    expect(out.credits).deep.equals([{ credit: 'f_putout', position: 'P' }])
+    const missed = after(
+      started,
+      batted,
+      { type: 'result', eventType: 'field_error' },
+      { type: 'fieldingPlay', fielders: ['P'], error: 'P' },
+      close
+    )
+    expect(missed.liveData.linescore.teams.home.errors).equals(1)
+    expect(
+      missed.liveData.plays.allPlays
+        .at(-1)!
+        .runners.flatMap(runner => runner.credits)
+        .some(credit => credit.player != null)
+    ).equals(false)
+    // A player who pitches fields his own.
+    expect(applyAction(ipride(), batted).problems[0]?.code).equals(
+      'unknownPlayer'
+    )
+  })
+
+  it('tells a model that nobody plays P, and only then', function () {
+    const nobody = /^Nobody plays P\. .*never asked\.$/m
+    expect(promptContext(after(ipride(), selfPitch))).match(nobody)
+    expect(promptContext(ipride())).not.match(nobody)
+    expect(promptContext(game())).not.match(nobody)
   })
 
   it('counts no pitches for it', function () {

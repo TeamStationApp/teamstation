@@ -27,7 +27,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { CachingClient, OFFLINE_CREATE_MESSAGE } from '../sync/cachingClient'
-import { afterForfeit } from './GameForfeitCard'
+import { afterForfeit, FORFEIT_SWAP_MS } from './GameForfeitCard'
 import { GameFormScreen, type GameSettingsResult } from './GameFormScreen'
 
 /**
@@ -372,6 +372,30 @@ describe('Game Settings, forfeit', () => {
     await settle(600)
     expect(shown()).not.includes('Save or cancel your changes')
     expect(shown()).not.includes('Counts in can change only before')
+  })
+
+  it('says a swap is held only once the section has swapped its rows, however soon the game is read', async () => {
+    const w = world()
+    await open(w)
+    let answered = 0
+    let said = 0
+    const forfeitGame = w.client.forfeitGame.bind(w.client)
+    w.client.forfeitGame = async (...args) => {
+      const answer = await forfeitGame(...args)
+      answered = performance.now()
+      return answer
+    }
+    const watcher = new MutationObserver(() => {
+      if (said === 0 && shown().includes(SWAP_SCORED_ELSEWHERE))
+        said = performance.now()
+    })
+    watcher.observe(document.body, { childList: true, subtree: true })
+    await press(BY_HAWKS)
+    await confirm('Confirm forfeit by Demo Hawks')
+    watcher.disconnect()
+    expect(answered).greaterThan(0)
+    // A timer may be told of a millisecond early.
+    expect(said - answered).at.least(FORFEIT_SWAP_MS - 2)
   })
 
   it('shows a held forfeit the caller may not undo with no action', async () => {

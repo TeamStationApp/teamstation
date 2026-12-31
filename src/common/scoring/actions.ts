@@ -1449,10 +1449,15 @@ export function promptContext(state: GameState): string {
     `On first: ${name(line.offense.first)}. On second: ${name(line.offense.second)}. On third: ${name(line.offense.third)}.`,
     `Next batter: ${name(nextBatter(state))}.`,
     `Fielders: ${positions.map(position => `${position} ${name(line.defense[position] ?? null)}`).join(', ')}.`,
+    ...(isSelfPitch(line.defense.P?.id) ? [NOBODY_AT_P] : []),
     ...rulesLines(rulesOf(state))
   ]
   return lines.join('\n')
 }
+
+/** What a model is told of the pitcher while a team pitches to itself. */
+export const NOBODY_AT_P =
+  'Nobody plays P. A ball to the pitcher is sent with no fielder, his error as result field_error with no fieldingPlay, and who he is is never asked.'
 
 /**
  * A game's rules as a model is told them: none for baseball's. Its summary,

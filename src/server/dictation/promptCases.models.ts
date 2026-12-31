@@ -2237,6 +2237,27 @@ async function sayIpride(state: GameState, said: string): Promise<Turn> {
       ).equals(true)
     })
 
+    it('sends one foul for a foul he is out on, whatever is said of the runner after it', async function () {
+      const turn = await sayIpride(
+        iprideGame({ strikes: 2, runnerOnFirst: true }),
+        "Foul ball, he's out. Runner stays at first."
+      )
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      expect(
+        actions.filter(
+          action => action.type === 'pitch' && action.call === 'F'
+        ),
+        dumped
+      ).has.length(1)
+      expect(
+        actions.some(
+          action => action.type === 'ballInPlay' || action.type === 'result'
+        ),
+        dumped
+      ).equals(false)
+    })
+
     it('scores the ground out after a foul, not the foul as the out', async function () {
       const turn = await sayIpride(
         iprideGame({}),

@@ -18,6 +18,7 @@ import {
   baseDestination,
   destinationBase,
   DESTINATIONS,
+  namesFieldersById,
   RUNNER_REASONS
 } from '../../common/scoring/actions'
 import {
@@ -58,6 +59,7 @@ import {
   copyGame,
   fenceOf,
   type GameState,
+  isSelfPitch,
   type Position
 } from '../../common/scoring/state'
 import { fieldingLocation } from '../field/fieldingLocation'
@@ -124,8 +126,11 @@ const SPOKEN: Record<Destination, string> = {
   home: 'home'
 }
 
+/** The words speak of a throw. */
+const THROWN_SAID = /\b(?:over)?thr(?:ows?|ew|own|owing)\b/i
+
 type Question = Omit<DictationQuestion, 'transcript'>
-type Step = ScoringAction[] | { ask: Question }
+type Step = EngineAction[] | { ask: Question }
 
 function nameOf(state: GameState, id: number): string {
   return state.gameData.players[id]?.fullName ?? `Player ${id}`
@@ -183,7 +188,7 @@ function batterSafe(
 function decide(
   state: GameState,
   decision: Decision,
-  sentence: readonly ScoringAction[],
+  sentence: readonly EngineAction[],
   transcript = ''
 ): Step | null {
   const pending = state.pending
@@ -237,10 +242,30 @@ function decide(
       const first =
         (fielder == null
           ? undefined
-          : namedAt(state, transcript, '1B', fielder)) ??
-        fieldersIn(state)['1B']?.id
+          : namedAt(
+              state,
+              transcript,
+              '1B',
+              typeof fielder === 'string' ? undefined : fielder
+            )) ?? fieldersIn(state)['1B']?.id
+      // The stand-in took the throw: his position's putout, nobody's.
+      if (
+        thrown &&
+        typeof fielder === 'number' &&
+        isSelfPitch(state.liveData.linescore.defense.P?.id) &&
+        tookThrowAt(transcript, '1B')
+      )
+        return [
+          {
+            ...(out(batter, '1B', pending.outcome) as RunnerMovementAction),
+            fielders: [fielder, 'P']
+          }
+        ]
       if (!thrown || fielder == null || first == null)
         return [out(batter, '1B', pending.outcome)]
+      // The self-pitch stand-in's throw: the first baseman's putout alone.
+      if (typeof fielder === 'string')
+        return [out(batter, '1B', pending.outcome, [first])]
       return [
         out(
           batter,
@@ -526,6 +551,8 @@ function trajectorySaid(transcript: string): Trajectory | undefined {
 /** The outfield's positions. */
 const OUTFIELDERS: ReadonlySet<string> = new Set(['LF', 'CF', 'RF', 'SF'])
 
+/** The short fielder, and not "to short, fielder's choice" without its comma. */
+const SHORT_FIELDER = "short fielder(?!(?:['’]?s|s['’])? choice)"
 /**
  * Each fielder as the words name him, and the base an infielder is named by
  * when a ball is hit to him ("pops out to second").
@@ -535,13 +562,22 @@ const FIELDER_NOUNS: ReadonlyArray<[string, Position, string?]> = [
   ['pitcher', 'P'],
   ['first baseman', '1B', 'first'],
   ['second baseman', '2B', 'second'],
-  ['shortstop|short(?! (?:left|right|center|fielder))', 'SS'],
-  ['short fielder', 'SF'],
+  [
+    "shortstop|short(?! (?:left|right|center|fielder(?!(?:['’]?s|s['’])? choice)))",
+    'SS'
+  ],
+  [SHORT_FIELDER, 'SF'],
   ['third baseman', '3B', 'third'],
   ['left fielder', 'LF'],
   ['center fielder', 'CF'],
   ['right fielder', 'RF']
 ]
+/** The words as this game hears them: with nobody at SF, he is the shortstop. */
+function heardIn(game: GameState, words: string): string {
+  return fieldersIn(game).SF == null
+    ? words.replace(new RegExp(`\\b${SHORT_FIELDER}\\b`, 'gi'), 'shortstop')
+    : words
+}
 const CATCHES =
   'makes (?:the|an?)(?: \\w+){0,2} catch|catch(?:es)? (?:it|the ball)|caught it|hauls it in|reels it in|grabs it|snags it|gloves it|squeezes it'
 const HIT_TO =
@@ -619,8 +655,9 @@ function saidSide(
 export function sentenceDefaults(
   game: GameState,
   said: readonly ScoringAction[],
-  transcript = ''
+  words = ''
 ): SentenceDefaults {
+  const transcript = heardIn(game, words)
   const spoken = afterStrikeThree(game, said, transcript)
   const defense = fieldersIn(game)
   // A batted-ball result followed by its ball in play, with only runners'
@@ -713,6 +750,10 @@ export function sentenceDefaults(
   const catchSaid = catchersSaid(game, transcript).filter(
     id => !carried.has(id)
   )
+  // Nor is another assumed where the self-pitch stand-in has the ball.
+  const standInHasIt =
+    isSelfPitch(game.liveData.linescore.defense.P?.id) &&
+    pitcherFielded(transcript)
   const side = saidSide(game, transcript)
   // What the words say of a caught foul, as the server reads them.
   const foulWords = caughtFoulWords(transcript)
@@ -879,7 +920,7 @@ export function sentenceDefaults(
           else if (next.depth === 'bloop') next.trajectory = 'fly_ball'
         }
       }
-      if (ownCatch && next.fielder == null) {
+      if (ownCatch && next.fielder == null && !(oneBall && standInHasIt)) {
         // A foul is caught on its side — by its direction, or the words
         // said of the foul, or away from the batter — by the corner
         // infielder, or out in the outfield by the corner outfielder.
@@ -2298,11 +2339,536 @@ const GROUND_AT: Record<string, Position> = {
  */
 function groundFielder(transcript: string): Position | undefined {
   const match = new RegExp(
-    `\\b(?:${GROUND_WORD})\\b(?:(?!\\b(?:and|but|he|she|they|runner|throw|thrown|throws|tags?|tagged|goes|went|out|safe)\\b)[^.;]){0,40}?\\b(?:to|toward|towards)\\s+(?:the\\s+)?(third baseman|second baseman|first baseman|shortstop|pitcher|catcher|short fielder|short|first|second|third)(?:\\s+base)?\\b`,
+    `\\b(?:${GROUND_WORD})\\b(?:(?!\\b(?:and|but|he|she|they|runner|throw|thrown|throws|tags?|tagged|goes|went|out|safe)\\b)[^.;]){0,40}?\\b(?:to|toward|towards)\\s+(?:the\\s+)?(third baseman|second baseman|first baseman|shortstop|pitcher|catcher|${SHORT_FIELDER}|short|first|second|third)(?:\\s+base)?\\b`,
     'i'
   ).exec(transcript)
   const word = match?.[1]?.toLowerCase()
   return word == null ? undefined : GROUND_AT[word]
+}
+
+/** A ball off the bat, as a noun or what the batter does with it. */
+const BATTED_WORD = `${GROUND_WORD}|grounds?(?: ?out)?|grounded(?: out)?|groundout|bouncer|dribbler|dribble[sd]|nubber|comebacker|taps|chop(?:s|ped)|pops?(?: ?(?:up|fly|out)s?)?|popped(?: (?:up|out))?|fl(?:y|ies|ied)(?: ?(?:ball|out))?|fouls? out|fouled out|lin(?:es|ed|er)(?: ?out)?|lineout|line drive|flare|blooper|smash(?:es|ed)?|rips|ripped`
+/** Where the ball went first: to the pitcher, or to somebody or somewhere else. */
+const HIT_TO_WHOM = new RegExp(
+  `\\b(?:${BATTED_WORD}|hits?|shot|bounc(?:es|ed))\\b(?:(?!\\b(?:and|but|then|he|she|they|runner|throw|throws|thrown|flips?|flipped|toss|tosses|tossed|tags?|tagged|goes|went|safe|past|off|over|by|through)\\b)[^.;,!?]){0,40}?\\b(?:to|toward|towards|at)\\s+(?:the\\s+)?(?:(pitcher)|(?:catcher|(?:first|second|third|short|left|center|right)(?![\\s-]+(?:side|back|at)))\\b|shortstop)`,
+  'i'
+)
+/** The pitcher takes the ball off the bat, a comebacker or a 1-3 among them. */
+const PITCHER_TAKES_IT =
+  /\b(?:caught|fielded|handled|snagged|gloved|grabbed)\s+by\s+(?:the\s+)?pitcher\b|\bpitcher\s+(?:catches|caught|makes\s+(?:the|an?)\s+(?:\w+\s+)?(?:catch|play)|made\s+(?:the|an?)\s+(?:\w+\s+)?(?:catch|play)|fields|fielded|grabs|grabbed|snags|snagged|gloves|gloved|ha[sd]\s+it|pick(?:s|ed)\s+(?:it\s+)?up)\b|\bcomebacker\b|\b(?:1\s*[-–]\s*3|one[\s-]+three)\b(?![\s-]*(?:[-–]|double|balls?|count))/i
+const THROW_WORD =
+  'throws?|threw|thrown|flips?|flipped|toss(?:es|ed)?|relay(?:s|ed)?'
+const THROW_BEFORE = new RegExp(`\\b(?:${THROW_WORD})\\b`, 'i')
+/** A ball that went by him, or was thrown to him. */
+const NOT_THE_PITCHERS = new RegExp(
+  `\\b(?:past|over|through|off|around)\\s+(?:the\\s+)?pitcher\\b|\\b(?:${THROW_WORD})\\b[^.;,]*\\bto\\s+(?:the\\s+)?pitcher\\b|\\b(?:left(?!\\s+side)|center|right(?!\\s+(?:side|at|to|back)))\\b`,
+  'i'
+)
+/** He took a throw at a base: "flips to the pitcher covering", "the pitcher tags him". */
+const THROWN_TO_PITCHER = new RegExp(
+  `\\b(?:${THROW_WORD}|baseman|shortstop|fielder|catcher)\\b[^.;]*?\\bto\\s+(?:the\\s+)?pitcher\\b|\\bpitcher\\s+(?:covers|covering|tags|tagged|takes\\s+the\\s+throw)\\b`,
+  'i'
+)
+const BASE_SAID: Readonly<Record<string, Destination>> = {
+  first: '1B',
+  second: '2B',
+  third: '3B',
+  home: 'home',
+  plate: 'home'
+}
+
+/** The base a runner is said to be out or safe at. */
+function baseIn(words: string): Destination | undefined {
+  const base = /\bat\s+(?:the\s+)?(first|second|third|home|plate)\b/i.exec(
+    words
+  )?.[1]
+  return base == null ? undefined : BASE_SAID[base.toLowerCase()]
+}
+const BASE_WORD = '(first|second|third|home|plate)'
+/** He makes the play at a base, more than being thrown the ball. */
+const MAKES_PLAY =
+  '(?:covers|covering|takes\\s+the\\s+throw|(?:tags|tagged)(?:\\s+(?:him|her|them))?)'
+/** The base the pitcher was at: "covering first", "the pitcher at the plate". */
+const PITCHER_AT = new RegExp(
+  `\\bpitcher,?(?:\\s+(?:who|he))?(?:\\s+${MAKES_PLAY})?(?:\\s+at)?\\s+(?:the\\s+)?${BASE_WORD}\\b`,
+  'i'
+)
+/** The base a throw went to on its way to him: "throws home to the pitcher". */
+const THROWN_AT = new RegExp(
+  `\\b${BASE_WORD}\\s+to\\s+(?:the\\s+)?pitcher$`,
+  'i'
+)
+const PITCHER_COVERS = new RegExp(
+  `\\bpitcher,?(?:\\s+(?:who|he))?\\s+${MAKES_PLAY}\\b`,
+  'i'
+)
+const NOT_IN_TIME = /\b(?:late|safe|wide|high|not\s+in\s+time)\b/i
+const OUT_SAID = /\bout\b/i
+/** An out told of somebody, and not how the ball was hit: "grounds out to first". */
+const OUT_TOLD =
+  /(?<!\b(?:grounds?|grounded|flies|flied|fly|lines?|lined|pops?|popped|fouls?|fouled|bounces|bounced|strikes?|struck)\s)\bout\b/i
+/** Where what is said after a throw turns to something or somebody else. */
+const NEXT_CLAUSE =
+  /,|\b(?:and|but|while|then)\b|(?=\b(?:the\s+)?(?:(?:other\s+)?runners?|batter|hitter)\b)/i
+
+/** The numbers said end with the pitcher: "7-6-1". */
+const chainToPitcher = (words: string): boolean =>
+  chainSaid(words).at(-1) === 'P'
+/** The words send a throw to the pitcher. */
+const throwsToPitcher = (words: string): boolean =>
+  THROWN_TO_PITCHER.test(words) || chainToPitcher(words)
+
+/**
+ * Whether an "out" or a "safe" can be of the play at `to`: not one at another
+ * base, of the other runners, or of the batter when the play is farther on.
+ */
+function saidOfPlay(
+  clause: string,
+  to: Destination,
+  thrownTo: Destination | undefined
+): boolean {
+  const base = thrownTo ?? to
+  const at = baseIn(clause)
+  if (at != null) return at === base
+  if (/\b(?:runners|others?)\b/i.test(clause)) return false
+  if (/\b(?:batter|hitter)\b/i.test(clause))
+    return base === '1B' || (thrownTo == null && base !== 'home')
+  return !/\brunner\b/i.test(clause) || base !== '1B'
+}
+
+/**
+ * The words say the pitcher took the throw that made the out at this base: not
+ * a late one, one at another base, or the ball only given to him once the out
+ * was made. What is said after the throw of somebody else is passed over.
+ */
+function tookThrowAt(words: string, to: Destination): boolean {
+  if (chainToPitcher(words)) return true
+  return [...words.matchAll(new RegExp(THROWN_TO_PITCHER, 'gi'))].some(
+    match => {
+      // From the last throw said before him: an earlier one is another's.
+      const throws = [
+        ...match[0].matchAll(new RegExp(`\\b(?:${THROW_WORD})\\b`, 'gi'))
+      ]
+      const start = match.index + (throws.at(-1)?.index ?? 0)
+      const end = match.index + match[0].length
+      const throwSaid = words.slice(start, end)
+      if (OUT_SAID.test(throwSaid)) return false
+      const before = words.slice(0, start)
+      const after = words.slice(end).split(/[.;]/)[0]
+      const base = (PITCHER_AT.exec(throwSaid + after) ??
+        THROWN_AT.exec(throwSaid))?.[1]
+      const thrownTo = base == null ? undefined : BASE_SAID[base.toLowerCase()]
+      if (thrownTo != null && thrownTo !== to) return false
+      const covers = PITCHER_COVERS.test(throwSaid + after)
+      const toHim = /\bto\s+(?:the\s+)?pitcher\b/i.test(throwSaid)
+      if (
+        thrownTo == null &&
+        !covers &&
+        /\bback\s+to\s+(?:the\s+)?pitcher$/i.test(throwSaid)
+      )
+        return false
+      const clauses = after.split(NEXT_CLAUSE)
+      const told = clauses.find(
+        clause =>
+          (NOT_IN_TIME.test(clause) || OUT_SAID.test(clause)) &&
+          saidOfPlay(clause, to, thrownTo)
+      )
+      if (told != null) return !NOT_IN_TIME.test(told)
+      if (thrownTo != null) return true
+      // Nothing more is said of this out. One told before he was thrown the
+      // ball was made without him, unless he covers: "out at first, pitcher
+      // covering" tells it again, but a batter safe at first then was the
+      // play the throw was for.
+      const safeAtFirst = clauses.some(
+        clause => NOT_IN_TIME.test(clause) && baseIn(clause) === '1B'
+      )
+      if (toHim && safeAtFirst && to === '2B') return false
+      const madeBefore =
+        toHim &&
+        !covers &&
+        OUT_TOLD.test(before) &&
+        !/\b(?:on|by|with)\s+(?:(?:an?|the|his)\s+)?(?:\w+\s+)?$/i.test(before)
+      const toAnother =
+        /\bto\s+(?!(?:the\s+)?pitcher\b)\w[^]*?(?:,|\b(?:and|then|ball)\b)/i.test(
+          throwSaid
+        )
+      return !madeBefore && !toAnother
+    }
+  )
+}
+/** He had it and lost it, a throw to him among them. */
+const PITCHER_DROPS =
+  /\bpitcher(?:\s+covering(?:\s+\w+)?)?,?\s+(?:(?:who|he|and|but)\s+){0,2}(?:drops?|dropped|bobbles?|bobbled|boots?|booted|misses|missed|mishandle[sd]?|misplay(?:s|ed)|can't|couldn't)(?!\w)/i
+/** An error charged to him in so many words. */
+const PITCHERS_ERROR =
+  /\berror\s+(?:is\s+)?(?:charged\s+)?(?:on|by|to)\s+(?:the\s+)?pitcher\b|\bpitcher(?:'s)?\s+(?:\w+\s+)?error\b/i
+
+/**
+ * The words give the ball to the pitcher: he takes it, it is hit to him, or he
+ * is the only fielder named and it neither passed him nor was thrown to him.
+ */
+function pitcherFielded(words: string): boolean {
+  const takes = PITCHER_TAKES_IT.exec(words)
+  if (takes != null && !THROW_BEFORE.test(words.slice(0, takes.index)))
+    return true
+  const hit = HIT_TO_WHOM.exec(words)
+  if (hit != null) return hit[1] != null
+  const named = fieldersNamed(words)
+  return named.length === 1 && named[0] === 'P' && !NOT_THE_PITCHERS.test(words)
+}
+
+/** The fielders an error can be said of: by position, by his base or by his part of the field. */
+const ERROR_ON: ReadonlyArray<[string, Position]> = [
+  ['catcher|home', 'C'],
+  ['first baseman|first(?: base)?', '1B'],
+  ['second baseman|second(?: base)?', '2B'],
+  ['third baseman|third(?: base)?', '3B'],
+  ['short fielder', 'SF'],
+  ['shortstop|short', 'SS'],
+  ['left fielder|left(?: field)?', 'LF'],
+  ['center fielder|center(?: field)?', 'CF'],
+  ['right fielder|right(?: field)?', 'RF']
+]
+const MISPLAYS =
+  "drops?|dropped|bobbles?|bobbled|boots?|booted|misses|missed|mishandles?|mishandled|misplays?|misplayed|can't|cannot|couldn't|(?:makes|made|commits|committed)\\s+(?:an?|the)\\s+(?:\\w+\\s+)?error"
+
+/**
+ * Who but the pitcher the words charge an error to: "error on first base",
+ * "the first baseman drops it". A "throwing error at first" is the thrower's,
+ * and a throw "past the first baseman for an error" is no error of his.
+ */
+function errorSaidOf(words: string): Position | undefined {
+  const said = words.replace(/\bthrowing\s+error\s+(at|to)\b/gi, 'throwing $1')
+  const charged = ERROR_ON.find(([noun]) =>
+    new RegExp(
+      `\\berror\\s+(?:is\\s+)?(?:charged\\s+)?(?:on|by|to|at)\\s+(?:the\\s+)?(?:${noun})\\b`,
+      'i'
+    ).test(said)
+  )
+  if (charged != null) return charged[1]
+  if (PITCHERS_ERROR.test(words)) return undefined
+  return FIELDER_NOUNS.find(
+    ([noun, position]) =>
+      position !== 'P' &&
+      new RegExp(
+        `\\b(?:${noun})(?:(?:'s)?\\s+error|\\s+(?:\\w+\\s+){0,2}?(?:${MISPLAYS}))(?!\\w)`,
+        'i'
+      ).test(words)
+  )?.[1]
+}
+
+/** Words of a batted ball or its result, against a runner's or a pitch's. */
+const BATTED_SAID = new RegExp(
+  `\\b(?:${BATTED_WORD}|singles?|singled|doubles?(?! (?:off|steal|play))|doubled(?! off)|triples?(?! play)|tripled|home ?runs?|homers?|homered|hits?(?! by)|bounc(?:es|ed) (?:out|back|to (?:the )?(?:pitcher|catcher|first|second|third|short)))\\b`,
+  'i'
+)
+
+/** The words of each of `count` balls in play, or none where they do not part. */
+function ballWords(transcript: string, count: number): string[] {
+  if (count === 1) return [transcript]
+  const split = (end: RegExp): string[] =>
+    transcript.split(end).filter(part => /\w/.test(part))
+  const batters = split(/\b(?:next|following)\s+(?:batter|hitter)\b/i)
+  if (batters.length === count) return batters
+  // What names no ball goes with the one before it, or with the first.
+  const parts = split(/[.;!?]+(?:\s+|$)|\bthen\b/i)
+  const balls: string[] = []
+  let before = ''
+  for (const part of parts)
+    if (BATTED_SAID.test(part)) {
+      balls.push(before + part)
+      before = ''
+    } else if (balls.length === 0) before += `${part}. `
+    else balls.push(`${balls.pop()}. ${part}`)
+  return balls.length === count ? balls : parts.length === count ? parts : []
+}
+
+/** The result of the ball in play at `at`, before the next one. */
+function resultOfBall(
+  sentence: readonly EngineAction[],
+  at: number
+): ResultAction | undefined {
+  for (const action of sentence.slice(at + 1)) {
+    if (action.type === 'ballInPlay') return undefined
+    if (action.type === 'result') return action
+  }
+  return undefined
+}
+
+/** Whether a ball is the self-pitch stand-in's by its words: an out, or an error on it. */
+function standInsBall(
+  words: string | undefined,
+  result: ResultAction | undefined
+): words is string {
+  return (
+    words != null &&
+    (result?.eventType === 'field_out' ||
+      result?.eventType === 'field_error') &&
+    pitcherFielded(words)
+  )
+}
+
+/**
+ * Whether a fielder sent for a ball the words give the self-pitch stand-in is
+ * a guess: the stand-in is no player the model can name, so it may send
+ * another. One the words name stands, but not as who a grounder was hit to.
+ */
+function guessedForStandIn(
+  game: GameState,
+  words: string,
+  fielder: number
+): boolean {
+  return groundFielder(words) === 'P' || !namedFielder(game, words, fielder)
+}
+
+/**
+ * A sentence without what the model guessed for the self-pitch stand-in: on
+ * the balls the words give him, their fielder and place, and the throws that
+ * start with that fielder; and an error the words charge to nobody else.
+ */
+export function withoutStandInGuesses(
+  game: GameState,
+  sentence: readonly ScoringAction[],
+  transcript: string
+): ScoringAction[] {
+  const balls = sentence.filter(action => action.type === 'ballInPlay')
+  const words = standInWords(game, transcript, balls.length)
+  if (words == null) return [...sentence]
+  let state = game
+  let said: string | undefined
+  let his = false
+  let guess: number | undefined
+  const kept = (action: ScoringAction, index: number): ScoringAction[] => {
+    if (action.type === 'ballInPlay') {
+      const {
+        fielder,
+        direction: _direction,
+        depth: _depth,
+        distanceFeet: _distanceFeet,
+        location: _location,
+        ...ball
+      } = action
+      const opened = openedBy(state, action)
+      said = isSelfPitch(opened.liveData.linescore.defense.P?.id)
+        ? words[balls.indexOf(action)]
+        : undefined
+      his = standInsBall(said, resultOfBall(sentence, index))
+      guess = undefined
+      if (!his || said == null) return [action]
+      if (fielder == null) return [ball]
+      if (!guessedForStandIn(opened, said, fielder)) return [action]
+      if (!namedFielder(opened, said, fielder)) guess = fielder
+      return [ball]
+    }
+    if (said == null) return [action]
+    if (action.type === 'fieldingPlay' && action.error != null) {
+      const other = errorSaidOf(said)
+      return (his || chargesPitcher(said)) &&
+        other == null &&
+        !namesPlayer(state, action.error, said)
+        ? []
+        : [action]
+    }
+    if (
+      action.type !== 'runnerMovement' ||
+      guess == null ||
+      action.fielders?.includes(guess) !== true
+    )
+      return [action]
+    const { fielders, locations: _locations, ...move } = action
+    const others = fielders.filter(id => id !== guess)
+    return [
+      others.length === 0 || fielders.at(-1) === guess
+        ? move
+        : { ...move, fielders: others }
+    ]
+  }
+  return sentence.flatMap((action, index): ScoringAction[] => {
+    const next = kept(action, index)
+    for (const step of next) state = applyAction(state, step).state
+    return next
+  })
+}
+
+/**
+ * The words of each ball in play where the self-pitch stand-in may have one:
+ * a softball sentence that gives the pitcher a ball or an error.
+ */
+function standInWords(
+  game: GameState,
+  transcript: string,
+  count: number
+): string[] | undefined {
+  if (count === 0 || !isSoftball(rulesOf(game).rules)) return undefined
+  const words = ballWords(transcript, count)
+  return words.some(
+    said =>
+      pitcherFielded(said) || chargesPitcher(said) || throwsToPitcher(said)
+  )
+    ? words
+    : undefined
+}
+
+/**
+ * The game once a ball has closed the play before it, and with it perhaps the
+ * half: who is at P is known only then. Nobody fields it yet.
+ */
+function openedBy(state: GameState, ball: BallInPlayAction): GameState {
+  const { fielder: _fielder, ...hit } = ball
+  return applyAction(state, hit).state
+}
+
+/**
+ * While a team pitches to itself, a ball the words give the pitcher — an out
+ * or an error on it — is the position's, not a player's, as at an empty one:
+ * the out or the error is recorded with nobody credited, and nobody is asked
+ * who made it. A fielder assumed for it since gives way.
+ */
+export function standInFields(
+  game: GameState,
+  sentence: readonly ScoringAction[],
+  transcript: string
+): EngineAction[] {
+  const balls = sentence.filter(action => action.type === 'ballInPlay')
+  const words = standInWords(game, transcript, balls.length)
+  if (words == null) return [...sentence]
+  let state = game
+  let charge: EngineAction | undefined
+  // The ball whose one runner out was thrown to the stand-in.
+  let thrownFrom: { words: string; ball: BallInPlayAction } | undefined
+  return sentence.flatMap((action, index): EngineAction[] => {
+    let next: EngineAction[] = [action]
+    if (action.type === 'ballInPlay') {
+      charge = undefined
+      thrownFrom = undefined
+      const said = words[balls.indexOf(action)]
+      const result = resultOfBall(sentence, index)
+      const { fielder } = action
+      const opened = openedBy(state, action)
+      if (
+        said != null &&
+        isSelfPitch(opened.liveData.linescore.defense.P?.id)
+      ) {
+        const his =
+          standInsBall(said, result) &&
+          (fielder == null || guessedForStandIn(opened, said, fielder))
+        if (his) next = [{ ...action, fielder: 'P' }]
+        else if (throwsToPitcher(said) && runnersOutOn(sentence, index) === 1)
+          thrownFrom = { words: said, ball: action }
+        if (
+          result?.eventType === 'field_error' &&
+          (his || chargesPitcher(said)) &&
+          !chargedAfter(sentence, sentence.indexOf(result))
+        )
+          charge = errorOf(opened, said)
+      }
+    } else if (action.type === 'result' && charge != null) {
+      next = [action, charge]
+      charge = undefined
+    } else if (
+      action.type === 'runnerMovement' &&
+      action.out === true &&
+      thrownFrom != null &&
+      tookThrowAt(thrownFrom.words, action.to)
+    ) {
+      const { words: said, ball } = thrownFrom
+      next = [thrownToStandIn(state, action, said, ball.fielder)]
+    }
+    for (const step of next) state = applyAction(state, step).state
+    return next
+  })
+}
+
+/** How many runners are out on the ball at `at`, before the next one. */
+function runnersOutOn(sentence: readonly EngineAction[], at: number): number {
+  const rest = sentence.slice(at + 1)
+  const end = rest.findIndex(action => action.type === 'ballInPlay')
+  return rest
+    .slice(0, end < 0 ? rest.length : end)
+    .filter(action => action.type === 'runnerMovement' && action.out === true)
+    .length
+}
+
+/** Whether an error was sent for the result at `at`. */
+function chargedAfter(sentence: readonly EngineAction[], at: number): boolean {
+  const rest = sentence.slice(at + 1)
+  const end = rest.findIndex(action => action.type === 'ballInPlay')
+  return rest
+    .slice(0, end < 0 ? rest.length : end)
+    .some(action => action.type === 'fieldingPlay' && action.error != null)
+}
+
+/** The words charge the pitcher with an error. */
+const chargesPitcher = (words: string): boolean =>
+  PITCHERS_ERROR.test(words) || PITCHER_DROPS.test(words)
+
+/**
+ * A runner's out on a throw the words send to the stand-in: his position ends
+ * the chain, in place of whoever was assumed to cover the base.
+ */
+function thrownToStandIn(
+  state: GameState,
+  move: RunnerMovementAction,
+  words: string,
+  fielder: BallInPlayAction['fielder'] | undefined
+): EngineAction {
+  const { locations: _locations, ...rest } = move
+  if (chainToPitcher(words)) {
+    const defense = fieldersIn(state)
+    const men = chainSaid(words).slice(0, -1)
+    return {
+      ...rest,
+      fielders: [...chainOf(men.map(place => defense[place]?.id)), 'P']
+    }
+  }
+  const chain = [...(move.fielders ?? (fielder == null ? [] : [fielder]))]
+  const last = chain.at(-1)
+  if (last != null && last !== fielder && !namedFielder(state, words, last))
+    chain.pop()
+  return { ...rest, fielders: [...chain, 'P'] }
+}
+
+/** An error on the stand-in's ball: another fielder's where the words say so, or his. */
+function errorOf(state: GameState, words: string): EngineAction | undefined {
+  const other = errorSaidOf(words)
+  if (other != null) {
+    const id = fieldersIn(state)[other]?.id
+    return id == null
+      ? undefined
+      : { type: 'fieldingPlay', fielders: [id], error: id }
+  }
+  return {
+    type: 'fieldingPlay',
+    fielders: ['P'],
+    error: 'P',
+    ...(THROWN_SAID.test(words) && !PITCHER_DROPS.test(words)
+      ? { errorKind: 'throwing' as const }
+      : {})
+  }
+}
+
+/**
+ * An answer's sentence as dictation first had it: the stand-in's ball with no
+ * fielder, no throw to him and no error charged to him. `standInFields` gives
+ * them back.
+ */
+export function withoutStandIn(
+  sentence: readonly EngineAction[]
+): EngineAction[] {
+  return sentence.flatMap((action): EngineAction[] => {
+    if (action.type === 'fieldingPlay' && action.error === 'P') return []
+    if (
+      action.type === 'runnerMovement' &&
+      action.fielders?.includes('P') === true
+    ) {
+      const { fielders, locations: _locations, ...move } = action
+      const chain = fielders.filter(id => id !== 'P')
+      return [chain.length > 1 ? { ...move, fielders: chain } : move]
+    }
+    if (action.type !== 'ballInPlay' || action.fielder !== 'P') return [action]
+    const { fielder: _standIn, ...ball } = action
+    return [ball]
+  })
 }
 
 /** Whether the words name this fielder, by name or by his position. */
@@ -2321,13 +2887,14 @@ function namedFielder(
 /**
  * The fielder the words say took the throw at this base: a position they
  * said the throw went to, a player they named there, or a shortstop or
- * second baseman they said threw on from second.
+ * second baseman they said threw on from second. Never the thrower, where
+ * a player threw it.
  */
 function namedAt(
   game: GameState,
   transcript: string,
   to: Destination,
-  thrower: number
+  thrower: number | undefined
 ): number | undefined {
   const defense = fieldersIn(game)
   const idOf = (position: Position): number | undefined => defense[position]?.id
@@ -2940,6 +3507,28 @@ function receiversSaid(transcript: string): {
   }
 }
 
+/** Each fielder or base a throw went to, and the pitcher where he covers. */
+const RECEIVED = new RegExp(
+  `\\b(?:(?:throws?|threw|flips?|flipped|toss(?:es|ed)?|relay(?:s|ed)?|fires?|fired|over|on|back)\\s+(?:(?:it|the\\s+ball)\\s+)?(?:(?:over|on|back)\\s+)?to|feeds?|fed)\\s+(?:the\\s+)?(\\w+)|\\b(?:throws?|threw)\\s+(home)\\b|\\b(pitcher),?(?:\\s+(?:who|he))?\\s+${MAKES_PLAY}\\b`,
+  'gi'
+)
+/**
+ * The self-pitch stand-in took the last throw of a double play: after the one
+ * to the pivot, the next went to him and not to first. What is said once the
+ * double play is, such as the ball given back to him, is no part of it.
+ */
+function pitcherEnds(transcript: string): boolean {
+  const done = transcript.search(/\b(?:double\s+play|turn(?:s|ed)?\s+two)\b/i)
+  const told = done < 0 ? '' : transcript.slice(0, done)
+  const receivers = [
+    ...(told.search(RECEIVED) < 0 ? transcript : told).matchAll(RECEIVED)
+  ].map(match => (match[1] ?? match[2] ?? match[3]).toLowerCase())
+  const pivot = receivers.findIndex(
+    receiver => receiver !== 'first' && receiver !== 'pitcher'
+  )
+  return pivot >= 0 && receivers[pivot + 1] === 'pitcher'
+}
+
 /** Words before a fielder that say a throw went to him. */
 const THROWN_TO =
   /\b(?:(?:throws?|threw|throwing|flips?|flipped|tosses?|tossed|relays?|relayed|relay|fires?|fired|over|on|back)\s+(?:it\s+)?to|feeds?|fed)\s+(?:the\s+)?$/i
@@ -3400,7 +3989,7 @@ function doublePlay(
         transcript
       )
     )
-    return gameAtBall(game, settled, settled.length)
+    return gameAtBall(game, settled.filter(namesFieldersById), settled.length)
   }
   if (turns.length === 1)
     return fiveFourTurn(during(0), actions, transcript) ?? asBefore()
@@ -3693,6 +4282,15 @@ function groundDoublePlay(
   const first = idOf('1B')
   const saidPositions = chainSaid(transcript)
   const chainIds = saidPositions.map(idOf)
+  // A double play the self-pitch stand-in starts is told from the fielder he
+  // threw to.
+  const selfPitched = isSelfPitch(game.liveData.linescore.defense.P?.id)
+  const standInStarts =
+    selfPitched && inPlay.fielder == null && pitcherFielded(transcript)
+  // One out of a chain he is part of: the others' credits, and nobody's
+  // where he took the throw.
+  const besideStandIn = (positions: readonly Position[]): number[] =>
+    positions.at(-1) === 'P' ? [] : chainOf(positions.map(idOf))
   // The fielders the words name taking the throws, after the one the ball
   // went to: "he throws to the shortstop covering second, on to first".
   const ballAt = ALL_POSITIONS.find(
@@ -3705,7 +4303,16 @@ function groundDoublePlay(
     position => position !== ballAt && pivotBase(position) != null
   )
   const wordsPivot = pivotAt < 0 ? undefined : receivers.between[pivotAt]
-  const between = pivotAt < 0 ? [] : receivers.between.slice(pivotAt)
+  // The stand-in takes no throw but the last (`endsWithStandIn`): another to
+  // him is the ball given back.
+  const between =
+    pivotAt < 0
+      ? []
+      : receivers.between
+          .slice(pivotAt)
+          .filter(position => !selfPitched || position !== 'P')
+  const endsWithStandIn =
+    selfPitched && (receivers.atFirst === 'P' || pitcherEnds(transcript))
   const base: Destination =
     pivotBase(saidPositions.at(-2)) ??
     pivotBase(wordsPivot) ??
@@ -3780,8 +4387,22 @@ function groundDoublePlay(
   let sequence: number[] = []
   if (chainIds.length >= 2 && chainIds.every(id => id != null))
     sequence = chainOf(chainIds)
+  else if (selfPitched && saidPositions.includes('P'))
+    chains = [
+      besideStandIn(saidPositions.slice(0, -1)),
+      besideStandIn(saidPositions.slice(-2))
+    ]
+  else if (endsWithStandIn && (inPlay.fielder != null || standInStarts))
+    // Nobody's putout at first: the runner's out as said.
+    chains = [
+      chainOf([
+        inPlay.fielder,
+        wordsPivot != null ? idOf(wordsPivot) : usualCover
+      ]),
+      []
+    ]
   else if (
-    inPlay.fielder != null &&
+    (inPlay.fielder != null || standInStarts) &&
     (wordsPivot != null || receivers.atFirst != null)
   )
     // The fielders the words name: the pivot, and whoever took the throw at
@@ -3806,7 +4427,7 @@ function groundDoublePlay(
     chains = [runnerChainSent, batterChainSent]
   else if (long != null) sequence = long
   else if (runnerTrusted) sequence = chainOf([...runnerChainSent, first])
-  else if (inPlay.fielder != null) {
+  else if (inPlay.fielder != null || standInStarts) {
     const cover =
       base === '2B' ? idOf(secondCover(inPlay.fielder, idOf)) : covers[0]
     sequence = chainOf([inPlay.fielder, cover, first])
@@ -4006,10 +4627,11 @@ export function playerPatterns(game: GameState, id: number): string[] {
  */
 export function sentenceQuestion(
   game: GameState,
-  transcript: string,
-  sentence: readonly ScoringAction[],
+  words: string,
+  sentence: readonly EngineAction[],
   answered = false
 ): Question | undefined {
+  const transcript = heardIn(game, words)
   const defense = fieldersIn(game)
   // Each caught out, with the ball in play since the result before it.
   let previous = -1
@@ -4069,7 +4691,7 @@ export function sentenceQuestion(
     const ended = (
       label: string,
       how: ResultAction
-    ): { label: string; actions: ScoringAction[] } => ({
+    ): { label: string; actions: EngineAction[] } => ({
       label,
       actions: [
         ...sentence.slice(0, inPlayAt + 1),
@@ -4155,7 +4777,7 @@ export function sentenceQuestion(
     // Caught stealing with one runner who could have tried: it was him.
     if (caughtStealing && free.length < 2) return undefined
     // Each answer is the sentence, its steal replaced.
-    const withSteals = (chosen: ScoringAction[]): ScoringAction[] =>
+    const withSteals = (chosen: ScoringAction[]): EngineAction[] =>
       sentence.flatMap(action => (action === steals[0] ? chosen : [action]))
     return {
       question: pickoff
@@ -4575,7 +5197,7 @@ const ONLY_AUTOMATIC_OUT =
 function completionWords(
   initial: GameState,
   current: GameState,
-  sentence: readonly ScoringAction[],
+  sentence: readonly EngineAction[],
   transcript: string
 ): string {
   // An empty spot's out between two batters is nobody's words.
@@ -4608,12 +5230,12 @@ function completionWords(
  */
 export function settleBetween(
   game: GameState,
-  sentence: readonly ScoringAction[],
+  sentence: readonly EngineAction[],
   transcript = ''
-): { actions: ScoringAction[]; question?: Question } {
-  const settled: ScoringAction[] = []
+): { actions: EngineAction[]; question?: Question } {
+  const settled: EngineAction[] = []
   const rest = [...sentence]
-  const deferred = new Set<ScoringAction>()
+  const deferred = new Set<EngineAction>()
   let state = game
   while (rest.length > 0) {
     const action = rest.shift()!
@@ -4816,9 +5438,10 @@ export function settleBetween(
 
 export function completeSentence(
   game: GameState,
-  sentence: readonly ScoringAction[],
-  transcript = ''
-): { actions: ScoringAction[] } | { question: Question } {
+  sentence: readonly EngineAction[],
+  words = ''
+): { actions: EngineAction[] } | { question: Question } {
+  const transcript = heardIn(game, words)
   let state = game
   for (const action of sentence) state = applyAction(state, action).state
   const actions = [...sentence]

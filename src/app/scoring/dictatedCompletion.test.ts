@@ -7,7 +7,7 @@ import type {
   Direction
 } from '../../common/scoring/actions'
 import { nextDecision } from '../../common/scoring/rules'
-import { SELF_PITCH } from '../../common/scoring/state'
+import { SELF_PITCH, SELF_PITCH_ID } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
 import { softballGame } from '../../test/softballRules'
 import {
@@ -19,7 +19,9 @@ import {
   sentenceDefaults,
   sentenceQuestion,
   settleBetween,
-  stealsByBase
+  standInFields,
+  stealsByBase,
+  withoutStandInGuesses
 } from './dictatedCompletion'
 import { fielderSpot } from './dictatedGeometry'
 import type { DoublePlayKind } from './doublePlay'
@@ -34,6 +36,7 @@ const FIRST_BASEMAN = 12
 const SECOND_BASEMAN = 13
 const THIRD_BASEMAN = 15
 const LF = 16
+const CF = 17
 const BATTER = 1
 
 function game(
@@ -6527,6 +6530,41 @@ describe('a short fielder said', function () {
     expect(ball.type === 'ballInPlay' && ball.fielder).equals(SHORT_FIELDER)
   })
 
+  it('is the shortstop where nobody plays there, and never the man of a fielder’s choice', function () {
+    const fielderOf = (start: ScoringState, words: string): unknown => {
+      const [ball] = playDefaults(
+        start.session,
+        [
+          {
+            type: 'ballInPlay',
+            contact: 'swing',
+            trajectory: 'ground_ball'
+          },
+          { type: 'result', eventType: 'fielders_choice' }
+        ],
+        words
+      )
+      return ball.type === 'ballInPlay' && ball.fielder
+    }
+    const choice = [
+      "Ground ball to short fielder's choice, runner out at second",
+      'Ground ball to short fielder’s choice, runner out at second',
+      'Ground ball to short fielders choice, runner out at second',
+      "Ground ball to short fielders' choice, runner out at second",
+      'Ground ball to short fielder choice, runner out at second'
+    ]
+    for (const words of choice) {
+      expect(fielderOf(game({ first: 9 }), words), words).equals(SS)
+      expect(fielderOf(ten(), words), words).equals(SS)
+    }
+    expect(
+      fielderOf(
+        game({ first: 9 }),
+        'Grounder to the short fielder, runner out at second'
+      )
+    ).equals(SS)
+  })
+
   it('keeps the catch the words give him, and gives it to nobody else when the play left him out', function () {
     const caught = (fielder?: number): unknown => {
       const [ball] = playDefaults(
@@ -6582,6 +6620,7 @@ describe('a sentence while a softball team pitches to itself', function () {
   const selfPitched = (): ScoringState => {
     const state = game()
     state.session.gameData.rules = softballGame({ fielders: 9 })
+    state.session.liveData.boxscore.teams.home.defense.P = SELF_PITCH_ID
     state.session.liveData.linescore.defense.P = SELF_PITCH
     state.session.liveData.plays.currentPlay!.matchup.pitcher = SELF_PITCH
     return state
@@ -6621,5 +6660,802 @@ describe('a sentence while a softball team pitches to itself', function () {
     expect(
       asked(batted, { type: 'result', eventType: 'field_out', outBy: 'catch' })
     ).has.members(fielders)
+  })
+
+  /** Every credit of the plays, by runner: "14 f_putout", or "P" for nobody. */
+  const credits = (state: ScoringState): string[] => {
+    const { allPlays, currentPlay } = state.session.liveData.plays
+    return [...allPlays, currentPlay]
+      .flatMap(play => play?.runners ?? [])
+      .map(runner =>
+        runner.credits
+          .map(({ player, position, credit }) => {
+            expect(player?.id).not.equals(SELF_PITCH.id)
+            return `${player?.id ?? position} ${credit}`
+          })
+          .join(', ')
+      )
+      .filter(line => line !== '')
+  }
+  const errors = (state: ScoringState): number =>
+    state.session.liveData.linescore.teams.home.errors
+  const groundOut: ScoringAction = { type: 'result', eventType: 'field_out' }
+  const caughtOut: ScoringAction = {
+    type: 'result',
+    eventType: 'field_out',
+    outBy: 'catch'
+  }
+
+  it('credits the shortstop and the first baseman on “one six three double play”', function () {
+    for (const words of [
+      'One six three double play.',
+      'Grounder to the pitcher, he throws to the shortstop, on to first, double play.',
+      'Grounder to the pitcher, double play.'
+    ]) {
+      const start = selfPitched()
+      start.session.liveData.linescore.offense.first = playerRef(
+        start.session,
+        9
+      )
+      const state = settle(sayAs(words, start, ball, groundOut))
+      expect(state.dictation?.problem, words).equals(undefined)
+      expect(state.session.liveData.linescore.outs, words).equals(2)
+      expect(credits(state), words).has.members([
+        `${SS} f_putout`,
+        `${SS} f_assist, ${FIRST_BASEMAN} f_putout`
+      ])
+      nothingToTap(state)
+    }
+  })
+
+  it('credits nobody where the stand-in took the last throw of a double play', function () {
+    const start = selfPitched()
+    start.session.liveData.linescore.offense.first = playerRef(start.session, 9)
+    const state = settle(
+      sayAs(
+        'Three six one double play.',
+        start,
+        { ...ball, fielder: FIRST_BASEMAN },
+        groundOut
+      )
+    )
+    expect(state.session.liveData.linescore.outs).equals(2)
+    expect(credits(state)).deep.equals([
+      `${FIRST_BASEMAN} f_assist, ${SS} f_putout`
+    ])
+  })
+
+  it('gives the first baseman his putout on a grounder to the pitcher', function () {
+    const state = settle(
+      sayAs('Grounder to the pitcher, out at first.', selfPitched(), ball, {
+        type: 'result',
+        eventType: 'field_out',
+        outBy: 'throw'
+      })
+    )
+    expect(credits(state)).deep.equals([`${FIRST_BASEMAN} f_putout`])
+  })
+
+  it('records a catch by the pitcher as the out, nobody credited and nothing asked', function () {
+    for (const batted of [
+      { type: 'ballInPlay', contact: 'swing' },
+      { type: 'ballInPlay', contact: 'swing', direction: 'center' }
+    ] satisfies ScoringAction[]) {
+      const state = settle(
+        sayAs('Pops out to the pitcher.', selfPitched(), batted, caughtOut)
+      )
+      expect(state.dictationQuestion).equals(undefined)
+      expect(state.dictation?.problem).equals(undefined)
+      expect(state.session.liveData.linescore.outs).equals(1)
+      expect(credits(state)).deep.equals(['P f_putout'])
+      nothingToTap(state)
+    }
+  })
+
+  it('records an error by the pitcher, charged to nobody and nothing asked', function () {
+    const state = settle(
+      sayAs('Grounder to the pitcher, error.', selfPitched(), ball, {
+        type: 'result',
+        eventType: 'field_error'
+      })
+    )
+    expect(state.dictationQuestion).equals(undefined)
+    expect(state.dictation?.problem).equals(undefined)
+    expect(errors(state)).equals(1)
+    expect(bases(state)).deep.equals([BATTER, null, null])
+    expect(credits(state)).deep.equals(['P f_fielded_ball, P f_fielding_error'])
+    nothingToTap(state)
+  })
+
+  it('keeps his catch through the answer to a question about the next batter’s ball', function () {
+    const batted: ScoringAction = { type: 'ballInPlay', contact: 'swing' }
+    const asked = sayAs(
+      'Pops out to the pitcher. Next batter flies out.',
+      selfPitched(),
+      batted,
+      caughtOut,
+      batted,
+      caughtOut
+    )
+    expect(asked.dictationQuestion?.question).match(/^Who caught /)
+    const option = asked.dictationQuestion!.options!.findIndex(({ label }) =>
+      label.startsWith('LF ')
+    )
+    const state = settle(
+      scoringReducer(asked, { type: 'DICTATION_ANSWER', option })
+    )
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(2)
+    expect(credits(state)).deep.equals(['P f_putout', `${LF} f_putout`])
+  })
+
+  // The stand-in has no tag for the model to send, so it may send anybody's.
+  for (const [who, guess] of [
+    ['a batter', BATTER],
+    ['a fielder', LF]
+  ] as const)
+    describe(`with ${who} guessed for the pitcher`, function () {
+      const guessed: ScoringAction = { ...ball, fielder: guess }
+
+      it('credits nobody with his catch', function () {
+        const state = settle(
+          sayAs(
+            'Pops out to the pitcher.',
+            selfPitched(),
+            { type: 'ballInPlay', contact: 'swing', fielder: guess },
+            caughtOut
+          )
+        )
+        expect(state.dictation?.problem).equals(undefined)
+        expect(credits(state)).deep.equals(['P f_putout'])
+      })
+
+      it('charges nobody with his error, sent before or after the result', function () {
+        const result: ScoringAction = {
+          type: 'result',
+          eventType: 'field_error'
+        }
+        const charged: ScoringAction = {
+          type: 'fieldingPlay',
+          fielders: [guess],
+          error: guess
+        }
+        for (const [words, kind] of [
+          ['Grounder to the pitcher, error on the pitcher.', 'fielding'],
+          ['Grounder to the pitcher, throwing error.', 'throwing']
+        ])
+          for (const sent of [
+            [guessed, charged, result],
+            [guessed, result, charged]
+          ]) {
+            const state = settle(sayAs(words, selfPitched(), ...sent))
+            expect(state.dictation?.problem, words).equals(undefined)
+            expect(state.dictationQuestion, words).equals(undefined)
+            expect(errors(state), words).equals(1)
+            expect(credits(state), words).deep.equals([
+              `P f_fielded_ball, P f_${kind}_error`
+            ])
+          }
+      })
+
+      it('gives his throw to first to the first baseman alone', function () {
+        const thrownOut: ScoringAction = {
+          type: 'result',
+          eventType: 'field_out',
+          outBy: 'throw'
+        }
+        for (const sent of [
+          [guessed, thrownOut],
+          [
+            guessed,
+            thrownOut,
+            {
+              type: 'runnerMovement',
+              runner: BATTER,
+              to: '1B',
+              out: true,
+              fielders: [guess, FIRST_BASEMAN]
+            }
+          ]
+        ] satisfies ScoringAction[][]) {
+          const state = settle(
+            sayAs(
+              'Grounder to the pitcher, thrown out at first.',
+              selfPitched(),
+              ...sent
+            )
+          )
+          expect(state.dictation?.problem).equals(undefined)
+          expect(credits(state)).deep.equals([`${FIRST_BASEMAN} f_putout`])
+        }
+      })
+
+      it('takes nothing from the ball of the batter after him', function () {
+        const state = settle(
+          sayAs(
+            'Pops out to the pitcher. Next batter flies out to left.',
+            selfPitched(),
+            { type: 'ballInPlay', contact: 'swing', fielder: guess },
+            caughtOut,
+            { type: 'ballInPlay', contact: 'swing', fielder: LF },
+            caughtOut
+          )
+        )
+        expect(state.dictation?.problem).equals(undefined)
+        expect(credits(state)).deep.equals(['P f_putout', `${LF} f_putout`])
+      })
+    })
+
+  it('charges the first baseman the words name, on a grounder to the pitcher', function () {
+    const state = settle(
+      sayAs(
+        'Grounder to the pitcher, the first baseman drops the throw, error.',
+        selfPitched(),
+        ball,
+        { type: 'result', eventType: 'field_error' },
+        {
+          type: 'fieldingPlay',
+          fielders: [FIRST_BASEMAN],
+          error: FIRST_BASEMAN
+        }
+      )
+    )
+    expect(state.dictation?.problem).equals(undefined)
+    expect(credits(state).join()).contains(`${FIRST_BASEMAN} f_fielding_error`)
+  })
+
+  const fieldError: ScoringAction = {
+    type: 'result',
+    eventType: 'field_error'
+  }
+  const liner: ScoringAction = {
+    type: 'ballInPlay',
+    contact: 'swing',
+    trajectory: 'line_drive'
+  }
+
+  it('reads his ball however it is said, whoever was sent for it', function () {
+    const outs: ReadonlyArray<[string, string]> = [
+      ['Grounds out to the pitcher.', 'throw'],
+      ['Grounded out to the pitcher.', 'throw'],
+      ['Groundout to the pitcher.', 'throw'],
+      ['Comebacker to the pitcher, out at first.', 'throw'],
+      ['Dribbler to the pitcher, out at first.', 'throw'],
+      ['Hit back to the pitcher, out at first.', 'throw'],
+      ['The pitcher throws him out at first.', 'throw'],
+      ['Comebacker, out at first.', 'throw'],
+      ['Ground out, 1-3.', 'throw'],
+      ['Popout to the pitcher.', 'catch'],
+      ['Popped up to the pitcher.', 'catch'],
+      ['Pop up, pitcher caught it.', 'catch'],
+      ['Pop up toward first, the pitcher catches it.', 'catch'],
+      ['Line drive right back to the pitcher, caught.', 'catch'],
+      ['Line drive, right at the pitcher, caught.', 'catch']
+    ]
+    for (const [words, outBy] of outs)
+      for (const fielder of [undefined, LF]) {
+        const state = settle(
+          sayAs(
+            words,
+            selfPitched(),
+            {
+              type: 'ballInPlay',
+              contact: 'swing',
+              trajectory: outBy === 'throw' ? 'ground_ball' : 'popup',
+              ...(fielder == null ? {} : { fielder })
+            },
+            {
+              type: 'result',
+              eventType: 'field_out',
+              outBy: outBy as 'throw' | 'catch'
+            }
+          )
+        )
+        expect(state.dictationQuestion, words).equals(undefined)
+        expect(state.dictation?.problem, words).equals(undefined)
+        expect(credits(state), words).deep.equals([
+          outBy === 'throw' ? `${FIRST_BASEMAN} f_putout` : 'P f_putout'
+        ])
+      }
+  })
+
+  it('leaves a ball past the pitcher to the fielder it was sent for', function () {
+    for (const [words, fielder] of [
+      ['Line drive past the pitcher, caught in center field.', CF],
+      ['Line drive past the pitcher to second, caught.', SECOND_BASEMAN]
+    ] as const) {
+      const state = settle(
+        sayAs(words, selfPitched(), { ...liner, fielder }, caughtOut)
+      )
+      expect(credits(state), words).deep.equals([`${fielder} f_putout`])
+    }
+  })
+
+  it('charges the first baseman where the words put the error on his base, sent or not', function () {
+    const charged: ScoringAction = {
+      type: 'fieldingPlay',
+      fielders: [FIRST_BASEMAN],
+      error: FIRST_BASEMAN
+    }
+    for (const sent of [
+      [ball, fieldError, charged],
+      [ball, fieldError]
+    ]) {
+      const state = settle(
+        sayAs(
+          'Grounder to the pitcher, bad throw to first, error on first base.',
+          selfPitched(),
+          ...sent
+        )
+      )
+      expect(state.dictationQuestion).equals(undefined)
+      expect(errors(state)).equals(1)
+      expect(credits(state)).deep.equals([
+        `P f_fielded_ball, ${FIRST_BASEMAN} f_fielding_error`
+      ])
+    }
+  })
+
+  it('charges his wild throw to nobody, with no question', function () {
+    for (const words of [
+      'Grounder to the pitcher, throws it past the first baseman, error.',
+      'Grounder to the pitcher, throws it past the first baseman for an error.',
+      'Grounder to the pitcher, throwing error at first.',
+      'Grounder to the pitcher, throwing error to first.',
+      'Grounder to the pitcher, bad throw to first, error.'
+    ]) {
+      const state = settle(sayAs(words, selfPitched(), ball, fieldError))
+      expect(state.dictationQuestion, words).equals(undefined)
+      expect(errors(state), words).equals(1)
+      expect(credits(state), words).deep.equals([
+        'P f_fielded_ball, P f_throwing_error'
+      ])
+    }
+  })
+
+  it('charges him with an error on a ball somebody else fielded', function () {
+    const state = settle(
+      sayAs(
+        'Grounder to short, error on the pitcher.',
+        selfPitched(),
+        { ...ball, fielder: SS },
+        fieldError
+      )
+    )
+    expect(state.dictationQuestion).equals(undefined)
+    expect(credits(state)).deep.equals([
+      `${SS} f_fielded_ball, P f_fielding_error`
+    ])
+  })
+
+  it('finds his ball among sentences of several, whoever was sent for it', function () {
+    for (const fielder of [undefined, LF]) {
+      const state = settle(
+        sayAs(
+          'Single to left. Pops out to the pitcher. Runner holds.',
+          selfPitched(),
+          { type: 'ballInPlay', contact: 'swing', fielder: LF },
+          { type: 'result', eventType: 'single' },
+          {
+            type: 'ballInPlay',
+            contact: 'swing',
+            ...(fielder == null ? {} : { fielder })
+          },
+          caughtOut
+        )
+      )
+      expect(state.dictationQuestion).equals(undefined)
+      expect(state.dictation?.problem).equals(undefined)
+      expect(credits(state)).deep.equals([`${LF} f_fielded_ball`, 'P f_putout'])
+    }
+  })
+
+  it('knows who pitches in the half a sentence goes on into', function () {
+    const words = 'Strike three looking. Next batter pops out to the pitcher.'
+    const read = (
+      side: 'home' | 'away',
+      fielder?: number
+    ): ReturnType<typeof standInFields> => {
+      const { session } = game()
+      session.gameData.rules = softballGame({ fielders: 9 })
+      const { boxscore, linescore } = session.liveData
+      boxscore.teams[side].defense.P = SELF_PITCH_ID
+      if (side === 'home') linescore.defense.P = SELF_PITCH
+      linescore.outs = 2
+      linescore.strikes = 2
+      const popped: ScoringAction = {
+        type: 'ballInPlay',
+        contact: 'swing',
+        ...(fielder == null ? {} : { fielder })
+      }
+      const sent: ScoringAction[] = [
+        { type: 'pitch', call: 'C' },
+        popped,
+        caughtOut
+      ]
+      return standInFields(
+        session,
+        withoutStandInGuesses(session, sent, words),
+        words
+      )
+    }
+    const fielders = (actions: ReturnType<typeof read>): unknown[] =>
+      actions.flatMap(action =>
+        action.type === 'ballInPlay' ? [action.fielder] : []
+      )
+    // The home team pitches to itself, and the visitors' pitcher is a player.
+    const pitcher = game().session.liveData.boxscore.teams.away.defense.P!
+    expect(fielders(read('home', pitcher))).deep.equals([pitcher])
+    // The visitors do, and the home pitcher struck the last batter out.
+    expect(fielders(read('away'))).deep.equals(['P'])
+    expect(fielders(read('away', pitcher))).deep.equals(['P'])
+  })
+
+  it('finds his ball after a sentence with no ball in it', function () {
+    const state = settle(
+      sayAs(
+        'Strike one. Pops out to the pitcher. Single to left.',
+        selfPitched(),
+        { type: 'pitch', call: 'C' },
+        { type: 'ballInPlay', contact: 'swing', fielder: CF },
+        caughtOut,
+        { type: 'ballInPlay', contact: 'swing', fielder: LF },
+        { type: 'result', eventType: 'single' }
+      )
+    )
+    expect(state.dictationQuestion).equals(undefined)
+    expect(credits(state)).deep.equals(['P f_putout', `${LF} f_fielded_ball`])
+  })
+
+  it('parts his ball from one bounced to somebody else', function () {
+    const state = settle(
+      sayAs(
+        'Pops out to the pitcher. Two outs. Betts bounces out to short.',
+        selfPitched(),
+        { type: 'ballInPlay', contact: 'swing', fielder: CF },
+        caughtOut,
+        { ...ball, fielder: SS },
+        { type: 'result', eventType: 'field_out', outBy: 'throw' }
+      )
+    )
+    expect(state.dictationQuestion).equals(undefined)
+    expect(credits(state)).deep.equals([
+      'P f_putout',
+      `${SS} f_assist, ${FIRST_BASEMAN} f_putout`
+    ])
+  })
+
+  it('leaves a ball another fielder took and threw to the pitcher', function () {
+    const state = settle(
+      sayAs(
+        'Grounds to first, flip to the pitcher covering, out.',
+        selfPitched(),
+        { ...ball, fielder: FIRST_BASEMAN },
+        { type: 'result', eventType: 'field_out', outBy: 'throw' }
+      )
+    )
+    expect(credits(state)).deep.equals([
+      `${FIRST_BASEMAN} f_assist, P f_putout`
+    ])
+  })
+
+  it('gives his position the putout on a runner thrown out to him', function () {
+    for (const fielders of [undefined, [LF], [LF, 11]]) {
+      const start = selfPitched()
+      start.session.liveData.linescore.offense.second = playerRef(
+        start.session,
+        9
+      )
+      const state = settle(
+        sayAs(
+          'Single to left, throw to the pitcher covering home, runner out.',
+          start,
+          { type: 'ballInPlay', contact: 'swing', fielder: LF },
+          { type: 'result', eventType: 'single' },
+          {
+            type: 'runnerMovement',
+            runner: 9,
+            to: 'home',
+            out: true,
+            ...(fielders == null ? {} : { fielders })
+          }
+        )
+      )
+      expect(state.dictation?.problem).equals(undefined)
+      expect(state.session.liveData.linescore.outs).equals(1)
+      expect(credits(state)).includes(`${LF} f_assist, P f_putout`)
+    }
+  })
+
+  it('leaves an out to its fielders when he only gets the ball after it', function () {
+    const thrownOut = settle(
+      sayAs(
+        'Grounder to short, throws him out at first, ball back to the pitcher.',
+        selfPitched(),
+        { ...ball, fielder: SS },
+        { type: 'result', eventType: 'field_out', outBy: 'throw' }
+      )
+    )
+    expect(credits(thrownOut)).deep.equals([
+      `${SS} f_assist, ${FIRST_BASEMAN} f_putout`
+    ])
+    const start = selfPitched()
+    start.session.liveData.linescore.offense.first = playerRef(start.session, 9)
+    const forced = settle(
+      sayAs(
+        'Grounder to first, gets the runner at second, throw back to the pitcher covering first is late.',
+        start,
+        { ...ball, fielder: FIRST_BASEMAN },
+        { type: 'result', eventType: 'fielders_choice' },
+        {
+          type: 'runnerMovement',
+          runner: 9,
+          to: '2B',
+          out: true,
+          fielders: [FIRST_BASEMAN, SS]
+        }
+      )
+    )
+    expect(credits(forced).join()).contains(
+      `${FIRST_BASEMAN} f_assist, ${SS} f_putout`
+    )
+    expect(credits(forced).join()).not.contains('P f_putout')
+  })
+
+  it('reads a throw to him by what is said of it, not of another runner', function () {
+    const credited = (words: string): string[] =>
+      credits(
+        settle(
+          sayAs(
+            words,
+            selfPitched(),
+            { ...ball, fielder: FIRST_BASEMAN },
+            { type: 'result', eventType: 'field_out', outBy: 'throw' }
+          )
+        )
+      )
+    for (const words of [
+      'Grounder to first, flips to the pitcher covering, batter out.',
+      'Grounder to first, flips the ball to the pitcher, batter out.',
+      'Grounder to first, flips to the pitcher at first, out.',
+      'Grounder to first, back to the pitcher covering, batter out.',
+      'Grounder to first, flips to the pitcher covering, batter out, runner safe at second.',
+      'Grounder to first flips to the pitcher covering batter out runner safe at second.',
+      'Grounder to first, flips to the pitcher covering, runner safe at second, batter out.',
+      'Grounder to first, flips to the pitcher, runner at third holds, batter out.',
+      'Grounder to first, flips to the pitcher covering, runners safe at second and third.',
+      'Grounder to first, flips to the pitcher covering first, other runners safe.',
+      'Grounder to first, flips to the pitcher covering, Betts safe at second, batter out.',
+      // The out told first, then who made it.
+      'Grounder to first, out at first, pitcher covering.',
+      'Grounder to first batter out at first pitcher covers.',
+      'Grounder to first, out at first, pitcher takes the throw.',
+      'Grounder to first, batter thrown out, pitcher covering.',
+      'Grounder to first, out at first on the flip to the pitcher.'
+    ])
+      expect(credited(words), words).deep.equals([
+        `${FIRST_BASEMAN} f_assist, P f_putout`
+      ])
+    for (const words of [
+      'Grounder to first, steps on the bag, batter out, ball back to the pitcher.',
+      'Grounder to first, steps on the bag for the out, tosses it to the pitcher.',
+      'Grounder to first steps on the bag batter out tosses it to the pitcher.',
+      'Grounder to first, batter out, throws to the pitcher covering home, runner safe.'
+    ])
+      expect(credited(words), words).deep.equals([`${FIRST_BASEMAN} f_putout`])
+  })
+
+  it('leaves a putout to the first baseman who threw the ball on to him', function () {
+    for (const words of [
+      'Grounder to short, throws to first, ball to the pitcher.',
+      'Grounder to short throws to first ball to the pitcher.',
+      'Grounder to short, throws to first, batter out, tosses it to the pitcher.',
+      'Grounder to short, throws to first for the out, tosses it to the pitcher.'
+    ]) {
+      const state = settle(
+        sayAs(
+          words,
+          selfPitched(),
+          { ...ball, fielder: SS },
+          { type: 'result', eventType: 'field_out', outBy: 'throw' }
+        )
+      )
+      expect(credits(state), words).deep.equals([
+        `${SS} f_assist, ${FIRST_BASEMAN} f_putout`
+      ])
+    }
+  })
+
+  it('ends the chain of a runner’s out with him, however the throw is said', function () {
+    const thrownHome = (words: string, fielders?: number[]): string => {
+      const start = selfPitched()
+      start.session.liveData.linescore.offense.second = playerRef(
+        start.session,
+        9
+      )
+      return credits(
+        settle(
+          sayAs(
+            words,
+            start,
+            { type: 'ballInPlay', contact: 'swing', fielder: LF },
+            { type: 'result', eventType: 'single' },
+            {
+              type: 'runnerMovement',
+              runner: 9,
+              to: 'home',
+              out: true,
+              ...(fielders == null ? {} : { fielders })
+            }
+          )
+        )
+      ).join()
+    }
+    const name = playerRef(selfPitched().session, SS)!.fullName
+    for (const words of [
+      'Single to left, shortstop relays to the pitcher covering home, runner out, batter safe at second.',
+      `Single to left, ${name} relays to the pitcher, runner out at home.`,
+      'Single to left, 7-6-1, runner out at home.'
+    ])
+      expect(thrownHome(words, [LF, SS]), words).contains(
+        `${LF} f_assist, ${SS} f_assist, P f_putout`
+      )
+    for (const words of [
+      'Single to left, runner thrown out at home, throw to the pitcher covering the plate.',
+      'Single to left, runner out at home on a throw to the pitcher.',
+      'Single to left, runner out at the plate, pitcher tags him.',
+      'Single to left, throws home to the pitcher, batter safe, runner out.'
+    ])
+      expect(thrownHome(words), words).contains(`${LF} f_assist, P f_putout`)
+    for (const words of [
+      'Single to left, runner thrown out at home, then throws to the pitcher, batter safe at second.',
+      'Single to left, throws home, runner out, catcher throws to the pitcher.',
+      'Single to left, throws to the catcher, runner out at home, throw to the pitcher covering first, batter safe.'
+    ])
+      expect(thrownHome(words), words).not.contains('P f_putout')
+  })
+
+  it('keeps the relay man of a throw he took', function () {
+    const start = selfPitched()
+    start.session.liveData.linescore.offense.second = playerRef(
+      start.session,
+      9
+    )
+    const state = settle(
+      sayAs(
+        'Single to left, shortstop relays to the pitcher covering home, runner out.',
+        start,
+        { type: 'ballInPlay', contact: 'swing', fielder: LF },
+        { type: 'result', eventType: 'single' },
+        {
+          type: 'runnerMovement',
+          runner: 9,
+          to: 'home',
+          out: true,
+          fielders: [LF, SS]
+        }
+      )
+    )
+    expect(credits(state)).includes(
+      `${LF} f_assist, ${SS} f_assist, P f_putout`
+    )
+  })
+
+  it('gives the shortstop his putout on a double play the stand-in ends', function () {
+    const start = selfPitched()
+    start.session.liveData.linescore.offense.first = playerRef(start.session, 9)
+    const state = settle(
+      sayAs(
+        'Grounder to first, throws to the shortstop, back to the pitcher covering first, double play.',
+        start,
+        { ...ball, fielder: FIRST_BASEMAN },
+        { type: 'result', eventType: 'field_out', outBy: 'throw' }
+      )
+    )
+    expect(state.session.liveData.linescore.outs).equals(2)
+    expect(credits(state)).deep.equals([
+      `${FIRST_BASEMAN} f_assist, ${SS} f_putout`
+    ])
+  })
+
+  it('credits nobody at first however a double play that ends with him is said', function () {
+    const turned = (words: string, fielder?: number): ScoringState => {
+      const start = selfPitched()
+      start.session.liveData.linescore.offense.first = playerRef(
+        start.session,
+        9
+      )
+      const state = settle(
+        sayAs(
+          words,
+          start,
+          fielder == null ? ball : { ...ball, fielder },
+          groundOut
+        )
+      )
+      expect(state.session.liveData.linescore.outs, words).equals(2)
+      return state
+    }
+    for (const words of [
+      'Grounder to first, throws to the shortstop, back to the pitcher, double play.',
+      'Grounder to first, throws to the shortstop, back to the pitcher covering, double play.',
+      'Grounder to first, throws to the shortstop, back to the pitcher, who covers first, double play.',
+      'Grounder to first, throws to the shortstop, pitcher takes the throw at first, double play.',
+      'Grounder to first, throws to the shortstop, pitcher covering, double play.',
+      'Grounder to first, throws to second, back to the pitcher, double play.',
+      'Grounder to first throws to second back to the pitcher covering double play.',
+      'Double play, grounder to first, throws to second, back to the pitcher.'
+    ])
+      expect(credits(turned(words, FIRST_BASEMAN)), words).deep.equals([
+        `${FIRST_BASEMAN} f_assist, ${SS} f_putout`
+      ])
+    expect(
+      credits(
+        turned(
+          'Grounder to the pitcher, throws to the shortstop, back to the pitcher covering first, double play.'
+        )
+      )
+    ).deep.equals([`${SS} f_putout`])
+    // On to the first baseman, it is his, whoever gets the ball back.
+    for (const words of [
+      'Grounder to third, throws to the shortstop, on to the first baseman, double play.',
+      'Grounder to third, throws to the shortstop, on to the first baseman, double play, ball back to the pitcher.',
+      'Double play, grounder to third, throws to the shortstop, on to first, ball back to the pitcher.'
+    ])
+      expect(credits(turned(words, THIRD_BASEMAN)), words).deep.equals([
+        `${THIRD_BASEMAN} f_assist, ${SS} f_putout`,
+        `${SS} f_assist, ${FIRST_BASEMAN} f_putout`
+      ])
+  })
+
+  it('charges him with a throw he drops', function () {
+    for (const words of [
+      'Grounder to first, flip to the pitcher covering, he drops it, error.',
+      'Grounder to first, the pitcher drops the throw, error.'
+    ]) {
+      const state = settle(
+        sayAs(
+          words,
+          selfPitched(),
+          { ...ball, fielder: FIRST_BASEMAN },
+          fieldError
+        )
+      )
+      expect(state.dictationQuestion, words).equals(undefined)
+      expect(credits(state), words).deep.equals([
+        `${FIRST_BASEMAN} f_fielded_ball, P f_fielding_error`
+      ])
+    }
+  })
+
+  it('gives no outfielder an assist when a runner is doubled off his catch', function () {
+    const start = selfPitched()
+    start.session.liveData.linescore.offense.first = playerRef(start.session, 9)
+    const state = settle(
+      sayAs(
+        'Lines out to the pitcher, runner doubled off first.',
+        start,
+        { ...liner, direction: 'center' },
+        caughtOut,
+        { type: 'runnerMovement', runner: 9, to: '1B', out: true }
+      )
+    )
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(2)
+    expect(credits(state).join()).contains('P f_putout')
+    expect(credits(state).join()).not.contain(`${CF} `)
+  })
+
+  it('still credits a pitcher who is a player', function () {
+    const pitcher = game().session.liveData.linescore.defense.P!.id
+    const state = settle(
+      sayAs(
+        'Pops out to the pitcher.',
+        game(),
+        { type: 'ballInPlay', contact: 'swing', fielder: pitcher },
+        caughtOut
+      )
+    )
+    expect(credits(state)).deep.equals([`${pitcher} f_putout`])
   })
 })

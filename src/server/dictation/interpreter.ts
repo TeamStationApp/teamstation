@@ -8,6 +8,7 @@ import {
   type BallInPlayAction,
   cleanAction,
   mapPlayers,
+  NOBODY_AT_P,
   type Problem,
   type ScoringAction,
   spokenAction,
@@ -25,6 +26,8 @@ import {
 } from '../../common/scoring/caughtFoul'
 import {
   fieldingIds,
+  idOfWrittenTag,
+  positionSaid,
   TAGGED_IDS,
   taggedIds,
   taggedNames,
@@ -419,6 +422,45 @@ function doublePlayBy(
 /** The words name a steal. */
 const STEAL_SAID = /\b(?:steals?|stealing|stole|stolen)\b/i
 
+/** A ball somebody caught, wherever the words say it. */
+const CAUGHT_SAID =
+  /\b(?:caught|catch|catches|pop|pops|popped|popup|popout|fly|flies|flied|tip|tipped)\b/i
+/** A foul and the out said after it: the words between them, and after. */
+const FOUL_THEN_OUT = /^.*\bfoul\b(.*?)\bout\b(.*)$/is
+/** "Foul ball to Remy": somebody it went to, not a part of the field. */
+const FOUL_TO_SOMEBODY =
+  /^\s*to\s+(?!(?:the\s+)?(?:right|left|(?:first|third)(?:[\s-]+base)?[\s-]+(?:side|line)|backstop|screen|stands|seats|fence)\b)/i
+/** Another play before the out: a later pitch or ball, never the foul's own. */
+const PLAY_AFTER_FOUL =
+  /\b(?:then|ground(?:s|ed|er)?|lin(?:es|ed|er)|line drive|roller|chopper|bunt(?:s|ed)?|dribbler)\b|[.;!?][^.;!?]*\bhits?\b/i
+/** Runners who only stood there: "with a runner on first", "runners hold". */
+const RUNNERS_STAY =
+  /\bwith\s+(?:\w+\s+)?runners?\b|\brunners?\s+(?:on\s+\w+\s+)?(?:holds?|stays?)\b/gi
+
+/**
+ * The batter is out on a foul nobody caught: a foul, then its "out", with
+ * no fielder, no later ball and no runner who is out between them, and no
+ * fielder in the rest of that sentence. What is said before the foul, or in a
+ * sentence after the out, is no part of it.
+ */
+function outOnHisFoul(transcript: string): boolean {
+  const match = FOUL_THEN_OUT.exec(transcript)
+  if (match == null || CAUGHT_SAID.test(transcript)) return false
+  const [, between, after] = match
+  const words = between
+    .replace(/^\s*(?:ball|bunt)\b/i, '')
+    .replace(RUNNERS_STAY, ' ')
+  return (
+    !/^\s*(?:to|by)\b/i.test(after) &&
+    // Whoever is said to field it in the out's own sentence has it.
+    !caughtFoulWords(after.split(/[.;!?]/)[0]).fielderNamed &&
+    !FOUL_TO_SOMEBODY.test(words) &&
+    !caughtFoulWords(words).fielderNamed &&
+    !PLAY_AFTER_FOUL.test(words) &&
+    !/\brunners?\b/i.test(words)
+  )
+}
+
 /**
  * Rules given only to a sentence whose words call for them, in its game
  * message, so every other sentence is read with the same prompt as before:
@@ -576,16 +618,7 @@ export const SENTENCE_RULES: ReadonlyArray<{
   {
     name: 'A FOUL HE IS OUT ON',
     softball: true,
-    said: transcript =>
-      /\bfoul(?: ball)?\b.*\bout\b/i.test(transcript) &&
-      !/\b(?:caught|catch|catches|pop|pops|popped|popup|popout|fly|flies|flied|tip|tipped)\b/i.test(
-        transcript
-      ) &&
-      // Somebody fielded it, or the out is a later ball's or a runner's.
-      !caughtFoulWords(transcript).fielderNamed &&
-      !/\bfoul(?: ball)? to\b|\b(?:then|runners?|ground(?:s|ed|er)?|lin(?:es|ed|er)|line drive|roller|chopper|bunt(?:s|ed)?|dribbler)\b/i.test(
-        transcript
-      ),
+    said: outOnHisFoul,
     rule: `- In this game a foul with two strikes can be the out. "Foul ball, he's out",
   with nobody said to catch it, is exactly one pitch F and nothing else: no
   result, no ballInPlay and no question. The game makes the out.`
@@ -1268,6 +1301,8 @@ const runnersOn = (context: string): OnBase =>
 interface Players {
   ids: ReadonlySet<number>
   fielding: ReadonlyMap<string, number>
+  /** A softball team pitches to itself: a fielder named as its pitcher is nobody. */
+  nobodyAtP: boolean
   /** The runner on each base, as the game gives them. */
   onBase: OnBase
   /**
@@ -1277,14 +1312,50 @@ interface Players {
   said?: string
 }
 
+/** The self-pitch stand-in as a model may name him: P, "pitcher", or his team. */
+const isNobodyAtP = (value: unknown): boolean =>
+  typeof value === 'string' &&
+  idOfWrittenTag(value) == null &&
+  (positionSaid(value) === 'P' || /^\s*team\s*$/i.test(value))
+
+/** An error charged to the stand-in alone: the app records it from the words. */
+const chargesNobody = (raw: unknown, game: Players): boolean =>
+  game.nobodyAtP &&
+  isNobodyAtP((raw as { error?: unknown } | null | undefined)?.error)
+
+/**
+ * A call without the stand-in as its fielder, while nobody plays P: he is no
+ * player the game gives, and the ball he took still counts.
+ */
+function withoutNobodyAtP<T extends Record<string, unknown>>(raw: T): T {
+  const out: Record<string, unknown> = { ...raw }
+  if (isNobodyAtP(out.fielder)) delete out.fielder
+  if (Array.isArray(out.fielders)) {
+    // The last to have the ball is the one who put the runner out: where the
+    // stand-in took it, the one man who threw to him is not sent as that. A
+    // relay keeps its men, and the app ends it with him from the words.
+    const others = out.fielders.filter(value => !isNobodyAtP(value))
+    const fielders =
+      raw.type === 'runnerMovement' &&
+      isNobodyAtP(out.fielders.at(-1)) &&
+      others.length < 2
+        ? []
+        : others
+    if (fielders.length > 0) out.fielders = fielders
+    else delete out.fielders
+  }
+  return out as T
+}
+
 /**
  * An action as the model called for it, its players' tags (and a fielder's
  * position) read back as ids of players `game` gives, then checked.
  */
 function cleanTagged(
-  raw: Record<string, unknown> & { type: string },
+  sent: Record<string, unknown> & { type: string },
   game: Players
 ): Cleaned {
+  const raw = game.nobodyAtP ? withoutNobodyAtP(sent) : sent
   // These model labels repeat the play or the base, not a separate advance
   // reason. "Safe at third" names where he is; "Safe at home" is a real reason
   // and stays. Keep the runner, the destination and the out call.
@@ -1396,12 +1467,16 @@ function optionsOf(
     const label = withNames(said, names)
     if (label === '') continue
     const cleaned = Array.isArray(actions)
-      ? actions.map((item): Cleaned => {
-          const result = cleanItem(item, game)
-          return keepsBases && 'action' in result && setsNothing(result.action)
-            ? { problem: SETS_NOTHING }
-            : result
-        })
+      ? actions
+          .filter(item => !chargesNobody(item, game))
+          .map((item): Cleaned => {
+            const result = cleanItem(item, game)
+            return keepsBases &&
+              'action' in result &&
+              setsNothing(result.action)
+              ? { problem: SETS_NOTHING }
+              : result
+          })
       : []
     // An option keeps its actions and commands only when every one cleans.
     if (cleaned.length === 0 || cleaned.some(result => 'problem' in result))
@@ -1506,6 +1581,7 @@ export class Interpretation {
     this.players = {
       ids: taggedIds(context),
       fielding: fieldingIds(context),
+      nobodyAtP: context.includes(NOBODY_AT_P),
       onBase: runnersOn(context),
       ...(config.keepsBases === true ? { said: transcript } : {})
     }
@@ -1819,6 +1895,10 @@ export class Interpretation {
         }
         if (!this.undo) kept++
         this.undo = true
+        continue
+      }
+      if (chargesNobody(parse(call.function.arguments), this.players)) {
+        kept++
         continue
       }
       const cleaned = clean(
@@ -2383,7 +2463,8 @@ const DROPPED_THIRD_SAID =
 /** The action puts a runner on another base with no play named. */
 const movesRunner = (action: ScoringAction): boolean =>
   // Out for leaving early, he stole nothing: that out is a play of its own.
-  (action.type === 'runnerMovement' && action.reason !== 'Left Base Early') ||
+  (action.type === 'runnerMovement' &&
+    !(action.reason === 'Left Base Early' && action.out === true)) ||
   (action.type === 'gameFlow' && action.kind === 'placeRunner')
 
 /** How a play the rules turn off is named to the scorer. */

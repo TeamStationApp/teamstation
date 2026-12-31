@@ -30,6 +30,14 @@ const scoreText = (winner: number, loser: number): string =>
   `${winner}–${loser}`
 
 /**
+ * How long after an answer the section starts to its new height: its rows
+ * fade out, and those that take their place fade in. What a form under it
+ * then shows or takes away waits that long, or what is below both would go
+ * one way and back.
+ */
+export const FORFEIT_SWAP_MS = 240
+
+/**
  * What may be done once a forfeit was entered or undone, by its answer alone:
  * who may enter one may undo it. The page then reads what the server says.
  */

@@ -78,13 +78,19 @@ async function markNames(web: WebSession, nonce: string): Promise<void> {
   })
 }
 
-/** Marks every element whose own text is a time or a date of the world's day. */
+/**
+ * Marks every element whose own text is a time or a date of the world's day,
+ * and writes the same one line in each: a game past midnight names two days,
+ * on two lines, and would move all that is under it.
+ */
 async function markTimes(web: WebSession): Promise<void> {
   await web.m.evalBrowserScript({
     script: `for (const node of document.querySelectorAll('body *'))
-        if (Array.from(node.childNodes).some(child =>
-          child.nodeType === 3 && /\\b\\d{1,2}:\\d{2}\\b/.test(String(child.textContent))))
-          node.setAttribute('data-e2e-mask', 'name')`
+        for (const child of Array.from(node.childNodes))
+          if (child.nodeType === 3 && /\\b\\d{1,2}:\\d{2}\\b/.test(String(child.textContent))) {
+            node.setAttribute('data-e2e-mask', 'name')
+            child.textContent = 'Monday, June 1, 1:00 PM – 4:00 PM'
+          }`
   })
 }
 

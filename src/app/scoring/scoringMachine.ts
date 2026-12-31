@@ -38,7 +38,10 @@ import {
   sentenceDefaults,
   sentenceQuestion,
   settleBetween,
-  stealsByBase
+  standInFields,
+  stealsByBase,
+  withoutStandIn,
+  withoutStandInGuesses
 } from './dictatedCompletion'
 import { advanceReel, beginReel, ReelBuilder } from './dictatedReel'
 import { continueDoublePlay, startDoublePlay, tagBase } from './doublePlay'
@@ -704,14 +707,18 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       ...(event.readOnly === true ? { readOnly: true } : {}),
       ...(event.keepHistory === true
         ? {
-            past: state.past,
-            // With nothing logged, the game starts as this reset gives it,
-            // not as it stood before a lineup was filled: an Undo to the
-            // start comes back here.
-            checkpoints:
-              resumed.log.length === 0
-                ? checkpointsFor(resumed)
-                : state.checkpoints,
+            ...(event.rulesMoved === true
+              ? {}
+              : {
+                  past: state.past,
+                  // With nothing logged, the game starts as this reset gives
+                  // it, not as it stood before a lineup was filled: an Undo to
+                  // the start comes back here.
+                  checkpoints:
+                    resumed.log.length === 0
+                      ? checkpointsFor(resumed)
+                      : state.checkpoints
+                }),
             ...(state.dictation == null ? {} : { dictation: state.dictation }),
             ...(state.celebration == null
               ? {}
@@ -1571,9 +1578,12 @@ function dictated(
 ): ScoringState {
   const { transcript } = event
   if (event.actions.length === 0) return state
-  // A sentence names fielders by player: a stand-in is only ever tapped.
-  const said = event.actions.filter(namesFieldersById)
-  if (said.length < event.actions.length)
+  // A sentence names fielders by player: a stand-in is only ever tapped, or
+  // given a ball below, which an answer to a question sends back.
+  const sent =
+    event.answered === true ? withoutStandIn(event.actions) : event.actions
+  const said = sent.filter(namesFieldersById)
+  if (said.length < sent.length)
     return {
       ...state,
       dictationQuestion: undefined,
@@ -1602,7 +1612,11 @@ function dictated(
   // What was left to be assumed is filled in, a steal is the runner's on the
   // base before the one taken, and runners who move together go lead runner
   // first, however they were said.
-  const defaults = sentenceDefaults(state.session, said, transcript)
+  const defaults = sentenceDefaults(
+    state.session,
+    withoutStandInGuesses(state.session, said, transcript),
+    transcript
+  )
   // What the third out left out is told the scorer with the sentence, once
   // it is played, however long it waits for a reel or an answer.
   const note =
@@ -1611,9 +1625,13 @@ function dictated(
       : event.note
   const between = settleBetween(
     state.session,
-    leadRunnersFirst(
+    standInFields(
       state.session,
-      stealsByBase(state.session, defaults.actions, transcript)
+      leadRunnersFirst(
+        state.session,
+        stealsByBase(state.session, defaults.actions, transcript)
+      ),
+      transcript
     ),
     transcript
   )
@@ -1635,7 +1653,8 @@ function dictated(
         ...(state.queuedDictation ?? []),
         {
           transcript,
-          actions: [...actions],
+          // Read again when its turn comes, the stand-in's ball with it.
+          actions: withoutStandIn(actions),
           acceptedLineup: event.acceptedLineup,
           ...(note == null ? {} : { note })
         }

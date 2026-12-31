@@ -1907,10 +1907,13 @@ function ballInPlay(ctx: Ctx, action: BallInPlayAction): void {
 
 /**
  * Whether a fielder is in the field now: a player on the defense, or a
- * stand-in at a position of the game nobody is playing.
+ * stand-in at a position of the game nobody is playing. Nobody plays P while
+ * a team pitches to itself: a ball there is that position's, no player's.
  */
 function isFielder(ctx: Ctx, id: FielderRef): boolean {
-  return canField(line(ctx).defense, id, positionsFor(rulesOf(ctx.state).rules))
+  const { defense } = line(ctx)
+  if (id === 'P' && defense.P?.id === SELF_PITCH_ID) return true
+  return canField(defense, id, positionsFor(rulesOf(ctx.state).rules))
 }
 
 /** One hop of a stored route: the player, or a stand-in's position. */

@@ -7,6 +7,7 @@ import {
 } from '../../common/gameRules/forGame'
 import {
   ACTION_TYPES,
+  NOBODY_AT_P,
   toolSchema,
   toolsWithoutKeptBases
 } from '../../common/scoring/actions'
@@ -2518,6 +2519,120 @@ describe('dictation interpreter', function () {
           fielder: 16
         })
       })
+  })
+
+  describe('the pitcher of a team that pitches to itself', function () {
+    const line = `Fielders: P Team, C Al P. #2 ${writtenTag(11)}, 1B Liam O. #6 ${writtenTag(12)}.`
+    const field = `${line}\n${NOBODY_AT_P}`
+    const read = async (
+      game: string,
+      ...calls: Array<ReturnType<typeof call>>
+    ): Promise<unknown> =>
+      await new Interpretation(
+        config(provider(calls).fetch),
+        game,
+        'Grounds out to the pitcher.'
+      ).start()
+
+    for (const named of ['P', 'pitcher', 'the pitcher', 'Team'])
+      it(`is no fielder, and his ball stands (${named})`, async function () {
+        const calls = [
+          call('c1', 'ballInPlay', {
+            contact: 'swing',
+            trajectory: 'ground_ball',
+            fielder: named
+          }),
+          call('c2', 'result', { eventType: 'field_out', outBy: 'throw' }),
+          call('c3', 'runnerMovement', {
+            runner: tagOf(12),
+            to: '2B',
+            out: true,
+            fielders: [named, tagOf(11)]
+          })
+        ]
+        expect(await read(field, ...calls)).deep.equals({
+          kind: 'actions',
+          actions: [
+            {
+              type: 'ballInPlay',
+              contact: 'swing',
+              trajectory: 'ground_ball'
+            },
+            { type: 'result', eventType: 'field_out', outBy: 'throw' },
+            {
+              type: 'runnerMovement',
+              runner: 12,
+              to: '2B',
+              out: true,
+              fielders: [11]
+            }
+          ],
+          dropped: []
+        })
+      })
+
+    it('keeps the men of a relay he took', async function () {
+      const turn = await read(
+        field,
+        call('c1', 'runnerMovement', {
+          runner: tagOf(11),
+          to: 'home',
+          out: true,
+          fielders: [tagOf(12), tagOf(11), 'P']
+        })
+      )
+      expect(JSON.stringify(turn)).contains('"fielders":[12,11]')
+    })
+
+    it('leaves no thrower with the putout of a throw he took', async function () {
+      const turn = await read(
+        field,
+        call('c1', 'ballInPlay', { contact: 'swing', fielder: tagOf(12) }),
+        call('c2', 'result', { eventType: 'single' }),
+        call('c3', 'runnerMovement', {
+          runner: tagOf(11),
+          to: 'home',
+          out: true,
+          fielders: [tagOf(12), 'P']
+        })
+      )
+      expect(turn).deep.equals({
+        kind: 'actions',
+        actions: [
+          { type: 'ballInPlay', contact: 'swing', fielder: 12 },
+          { type: 'result', eventType: 'single' },
+          { type: 'runnerMovement', runner: 11, to: 'home', out: true }
+        ],
+        dropped: []
+      })
+    })
+
+    it('is charged with no error of a player, and nothing is said to be left out', async function () {
+      expect(
+        await read(
+          field,
+          call('c1', 'ballInPlay', { contact: 'swing', fielder: 'P' }),
+          call('c2', 'result', { eventType: 'field_error' }),
+          call('c3', 'fieldingPlay', { fielders: ['P'], error: 'P' })
+        )
+      ).deep.equals({
+        kind: 'actions',
+        actions: [
+          { type: 'ballInPlay', contact: 'swing' },
+          { type: 'result', eventType: 'field_error' }
+        ],
+        dropped: []
+      })
+    })
+
+    it('is a problem as ever where the game does not say so', async function () {
+      const turn = await read(
+        line,
+        call('c1', 'ballInPlay', { contact: 'swing', fielder: 'P' }),
+        call('c2', 'result', { eventType: 'field_out', outBy: 'throw' })
+      )
+      expect(JSON.stringify(turn)).contains('is no player in the game')
+    })
   })
 
   describe('a player the model left blank', function () {
@@ -5463,11 +5578,59 @@ describe("the plays a game's rules turn off", function () {
       'Foul ball to Remy for the out.',
       'Foul ball, then he grounds out to short.',
       'Foul ball. Grounder to second, he is out.',
-      'Foul ball, the runner on first is out for leaving early.'
+      'Foul ball, the runner on first is out for leaving early.',
+      "Foul ball, he's out to the catcher.",
+      "Foul ball to the left fielder, he's out.",
+      'Foul ball, then he bunts and is out at first.',
+      "Foul ball, he's out, the third baseman makes the play.",
+      "Foul ball, he's out, nice grab by the first baseman.",
+      "Foul ball, he's out by the catcher.",
+      'Foul ball. He hits it to short, out at first.',
+      'Foul ball. Hit to short, out at first.'
     ])
       expect(sentenceRules(said, false, iPride), said).not.contains(
         'A FOUL HE IS OUT ON'
       )
+    // Words before the foul or after the out, runners who hold and a part of
+    // the field it went to take nothing from it.
+    for (const said of [
+      "Strike two, then a foul ball, he's out.",
+      "Foul ball, he's out. Runner stays at first.",
+      "Foul ball, he's out, runners hold.",
+      "Foul ball, he's out, runner stays at first.",
+      "Foul ball, he's out. The catcher throws it back.",
+      "Foul ball hit to the right side, he's out.",
+      "Foul ball hit into the stands, he's out.",
+      "Foul ball, runners hold, he's out.",
+      "Foul ball with a runner on first, he's out.",
+      "Foul bunt, he's out.",
+      "Foul ball to the right side, he's out.",
+      "Foul ball, he's out. Then the next batter grounds one foul."
+    ])
+      expect(sentenceRules(said, false, iPride), said).contains(
+        'A FOUL HE IS OUT ON'
+      )
+  })
+
+  it('refuses a steal sent as leaving early with nobody out', async function () {
+    const said = 'The runner on second left early stealing third.'
+    const { fetch } = provider([
+      call('c1', 'runnerMovement', {
+        runner: tagOf(3),
+        to: '3B',
+        reason: 'Left Base Early'
+      })
+    ])
+    expect(
+      await new Interpretation(
+        config(fetch, { rules: iPride }),
+        runner,
+        said
+      ).start()
+    ).deep.equals({
+      kind: 'error',
+      message: 'Nothing usable came back: Stealing is off in this game.'
+    })
   })
 
   it('keeps the out of a softball runner who left early, whatever he was trying', async function () {

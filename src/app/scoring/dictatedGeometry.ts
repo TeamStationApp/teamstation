@@ -148,8 +148,9 @@ export function fielderSpot(
 
 /**
  * Who stands at each position, as dictation reads it. A softball team that
- * pitches to itself has nobody at P: its stand-in fields no ball, takes no
- * credit and is no answer to who did.
+ * pitches to itself has nobody at P: its stand-in takes no credit and is no
+ * answer to who did. A ball the words say he fielded is the position's
+ * (`standInFields`).
  */
 export function fieldersIn(
   game: GameState

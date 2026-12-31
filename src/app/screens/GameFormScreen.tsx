@@ -68,7 +68,11 @@ import {
   swapSides,
   TEAM_GAME_NOTE
 } from './gameDraft'
-import { afterForfeit, GameForfeitCard } from './GameForfeitCard'
+import {
+  afterForfeit,
+  FORFEIT_SWAP_MS,
+  GameForfeitCard
+} from './GameForfeitCard'
 import { GameForfeitOnly } from './GameForfeitOnly'
 import { GameRulesSection } from './GameRulesSection'
 import { orderCustodians, type TeamChoice } from './PlaceholderTeamForm'
@@ -486,7 +490,11 @@ export function GameFormScreen({
         // A move goes through on a server without this read.
         moved == null
           ? client.gameForfeit(gameId)
-          : client.gameForfeit(gameId).catch(() => undefined)
+          : client.gameForfeit(gameId).catch(() => undefined),
+        // The section above moves first, and the form's own notes after it.
+        moved == null
+          ? new Promise(resolve => setTimeout(resolve, FORFEIT_SWAP_MS))
+          : undefined
       ])
       const consents =
         moved == null ? undefined : await consentTeams(client, state)
@@ -1271,7 +1279,12 @@ export function GameFormScreen({
                   You need administrator access to create a game here.
                 </Text>
               )}
-              <Reveal eases shown={scoredElsewhere} gapBefore={gap}>
+              <Reveal
+                eases
+                waitsForSwap
+                shown={scoredElsewhere}
+                gapBefore={gap}
+              >
                 <Text style={styles.hint}>{SWAP_SCORED_ELSEWHERE}</Text>
               </Reveal>
               {loaded != null && !loaded.canPropose && (
