@@ -390,6 +390,7 @@ export function gameStatLines(
   const lines = new Map<number, PlayerGameLine>()
   let awayRuns = 0
   let homeRuns = 0
+  let counted = false
   let outsHalfKey: string | null = null
   let outsBefore = 0
   /** The pitcher each half's last play ended with: who begins the next. */
@@ -406,7 +407,16 @@ export function gameStatLines(
     )
 
     const counts = eventTypeCounts(eventType)
-    if (counts == null) continue
+    if (counts == null) {
+      // The score a game was reopened with (`carriedScore`) comes before
+      // anything counted: runs already in, which no runner here scored.
+      if (!counted && eventType === 'score_correction') {
+        awayRuns = play.result?.awayScore ?? awayRuns
+        homeRuns = play.result?.homeScore ?? homeRuns
+      }
+      continue
+    }
+    counted = true
     const isPa = counts.pa
 
     if (about.inning == null) return missing(atBatIndex, 'about.inning')
