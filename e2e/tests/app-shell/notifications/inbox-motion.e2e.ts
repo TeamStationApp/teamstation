@@ -21,6 +21,11 @@ import {
 } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
 import { exists } from '../../../core/webReads'
+import {
+  leavingFrames,
+  movedWithLeaving,
+  watchLeaving
+} from '../../../rigs/app/leavingCard'
 import { motionPage } from '../../../rigs/app/motionPage'
 import { type AnswerRule, setAnswers } from '../../../rigs/app/pageAnswers'
 import { clearSignInLimits, PHONE_WINDOW } from '../../../rigs/coach/coachApp'
@@ -267,6 +272,7 @@ async function reader(
   pending: () => Promise<Notification[]>
   dismiss: (id: string) => Promise<void>
   decline: (id: string) => Promise<void>
+  accept: (id: string) => Promise<void>
 }> {
   const world = await ctx.fixture('pending-history')
   const { signInTestAccount } =
@@ -297,6 +303,9 @@ async function reader(
     },
     decline: async id => {
       await send('POST', `/relationship-requests/${id}/decline`)
+    },
+    accept: async id => {
+      await send('POST', `/relationship-requests/${id}/accept`)
     }
   }
 }
@@ -379,6 +388,21 @@ async function dismissFirst(
   expect(widths.length, `${label}: frames of the pressed pill`).above(0)
   for (const width of widths)
     expect(width, `${label}: the pressed pill's width`).closeTo(pill.width, 1)
+}
+
+/** Files the frames `watchLeaving` recorded, and checks the card below in them. */
+async function cardBelowMoved(inbox: Inbox, what: string): Promise<void> {
+  const frames = await leavingFrames(inbox.session.web)
+  writeFileSync(
+    inbox.ctx.artifact(`${what}-samples.log`),
+    [
+      'ms, leaving card box height, next card top, next card top in the page',
+      ...frames.map(frame =>
+        frame.map(value => Math.round(value * 10) / 10).join(', ')
+      )
+    ].join('\n') + '\n'
+  )
+  movedWithLeaving(frames, what)
 }
 
 async function inboxChanges(ctx: HarnessContext): Promise<void> {
@@ -491,9 +515,16 @@ async function inboxChanges(ctx: HarnessContext): Promise<void> {
     await tapMode('Pending')
     await until(row(upload.requestId))
     await m.waitForAnimationToEnd()
+    await watchLeaving(
+      session.web,
+      row(upload.requestId),
+      row(stays.requestId),
+      6000
+    )
     await dismissFirst(inbox, 'dismiss', upload.requestId, async () => {
       await until(row(upload.requestId), true)
     })
+    await cardBelowMoved(inbox, 'dismiss')
     await dismissFirst(
       inbox,
       'dismiss-the-last',
@@ -1352,6 +1383,76 @@ async function changeWhileScrolled(ctx: HarnessContext): Promise<void> {
   await changesWhileScrolled(ctx)
 }
 
+/**
+ * Invitations accepted elsewhere, which leave the list as it is read again:
+ * the first with the page at its top, the next as the reader scrolls on.
+ */
+async function acceptedCard(ctx: HarnessContext): Promise<void> {
+  const person = await reader(ctx, 'paged')
+  const [first, second, third] = await person.pending()
+  await clearSignInLimits(ctx)
+  const session = await ctx.browser(PHONE_WINDOW)
+  const inbox = inboxOf(ctx, session)
+  const { until } = inbox
+  const { m, web } = session
+  await m.openLink({ link: `${ctx.stack.origin}/` })
+  await ctx.signIn('paged', m)
+  await m.openLink({ link: `${ctx.stack.origin}/notifications` })
+  await until(row(first.requestId))
+  await hideScrollbar(session)
+  await sleep(1500)
+  await recordScreen(m, ctx.runDir, 'accepted-card', async () => {
+    await watchLeaving(web, row(first.requestId), row(second.requestId), 9000)
+    await person.accept(first.requestId)
+    await until(row(first.requestId), true)
+    await sleep(1000)
+    await cardBelowMoved(inbox, 'accept')
+
+    await watchLeaving(web, row(second.requestId), row(third.requestId), 9000)
+    // On by 120 px, from the frame the page starts to get shorter.
+    await web.evaluate((css: string) => {
+      let at: HTMLElement | null = document.querySelector(css)
+      while (at !== null && !/auto|scroll/.test(getComputedStyle(at).overflowY))
+        at = at.parentElement
+      const page = at!
+      page.scrollTop = 40
+      const { scrollHeight } = page
+      const strays: number[] = []
+      ;(window as unknown as { __strays: number[] }).__strays = strays
+      let began = 0
+      let put = page.scrollTop
+      const step = (now: number): void => {
+        if (Math.abs(page.scrollTop - put) > 1)
+          strays.push(page.scrollTop - put)
+        if (began === 0 && page.scrollHeight < scrollHeight - 1) began = now
+        if (began > 0) page.scrollTop = 40 + Math.min(120, (now - began) / 2)
+        put = page.scrollTop
+        if (began === 0 || now - began < 1000) requestAnimationFrame(step)
+      }
+      requestAnimationFrame(step)
+    }, row(second.requestId))
+    await person.accept(second.requestId)
+    await until(row(second.requestId), true)
+    await sleep(1200)
+    await cardBelowMoved(inbox, 'accept-scrolled')
+    const { strays, top } = await web.evaluate((css: string) => {
+      let at: HTMLElement | null = document.querySelector(css)
+      while (at !== null && !/auto|scroll/.test(getComputedStyle(at).overflowY))
+        at = at.parentElement
+      return {
+        strays: (window as unknown as { __strays: number[] }).__strays,
+        top: at!.scrollTop
+      }
+    }, row(third.requestId))
+    expect(strays, 'the page goes where the scroll takes it').deep.equals([])
+    expect(top).closeTo(160, 1)
+  })
+  const left = (await person.pending()).map(item => item.requestId)
+  expect(left).not.includes(first.requestId)
+  expect(left).not.includes(second.requestId)
+  await session.close()
+}
+
 export default defineHarness({
   id: 'app-shell/notifications/inbox-motion',
   title: 'Everything on Notifications that changes on screen eases',
@@ -1362,6 +1463,7 @@ export default defineHarness({
     'src/app/components/HeldWidth.tsx',
     'src/app/components/useHeldPage.ts',
     'src/app/components/MovingCardList.tsx',
+    'src/app/components/PagedList.tsx',
     'src/app/components/PagedListEnd.tsx'
   ],
   stack: 'isolated',
@@ -1378,6 +1480,7 @@ export default defineHarness({
   manual: false,
   sendsNoMail: true,
   scenarios: {
+    'accepted-card': acceptedCard,
     'change-while-scrolled': changeWhileScrolled,
     'error-words': errorWords,
     'inbox-changes': inboxChanges,

@@ -22,6 +22,9 @@ describe('PagedList in a browser', function () {
   let host: HTMLElement | undefined
   let page!: HTMLElement
 
+  /** The heights of rows that are not `ROW` tall, by name. */
+  const heights = new Map<string, number>()
+
   /** A prototype's own property, put back as it was after each test. */
   const standIns: Array<() => void> = []
   const standIn = (name: string, value: PropertyDescriptor): void => {
@@ -54,12 +57,18 @@ describe('PagedList in a browser', function () {
     standIn('getBoundingClientRect', {
       value(this: HTMLElement) {
         const scrolled = this === page ? 0 : page.scrollTop
-        const single = this.querySelectorAll('[data-testid]').length <= 1
+        const named = this.querySelectorAll<HTMLElement>('[data-testid]')
+        const name = named[0]?.dataset.testid ?? ''
         return {
           top: -scrolled,
           left: 0,
           width: 390,
-          height: this === page ? VIEWPORT : single ? ROW : 0
+          height:
+            this === page
+              ? VIEWPORT
+              : named.length <= 1
+                ? (heights.get(name) ?? ROW)
+                : 0
         }
       }
     })
@@ -72,6 +81,7 @@ describe('PagedList in a browser', function () {
     root = undefined
     host = undefined
     page.remove()
+    heights.clear()
     for (const restore of standIns.splice(0)) restore()
   })
 
@@ -665,6 +675,116 @@ describe('PagedList in a browser', function () {
     const other = containerOf('row5')
     sort.moveBefore(other, null)
     expect(parent.lastElementChild).equals(other)
+  })
+
+  describe('rows that collapse', function () {
+    /** Every element the list's own observer watches, and its callback. */
+    const watched = new Map<Element, ResizeObserverCallback>()
+    let real: typeof ResizeObserver
+    beforeEach(function () {
+      real = globalThis.ResizeObserver
+      globalThis.ResizeObserver = class {
+        private readonly heard: ResizeObserverCallback
+        constructor(heard: ResizeObserverCallback) {
+          this.heard = heard
+        }
+
+        observe(node: Element, options?: ResizeObserverOptions): void {
+          // Legend List's own observer asks for the border box.
+          if (options?.box == null) watched.set(node, this.heard)
+        }
+
+        unobserve(node: Element): void {
+          watched.delete(node)
+        }
+
+        disconnect(): void {}
+      }
+    })
+    afterEach(function () {
+      globalThis.ResizeObserver = real
+      watched.clear()
+    })
+
+    /** The box Legend List places a row by. */
+    const container = (name: string): HTMLElement => {
+      const parent = document.querySelector<HTMLElement>(
+        '.legend-list-content-container > div'
+      )!
+      return [...parent.children].find(
+        child => child.querySelector(`[data-testid="${name}"]`) != null
+      ) as HTMLElement
+    }
+    const top = (name: string): number => parseFloat(container(name).style.top)
+    /** Has the browser report `name` at `height`; no frame passes. */
+    const report = (name: string, height: number): void => {
+      heights.set(name, height)
+      const target = container(name)
+      act(() => {
+        watched.get(target)?.(
+          [{ target } as unknown as ResizeObserverEntry],
+          undefined as unknown as ResizeObserver
+        )
+      })
+    }
+    const list = (
+      count: number,
+      rowsCollapse?: boolean
+    ): React.ReactElement => (
+      <Scroller>
+        <PagedList
+          data={range(0, count)}
+          keyOf={index => `row${index}`}
+          estimatedItemSize={ROW}
+          renderItem={index => row(`row${index}`)}
+          rowsCollapse={rowsCollapse}
+        />
+      </Scroller>
+    )
+
+    it('move the rows below in the frame they shrink, each time', async function () {
+      await render(list(4, true))
+      expect(top('row2')).equals(2 * ROW)
+      report('row1', ROW)
+      for (const height of [70, 40, 10]) {
+        report('row1', height)
+        expect(top('row1'), `row1 at ${height}`).equals(ROW)
+        expect(top('row2'), `row2 at ${height}`).equals(ROW + height)
+        expect(top('row3'), `row3 at ${height}`).equals(2 * ROW + height)
+      }
+    })
+
+    it('leave growth and a pixel’s change to Legend List', async function () {
+      await render(list(3, true))
+      report('row0', ROW)
+      report('row0', ROW + 40)
+      expect(top('row1')).equals(ROW)
+      report('row0', ROW + 39)
+      expect(top('row1')).equals(ROW)
+      // From where it last stood, not from its first height.
+      report('row0', ROW + 20)
+      expect(top('row1')).equals(ROW + 20)
+    })
+
+    it('are no longer watched once they have left', async function () {
+      await render(list(3, true))
+      const left = container('row2')
+      expect(watched.has(left)).equals(true)
+      await act(async () => {
+        root!.render(list(2, true))
+      })
+      await wait()
+      expect(watched.has(left)).equals(false)
+      expect(watched.has(container('row1'))).equals(true)
+    })
+
+    it('are neither wrapped nor watched unless asked for', async function () {
+      await render(list(3))
+      const drawn = document.querySelector('[data-testid="row1"]')!
+      expect(drawn.parentElement).equals(container('row1'))
+      for (const name of ['row0', 'row1', 'row2'])
+        expect(watched.has(container(name)), name).equals(false)
+    })
   })
 
   it('reports where its anchored row is from the top of the parent', async function () {
