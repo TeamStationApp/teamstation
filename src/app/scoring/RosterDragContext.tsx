@@ -603,9 +603,15 @@ function LiftedRosterCard({
 
 export function RosterDragGroup({
   children,
-  pageScroll
+  pageScroll,
+  onBusyChange
 }: {
   children: React.ReactNode
+  /**
+   * Told as one of its cards is held, by a drag or by the keyboard's grab,
+   * and as it is let go and back in its place, or goes itself.
+   */
+  onBusyChange?: (busy: boolean) => void
   /**
    * The page the list scrolls with, from `useRosterPageScroll`: it stops
    * scrolling while a row is held and scrolls under a row taken to its edge.
@@ -679,9 +685,7 @@ export function RosterDragGroup({
     engine.listeners.add(place)
     engine.returnListeners.add(draw)
     return () => {
-      // The group is going: nothing is left to carry a card back.
-      engine.carries = false
-      engine.returning.clear()
+      engine.stopCarrying()
       engine.listeners.delete(place)
       engine.returnListeners.delete(draw)
     }
@@ -722,6 +726,19 @@ export function RosterDragGroup({
       feedback.reset()
     }
   }, [engine, scale])
+  const toldBusy = useRef(onBusyChange)
+  toldBusy.current = onBusyChange
+  useEffect(() => {
+    const tell = (busy: boolean): void => {
+      toldBusy.current?.(busy)
+    }
+    engine.busyListeners.add(tell)
+    return () => {
+      engine.busyListeners.delete(tell)
+      // Taken away with a card still held.
+      if (engine.busy) tell(false)
+    }
+  }, [engine])
   const pageName = pageScroll?.name
   const pageRoll = pageScroll?.scroll
   const pageHeld = pageScroll?.setHeld

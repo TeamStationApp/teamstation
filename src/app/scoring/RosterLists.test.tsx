@@ -4,7 +4,7 @@ import React, { act } from 'react'
 
 import { EMPTY_SPOT } from '../../common/scoring/state'
 import { layOutAll, pass, revealOf } from '../../test/easedIn'
-import { mount, preferMotion, unmount } from '../../test/gameFormDom'
+import { mount, preferMotion, redraw, unmount } from '../../test/gameFormDom'
 import { scoringSession } from '../../test/scoringSession'
 import { drawnFrom, raised, stackCards } from '../../test/stackedCards'
 import { onSteadyClock } from '../../test/steadyClock'
@@ -17,7 +17,7 @@ import { gameFixture } from './isUnscoredGame.test'
 import { RosterEditor } from './RosterEditor'
 import { ROSTER_CARD_GAP } from './rosterLayout'
 import { defenseRosterMinimum, RosterLists, slotKeys } from './RosterLists'
-import { initialScoringState } from './scoringMachine'
+import { copyState, initialScoringState } from './scoringMachine'
 import { POSITIONS } from './scoringTypes'
 
 const node = (label: string): HTMLElement | null =>
@@ -292,6 +292,81 @@ describe('the roster lists', function () {
         .getAttribute('data-roster-player')
     ).equals(String(id))
     expect(cards(id)).has.length(1)
+  })
+
+  it('fades the old words out of a card whose name or jersey is corrected, and fades no other', async function () {
+    // A batter, whose card is in the order, and one off it, on the bench.
+    const bench = team.battingOrder[8]
+    const batter = team.battingOrder[2]
+    const session = copyState(state.session)
+    session.liveData.boxscore.teams.away.battingOrder =
+      team.battingOrder.filter(id => id !== bench)
+    const having = (
+      id: number,
+      more: Partial<(typeof names)[number]>
+    ): typeof state => {
+      const next = copyState(session)
+      Object.assign(next.gameData.players[id], more)
+      return { ...state, session: next }
+    }
+    let redraws = 0
+    const show = async (next: typeof state): Promise<void> => {
+      await redraw(
+        <RosterEditor
+          state={next}
+          redraws={redraws++}
+          defaultSide="away"
+          onSave={() => undefined}
+        />
+      )
+    }
+    /** What a card's words on their way out say. */
+    const leaving = (card: Element): string =>
+      [...card.querySelectorAll('[aria-hidden="true"]')]
+        .map(each => each.textContent ?? '')
+        .join('')
+    restores = [preferMotion(false), layOutAll(48)]
+    await mount(
+      <RosterEditor
+        state={{ ...state, session }}
+        redraws={redraws++}
+        defaultSide="away"
+        onSave={() => undefined}
+      />
+    )
+    await tap('Lineup')
+    await pass(400)
+    for (const id of [batter, bench]) {
+      await show({ ...state, session })
+      await pass(400)
+      for (const [more, old, now] of [
+        [{ jersey: '77' }, `#${names[id].jersey}`, '#77'],
+        [
+          {
+            jersey: '77',
+            fullName: 'Shohei Ohtani',
+            firstName: 'Shohei',
+            lastName: 'Ohtani'
+          },
+          '#77',
+          'Ohtani'
+        ]
+      ] as const) {
+        await show(having(id, more))
+        const [card] = cards(id)
+        expect(leaving(card), 'the old words').includes(old)
+        expect(leaving(card)).not.includes(now)
+        expect(card.textContent).includes(now)
+        for (const other of team.battingOrder)
+          if (other !== id)
+            expect(leaving(cards(other)[0]), String(other)).equals('')
+        await pass(400)
+        expect(leaving(cards(id)[0])).equals('')
+        // Drawn again with the same words, nothing fades.
+        await show(having(id, more))
+        expect(leaving(cards(id)[0])).equals('')
+      }
+    }
   })
 })
 

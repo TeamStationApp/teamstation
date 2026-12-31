@@ -9,6 +9,7 @@ import { preferMotion } from '../../test/gameFormDom'
 import { scoringSession } from '../../test/scoringSession'
 import { onSteadyClock } from '../../test/steadyClock'
 import { fittedTextScale } from '../components/fittedText'
+import { ModalHoldContext } from '../components/Modal'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { gameFixture } from './isUnscoredGame.test'
 import { lineupQrFixture4 } from './lineupQr.fixtures'
@@ -19,6 +20,7 @@ import {
   ROSTER_MODE_LABELS,
   rosterBandGap,
   RosterEditor,
+  type RosterEditorDraft,
   rosterFooterDrop,
   rosterFooterSizes,
   rosterModes,
@@ -866,7 +868,9 @@ describe('roster screen Share Lineup', function () {
       expect(getComputedStyle(box)[property], property).equals(
         getComputedStyle(jersey)[property]
       )
-    const mint = getComputedStyle(jersey.firstElementChild!).color
+    const number = jersey.querySelector<HTMLElement>('[dir="auto"]')!
+    expect(number.textContent).matches(/^#\d+$/)
+    const mint = getComputedStyle(number).color
     const glyph = box.querySelector<SVGElement>(
       '[data-testid="lineupQrGlyph-qr"]'
     )!
@@ -1063,6 +1067,154 @@ describe('roster screen Share Lineup', function () {
     expect(host.textContent).not.includes('Imported')
     expect(node('Save Rosters')!.getAttribute('aria-disabled')).equals('true')
   })
+
+  for (const practice of [false, true])
+    it(`${practice ? 'leaves both teams of a practice game alone' : 'has the other team follow the game'} under an unsaved change`, async function () {
+      let edit: RosterEditorDraft | undefined
+      const editor = (state: ReturnType<typeof fresh>): React.ReactElement => (
+        <RosterEditor
+          state={state}
+          practice={practice}
+          onDraftChange={next => {
+            edit = next
+          }}
+          onSave={() => undefined}
+        />
+      )
+      const state = fresh()
+      await render(editor(state))
+      await click('Lineup')
+      await click('Home Team')
+      await click(
+        host
+          .querySelector('[aria-label^="Remove "]')!
+          .getAttribute('aria-label')!
+      )
+      const his = edit!.draft
+      const session = copyState(state.session)
+      const { battingOrder } = session.liveData.boxscore.teams.away
+      const before = [...battingOrder]
+      battingOrder.reverse()
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>{editor({ ...state, session })}</ThemeProvider>
+        )
+      })
+      await pass(400)
+      expect(edit!.draft.liveData.boxscore.teams.away.battingOrder).deep.equals(
+        practice ? before : battingOrder
+      )
+      expect(edit!.draft.liveData.boxscore.teams.home).deep.equals(
+        his.liveData.boxscore.teams.home
+      )
+    })
+
+  it('follows nothing while it leaves with its sheet', async function () {
+    const editor = (
+      state: ReturnType<typeof fresh>,
+      visible: boolean
+    ): React.ReactElement => (
+      <ModalHoldContext.Provider
+        value={{ visible, onDismiss: () => undefined }}
+      >
+        <RosterEditor state={state} onSave={() => undefined} />
+      </ModalHoldContext.Provider>
+    )
+    const draw = async (
+      state: ReturnType<typeof fresh>,
+      visible: boolean
+    ): Promise<void> => {
+      await act(async () => {
+        root!.render(<ThemeProvider>{editor(state, visible)}</ThemeProvider>)
+      })
+      await pass(400)
+    }
+    const order = (): Array<string | null> =>
+      [...host.querySelectorAll('[aria-label^="Remove "]')].map(button =>
+        button.getAttribute('aria-label')
+      )
+    const state = fresh()
+    await render(editor(state, true))
+    await click('Lineup')
+    await click('Home Team')
+    await click(order()[0]!)
+    await click('Away Team')
+    await pass(400)
+    const before = order()
+    expect(before.length).greaterThan(1)
+    const session = copyState(state.session)
+    session.liveData.boxscore.teams.away.battingOrder.reverse()
+    await draw({ ...state, session }, false)
+    expect(order()).deep.equals(before)
+    await draw({ ...state, session }, true)
+    expect(order()).deep.equals([...before].reverse())
+  })
+
+  for (const end of ['lands', 'fails'] as const)
+    it(`loads nothing from a scan that ${end} once its sheet is closed, and has the team scanned follow the game`, async function () {
+      let answer: () => void = () => undefined
+      const until = new Promise<void>(resolve => {
+        answer = resolve
+      })
+      let edit: RosterEditorDraft | undefined
+      const editor = (state: ReturnType<typeof fresh>): React.ReactElement => (
+        <RosterEditor
+          state={state}
+          lineupScanner={scanner}
+          onCreateGuest={async (side, player) => {
+            await until
+            if (end === 'fails') throw new Error('Temporary connection loss')
+            return await createGuest(side, player)
+          }}
+          onDraftChange={next => {
+            edit = next
+          }}
+          onSave={() => undefined}
+        />
+      )
+      const state = fresh()
+      await render(editor(state))
+      // His change is to the home team; the scan is of the visitors.
+      await click('Lineup')
+      await click('Home Team')
+      await click(
+        host
+          .querySelector('[aria-label^="Remove "]')!
+          .getAttribute('aria-label')!
+      )
+      const his = edit!.draft.liveData.boxscore.teams.home
+      await click('Away Team')
+      await openShare()
+      await tap('Scan QR code to import lineup')
+      await act(async () => {
+        camera.props!.onCode(lineupQrFixture4.text)
+      })
+      await tap('Cancel')
+      await pass(400)
+      // Another device saves the visitors meanwhile.
+      const session = copyState(state.session)
+      const visitors = (from: ScoringSessionState): number[] =>
+        from.liveData.boxscore.teams.away.battingOrder
+      const theirs = visitors(session).reverse()
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>{editor({ ...state, session })}</ThemeProvider>
+        )
+      })
+      await pass(400)
+      const expectTheirs = (): void => {
+        expect(visitors(edit!.base!)).deep.equals(theirs)
+        expect(visitors(edit!.draft)).deep.equals(theirs)
+        expect(edit!.draft.liveData.boxscore.teams.home).deep.equals(his)
+      }
+      expectTheirs()
+      await act(async () => {
+        answer()
+      })
+      await pass(400)
+      expect(host.textContent).not.includes('Imported')
+      expectTheirs()
+    })
 
   it('puts a dense Defense tab’s problem on a line of its own above the footer bar', async function () {
     const state = fresh()

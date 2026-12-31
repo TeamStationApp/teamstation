@@ -19,7 +19,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { guestCreator } from '../../test/guestPlayers'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
-import { ipride } from '../../test/softballRules'
+import { ipride, softballGame } from '../../test/softballRules'
 import { projectPlayerLabel } from '../field/playerPresentation'
 import {
   assignDefender,
@@ -30,10 +30,13 @@ import {
   emptyDefensePlayers,
   emptyPositions,
   fielderRefOf,
+  followedSides,
+  heldSides,
   lineupCountMessage,
   missingDefense,
   setupEditable,
   shortPlayerNames,
+  sideChangedSince,
   withRosterDetails,
   withUnchangedSidesFrom
 } from './currentSetup'
@@ -42,6 +45,7 @@ import { addPlaceholderPlayers } from './placeholderPlayers'
 import { initialScoringState, scoringReducer } from './scoringMachine'
 import { memoryStore } from './scoringSource'
 import {
+  type Position,
   POSITIONS,
   type ScoringPlayer,
   type ScoringSessionState
@@ -706,6 +710,462 @@ describe('the sides a roster edit changed', function () {
     ]
     for (const [draft, sides] of cases)
       expect(changedSides(opened, draft)).deep.equals(sides)
+  })
+
+  it('counts an empty spot put in, moved or taken out, a short fielder, and a team at P', function () {
+    const spots = (...at: number[]): ScoringSessionState =>
+      edited(teams => {
+        for (const slot of at)
+          teams.home.battingOrder.splice(slot, 0, EMPTY_SPOT)
+      })
+    expect(changedSides(spots(), spots(9))).deep.equals(['home'])
+    expect(changedSides(spots(9), spots(3))).deep.equals(['home'])
+    expect(changedSides(spots(3, 9), spots(3))).deep.equals(['home'])
+    expect(changedSides(spots(3, 9), spots(3, 9))).deep.equals([])
+    const short = edited(teams => {
+      teams.away.defense.SF = teams.away.players[0]
+    })
+    expect(changedSides(game(), short)).deep.equals(['away'])
+    // The hosts field first, and the team pitching to itself is the fielding
+    // one: their opponent’s side is as it was.
+    expect(changedSides(game(), assignSelfPitch(game()))).deep.equals(['home'])
+  })
+})
+
+describe('the sides an open roster edit holds', function () {
+  const runner = { base: '1B' as const, player: 9 }
+
+  it('holds a side it changed, and the side at bat for a staged runner or next batter', function () {
+    const opened = game()
+    expect(heldSides(opened, game())).deep.equals([])
+    const home = game()
+    home.liveData.boxscore.teams.home.battingOrder.reverse()
+    expect(heldSides(opened, home)).deep.equals(['home'])
+    // The visitors bat first.
+    expect(heldSides(opened, game(), [runner])).deep.equals(['away'])
+    expect(heldSides(opened, game(), [], 9)).deep.equals(['away'])
+    expect(heldSides(opened, home, [runner], 9)).deep.equals(['away', 'home'])
+    const away = game()
+    away.liveData.boxscore.teams.away.battingOrder.reverse()
+    expect(heldSides(opened, away, [runner])).deep.equals(['away'])
+  })
+
+  it('has every other side follow the game, in the draft and in what it is compared with', function () {
+    const base = game()
+    const draft = game()
+    draft.liveData.boxscore.teams.away.battingOrder.reverse()
+    const now = game()
+    now.liveData.boxscore.teams.home.battingOrder.reverse()
+    now.gameData.players[now.liveData.boxscore.teams.home.players[0]].jersey =
+      '77'
+    now.liveData.linescore.balls = 2
+    const next = followedSides(draft, base, now, ['away'])!
+    for (const session of [next.draft, next.base]) {
+      expect(session.liveData.boxscore.teams.home).deep.equals(
+        now.liveData.boxscore.teams.home
+      )
+      const [first] = now.liveData.boxscore.teams.home.players
+      expect(session.gameData.players[first].jersey).equals('77')
+      // The plays stay as the edit was opened over them.
+      expect(session.liveData.linescore.balls).equals(0)
+    }
+    expect(next.draft.liveData.boxscore.teams.away).deep.equals(
+      draft.liveData.boxscore.teams.away
+    )
+    expect(next.base.liveData.boxscore.teams.away).deep.equals(
+      base.liveData.boxscore.teams.away
+    )
+    // Followed, there is nothing left to take.
+    expect(followedSides(next.draft, next.base, now, ['away'])).equals(
+      undefined
+    )
+    expect(followedSides(draft, base, now, ['away', 'home'])).equals(undefined)
+  })
+
+  it('takes a pitch for no lineup, and the next batter’s place for one, the same for the draft and its base', function () {
+    const base = game()
+    const draft = game()
+    draft.liveData.boxscore.teams.away.battingOrder.reverse()
+    const now = game()
+    const hosts = now.liveData.boxscore.teams.home
+    const pitcher = hosts.defense.P!
+    hosts.pitchCounts[pitcher] = 1
+    expect(followedSides(draft, base, now, ['away'])).equals(undefined)
+    hosts.battingIndex = 1
+    const next = followedSides(draft, base, now, ['away'])!
+    for (const session of [next.draft, next.base])
+      expect(session.liveData.boxscore.teams.home).deep.equals(hosts)
+    expect(changedSides(next.base, next.draft)).deep.equals(['away'])
+    // One of them at the game's lineup already, they still take one count.
+    hosts.pitchCounts[pitcher] = 2
+    hosts.battingOrder.reverse()
+    const ahead = copyState(next.draft)
+    ahead.liveData.boxscore.teams.home.battingOrder.reverse()
+    const both = followedSides(ahead, next.base, now, ['away'])!
+    for (const session of [both.draft, both.base])
+      expect(session.liveData.boxscore.teams.home).deep.equals(hosts)
+  })
+
+  it('copies none of the plays to follow a side', function () {
+    const base = game()
+    const draft = game()
+    const now = game()
+    now.liveData.boxscore.teams.home.battingOrder.reverse()
+    const next = followedSides(draft, base, now, ['away'])!
+    expect(next.draft.liveData.plays).equals(draft.liveData.plays)
+    expect(next.base.liveData.plays).equals(base.liveData.plays)
+    expect(next.draft.liveData.boxscore.teams.home.battingOrder).not.equals(
+      now.liveData.boxscore.teams.home.battingOrder
+    )
+  })
+
+  it('brings another device’s empty spots and short fielder with the side they are on', function () {
+    const draft = game()
+    draft.liveData.boxscore.teams.away.battingOrder[8] = EMPTY_SPOT
+    const now = game()
+    const { home } = now.liveData.boxscore.teams
+    home.defense.SF = home.battingOrder[8]
+    home.battingOrder[8] = EMPTY_SPOT
+    const next = followedSides(draft, game(), now, heldSides(game(), draft))!
+    for (const session of [next.draft, next.base])
+      expect(session.liveData.boxscore.teams.home).deep.equals(home)
+    expect(changedSides(next.base, next.draft)).deep.equals(['away'])
+    expect(next.draft.liveData.boxscore.teams.away).deep.equals(
+      draft.liveData.boxscore.teams.away
+    )
+  })
+
+  it('takes the rules the game has been given since, whoever holds a side', function () {
+    const draft = game()
+    draft.liveData.boxscore.teams.away.battingOrder.reverse()
+    const now = game()
+    now.gameData.rules = softballGame()
+    for (const held of [['away'], ['away', 'home']] as const) {
+      const next = followedSides(draft, game(), now, held)!
+      expect(next.draft.gameData.rules).deep.equals(now.gameData.rules)
+      expect(next.base.gameData.rules).deep.equals(now.gameData.rules)
+      expect(setupOf(next.draft)).deep.equals(setupOf(draft))
+      expect(setupOf(next.base)).deep.equals(setupOf(game()))
+      // The same rules, read again, are nothing to take.
+      now.gameData.rules = { ...now.gameData.rules }
+      expect(followedSides(next.draft, next.base, now, held)).equals(undefined)
+    }
+  })
+
+  it('leaves out of a side he holds what the game’s new rules do not allow, and keeps his change', function () {
+    const softball = (): ScoringSessionState => {
+      const state = game()
+      state.gameData.rules = softballGame()
+      const { away } = state.liveData.boxscore.teams
+      away.battingOrder[8] = EMPTY_SPOT
+      away.defense.SF = 9
+      away.defense.P = SELF_PITCH_ID
+      return state
+    }
+    const draft = softball()
+    const order = draft.liveData.boxscore.teams.away.battingOrder
+    ;[order[0], order[1]] = [order[1], order[0]]
+    order.push(EMPTY_SPOT)
+    const now = game()
+    const { away } = now.liveData.boxscore.teams
+    away.battingOrder.pop()
+    away.defense.P = null
+    const held = heldSides(softball(), draft)
+    expect(held).deep.equals(['away'])
+    const next = followedSides(draft, softball(), now, held)!
+    const his = next.draft.liveData.boxscore.teams.away
+    expect(his.battingOrder).deep.equals([2, 1, 3, 4, 5, 6, 7, 8])
+    expect(his.defense).deep.equals(away.defense)
+    // Nobody else changed the side: a save of it warns of nothing.
+    expect(sideChangedSince(next.base, now, 'away')).equals(false)
+    expect(changedSides(next.base, next.draft)).deep.equals(['away'])
+  })
+})
+
+describe('a side somebody else changed', function () {
+  type Teams = ScoringSessionState['liveData']['boxscore']['teams']
+  const SIDES = ['away', 'home'] as const
+  const other = { away: 'home', home: 'away' } as const
+  const edited = (
+    change: (teams: Teams, state: ScoringSessionState) => void
+  ): ScoringSessionState => {
+    const state = game()
+    change(state.liveData.boxscore.teams, state)
+    return state
+  }
+  /** `side` changed between the two reads, and the other side did not. */
+  const expectOnly = (
+    base: ScoringSessionState,
+    now: ScoringSessionState,
+    side: 'away' | 'home',
+    said: string
+  ): void => {
+    expect(sideChangedSince(base, now, side), said).equals(true)
+    expect(sideChangedSince(base, now, other[side]), said).equals(false)
+  }
+  const expectNeither = (
+    base: ScoringSessionState,
+    now: ScoringSessionState,
+    said: string
+  ): void => {
+    for (const side of SIDES)
+      expect(sideChangedSince(base, now, side), `${said}, ${side}`).equals(
+        false
+      )
+  }
+
+  it('is changed by its order, its defense and a player gone from it', function () {
+    for (const side of SIDES) {
+      expectOnly(
+        game(),
+        edited(teams => teams[side].battingOrder.reverse()),
+        side,
+        'order'
+      )
+      expectOnly(
+        game(),
+        edited(teams => {
+          const { defense } = teams[side]
+          ;[defense.SS, defense.C] = [defense.C, defense.SS]
+        }),
+        side,
+        'defense'
+      )
+      expectOnly(
+        edited((teams, state) => {
+          const [first] = teams[side].players
+          state.gameData.players[987651] = {
+            ...state.gameData.players[first],
+            id: 987651
+          }
+          teams[side].players.push(987651)
+        }),
+        game(),
+        side,
+        'gone'
+      )
+    }
+  })
+
+  it('is changed by an empty spot put in, moved or taken out, its short fielder, and the team at P', function () {
+    for (const side of SIDES) {
+      const spots = (...at: number[]): ScoringSessionState =>
+        edited(teams => {
+          for (const slot of at)
+            teams[side].battingOrder.splice(slot, 0, EMPTY_SPOT)
+        })
+      expectOnly(spots(), spots(9), side, 'put in')
+      expectOnly(spots(9), spots(3), side, 'moved')
+      expectOnly(spots(9), spots(), side, 'taken out')
+      expectNeither(spots(3, 9), spots(3, 9), 'the same spots')
+      const short = (id: number | null): ScoringSessionState =>
+        edited(teams => {
+          teams[side].defense.SF = id
+        })
+      expectOnly(short(null), short(1), side, 'short fielder')
+      // Rules with ten fielders leave the tenth empty: nobody put him there.
+      expectNeither(game(), short(null), 'ten fielders')
+      expectOnly(
+        game(),
+        edited(teams => {
+          teams[side].defense.P = SELF_PITCH_ID
+        }),
+        side,
+        'pitching to itself'
+      )
+    }
+  })
+
+  it('is not changed by a player only added to it, and is by one given a place', function () {
+    for (const side of SIDES) {
+      const add = (teams: Teams, state: ScoringSessionState): void => {
+        state.gameData.players[987651] = {
+          ...state.gameData.players[teams[side].players[0]],
+          id: 987651
+        }
+        teams[side].players.push(987651)
+      }
+      expectNeither(game(), edited(add), 'added')
+      expectOnly(
+        game(),
+        edited((teams, state) => {
+          add(teams, state)
+          teams[side].battingOrder.push(987651)
+        }),
+        side,
+        'batting'
+      )
+      expectOnly(
+        game(),
+        edited((teams, state) => {
+          add(teams, state)
+          teams[side].defense.RF = 987651
+        }),
+        side,
+        'fielding'
+      )
+    }
+  })
+
+  it('counts a game-only player’s jersey, hands and positions, and not a roster player’s', function () {
+    const details: Array<Partial<ScoringPlayer>> = [
+      { jersey: '77' },
+      { bats: 'switch' },
+      { throws: 'left' },
+      { positions: ['SS', 'C'] }
+    ]
+    for (const side of SIDES)
+      for (const local of [true, false])
+        for (const detail of details) {
+          const having = (more: Partial<ScoringPlayer>): ScoringSessionState =>
+            edited((teams, state) => {
+              Object.assign(state.gameData.players[teams[side].players[0]], {
+                bats: 'right',
+                throws: 'right',
+                positions: ['SS'],
+                ...more,
+                local
+              })
+            })
+          const said = `${JSON.stringify(detail)} ${local ? 'local' : 'roster'}`
+          if (local) expectOnly(having({}), having(detail), side, said)
+          else expectNeither(having({}), having(detail), said)
+        }
+    const places = (positions: Position[]): ScoringSessionState =>
+      edited((teams, state) => {
+        Object.assign(state.gameData.players[teams.away.players[0]], {
+          positions,
+          local: true
+        })
+      })
+    expectNeither(places(['SS', 'C']), places(['C', 'SS']), 'their order')
+  })
+
+  it('is not changed by a player’s name, or by his place among the players', function () {
+    expectNeither(
+      game(),
+      edited((teams, state) => {
+        for (const side of SIDES) teams[side].players.reverse()
+        for (const player of Object.values(state.gameData.players))
+          Object.assign(player, {
+            fullName: 'Mookie Betts',
+            firstName: 'Mookie',
+            lastName: 'Betts',
+            nameFormat: 'full',
+            compactName: 'Mookie B',
+            compactFormat: 'full'
+          })
+      }),
+      'names'
+    )
+  })
+
+  it('is not changed by pitches, a finished play or a new half', function () {
+    let state = game()
+    const seen = [state]
+    const play = (action: ScoringAction): void => {
+      state = applyStoredAction(state, action).state
+      seen.push(state)
+    }
+    play({ type: 'pitch', call: 'B' })
+    for (let ball = 0; ball < 3; ball++) play({ type: 'pitch', call: 'B' })
+    play({ type: 'gameFlow', kind: 'closePlay' })
+    play({ type: 'gameFlow', kind: 'endHalf' })
+    expect(state.liveData.plays.allPlays.length).greaterThan(0)
+    expect(state.liveData.linescore.isTopInning).equals(false)
+    for (const now of seen) expectNeither(game(), now, 'plays')
+  })
+
+  it('is changed by its pinch runners, by who they are and not how they are named', function () {
+    /** The visitors’ leadoff batter walked, and `runner` ran for him. */
+    const ran = (
+      runner?: number,
+      name = 'Mookie Betts'
+    ): ScoringSessionState => {
+      let state = game()
+      const add = 9
+      state.liveData.boxscore.teams.away.battingOrder =
+        state.liveData.boxscore.teams.away.battingOrder.filter(id => id < 7)
+      state.gameData.players[add].fullName = name
+      state.gameData.players[8].fullName = name
+      const play = (action: ScoringAction): void => {
+        const applied = applyStoredAction(state, action)
+        expect(applied.problems).deep.equals([])
+        state = applied.state
+      }
+      for (let ball = 0; ball < 4; ball++) play({ type: 'pitch', call: 'B' })
+      play({ type: 'gameFlow', kind: 'closePlay' })
+      if (runner != null)
+        play({
+          type: 'lineup',
+          kind: 'runner',
+          side: 'away',
+          base: '1B',
+          player: runner
+        })
+      return state
+    }
+    expectOnly(ran(), ran(9), 'away', 'a runner')
+    expectOnly(ran(8), ran(9), 'away', 'another runner')
+    expectNeither(ran(9), ran(9, 'Shohei Ohtani'), 'his name')
+  })
+
+  it('is changed when the wait for its batter ends', function () {
+    const waiting = (): ScoringSessionState =>
+      edited((_teams, state) => {
+        state.awaitingBatter = {
+          teamId: state.gameData.teams.away.id,
+          duePlayerId: 1
+        } as unknown as ScoringSessionState['awaitingBatter']
+      })
+    expectOnly(waiting(), game(), 'away', 'chosen')
+    expectNeither(waiting(), waiting(), 'still waiting')
+    expectNeither(game(), waiting(), 'a wait begun')
+  })
+
+  it('is changed by a lineup held until the play ends that names it, and not by its names', function () {
+    type Held = NonNullable<ScoringSessionState['deferredLineups']>[number]
+    const holding = (
+      more: Partial<Held>,
+      change: (setup: ReturnType<typeof setupOf>) => void = () => undefined
+    ): ScoringSessionState =>
+      edited((_teams, state) => {
+        const setup = setupOf(state)
+        change(setup)
+        const held: Held = { type: 'lineup', kind: 'roster', setup, ...more }
+        state.deferredLineups = [held]
+      })
+    for (const side of SIDES) {
+      expectOnly(game(), holding({ effectiveSides: [side] }), side, 'effective')
+      expectOnly(game(), holding({ side }), side, 'named')
+      expectOnly(holding({ side }), game(), side, 'applied')
+      expectOnly(
+        holding({ side }),
+        holding({ side }, setup => setup.sides[side].battingOrder.reverse()),
+        side,
+        'another'
+      )
+      expectNeither(
+        holding({ side }),
+        holding({ side }, setup => {
+          setup.tagOrder.reverse()
+          setup.sides[side].players.reverse()
+          for (const player of Object.values(setup.players))
+            Object.assign(player, { firstName: 'Mookie', lastName: 'Betts' })
+        }),
+        'names'
+      )
+    }
+    for (const side of SIDES) {
+      expect(sideChangedSince(game(), holding({}), side)).equals(true)
+      // One that names both sides, changed for one of them.
+      expectOnly(
+        holding({}),
+        holding({}, setup => setup.sides[side].battingOrder.reverse()),
+        side,
+        'its own part'
+      )
+    }
   })
 })
 
