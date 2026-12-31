@@ -63069,11 +63069,7 @@
               ],
               "simulator": "allowed"
             }
-          ],
-          "browser": {
-            "role": "browser",
-            "needs": []
-          }
+          ]
         }
       },
       "services": [],
