@@ -9,6 +9,7 @@ import {
   checkPracticeHorizon,
   divisionWidePractice,
   filledPracticeSettings,
+  hasPracticeDates,
   MAX_SHARE_TEAMS,
   PRACTICE_MINUTES,
   WINDOW_PRACTICE
@@ -274,5 +275,32 @@ describe('a division’s practice settings', () => {
     })
     expect(settings.blocks).deep.equals([block])
     expect(settings).deep.includes({ blackouts: [], timedBlackouts: [] })
+  })
+})
+
+describe('whether a division has practices to schedule', () => {
+  const on = {
+    from: '2027-03-01',
+    until: '2027-03-14',
+    hours: [{ weekday: 2, start: '16:00', end: '19:00' }],
+    weekdayPractices: 1,
+    weekendPractices: 0
+  }
+  const weekend = [{ weekday: 6, start: '09:00', end: '12:00' }]
+  const has = (block: object, fieldIds = ['north']): boolean =>
+    hasPracticeDates(asPracticeSettings({ fieldIds, blocks: [block] }))
+  it('takes a practice field, and a window with hours on days it wants practices on', () => {
+    expect(has(on)).equals(true)
+    expect(
+      has({ ...on, hours: weekend, weekdayPractices: 0, weekendPractices: 1 })
+    ).equals(true)
+    expect(has(on, [])).equals(false)
+    expect(has({ ...on, hours: [] })).equals(false)
+    expect(has({ ...on, weekdayPractices: 0 })).equals(false)
+    // Hours on the weekend alone give a weekday practice no time.
+    expect(has({ ...on, hours: weekend })).equals(false)
+    expect(
+      hasPracticeDates(asPracticeSettings({ fieldIds: ['north'] }))
+    ).equals(false)
   })
 })

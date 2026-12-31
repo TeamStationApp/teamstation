@@ -49,7 +49,9 @@ const row: PreviewRow = {
   published_at: null,
   removed_games: null,
   result_hash: null,
-  proven_optimal: true
+  proven_optimal: true,
+  practices: null,
+  removed_practices: null
 }
 
 describe('a publication’s rights', () => {

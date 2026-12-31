@@ -76,6 +76,33 @@ export const PRACTICE_MINUTES = { min: 30, max: 240 } as const
 /** At most this many other teams share a team's practice slot. */
 export const MAX_SHARE_TEAMS = 4
 
+/**
+ * Whether a division has practices to schedule: a field to practice on, and a
+ * date window that asks for practices on a day it has hours for. The server
+ * and the Auto-Scheduler's screen both decide it here.
+ */
+export function hasPracticeDates({
+  fieldIds,
+  blocks
+}: {
+  fieldIds: readonly string[]
+  blocks: ReadonlyArray<
+    Pick<PracticeBlock, 'hours' | 'weekdayPractices' | 'weekendPractices'>
+  >
+}): boolean {
+  return (
+    fieldIds.length > 0 &&
+    blocks.some(({ hours, weekdayPractices, weekendPractices }) =>
+      hours.some(
+        ({ weekday }) =>
+          (weekday === 0 || weekday === 6
+            ? weekendPractices
+            : weekdayPractices) > 0
+      )
+    )
+  )
+}
+
 /** Limit expanded calendar dates, including partial weeks, while allowing gaps between blocks. */
 export function checkPracticeHorizon(
   blocks: ReadonlyArray<Pick<PracticeBlock, 'from' | 'until'>>
