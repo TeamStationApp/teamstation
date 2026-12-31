@@ -12,10 +12,24 @@ import {
   openWeb,
   picture,
   read,
-  SELECT_ALL,
   WEB_SURFACE,
-  webChat
+  webChat,
+  type WebDevice
 } from './webChat'
+
+/**
+ * Empties the focused composer with a real Backspace. The page selects the
+ * text, as the select-all shortcut differs with the browser's machine.
+ */
+async function clearComposer(m: WebDevice): Promise<void> {
+  await m.evalBrowserScript({
+    script: `const input=document.activeElement;if(input?.getAttribute('data-testid')!=='chat-composer')throw new Error('The composer is not focused');input.select();return true`
+  })
+  await m.pressKey({ key: 'Backspace' })
+  await m.evalBrowserScript({
+    script: `for(let n=0;n<100;n++){const input=document.activeElement;if(input?.getAttribute('data-testid')==='chat-composer'&&input.value==='')return true;await new Promise(r=>setTimeout(r,50))}throw new Error('The composer was not cleared')`
+  })
+}
 
 /**
  * A two-line draft in the same document and the same composer, across a
@@ -74,8 +88,7 @@ async function draftAcrossBreakpoint(ctx: HarnessContext): Promise<void> {
     await m.evalBrowserScript({
       script: `const input=document.querySelector('[data-testid="chat-composer"]');if(input.value!=='An unsent practice note\\nBring a glove')throw new Error('Back/reopen lost draft');input.focus();return JSON.stringify({backReopenDraft:true});`
     })
-    await m.pressKey({ key: SELECT_ALL })
-    await m.pressKey({ key: 'Backspace' })
+    await clearComposer(m)
   } finally {
     await chat.stop()
   }
@@ -117,8 +130,7 @@ async function fullDraftAndReadingPosition(ctx: HarnessContext): Promise<void> {
     await m.openLink({ link: chat.origin + '/chat/' + conversation })
     await m.assertVisible({ text: 'Message', timeout: 60000 })
     await m.tapOn({ css: '[data-testid="chat-composer"]' })
-    await m.pressKey({ key: SELECT_ALL })
-    await m.pressKey({ key: 'Backspace' })
+    await clearComposer(m)
     await typeLines(body)
     await m.tapOn({ text: 'Send' })
     await m.evalBrowserScript({
@@ -198,8 +210,7 @@ async function fullDraftAndReadingPosition(ctx: HarnessContext): Promise<void> {
     })
     await m.tapOn({ css: '[aria-label="Remove notes.txt"]' })
     await m.tapOn({ css: '[data-testid="chat-composer"]' })
-    await m.pressKey({ key: SELECT_ALL })
-    await m.pressKey({ key: 'Backspace' })
+    await clearComposer(m)
   } finally {
     await chat.stop()
   }
