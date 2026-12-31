@@ -41,8 +41,11 @@ interface Rows extends Opened {
  * The world as `settingsCleanup4` saw it: Winter Weekends' participants are
  * Winter Wolves, the standalone team and an external team with a long name.
  */
-async function rows(ctx: HarnessContext): Promise<Rows> {
-  const opened = await openSettings(ctx)
+async function rows(
+  ctx: HarnessContext,
+  size?: { width: number; height: number }
+): Promise<Rows> {
+  const opened = await openSettings(ctx, { size })
   const { web, ids, nonce } = opened
   await go(opened, web, '/account', 'EMAIL ADDRESSES')
   const long = `Willow Woods Westward Wanderers ${nonce}`
@@ -92,12 +95,39 @@ async function parents(
   return read.body.parents
 }
 
+/**
+ * Every relationship row on the page: its height, and how far the middle of
+ * its action stands from its own.
+ */
+async function actionsOffMiddle(
+  web: Opened['web']
+): Promise<Array<{ height: number; off: number }>> {
+  return await evaluate(
+    web,
+    (css: string) =>
+      [...document.querySelectorAll(css)].flatMap(node => {
+        const buttons = node.querySelectorAll('[role="button"]')
+        if (buttons.length === 0) return []
+        const row = node.getBoundingClientRect()
+        const action = buttons[buttons.length - 1].getBoundingClientRect()
+        return [
+          {
+            height: row.height,
+            off: action.top + action.height / 2 - (row.top + row.height / 2)
+          }
+        ]
+      }),
+    '[data-testid="relationship-action-row"]'
+  )
+}
+
 export default defineHarness({
   id: 'account/settings/relationships',
   title:
     'A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing',
   kind: 'e2e',
   covers: [
+    'src/app/components/ActionRow.tsx',
     'src/app/screens/ParticipationList.tsx',
     'src/app/screens/DivisionParticipations.tsx',
     'src/app/screens/ParentOrganizations.tsx',
@@ -389,6 +419,46 @@ export default defineHarness({
         expect(row.height).at.least(48)
         expect(row.right).at.most(row.screen)
       }
+    },
+    'leave-centred': async ctx => {
+      const opened = await rows(ctx, { width: 320, height: 874 })
+      const { web, ids } = opened
+      const centred = async (atLeast: number): Promise<void> => {
+        const found = await actionsOffMiddle(web)
+        expect(found.length).at.least(atLeast)
+        // A row no taller than its button would pass wherever that stood.
+        expect(Math.max(...found.map(row => row.height))).above(80)
+        for (const row of found) expect(Math.abs(row.off)).at.most(1)
+      }
+      const leave = `Leave division ${opened.division}`
+      await go(
+        opened,
+        web,
+        `/groups/team/${ids.teamA}/settings`,
+        'TEAM DETAILS'
+      )
+      await near(web, leave)
+      await ctx.checkpoint('team-leaves', {
+        expect: [{ text: literal(leave) }],
+        readBack: async () => {
+          await centred(4)
+        }
+      })
+      await web.m.takeScreenshot(ctx.artifact('leave-row.png'))
+      const end = `End participation for ${opened.long}`
+      await go(
+        opened,
+        web,
+        `/groups/division/${ids.divisionA}/settings`,
+        'PARTICIPATING TEAMS'
+      )
+      await near(web, end)
+      await ctx.checkpoint('division-ends', {
+        expect: [{ text: literal(end) }],
+        readBack: async () => {
+          await centred(3)
+        }
+      })
     },
     'parent-review-cancel': async ctx => {
       const opened = await openSettings(ctx, { size: PHONE })
