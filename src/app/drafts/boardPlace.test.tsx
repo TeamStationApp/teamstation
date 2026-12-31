@@ -116,7 +116,11 @@ describe('where a draft page stands as its board changes', function () {
     })
 
   it('keeps the pool in place with those blocks past the edge', async function () {
-    place({ 'draft-started-block': 56, 'draft-pool-row-1': 100 })
+    place({
+      'draft-started-block': 56,
+      'draft-pool-row-1': 100,
+      'draft-pool-table': 300
+    })
     await mount(<Board version={1} />)
     await redraw(<Board version={2} />)
     expect(held()).eq(true)
@@ -128,15 +132,36 @@ describe('where a draft page stands as its board changes', function () {
     expect(scroller.scrollTop).eq(420)
   })
 
-  it('keeps an empty pool in place until all of it is past the edge', async function () {
+  it('keeps an empty pool in place, and what is under the picks once all of it is past the edge', async function () {
     place({ 'draft-started-block': 0, 'draft-pool-table': 90 })
     await mount(<Board version={1} />)
     await redraw(<Board version={2} />)
-    expect(held()).eq(true)
+    poolTo(520)
+    expect(scroller.scrollTop).eq(420)
     await settle(HOLD_MS + 50)
-    place({ 'draft-started-block': 0, 'draft-pool-table': 56 })
+    let settings = 700
+    place({
+      'draft-started-block': 0,
+      'draft-pool-row-1': 40,
+      'draft-pool-table': 56,
+      'draft-settings': 740
+    })
+    scroller.querySelector(
+      '[data-testid="draft-settings"]'
+    )!.getBoundingClientRect = () => box(settings - scroller.scrollTop, 0)
     await redraw(<Board version={3} />)
-    expect(held()).eq(false)
+    expect(held()).eq(true)
+    settings = 730
+    poolTo(400)
+    expect(scroller.scrollTop).eq(450)
+  })
+
+  it('only keeps the browser from moving a page with nothing under the picks', async function () {
+    place({ 'draft-started-block': 0, 'draft-pool-table': 56 })
+    await mount(<Board version={1} />)
+    await redraw(<Board version={2} />)
+    expect(held()).eq(true)
+    expect(observers).deep.eq([])
   })
 
   it('leaves a page scrolled into the pool’s rows to the browser', async function () {
@@ -153,7 +178,11 @@ describe('where a draft page stands as its board changes', function () {
   })
 
   it('starts anew for a change made while it holds, and lets go with the page', async function () {
-    place({ 'draft-started-block': 0, 'draft-pool-row-1': 100 })
+    place({
+      'draft-started-block': 0,
+      'draft-pool-row-1': 100,
+      'draft-pool-table': 300
+    })
     await mount(<Board version={1} />)
     await redraw(<Board version={2} />)
     await settle(HOLD_MS - 400)

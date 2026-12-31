@@ -57,20 +57,22 @@ const ABOVE = [
 ]
 const ROW = '[data-testid^="draft-pool-row-"]'
 const TABLE = '[data-testid="draft-pool-table"]'
+/** What stands under everything a pick changes. */
+const SETTINGS = '[data-testid="draft-settings"]'
 
 /** As long as the blocks a change eases may take on a slow page. */
 const HOLD_MS = ENTER_MS + STALL_MS
 
 /**
  * On the web, has one thing alone decide where a scrolled page stands while a
- * change of a started board (`version`) eases the blocks above its pool. The
- * browser keeps the first thing on the screen still, and takes another as the
- * blocks at the top edge close: half-way through, the rows below would stop
- * and go back. So while one of those blocks is on the screen the page keeps
- * its offset, and the rows go straight to their places; with all of them
- * past the top edge, the pool stays where it is. Once the pool's first row (or
- * an empty pool) is past it too, the page is left to the browser, which holds
- * the row there.
+ * change of a started board (`version`) eases its blocks. The browser keeps
+ * the first thing on the screen still, and takes another as the blocks at the
+ * top edge close, or none for a frame or more: half-way through, the rows
+ * below would stop and go back. So while a block above the pool is on the
+ * screen the page keeps its offset, and the rows go straight to their places.
+ * With all of them past the top edge the pool stays where it is, and with the
+ * whole pool past it, what stands under the picks. A page scrolled into the
+ * pool's rows is left to the browser, which holds the row there.
  */
 export function useBoardPlace(
   page: RosterPageScroll,
@@ -95,12 +97,15 @@ export function useBoardPlace(
       return block != null && block.getBoundingClientRect().bottom > edge
     }
     const flows = ABOVE.some(shows)
-    if (!flows && !shows(scroller.querySelector(ROW) == null ? TABLE : ROW))
-      return
+    const inPool = shows(TABLE)
+    const atRows = scroller.querySelector(ROW) != null && !shows(ROW)
+    if (!flows && inPool && atRows) return
+    const still = inPool ? node : scroller.querySelector(SETTINGS)
     const goOn = holdScrollAnchoring(scroller)
-    const letGo = flows
-      ? undefined
-      : holdAnchor(scroller, node, { ms: HOLD_MS })
+    const letGo =
+      flows || still == null
+        ? undefined
+        : holdAnchor(scroller, still, { ms: HOLD_MS })
     const timer = setTimeout(() => {
       release.current?.()
     }, HOLD_MS)
