@@ -891,7 +891,10 @@ export async function openPhone(
       built = builder
       static duration = (): unknown => builder
     },
-    LinearTransition: builder,
+    LinearTransition: class {
+      built = builder
+      static duration = (): unknown => builder
+    },
     useSharedValue: (initial: unknown) =>
       React.useState(() => shared(initial))[0],
     useDerivedValue: useRead,

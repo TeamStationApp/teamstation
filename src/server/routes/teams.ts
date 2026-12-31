@@ -1301,6 +1301,10 @@ export function teamRoutes(
         return
       }
 
+      // Before the lines: a build that lands between the two then marks its
+      // own lines pending, which costs a reader one more read. The other way
+      // round it would mark the lines it replaced as built.
+      const stats = await gameStatsStatus(db, gameId)
       const [gameRows, rules, teamLines] = await boxScoreStatReads(db, gameId)
       const rows = withGameRules(gameRows, rules.byGame)
       const names = await publicNames(
@@ -1392,7 +1396,7 @@ export function teamRoutes(
           standsFor: standsFor.get(line.userId) ?? null
         })),
         pitching,
-        stats: await gameStatsStatus(db, gameId),
+        stats,
         statFlags: rules.statFlags,
         teamLines
       })

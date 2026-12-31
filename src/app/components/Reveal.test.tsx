@@ -39,6 +39,7 @@ import { FieldRowsCard } from './FieldRowsCard'
 import { InPlaceFade } from './InPlaceFade'
 import {
   EASE_OUT,
+  END_SLIDE,
   ENDS_EARLY,
   fromFirstFrame,
   useMovedFade,
@@ -2729,12 +2730,14 @@ describe('useLeaving', () => {
 describe('useSlidAcross', () => {
   function Across({
     beside,
+    held,
     seen
   }: {
     beside: string
+    held?: 'start' | 'end'
     seen: (moved: BaseAnimationBuilder | undefined) => void
   }): React.ReactElement {
-    const moved = useSlidAcross(beside)
+    const moved = useSlidAcross(beside, held)
     useLayoutEffect(() => {
       seen(moved)
     })
@@ -2770,6 +2773,22 @@ describe('useSlidAcross', () => {
     }
     expect(seen.length).greaterThan(4)
     expect(seen.every(moved => moved != null)).equals(true)
+  })
+
+  it('slides one held to its end edge by that edge on a phone', async () => {
+    const os = Platform.OS
+    const seen: Array<BaseAnimationBuilder | undefined> = []
+    Platform.OS = 'android'
+    try {
+      for (const held of ['start', 'end'] as const)
+        await render(
+          <Across beside="" held={held} seen={now => seen.push(now)} />
+        )
+    } finally {
+      Platform.OS = os
+    }
+    expect(seen[0]).not.equals(END_SLIDE)
+    expect(seen.at(-1)).equals(END_SLIDE)
   })
 })
 

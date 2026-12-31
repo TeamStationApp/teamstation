@@ -12,8 +12,8 @@ import {
 
 import { transitionOf } from '../../test/handbackTransition'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { ContentEase } from './contentEase'
-import { PillBand, PinnedContent } from './PinnedBands'
+import { ContentEase, type EaseContent } from './contentEase'
+import { CardBand, PillBand, PinnedContent } from './PinnedBands'
 import { holdHeaderGlass, markPinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
 import { TabPages } from './TabPages'
@@ -95,6 +95,31 @@ describe('pinned content in pill pages', function () {
     seen.length = 0
     AccessibilityInfo.isReduceMotionEnabled = query
     AccessibilityInfo.addEventListener = subscribe
+  })
+
+  it('has the head told of what eases in the card band as of what eases in the content', async function () {
+    const heard: Array<EaseContent | undefined> = []
+    function Box(): null {
+      heard.push(React.useContext(ContentEase))
+      return null
+    }
+    const ease: EaseContent = () => undefined
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <CardBand part={{ style: {}, ease }}>
+            <Box />
+          </CardBand>
+          <PinnedContent part={{ ease }}>
+            <Box />
+          </PinnedContent>
+        </ThemeProvider>
+      )
+    })
+    expect(heard).deep.equals([ease, ease])
   })
 
   it('reports where it sits in the column, and again when its page moves', async function () {
