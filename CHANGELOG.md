@@ -95,6 +95,7 @@
 - fixed: On Android, a screen reader starts on the device approval dialog's heading and reads each of its lines in turn
 - fixed: Notifications says a list is empty below the reason its last request could not be answered
 - fixed: Notifications and a single notice draw all their text in the app's font, and so does the line a long list shows when its next page cannot load
+- fixed: Leave in a team's settings, and the other actions at the end of a row such as Unblock, stand on the middle of their row instead of at its top; Remove beside a date window or a blackout date stays at the top, where it holds still as its row grows
 - fixed: Team, League and Division management in settings have a line between their rows
 - fixed: A badge in a list row, such as League admin in a division's People, sits on the middle of its row instead of at the top
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size
