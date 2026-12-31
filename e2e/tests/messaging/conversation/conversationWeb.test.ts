@@ -15,7 +15,12 @@ import type {
 } from '../../../core/networkLog'
 import { BlockedError } from '../../../core/result'
 import {
+  fingerSwipe,
   pageRequests,
+  type PointerSteps,
+  signInInPage,
+  submitWhileBusy,
+  textPoint,
   type WebFrame,
   type WebSteps,
   webSteps,
@@ -419,6 +424,127 @@ describe('conversationWeb: a browser page through Mason', function () {
     expect(error).instanceOf(BlockedError)
     expect(error.message).contains('mason-gap:browser-init-script: mason#80')
     expect(sent).deep.equals([])
+  })
+
+  it('strokes a touch page with a finger, clear of its bars', async function () {
+    for (const [direction, start, end] of [
+      ['DOWN', 253, 591],
+      ['UP', 591, 253]
+    ] as const) {
+      const calls: Array<[string, Json]> = []
+      const call = (name: string) => async (at: object) => {
+        calls.push([name, { ...at }])
+      }
+      const m: PointerSteps = {
+        pointerDown: call('down'),
+        pointerMove: call('move'),
+        pointerUp: call('up')
+      }
+      await fingerSwipe(m, TOUCH, { direction, duration: 8 })
+      const at = (y: number): Json => ({ x: 195, y, pointerType: 'touch' })
+      expect(calls[0]).deep.equals(['down', at(start)])
+      expect(calls.at(-2)).deep.equals(['move', at(end)])
+      expect(calls.at(-1)).deep.equals(['up', { pointerType: 'touch' }])
+      expect(
+        calls.map(([name]) => name).filter(name => name === 'move')
+      ).length(8)
+    }
+  })
+
+  it('submits the refused form again, though its field let go of the keyboard', async function () {
+    // The steps' own waits, of one to two seconds before each press.
+    this.timeout(15_000)
+    // The app's own field: one line, which blurs at the Enter that submits it.
+    document.body.innerHTML =
+      '<input type="password"><p>Password verification is busy. Please try again</p>'
+    Object.defineProperty(document.body, 'innerText', {
+      configurable: true,
+      get: () => document.body.textContent
+    })
+    const field = document.querySelector('input')!
+    let sent = 0
+    const m = {
+      pressKey: async ({ key }: { key: string }) => {
+        expect(key).equals('ENTER')
+        if (document.activeElement !== field) return
+        field.blur()
+        // Refused once more, then signed in.
+        if (++sent === 2) document.body.innerHTML = '<p>Chat</p>'
+      }
+    }
+    const ui = {
+      dom: async (script: string) =>
+        signInInPage(script.endsWith('(true)')) as unknown as Json
+    }
+    try {
+      const { submitWhileBusy: again } = webSteps(
+        m as unknown as MaestroDevice,
+        ui as unknown as Page['ui'],
+        TOUCH,
+        () => {}
+      )
+      expect(await again()).equals(2)
+      expect(sent).equals(2)
+      expect(signInInPage(true)).deep.equals({
+        form: false,
+        busy: false,
+        focused: false
+      })
+    } finally {
+      delete (document.body as unknown as Json).innerText
+      document.body.innerHTML = ''
+    }
+  })
+
+  it('starts a stroke where it is told, on text under no button', async function () {
+    const ys: unknown[] = []
+    const at = async (point: { y?: number }): Promise<void> => {
+      ys.push(point.y)
+    }
+    const m: PointerSteps = {
+      pointerDown: at,
+      pointerMove: at,
+      pointerUp: async () => {}
+    }
+    const start = await textPoint({ dom: async () => ({ x: 120, y: 169 }) })
+    await fingerSwipe(m, TOUCH, { direction: 'DOWN', duration: 8 }, start)
+    expect(ys[0]).equals(169)
+    expect(ys.at(-1)).equals(507)
+    expect(
+      (await failure(textPoint({ dom: async () => ({}) }))).message
+    ).contains('under no button required')
+  })
+
+  it('submits a sign-in again only while the API refuses it as busy', async function () {
+    const run = async (answers: Json[]): Promise<[number, number]> => {
+      let submitted = 0
+      let read = 0
+      const again = await submitWhileBusy(
+        {
+          dom: async () => answers[Math.min(read++, answers.length - 1)]
+        },
+        async () => {
+          submitted++
+        },
+        { budgetMs: 200, pauseMs: 4 }
+      )
+      return [again, submitted]
+    }
+    const busy = { form: true, busy: true, focused: true }
+    const elsewhere = { form: true, busy: true, focused: false }
+    const waiting = { form: true, busy: false }
+    const gone = { form: false, busy: false }
+    expect(await run([gone])).deep.equals([0, 0])
+    expect(
+      await run([busy, busy, waiting, busy, busy, waiting, gone])
+    ).deep.equals([2, 2])
+    // Signed in, or no longer refused, by the end of the wait: no press.
+    expect(await run([busy, gone])).deep.equals([0, 0])
+    expect(await run([busy, waiting, gone])).deep.equals([0, 0])
+    // An Enter outside the field sends nothing, so none is pressed or counted.
+    expect(await run([busy, elsewhere, gone])).deep.equals([0, 0])
+    // Another refusal keeps the form up: nothing is sent again.
+    expect(await run([waiting])).deep.equals([0, 0])
   })
 
   describe('pageRequests', function () {
