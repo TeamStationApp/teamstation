@@ -14,6 +14,7 @@ import {
 import type { WallAnchor } from '../../../common/wallTimeline'
 import { onSteadyClock, steadily } from '../../../test/steadyClock'
 import { ThemeProvider } from '../../theme/ThemeContext'
+import { LIVE_DELAY_SEC } from '../liveDelay'
 import { NativeVideoHandle } from '../nativeVideoHandle'
 import { setTracing } from '../playerTrace'
 import { endLanding, setLander, startLanding } from '../seekLanding'
@@ -4815,14 +4816,15 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     expect(tiles.B.paused).equals(true)
     expect(tiles.B.currentTime).closeTo(151 + 0.5 - SEEKABLE_SLACK_SEC, 1e-9)
 
-    // The game passes it before it is ready: sent on by the doubled fitted
-    // lead, not JOIN_LEAD_SEC's.
+    // The game passes it before it is ready, and its footage reaches a
+    // little further: sent on by all the room there now is, not by twice the
+    // lead it was cut to.
     tiles.B.readyState = 2
     bEnd = 153
     tiles.A.currentTime = 151.75
     await wait(150)
     expect(tiles.B.paused).equals(true)
-    expect(tiles.B.currentTime).closeTo(151.75 + 2 * 0.25, 1e-9)
+    expect(tiles.B.currentTime).closeTo(153 - SEEKABLE_SLACK_SEC, 1e-9)
 
     // Again, with no game to follow: started after the fitted lead.
     tiles.B.readyState = 4
@@ -4846,23 +4848,28 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     tiles.A.currentTime = 151
     tiles.B.currentTime = 148
     bEnd = 151 + SEEKABLE_SLACK_SEC
-    // Its seek does not land when the game passes it, nor for a while.
+    // Its seek does not land when the game passes it, nor for longer than a
+    // seek's own grace: a phone's player says it is not ready all that time.
     tiles.B.seeking = true
     await nextLook()
     expect(tiles.B.paused).equals(true)
     expect(tiles.B.currentTime).closeTo(151, 1e-9)
+    tiles.B.readyState = 2
 
     const sent = seeksOf(tiles.B)
-    for (const at of [151.5, 152, 152.5]) {
+    const held = tiles.A.pauses
+    for (const at of [151.5, 152, 152.5, 153]) {
       tiles.A.currentTime = at
       bEnd = at + SEEKABLE_SLACK_SEC
-      await wait(150)
+      await wait(600)
     }
     expect(sent, 'never sent again').deep.equals([])
     expect(tiles.B.paused).equals(true)
+    expect(tiles.A.pauses, 'A plays on').equals(held)
 
     // It lands: started from where it stands.
     tiles.B.seeking = false
+    tiles.B.readyState = 4
     await wait(150)
     expect(tiles.B.paused).equals(false)
     expect(sent).deep.equals([])
@@ -4904,13 +4911,18 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     await nextLook()
     expect(tiles.B.paused).equals(true)
     expect(tiles.B.currentTime).closeTo(151, 1e-9)
-    tiles.A.currentTime = 152
+    tiles.B.readyState = 2
+    playOn(tiles)
     const sent = seeksOf(tiles.B)
+    const held = tiles.A.pauses
     await wait(500)
     expect(sent, 'left to the seek it has').deep.equals([])
-    await wait(JOIN_RESEND_MS)
-    expect(sent.length, 'sent once more, not on every poll').equals(1)
-    expect(sent[0]).closeTo(152, 1e-9)
+    await until(() => sent.length > 0, JOIN_RESEND_MS)
+    expect(sent.length, 'sent once more').equals(1)
+    expect(sent[0]).closeTo(tiles.A.currentTime, 0.1)
+    await wait(1000)
+    expect(sent.length, 'not on every poll').equals(1)
+    expect(tiles.A.pauses, 'A plays on').equals(held)
   })
 
   it('gives a join its whole lead where the tile’s seekable end has gone quiet (U16a)', async function () {
@@ -5081,6 +5093,29 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     expect(mc().tiles.B?.parked ?? null, 'B is not left behind').equals(null)
     expect(tiles.B.currentTime).lessThan(280)
     expect(tiles.B.currentTime).equals(tiles.A.currentTime)
+  })
+
+  it('drags a live game to live from behind a camera that has stopped (U20)', async function () {
+    this.timeout(12_000)
+    // B is still listed live, its footage stopped at 100 s; the viewer is
+    // behind that, at 50 s.
+    const { mc, tiles } = await livePhones({ A: 300, B: 100 }, 50)
+    playOn(tiles)
+    await ticks(1)
+    const live = T0 + 300_000 - LIVE_DELAY_SEC * 1000
+    for (const final of [false, false, true]) {
+      await act(async () => {
+        mc().scrub(T0 + 298_000, final)
+      })
+      // There, or as far past it as the grid has played since.
+      expect(mc().atWallMs, 'the bar, at the live point').within(
+        live,
+        live + 1000
+      )
+      await wait(300)
+    }
+    expect(tiles.A.currentTime).within(255, 257)
+    expect(mc().tiles.B?.parked, 'B has no footage there').equals('notYet')
   })
 
   /**
@@ -5274,6 +5309,52 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     expect(tiles.A.pauses, 'not within the grace').equals(held)
     await until(() => tiles.A.paused, (JOIN_LEAD_SEC + LANDING_LATE_SEC) * 1000)
     expect(tiles.A.paused).equals(true)
+  })
+
+  it('leaves a tile its capped join started 1.4 s behind to speed, and joins it again only once its footage gives it the lead (U24)', async function () {
+    this.timeout(20_000)
+    let roomSec = 100
+    let gameSec = (): number => 150
+    const { tiles } = await live({
+      A: () => 1000,
+      // A hair slower than the game, so its room never grows by a rounding.
+      B: () => gameSec() + roomSec - (gameSec() - 150) / 1000
+    })
+    gameSec = () => tiles.A.currentTime
+    playOn(tiles)
+    await ticks(1)
+    const sent = seekTakes(tiles.B, 1500)
+    // Far out, with footage a tenth of a second past the join's slack.
+    playing = true
+    tiles.B.currentTime = tiles.A.currentTime - 3
+    playing = false
+    roomSec = SEEKABLE_SLACK_SEC + 0.1
+    await until(() => tiles.B.paused, 1500)
+    expect(tiles.B.paused).equals(true)
+    const held = tiles.A.pauses
+    await until(() => !tiles.B.paused, 3000)
+    expect(tiles.B.paused).equals(false)
+    expect(tiles.A.currentTime - tiles.B.currentTime).within(1.3, 1.6)
+    expect(sent.length).equals(1)
+    // Look after look: never sought or stopped again, and closing by speed.
+    for (let look = 0; look < 4; look++) {
+      await nextLook()
+      expect(sent.length, `look ${look}`).equals(1)
+      expect(tiles.B.paused, `look ${look}`).equals(false)
+      expect(tiles.B.playbackRate, `look ${look}`).greaterThan(1)
+    }
+    expect(tiles.A.currentTime - tiles.B.currentTime).lessThan(1)
+    expect(tiles.A.pauses, 'A plays on').equals(held)
+
+    // Out again, with footage to spare now: joined, and lands on the game.
+    roomSec = 100
+    playing = true
+    tiles.B.currentTime = tiles.A.currentTime - 2.2
+    playing = false
+    await until(() => tiles.B.paused, 1500)
+    expect(sent.length).equals(2)
+    await until(() => !tiles.B.paused, 3000)
+    expect(tiles.A.currentTime - tiles.B.currentTime).lessThan(0.2)
   })
 
   it('puts a tile still joining back on the moment as slow motion begins (U25)', async function () {
