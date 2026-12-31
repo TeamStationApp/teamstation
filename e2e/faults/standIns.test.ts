@@ -8,6 +8,7 @@ import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 import WebSocket from 'ws'
 
+import { validateRecap } from '../../src/common/gameRecap'
 import { googlePlaces } from '../../src/server/location/googlePlaces'
 import { speechSettings } from '../../src/server/replay/speech'
 import { asServerConfig } from '../../src/server/serverConfigSchema'
@@ -126,6 +127,135 @@ describe('the stack stand-ins', function () {
     expect(
       (await call(`${served.url}/__e2e/model/script`, 'PUT', { no: 1 })).status
     ).equals(400)
+  })
+
+  it('says which models it does not know, fails the slug check and answers again, and counts tokens by length', async function () {
+    const base = standIns.model.baseUrl
+    const set = async (route: string, body: unknown): Promise<any> =>
+      await call(`${served.url}/__e2e/model/${route}`, 'PUT', body)
+    const slug = async (id: string): Promise<number> =>
+      (await call(`${base}/models/${id}`, 'GET')).status
+    const ask = {
+      model: 'claude-demo-1',
+      max_tokens: 100,
+      tools: [{ name: 'lookup' }],
+      messages: [{ role: 'user', content: 'Hello' }]
+    }
+
+    expect((await set('unknown', ['claude-demo-2'])).status).equals(200)
+    expect(await slug('claude-demo-1')).equals(200)
+    expect(await slug('claude-demo-2')).equals(404)
+    // Nor does it answer a message for one.
+    expect(
+      (
+        await call(`${base}/messages`, 'POST', {
+          ...ask,
+          model: 'claude-demo-2'
+        })
+      ).status
+    ).equals(404)
+
+    expect((await set('slugCheck', { status: 503 })).status).equals(200)
+    expect(await slug('claude-demo-1')).equals(503)
+    expect((await call(`${base}/messages`, 'POST', ask)).status).equals(200)
+    await set('slugCheck', { status: null })
+    await set('unknown', [])
+    expect(await slug('claude-demo-2')).equals(200)
+
+    const counted = async (): Promise<number> =>
+      (await call(`${base}/messages/count_tokens`, 'POST', ask)).body
+        .input_tokens
+    const fixed = await counted()
+    const { characters } = standIns.model.calls.at(-1)!
+    expect((await set('tokens', 2)).body).deep.equals({ perCharacter: 2 })
+    expect(await counted()).equals(characters! * 2)
+    expect(
+      (await call(`${base}/messages`, 'POST', ask)).body.usage.input_tokens
+    ).equals(characters! * 2)
+    await set('tokens', null)
+    expect(await counted()).equals(fixed)
+
+    for (const [route, body] of [
+      ['unknown', 'claude-demo-2'],
+      ['unknown', [5]],
+      ['slugCheck', { status: 200 }],
+      ['slugCheck', {}],
+      ['tokens', 0],
+      ['tokens', '2']
+    ] as const)
+      expect((await set(route, body)).status, route).equals(400)
+  })
+
+  it('holds, releases, fails and scripts the recaps, listing each as it arrives', async function () {
+    const route = `${served.url}/__e2e/model/recap`
+    const game = {
+      date: 'June 6, 2026',
+      away: { name: 'Owls', score: 1 },
+      home: { name: 'Hawks', score: 2 },
+      plays: [{ play: 4, text: 'Casey B singled.' }]
+    }
+    const ask = async (): Promise<{ status: number; body: any }> =>
+      await call(`${standIns.model.baseUrl}/messages`, 'POST', {
+        model: 'claude-test',
+        messages: [{ role: 'user', content: JSON.stringify(game) }],
+        output_config: { format: { type: 'json_schema' } }
+      })
+    const recaps = async (): Promise<any[]> =>
+      (await call(`${served.url}/__e2e/model/calls`, 'GET')).body.calls.filter(
+        (one: any) => one.recap != null
+      )
+    const written = (answer: { body: any }): any =>
+      JSON.parse(answer.body.content[0].text)
+    const { requests } = standIns.model.totals()
+
+    // By default, a recap of the game given, which the app would take.
+    const document = written(await ask())
+    expect(document.headline).equals('Owls 1, Hawks 2')
+    expect(
+      validateRecap(document, { dateLine: game.date, plays: new Set([4]) })
+    ).deep.equals(document)
+
+    // Held: on the list, and not answered until it is released.
+    expect((await call(route, 'PUT', { hold: true })).body).deep.equals({
+      hold: true
+    })
+    let answered = false
+    const held = ask().then(answer => {
+      answered = true
+      return answer
+    })
+    while ((await recaps()).length < 2)
+      await new Promise(resolve => setTimeout(resolve, 5))
+    expect((await recaps())[1]).deep.include({
+      model: 'claude-test',
+      recap: game
+    })
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(answered).equals(false)
+    expect((await call(route, 'DELETE')).body).deep.equals({ released: true })
+    expect(written(await held)).deep.equals(document)
+
+    // Failed, by status or by why it stopped, and scripted.
+    await call(route, 'PUT', { fail: 503 })
+    expect((await ask()).status).equals(503)
+    await call(route, 'PUT', { fail: 'refusal' })
+    expect((await ask()).body.stop_reason).equals('refusal')
+    await call(route, 'PUT', { document: { headline: 'Mine' } })
+    expect(written(await ask())).deep.equals({ headline: 'Mine' })
+    await call(route, 'DELETE')
+    expect(written(await ask())).deep.equals(document)
+
+    // A recap's tokens are not Tess's to add up.
+    expect(standIns.model.totals().requests).equals(requests)
+    for (const wrong of [
+      undefined,
+      [1],
+      { hold: 1 },
+      { fail: 200 },
+      { fail: true },
+      { held: true }
+    ])
+      expect((await call(route, 'PUT', wrong)).status).equals(400)
   })
 
   it('hears its sentence for each utterance, and counts each one begun', async function () {
@@ -512,11 +642,11 @@ describe('the scripted Places answers', function () {
 })
 
 describe('the stack config', function () {
-  it('points Places, Tess and dictation at the stand-ins, and keeps the rest', function () {
+  it('points Places, Tess, recaps and dictation at the stand-ins, and keeps the rest', function () {
     const config = standInConfig(
       {
         sessionSecret: 's',
-        tess: { model: 'claude-sonnet-5-5' },
+        tess: { cacheHours: 1 },
         dictation: { model: 'grok-4.3' }
       },
       '127.0.0.1:9300'
@@ -527,7 +657,13 @@ describe('the stack config', function () {
       baseUrl: 'http://127.0.0.1:9300'
     })
     expect(config.tess).deep.equals({
-      model: 'claude-sonnet-5-5',
+      cacheHours: 1,
+      apiKey: 'stub',
+      baseUrl: 'http://127.0.0.1:9301/v1'
+    })
+    // Which model is a setting in the database, never a stack's file.
+    expect(config.tess).not.have.property('model')
+    expect(config.recap).deep.equals({
       apiKey: 'stub',
       baseUrl: 'http://127.0.0.1:9301/v1'
     })

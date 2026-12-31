@@ -247,6 +247,24 @@ export const enUs = {
   plan_delete: 'Delete',
   game_replay: 'Replay',
   game_live: 'Live',
+  /** A final game's first pill: what was written of it. */
+  game_recap: 'Recap',
+  /** A non-member's Recap, in place of the article. */
+  recap_members_only:
+    'You need to be a member of one of these teams to read the game recap.',
+  /** The same once a membership request has been sent. */
+  recap_members_after_request:
+    'A team administrator will review your request. Recaps become available after approval.',
+  recap_loading: 'Loading recap',
+  /** Under the spinner while the recap is being written. */
+  recap_waiting: 'Waiting for recap',
+  /** The server gave up writing it. */
+  recap_failed: 'The recap could not be written.',
+  /** The Recap section when its read failed, above Try again. */
+  recap_unavailable: 'The recap could not be loaded.',
+  recap_retry: 'Try again',
+  /** Read out while a tapped sentence's video is awaited. */
+  recap_clip_loading: 'Loading video',
   /** A game's pill for its stream of plays, after Videos. */
   game_plays: 'Plays',
   /** A non-member's Plays tab, in place of the stream. */
@@ -1701,6 +1719,7 @@ export const enUs = {
   tess_attach_file: 'File',
   tess_attach_remove: 'Remove %s',
   tess_attach_described: '%s (described)',
+  tess_attach_undescribed: '%s (no longer readable)',
   tess_attaching: 'Attaching…',
   tess_drop_here: 'Drop files here',
   tess_choose_files: 'Choose files',
@@ -1751,7 +1770,17 @@ export const enUs = {
   tess_step_reading_chat: 'Reading %s',
   tess_step_running: '%s, in progress',
   tess_step_done: '%s, done',
-  tess_step_failed: '%s, failed'
+  tess_step_failed: '%s, failed',
+  /** The Anthropic models section of a node administrator's settings. */
+  node_models_title: 'AI models',
+  node_models_hint:
+    'Which Anthropic model, by its slug, Tess answers with and game recaps are written with, and how much of a conversation Tess keeps before she shortens it. A change applies from the next question or recap. An empty field uses the default it shows.',
+  node_models_save: 'Save AI models',
+  node_models_saved: 'Saved.',
+  node_models_failed: 'The AI models could not be saved. Retry.',
+  /** After a save whose slugs, listed here, Anthropic could not be asked about. */
+  node_models_unchecked:
+    'Could not be checked with Anthropic, so check the spelling: %s.'
 }
 
 export type StringKey = keyof typeof enUs

@@ -37872,6 +37872,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/ChangeFade.tsx",
         "src/app/screens/PublicTeamContent.tsx",
         "src/app/screens/GameScreen.tsx",
         "src/app/screens/LoginScreen.tsx",
@@ -37930,6 +37932,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/ChangeFade.tsx",
         "src/app/screens/PublicTeamContent.tsx",
         "src/app/screens/GameScreen.tsx",
         "src/app/screens/LoginScreen.tsx",
@@ -37988,6 +37992,8 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/ChangeFade.tsx",
         "src/app/screens/PublicTeamContent.tsx",
         "src/app/screens/GameScreen.tsx",
         "src/app/screens/LoginScreen.tsx",
@@ -44715,6 +44721,174 @@
       "manual": false,
       "spec": "platform/node-admin/jev-key",
       "file": "e2e/tests/platform/node-admin/jev-key.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/model-settings#blank-is-default",
+      "title": "A node administrator chooses the Anthropic models, which the next question to Tess and the next recap use",
+      "kind": "e2e",
+      "covers": [
+        "src/common/modelSettings.ts",
+        "src/server/modelSettings.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/routes/tess.ts",
+        "src/server/recap/worker.ts",
+        "src/server/tess/compaction.ts",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/sponsors/SponsorSampleUpload.tsx",
+        "src/app/components/PickerDialog.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/node-admin/model-settings",
+      "file": "e2e/tests/platform/node-admin/model-settings.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/model-settings#messages-ease",
+      "title": "A node administrator chooses the Anthropic models, which the next question to Tess and the next recap use",
+      "kind": "e2e",
+      "covers": [
+        "src/common/modelSettings.ts",
+        "src/server/modelSettings.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/routes/tess.ts",
+        "src/server/recap/worker.ts",
+        "src/server/tess/compaction.ts",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/sponsors/SponsorSampleUpload.tsx",
+        "src/app/components/PickerDialog.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/node-admin/model-settings",
+      "file": "e2e/tests/platform/node-admin/model-settings.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/model-settings#next-request-uses-it",
+      "title": "A node administrator chooses the Anthropic models, which the next question to Tess and the next recap use",
+      "kind": "e2e",
+      "covers": [
+        "src/common/modelSettings.ts",
+        "src/server/modelSettings.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/routes/tess.ts",
+        "src/server/recap/worker.ts",
+        "src/server/tess/compaction.ts",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/sponsors/SponsorSampleUpload.tsx",
+        "src/app/components/PickerDialog.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/node-admin/model-settings",
+      "file": "e2e/tests/platform/node-admin/model-settings.e2e.ts"
+    },
+    {
+      "id": "platform/node-admin/model-settings#unknown-slug",
+      "title": "A node administrator chooses the Anthropic models, which the next question to Tess and the next recap use",
+      "kind": "e2e",
+      "covers": [
+        "src/common/modelSettings.ts",
+        "src/server/modelSettings.ts",
+        "src/server/routes/nodeAdministration.ts",
+        "src/server/routes/tess.ts",
+        "src/server/recap/worker.ts",
+        "src/server/tess/compaction.ts",
+        "src/app/screens/NodeSettingsCard.tsx",
+        "src/app/sponsors/SponsorSampleUpload.tsx",
+        "src/app/components/PickerDialog.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "platform/node-admin/model-settings",
+      "file": "e2e/tests/platform/node-admin/model-settings.e2e.ts"
     },
     {
       "id": "platform/node-admin/radar-window-safari#node-radar-window",
@@ -52612,6 +52786,446 @@
       "sendsNoMail": true,
       "spec": "playback/player-layouts/web-player",
       "file": "e2e/tests/playback/player-layouts/web-player.e2e.ts"
+    },
+    {
+      "id": "playback/recap/pinned-clip#recovers",
+      "title": "A recap's sentence plays its play in a video under the pills while the text scrolls",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/RecapPlayer.tsx",
+        "src/app/screens/RecapPeg.tsx",
+        "src/app/screens/RecapPeg.native.tsx",
+        "src/app/screens/recapPegProps.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/player/PictureState.tsx",
+        "src/app/player/PlayerSurface.tsx",
+        "src/app/player/ZoneIcons.tsx",
+        "src/app/components/PinnedBands.tsx",
+        "src/app/components/usePinnedHead.ts",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/scrollAnchoring.ts",
+        "src/server/recap/clips.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/recap/pinned-clip",
+      "file": "e2e/tests/playback/recap/pinned-clip.e2e.ts"
+    },
+    {
+      "id": "playback/recap/pinned-clip#sideways",
+      "title": "A recap's sentence plays its play in a video under the pills while the text scrolls",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/RecapPlayer.tsx",
+        "src/app/screens/RecapPeg.tsx",
+        "src/app/screens/RecapPeg.native.tsx",
+        "src/app/screens/recapPegProps.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/player/PictureState.tsx",
+        "src/app/player/PlayerSurface.tsx",
+        "src/app/player/ZoneIcons.tsx",
+        "src/app/components/PinnedBands.tsx",
+        "src/app/components/usePinnedHead.ts",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/scrollAnchoring.ts",
+        "src/server/recap/clips.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/recap/pinned-clip",
+      "file": "e2e/tests/playback/recap/pinned-clip.e2e.ts"
+    },
+    {
+      "id": "playback/recap/pinned-clip#switch-clip",
+      "title": "A recap's sentence plays its play in a video under the pills while the text scrolls",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/RecapPlayer.tsx",
+        "src/app/screens/RecapPeg.tsx",
+        "src/app/screens/RecapPeg.native.tsx",
+        "src/app/screens/recapPegProps.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/player/PictureState.tsx",
+        "src/app/player/PlayerSurface.tsx",
+        "src/app/player/ZoneIcons.tsx",
+        "src/app/components/PinnedBands.tsx",
+        "src/app/components/usePinnedHead.ts",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/scrollAnchoring.ts",
+        "src/server/recap/clips.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/recap/pinned-clip",
+      "file": "e2e/tests/playback/recap/pinned-clip.e2e.ts"
+    },
+    {
+      "id": "playback/recap/pinned-clip#tap-plays-clip",
+      "title": "A recap's sentence plays its play in a video under the pills while the text scrolls",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/RecapPlayer.tsx",
+        "src/app/screens/RecapPeg.tsx",
+        "src/app/screens/RecapPeg.native.tsx",
+        "src/app/screens/recapPegProps.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/player/PictureState.tsx",
+        "src/app/player/PlayerSurface.tsx",
+        "src/app/player/ZoneIcons.tsx",
+        "src/app/components/PinnedBands.tsx",
+        "src/app/components/usePinnedHead.ts",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/scrollAnchoring.ts",
+        "src/server/recap/clips.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/recap/pinned-clip",
+      "file": "e2e/tests/playback/recap/pinned-clip.e2e.ts"
+    },
+    {
+      "id": "playback/recap/pinned-clip#video-turns-ready",
+      "title": "A recap's sentence plays its play in a video under the pills while the text scrolls",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/RecapPlayer.tsx",
+        "src/app/screens/RecapPeg.tsx",
+        "src/app/screens/RecapPeg.native.tsx",
+        "src/app/screens/recapPegProps.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/player/PictureState.tsx",
+        "src/app/player/PlayerSurface.tsx",
+        "src/app/player/ZoneIcons.tsx",
+        "src/app/components/PinnedBands.tsx",
+        "src/app/components/usePinnedHead.ts",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/scrollAnchoring.ts",
+        "src/server/recap/clips.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ],
+            "codecs": [
+              "h264"
+            ]
+          }
+        },
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/recap/pinned-clip",
+      "file": "e2e/tests/playback/recap/pinned-clip.e2e.ts"
     },
     {
       "id": "playback/recordings/director-take-finish#real-take",
@@ -84496,6 +85110,9 @@
         "src/app/screens/GameScreen.tsx",
         "src/app/components/pinnedHead.ts",
         "src/app/components/usePinnedHead*.ts",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
         "src/server/dev/fixtures/playsGame.ts"
       ],
       "stack": "isolated",
@@ -84542,6 +85159,9 @@
         "src/app/screens/GameScreen.tsx",
         "src/app/components/pinnedHead.ts",
         "src/app/components/usePinnedHead*.ts",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
         "src/server/dev/fixtures/playsGame.ts"
       ],
       "stack": "isolated",
@@ -85047,6 +85667,456 @@
       "sendsNoMail": true,
       "spec": "scoring/prior-runner/send-back",
       "file": "e2e/tests/scoring/prior-runner/send-back.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#corrected-score",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/ChangeFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#failed-then-rewritten",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/ChangeFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#members-only",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/ChangeFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#older-final-queued-once",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/ChangeFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#pills-move",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/ChangeFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#read-fails",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/ChangeFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#reopened",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/ChangeFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#tab-rules",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/ChangeFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
+    },
+    {
+      "id": "scoring/recap/final-game#writes-and-shows",
+      "title": "A final game's Recap is written without the scorer waiting, rewritten when the game is corrected, first on the game's page, and for members",
+      "kind": "e2e",
+      "covers": [
+        "src/server/recap/**",
+        "src/server/routes/recap.ts",
+        "src/common/gameRecap.ts",
+        "src/app/screens/useGameRecap.ts",
+        "src/app/screens/GameRecapSection.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/app/screens/eventTabPolicy.ts",
+        "src/app/screens/MembershipAccess.tsx",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/PillTabs.tsx",
+        "src/app/components/stripPlaces.ts",
+        "src/app/components/TabPages.tsx",
+        "src/app/components/ChangeFade.tsx",
+        "src/app/components/Button.tsx",
+        "src/app/components/RadioMark.tsx",
+        "src/server/dev/fixtures/recapGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "recap-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/recap/final-game",
+      "file": "e2e/tests/scoring/recap/final-game.e2e.ts"
     },
     {
       "id": "scoring/return-outs/tag-up-reasons#cancel-keeps-runner-on-first",

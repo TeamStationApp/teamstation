@@ -1,6 +1,7 @@
 import Hls from 'hls.js'
 
 import type { SeekKind } from '../../common/observability/contract'
+import { onExplicitSeek } from './explicitSeek'
 import { watchLivePlaylist } from './livePlaylistWatch'
 import { liveRejoin, REJOIN_GIVE_UP_MS } from './liveRejoin'
 import { observeLiveStalls } from './liveStallDiagnostics'
@@ -646,6 +647,25 @@ export function attachNativeHls(
     }
   }
 
+  // A seek of the viewer's own meanwhile is where the reload goes back to,
+  // read once it is made. A step made before the reload has its metadata,
+  // when the element reads 0, is from the place it goes back to. A grid's
+  // tile is the grid's to put back.
+  const stopExplicitSeek = onExplicitSeek(video, stepSec => {
+    if (!recovering || gridTile) return
+    if (
+      stepSec != null &&
+      resumeAtSec > 0 &&
+      video.readyState < HAVE_METADATA
+    ) {
+      resumeAtSec = Math.max(0, resumeAtSec + stepSec)
+      return
+    }
+    queueMicrotask(() => {
+      resumeAtSec = video.currentTime
+    })
+  })
+
   const giveUp = (): void => {
     if (gaveUp) return
     gaveUp = true
@@ -1011,6 +1031,7 @@ export function attachNativeHls(
 
   return () => {
     held.landing?.stop()
+    stopExplicitSeek()
     stopTracing?.()
     stopDates?.()
     stopWatching?.()

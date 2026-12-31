@@ -1,11 +1,12 @@
 import { HttpError } from '../../common/errors'
+import { modelSettingLabel } from '../../common/modelSettings'
 import type { Property } from '../../common/observability/contract'
 import {
   type ServerSentEvent,
   serverSentEvents
 } from '../../common/serverSentEvents'
 import { emitLog } from '../observability/logging'
-import type { TessSettings } from '../serverConfig'
+import type { AnthropicProvider } from '../serverConfig'
 
 /**
  * Anthropic's Messages API, for Tess: one request per call, over plain
@@ -42,6 +43,18 @@ export const THINKING = {
 } as const
 export const MAX_TOKENS = 8192
 export const DEADLINE_MS = 120000
+/** Said outright, since models differ in what they do when it is not. */
+const EFFORT = { output_config: { effort: 'high' } } as const
+
+/**
+ * What Tess calls the Messages API with. Her model and context size are read
+ * as a question starts (`modelSettings.ts`), and kept for all of its reply.
+ */
+export interface TessSettings extends AnthropicProvider {
+  /** The Anthropic model slug. */
+  model: string
+  contextTokens: number
+}
 
 export interface TextBlock {
   type: 'text'
@@ -185,7 +198,7 @@ export async function createMessage(
       await post(
         settings,
         '/messages',
-        { ...bodyOf(settings, request), max_tokens: MAX_TOKENS },
+        { ...bodyOf(settings, request), ...EFFORT, max_tokens: MAX_TOKENS },
         options,
         log
       )
@@ -234,6 +247,7 @@ export async function streamMessage(
           '/messages',
           {
             ...bodyOf(settings, request),
+            ...EFFORT,
             max_tokens: MAX_TOKENS,
             stream: true
           },
@@ -251,11 +265,12 @@ export async function streamMessage(
         } catch {
           throw gone()
         }
-        if (!response.ok) throw refused(response.status, parse(text), log)
+        if (!response.ok)
+          throw refused(settings, response.status, parse(text), log)
         log.ec = 'invalid'
         throw unreadable()
       }
-      const streamed = streamedAnswer(onEvent, log)
+      const streamed = streamedAnswer(settings, onEvent, log)
       answer = streamed
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
@@ -499,12 +514,17 @@ function lost(wait: Deadline, log: Record<string, Property>): HttpError {
  * error type, and whether it was the request's length or its bytes.
  */
 function refused(
+  settings: TessSettings,
   status: number,
   body: Record<string, unknown> | null,
   log: Record<string, Property>
 ): HttpError {
   const type = errorType(body)
   log.ec = errorClassOf(status)
+  if (status === 404)
+    console.error(
+      `Tess: Anthropic does not know the model slug "${settings.model}". Change "${modelSettingLabel('tessSlug')}" on Node administration.`
+    )
   return new HttpError(
     'unavailable',
     `Tess's model answered ${status} ${type}`,
@@ -541,7 +561,7 @@ async function post(
     }
     log.status = response.status
     const parsed = parse(text)
-    if (!response.ok) throw refused(response.status, parsed, log)
+    if (!response.ok) throw refused(settings, response.status, parsed, log)
     if (parsed == null) {
       log.ec = 'invalid'
       throw unreadable()
@@ -587,6 +607,7 @@ interface StreamedAnswer {
 }
 
 function streamedAnswer(
+  settings: TessSettings,
   onEvent: (event: MessagesStreamEvent) => void,
   log: Record<string, Property>
 ): StreamedAnswer {
@@ -672,7 +693,7 @@ function streamedAnswer(
         return
       case 'error':
         log.status = STREAM_ERROR_STATUS[errorType(event)] ?? 500
-        throw refused(log.status, event, log)
+        throw refused(settings, log.status, event, log)
       default:
       // `ping`, and any event this client does not know yet.
     }
@@ -738,12 +759,20 @@ export function isTooLong(error: unknown): boolean {
 /**
  * Whether `error` is the provider refusing a request for its bytes: 413
  * `request_too_large`, a body over its 32 MB, which pictures reach long
- * before the window.
+ * before the context size.
  */
 export function isTooLarge(error: unknown): boolean {
   return (
     error instanceof HttpError &&
     (error.details as { tooLarge?: unknown } | undefined)?.tooLarge === true
+  )
+}
+
+/** Whether `error` is the provider not knowing the model it was asked for. */
+export function isUnknownModel(error: unknown): boolean {
+  return (
+    error instanceof HttpError &&
+    (error.details as { status?: unknown } | undefined)?.status === 404
   )
 }
 

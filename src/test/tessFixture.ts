@@ -545,8 +545,7 @@ export async function tessFixture(
             settings: withTess
               ? {
                   apiKey: 'test-key-placeholder',
-                  baseUrl: model.baseUrl,
-                  model: 'claude-sonnet-5-5'
+                  baseUrl: model.baseUrl
                 }
               : null,
             origin: () => reads.origin,

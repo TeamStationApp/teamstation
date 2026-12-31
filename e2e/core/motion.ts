@@ -90,18 +90,18 @@ export interface AnalyzeOptions {
   ignore?: Accepted[]
 }
 
-const OPAQUE = 0.95
+export const OPAQUE = 0.95
 /** A text still fading in reads from here on: another in its place is a swap. */
 const READS = 0.5
 /** Unchanged frames a slide may hold between two moves (one drawn at a quarter of the sampler's rate). */
-const HOLD = 3
-const GONE = 0.02
+export const HOLD = 3
+export const GONE = 0.02
 /** Two frames further apart than this can hide most of a fade (the shortest is 80 ms). */
 const SLOW_MS = 45
 const EDGES = ['left', 'top', 'right', 'bottom'] as const
 type Edge = (typeof EDGES)[number]
 
-function edgeOf(b: Box, e: Edge): number {
+export function edgeOf(b: Box, e: Edge): number {
   if (e === 'left') return b[0]
   if (e === 'top') return b[1]
   if (e === 'right') return b[0] + b[2]
@@ -113,7 +113,10 @@ function inViewport(b: Box, v: MotionSamples['viewport']): boolean {
 }
 
 /** Drawn and in the viewport, whatever its opacity. */
-function seen(b: Box | undefined, v: MotionSamples['viewport']): b is Box {
+export function seen(
+  b: Box | undefined,
+  v: MotionSamples['viewport']
+): b is Box {
   return (
     b !== undefined &&
     b[4] > GONE &&
@@ -131,7 +134,7 @@ function inViewShare(b: Box, v: MotionSamples['viewport']): number {
 }
 
 /** Drawn whole, at full strength (or `opacity` at least), in the viewport. */
-function full(
+export function full(
   b: Box | undefined,
   v: MotionSamples['viewport'],
   opacity = OPAQUE
@@ -575,11 +578,24 @@ function groupFlags(flags: MotionFlag[]): MotionFlag[] {
  * animation frame until `__motion.stop()`. Each frame holds only the boxes
  * that changed since the frame before, and the tracks that left. An element
  * whose text or name changes starts a new track that replaces its old one.
+ *
+ * With `painted` it reads each frame after
+ * the page's own resize observers have run, which is where a page puts right
+ * what a resize moved before the browser paints it; without, it reads in the
+ * frame's callback, before them, and takes such a move for one that was drawn.
+ *
+ * `marks` are CSS selectors by label, for what is drawn with no name or words
+ * of its own: each such element is sampled too, under that label.
  */
-export const SAMPLER = `(() => {
+export function samplerOf(
+  painted = false,
+  marks: Record<string, string> = {}
+): string {
+  return `(() => {
   // A sampler left running by an earlier check (one whose action threw) stops first.
   if (window.__motion && window.__motion.halt) window.__motion.halt()
   const ROLES = new Set(['button', 'switch', 'checkbox', 'heading', 'dialog', 'link', 'progressbar', 'img', 'alert', 'tab'])
+  const MARKS = ${JSON.stringify(Object.entries(marks))}
   const ids = new WeakMap()
   const tracks = {}
   const frames = []
@@ -599,6 +615,7 @@ export const SAMPLER = `(() => {
     if (named) return [named.slice(0, 80), leaf, own, own !== '']
     if (own) return [own, leaf, '', true]
     if (role && ROLES.has(role)) return ['[' + role + ']', false, '', false]
+    for (const [label, css] of MARKS) if (el.matches(css)) return [label, false, '', false]
     return null
   }
   const keyOf = (label, content) => label + '\\n' + (content || '')
@@ -736,8 +753,28 @@ export const SAMPLER = `(() => {
     // The viewport is read last so a resize during the frame still counts.
     window.__motion.viewport = { width: vw, height: vh }
   }
-  const loop = () => { if (!running) return; sample(); requestAnimationFrame(loop) }
-  const halt = () => { running = false; observer.disconnect() }
+  // Resized in every frame's callback, so that its observer, the page's
+  // newest, is called in that same frame after the page's own.
+  let probe, late
+  if (${painted}) {
+    probe = document.createElement('div')
+    probe.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none'
+    document.documentElement.append(probe)
+    late = new ResizeObserver(() => { if (running) sample() })
+    late.observe(probe)
+  }
+  const loop = () => {
+    if (!running) return
+    if (probe) probe.style.height = probe.style.height === '1px' ? '2px' : '1px'
+    else sample()
+    requestAnimationFrame(loop)
+  }
+  const halt = () => {
+    running = false
+    observer.disconnect()
+    if (late) late.disconnect()
+    if (probe) probe.remove()
+  }
   window.__motion = {
     tracks, viewport: { width: innerWidth, height: innerHeight },
     sample,
@@ -749,6 +786,7 @@ export const SAMPLER = `(() => {
   }
   requestAnimationFrame(loop)
 })()`
+}
 
 /**
  * What `checkMotion` needs of a puppeteer page, so a unit test can stand in
@@ -827,6 +865,10 @@ export interface CheckOptions extends AnalyzeOptions {
    * its flags.
    */
   stripAlways?: boolean
+  /** Read each frame as it is painted: see `samplerOf` (default false). */
+  painted?: boolean
+  /** Wordless parts to sample too, a selector by label: see `samplerOf`. */
+  marks?: Record<string, string>
 }
 
 export interface MotionReport {
@@ -925,7 +967,8 @@ async function record(
   quietMs: number,
   maxMs: number,
   cdp: CdpLike | undefined,
-  film: boolean
+  film: boolean,
+  sampler: string
 ): Promise<{
   raw: MotionSamples
   at: number
@@ -943,7 +986,7 @@ async function record(
         maxWidth: 480,
         everyNthFrame: 1
       })
-    await page.evaluate(SAMPLER)
+    await page.evaluate(sampler)
     // What the page load, setup or prepare set moving settles first, so the
     // first sampled frame is where everything rests before the action.
     const before = await settle(page, quietMs, maxMs, Date.now())
@@ -1009,7 +1052,8 @@ export async function checkMotion(
     quietMs,
     maxMs,
     cdp,
-    film
+    film,
+    samplerOf(opts.painted, opts.marks)
   )
   const samples: MotionSamples = {
     ...raw,

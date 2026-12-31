@@ -8,8 +8,8 @@
 //
 // Inside `src/app/sponsors/` a relative import resolves to its `.native` twin
 // (`sponsorNativePlugin.mjs`), so the sponsor screens' spec renders them as a
-// phone does. Elsewhere the specs import their `.native` file by its explicit
-// path. The web bundle
+// phone does, and `GameScreen` has the phones' player. Elsewhere the specs
+// import their `.native` file by its explicit path. The web bundle
 // otherwise never resolves a `.native` file, and `npm test`'s one bundle
 // (`build-scoring-tests.mjs`, `*.test.tsx`) would resolve `react-native-video`
 // to its real web component, so these specs are kept out of it by their name.
@@ -26,6 +26,20 @@ import { ASSET_LOADER } from '../src/esbuildLoaders.mjs'
 import { pagedListStandInPlugin } from './pagedListStandInPlugin.mjs'
 import { sponsorNativePlugin } from './sponsorNativePlugin.mjs'
 import { webSettings } from './web-build-settings.mjs'
+
+/** The game page's own player, as a phone has it: its view and its attach. */
+const gamePlayerPlugin = {
+  name: 'game-player-native',
+  setup(build) {
+    build.onResolve({ filter: /\/player\/(VideoView|attachHls)$/ }, args => {
+      if (!args.importer.endsWith('/screens/GameScreen.tsx')) return undefined
+      const extension = args.path.endsWith('VideoView') ? 'tsx' : 'ts'
+      return {
+        path: resolve(args.resolveDir, `${args.path}.native.${extension}`)
+      }
+    })
+  }
+}
 
 /** Every native spec, in a stable order. */
 export function nativeSpecs() {
@@ -47,7 +61,8 @@ export async function buildNativeSpecs(outDir) {
       plugins: [
         ...webSettings.plugins,
         pagedListStandInPlugin(),
-        sponsorNativePlugin()
+        sponsorNativePlugin(),
+        gamePlayerPlugin
       ],
       alias: {
         ...webSettings.alias,

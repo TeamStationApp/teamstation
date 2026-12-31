@@ -1,10 +1,11 @@
 // The real-model evals, `*.models.ts`, which ask Claude, cost money and need
 // an Anthropic key:
 //
-//   npm run test.models
+//   npm run test.models [-- --file <path> [--model <slug>]]
 //
-// runs each one with the command its header gives. The key comes from
-// TS_DICTATION_CONFIG (a file holding
+// runs each one, or the one `--file` names, with the command its header
+// gives. `--model` has Tess's cases ask that Anthropic model. The key comes
+// from TS_DICTATION_CONFIG (a file holding
 // `{ "dictation": { "anthropic": { "apiKey": … } } }`), or from the
 // `anthropic` testing secret the end-to-end runner hands over (run it as
 // `npm run e2e -- exec --secret-names anthropic -- npm run test.models`
@@ -65,9 +66,14 @@ export const MODEL_TESTS = [
     args: [...MOCHA, '--extension', 'ts', '--timeout', '180000']
   },
   {
+    file: 'src/server/recap/recap.models.ts',
+    args: [...MOCHA, '--extension', 'ts', '--timeout', '400000']
+  },
+  {
     file: 'src/server/tess/tess.models.ts',
     args: ['-r', 'sucrase/register', '-r', './scripts/modelUsage.cjs'],
-    config: 'TS_TESS_CONFIG'
+    config: 'TS_TESS_CONFIG',
+    takesModel: true
   }
 ]
 
@@ -149,17 +155,36 @@ export function spendText(spend) {
   return `requests ${spend.requests}, tokens in ${spend.input} out ${spend.output} cache-write ${spend.cacheWrite} cache-read ${spend.cacheRead}, ${usd}`
 }
 
+/** The evals a command line asks for: all, or the one `--file` names. */
+export function chosenTests(argv) {
+  if (argv.length === 0) return MODEL_TESTS
+  const [flag, file, ...rest] = argv
+  const test = MODEL_TESTS.find(each => each.file === file)
+  const [modelFlag, model] = rest
+  const asksModel =
+    test?.takesModel === true &&
+    rest.length === 2 &&
+    modelFlag === '--model' &&
+    /^[A-Za-z0-9]/.test(model)
+  if (flag !== '--file' || test == null || (rest.length > 0 && !asksModel))
+    throw new Error(
+      `usage: npm run test.models [-- --file <path>], with one of:\n${MODEL_TESTS.map(each => `  ${each.file}${each.takesModel === true ? ' [--model <slug>]' : ''}`).join('\n')}`
+    )
+  return [asksModel ? { ...test, extra: rest } : test]
+}
+
 /**
- * Runs every model test and answers a line per file (outcome, file, exit,
- * cases, spend), a total line, each file's result and the exit code.
+ * Runs the model tests given, all of them by default, and answers a line per
+ * file (outcome, file, exit, cases, spend), a total line, each file's result
+ * and the exit code.
  */
-export function runModels(env, secret, run = spawnSync) {
+export function runModels(env, secret, run = spawnSync, tests = MODEL_TESTS) {
   const config = modelConfig(env, secret)
   if (config == null) {
     return {
       code: 2,
       results: [],
-      lines: MODEL_TESTS.map(
+      lines: tests.map(
         test =>
           `skipped\t${test.file}\tno Anthropic key: set TS_DICTATION_CONFIG, or run under the end-to-end runner's exec with the anthropic testing secret`
       )
@@ -171,22 +196,26 @@ export function runModels(env, secret, run = spawnSync) {
     out = mkdtempSync(join(tmpdir(), 'teamstation-model-runs-'))
     const results = []
     let failed = false
-    for (const [at, test] of MODEL_TESTS.entries()) {
+    for (const [at, test] of tests.entries()) {
       let spend = NO_SPEND
       let cases = null
       const once = attempt => {
         const usage = join(out, `${at}-${attempt}-usage.json`)
         const told = join(out, `${at}-${attempt}-cases.json`)
-        const status = run(process.execPath, [...test.args, test.file], {
-          stdio: 'inherit',
-          env: {
-            ...env,
-            TS_DICTATION_CONFIG: config.file,
-            [test.config ?? 'TS_DICTATION_CONFIG']: config.file,
-            TS_MODEL_USAGE: usage,
-            TS_MODEL_CASES: told
+        const status = run(
+          process.execPath,
+          [...test.args, test.file, ...(test.extra ?? [])],
+          {
+            stdio: 'inherit',
+            env: {
+              ...env,
+              TS_DICTATION_CONFIG: config.file,
+              [test.config ?? 'TS_DICTATION_CONFIG']: config.file,
+              TS_MODEL_USAGE: usage,
+              TS_MODEL_CASES: told
+            }
           }
-        }).status
+        ).status
         spend = addSpend(spend, readJson(usage))
         cases = readJson(told)
         return status
@@ -229,8 +258,19 @@ export function settingsSecret(env = process.env) {
 }
 
 if (process.argv[1] != null && process.argv[1].endsWith('testModels.mjs')) {
-  const { code, lines, results } = runModels(process.env, () =>
-    settingsSecret()
+  let tests
+  try {
+    tests = chosenTests(process.argv.slice(2))
+  } catch (error) {
+    // A wrong command line runs nothing, since each eval costs money.
+    process.stderr.write(`${error.message}\n`)
+    process.exit(2)
+  }
+  const { code, lines, results } = runModels(
+    process.env,
+    () => settingsSecret(),
+    spawnSync,
+    tests
   )
   process.stdout.write(`\n${lines.join('\n')}\n`)
   // TS_MODELS_REPORT=<file> keeps each file's result as JSON (no key in it).

@@ -72,7 +72,7 @@ export function useHoldPressable(): React.ComponentType<
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
 /** A `Pressable` that eases to the opacity its `style` gives it. */
-function EasedPressable({
+export function EasedPressable({
   style,
   onPressIn,
   onPressOut,

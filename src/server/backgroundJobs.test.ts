@@ -49,6 +49,10 @@ function recordingJobs(
       ran.push('startSponsorSweeps')
       return child('sponsorSweeps', ran)
     },
+    startRecapWorker: () => {
+      ran.push('startRecapWorker')
+      return child('recapWorker', ran)
+    },
     startPushSender: () => {
       ran.push('startPushSender')
       return child('pushSender', ran)
@@ -84,6 +88,7 @@ describe('startBackgroundJobs', function () {
       'startRosterBumpPrune',
       'startTessClearing',
       'startSponsorSweeps',
+      'startRecapWorker',
       'startPushSender',
       'startStatsBuilder'
     ])
@@ -94,6 +99,7 @@ describe('startBackgroundJobs', function () {
       'stop rsvpReminders SIGTERM',
       'stop umpireDigests SIGTERM',
       'stop sponsorSweeps SIGTERM',
+      'stop recapWorker SIGTERM',
       'stop pushSender SIGTERM',
       'stop statsBuilder SIGTERM'
     ])
@@ -114,6 +120,7 @@ describe('startBackgroundJobs', function () {
       'startRosterBumpPrune',
       'startTessClearing',
       'startSponsorSweeps',
+      'startRecapWorker',
       'startPushSender',
       'startStatsBuilder'
     ])
@@ -153,6 +160,24 @@ describe('startBackgroundJobs', function () {
       ran.length = 0
       await children.stop('SIGTERM')
       expect(ran.includes('stop sponsorSweeps SIGTERM')).equals(enabled)
+    }
+  })
+
+  it('starts the recap worker once, only when on, and stops it with the others', async function () {
+    for (const enabled of [true, false]) {
+      const ran: string[] = []
+      const children = startBackgroundJobs(
+        enabled,
+        recordingJobs(ran, false),
+        OFF,
+        () => undefined
+      )
+      expect(ran.filter(name => name === 'startRecapWorker').length).equals(
+        enabled ? 1 : 0
+      )
+      ran.length = 0
+      await children.stop('SIGTERM')
+      expect(ran.includes('stop recapWorker SIGTERM')).equals(enabled)
     }
   })
 

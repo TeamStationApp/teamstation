@@ -112,10 +112,11 @@ const selected = (): string | null =>
   document.querySelector('[role="tab"][aria-selected="true"]')?.textContent ??
   null
 
+/** The pills that stand, not one still closing its place. */
 const pills = (): string[] =>
-  [...document.querySelectorAll('[role="tab"]')].map(
-    tab => tab.textContent ?? ''
-  )
+  [...document.querySelectorAll('[role="tab"]')]
+    .filter(tab => tab.closest('[aria-hidden="true"]') == null)
+    .map(tab => tab.textContent ?? '')
 
 async function choose(label: string): Promise<void> {
   await act(async () => {
@@ -715,6 +716,9 @@ describe('the Plays tab of a game being scored', function () {
     await send(playEdits(editsBetween(games.start, games.pitched)))
     expect(pills()).not.includes('Plays')
     expect(selected()).equals('Info')
+    // Its section slides out first.
+    for (let look = 0; look < 40 && shown('plays-stream'); look++)
+      await settle(25)
     expect(shown('plays-stream')).equals(false)
     expect(button()).equals(null)
     expect(tabs).deep.equals(['info'])

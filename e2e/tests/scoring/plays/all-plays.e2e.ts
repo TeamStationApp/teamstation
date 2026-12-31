@@ -3,6 +3,7 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { overlayScrollbars } from '../../../rigs/motionSession'
 import {
   eventsReads,
   gamesOf,
@@ -38,6 +39,18 @@ const MASKS = [
   { css: '[data-testid="emblem"]', every: true }
 ]
 
+/**
+ * Also left out where the stream scrolls under them: the glass header and
+ * tab bar, through which the rows' avatars, coloured anew each run, show
+ * blurred.
+ */
+// Measured with these masks on Chrome 158 mesh, 2026-12-27, 3 compares each: worst 44% of the threshold (expanded-line), all in the pill band under the header, left unmasked.
+const UNDER_GLASS = [
+  ...MASKS,
+  { css: '[data-testid="app-header"]' },
+  { css: '[data-testid="tab-bar-platter"]' }
+]
+
 /** The lines of the stream, by their at-bat index, in page order. */
 async function lineIndexes(app: PlaysApp): Promise<number[]> {
   return (await app.testIds(/^plays-line-\d+$/)).map(id =>
@@ -51,7 +64,7 @@ async function lineIndexes(app: PlaysApp): Promise<number[]> {
  * (`Home Run`).
  */
 async function lineOfOutcome(app: PlaysApp, outcome: string): Promise<number> {
-  const index = await app.web.page.evaluate((wanted: string) => {
+  const index = await app.web.web.evaluate((wanted: string) => {
     const line = Array.from(
       document.querySelectorAll('[data-testid^="plays-line-"]')
     ).find(node => {
@@ -83,7 +96,7 @@ interface LineParts {
 }
 
 async function lineParts(app: PlaysApp): Promise<LineParts[]> {
-  return await app.web.page.evaluate(() => {
+  return await app.web.web.evaluate(() => {
     const words = (line: Element, id: string): string | null => {
       const node = line.querySelector(`[data-testid="${id}"]`)
       return node == null ? null : String(node.textContent)
@@ -131,7 +144,7 @@ async function finishedLines(
 
 /** Whether the line can be opened: it has a button. */
 async function opens(app: PlaysApp, atBatIndex: number): Promise<boolean> {
-  return await app.web.page.evaluate(
+  return await app.web.web.evaluate(
     (index: number) =>
       document.querySelector(
         `[data-testid="plays-line-${index}"] [role="button"]`
@@ -142,7 +155,7 @@ async function opens(app: PlaysApp, atBatIndex: number): Promise<boolean> {
 
 /** The line's half, by its key: `top-1`. */
 async function halfOf(app: PlaysApp, atBatIndex: number): Promise<string> {
-  return await app.web.page.evaluate((index: number) => {
+  return await app.web.web.evaluate((index: number) => {
     const line = document.querySelector(`[data-testid="plays-line-${index}"]`)
     const half =
       line == null ? null : line.closest('[data-testid^="plays-half-"]')
@@ -172,7 +185,7 @@ async function finalStream(app: PlaysApp): Promise<void> {
   // A scored game names its fielders.
   expect(parts.some(line => line.detail != null)).equals(true)
   // One line per at-bat, each with a picture or its letters.
-  const emblems = await app.web.page.evaluate(
+  const emblems = await app.web.web.evaluate(
     () =>
       document.querySelectorAll(
         '[data-testid^="plays-line-"] [data-testid="emblem"], [data-testid^="plays-line-"] img'
@@ -180,6 +193,88 @@ async function finalStream(app: PlaysApp): Promise<void> {
   )
   expect(emblems).greaterThanOrEqual(indexes.length)
   expect(await app.testIds(/^plays-latest$/)).deep.equals([])
+}
+
+/** What a line draws in front of its result pill, as the page laid it out. */
+interface LineFace {
+  index: number
+  /** The tile's letters, or null with a picture or with no tile. */
+  letters: string | null
+  /** Whether a picture has loaded in the tile's place. */
+  pictured: boolean
+  /** A circle filled with a colour (always true of a picture). */
+  filledCircle: boolean
+  /** Drawn left of the result pill, and beside it. */
+  beforePill: boolean
+}
+
+async function lineFaces(app: PlaysApp): Promise<LineFace[]> {
+  return await app.web.web.evaluate(() =>
+    Array.from(document.querySelectorAll('[data-testid]'))
+      .filter(node =>
+        /^plays-line-\d+$/.test(String(node.getAttribute('data-testid')))
+      )
+      .map(line => {
+        // The tile, or the picture drawn in its place.
+        const face = line.querySelector('[data-testid="emblem"], img')
+        const pill = line.querySelector('[data-testid="plays-outcome"]')
+        const index = Number(String(line.getAttribute('data-testid')).slice(11))
+        if (face == null || pill == null)
+          return {
+            index,
+            letters: null,
+            pictured: false,
+            filledCircle: false,
+            beforePill: false
+          }
+        const box = face.getBoundingClientRect()
+        const pillBox = pill.getBoundingClientRect()
+        const drawn = box.width > 0 && box.height > 0
+        const picture = face instanceof HTMLImageElement
+        const style = getComputedStyle(face)
+        return {
+          index,
+          letters: picture ? null : String(face.textContent),
+          pictured: picture && face.naturalWidth > 0,
+          filledCircle:
+            picture ||
+            (drawn &&
+              parseFloat(style.borderTopLeftRadius) >= box.width / 2 &&
+              !/^transparent$|, 0\)$/.test(style.backgroundColor)),
+          beforePill:
+            drawn &&
+            box.right <= pillBox.left &&
+            box.top < pillBox.bottom &&
+            box.bottom > pillBox.top
+        }
+      })
+  )
+}
+
+/**
+ * What the goldens cannot hold, since they mask every emblem: each at-bat
+ * line starts with its batter's picture, or two letters on a coloured circle,
+ * left of its result pill. And each half's summary names all four figures.
+ */
+async function facesAndSummaries(app: PlaysApp): Promise<void> {
+  const faces = await lineFaces(app)
+  expect(faces.map(face => face.index)).deep.equals(await lineIndexes(app))
+  for (const face of faces) {
+    const line = `line ${face.index}'s emblem`
+    if (!face.pictured) expect(face.letters, line).match(/^\p{L}{2}$/u)
+    expect(face.filledCircle, `${line} is a coloured circle`).equals(true)
+    expect(face.beforePill, `${line} is left of its result pill`).equals(true)
+  }
+  const summaries = await app.web.web.evaluate(() =>
+    Array.from(
+      document.querySelectorAll('[data-testid^="plays-summary-"]')
+    ).map(node => String(node.textContent))
+  )
+  expect(summaries.length).greaterThan(0)
+  for (const summary of summaries)
+    expect(summary).match(
+      /^Runs: \d+, Hits: \d+, Errors: \d+, Left on base: \d+$/
+    )
 }
 
 export default defineHarness({
@@ -226,13 +321,24 @@ export default defineHarness({
         {
           expect: [{ text: 'Plays', timeout: 60000 }],
           readBack: async () => {
+            // The pills hold only the game's sections: Replay is the
+            // hero's button (dd7199acda).
             expect(await app.pills()).deep.equals([
+              'Recap',
               'Box score',
               'Videos',
               'Plays',
-              'Replay',
               'Info'
             ])
+            expect(
+              await app.web.web.evaluate(() => {
+                const button = document.querySelector(
+                  '[data-testid="game-hero-replay"]'
+                )
+                return button == null ? null : button.getAttribute('aria-label')
+              }),
+              "the hero's Replay button"
+            ).equals('Replay')
           }
         },
         app.m
@@ -242,69 +348,74 @@ export default defineHarness({
       expect(await app.text()).includes(world.ids.awayTeamName)
       // The hero scrolls away and the pills stay pinned under the header.
       const pinned = await app.rect('gameSection')
-      const before = await app.web.page.evaluate(() => {
+      const before = await app.web.web.evaluate(() => {
         const tab = document.querySelector('[role="tab"]')
         return tab == null ? null : tab.getBoundingClientRect().top
       })
-      // Down the stream to its last half.
-      // Centred, so the golden sees the same stretch of the stream each run.
-      await app.m.scrollUntilVisible({
-        element: { text: 'Top 3rd' },
-        centerElement: true
-      })
-      await app.m.waitForAnimationToEnd()
-      const after = await app.web.page.evaluate(() => {
-        const tab = document.querySelector('[role="tab"]')
-        return tab == null ? null : tab.getBoundingClientRect().top
-      })
-      expect(pinned, 'the game section').not.equals(null)
-      expect(before).to.be.a('number')
-      expect(after).to.be.a('number')
-      expect(after!).lessThan(before!)
-      expect(after!).greaterThan(0)
-      const hero = await app.rect('event-hero')
-      expect(
-        hero == null || hero.bottom <= after!,
-        'the hero scrolled away'
-      ).equals(true)
-      await ctx.checkpoint(
-        'final-stream-phone',
-        { expect: [{ text: 'Top 3rd' }], golden: { mask: MASKS } },
-        app.m
-      )
-      await ctx.checkpoint(
-        'final-stream-reads',
-        {
-          compare: 'ai',
-          prompt:
-            'A row of section pills is near the top, with the Plays pill selected. Below it is a list of baseball plays, one per row: each row starts with a coloured circle holding two initials, then a small pill with a blue outline naming the result (such as Single or Groundout) above a sentence about what the batter did; under some sentences is a short red line of outs, or a small line naming fielders, or a bold score. A heading reading Top 3rd, white on a dark green band, starts a group of rows, and a group ends with a line reading Runs, Hits, Errors and Left on base.'
-        },
-        app.m
-      )
-      await app.screenshot('plays-final-phone.png')
-
-      // The first home run opens into its pitches, clocked by the radar.
-      const homer = await lineOfOutcome(app, 'Home Run')
-      await app.tapLine(homer)
-      const rows = await app.until('the home run’s pitches', async () => {
-        const found = await app.pitchRows(homer)
-        return found.length > 0 ? found : undefined
-      })
-      await ctx.checkpoint(
-        'expanded-line',
-        {
-          readBack: async () => {
-            expect(rows[0]).match(/^1/)
-            for (const row of rows) expect(row).match(/\d+ mph/)
-            // The count on every pitch but the last: the at-bat is over.
-            for (const row of rows.slice(0, -1)) expect(row).match(/\d-\d/)
-            expect(rows.at(-1)).not.match(/\d-\d/)
-            expect(rows.at(-1)).match(/Exit velocity \d+ mph/)
+      // Pictured without scrollbars: a mesh browser's take width, which
+      // others overlay (overlayScrollbars).
+      const homer = await overlayScrollbars(app.web, async () => {
+        // Down the stream to its last half.
+        // Centred, so the golden sees the same stretch of the stream each run.
+        await app.m.scrollUntilVisible({
+          element: { text: 'Top 3rd' },
+          centerElement: true
+        })
+        await app.m.waitForAnimationToEnd()
+        const after = await app.web.web.evaluate(() => {
+          const tab = document.querySelector('[role="tab"]')
+          return tab == null ? null : tab.getBoundingClientRect().top
+        })
+        expect(pinned, 'the game section').not.equals(null)
+        expect(before).to.be.a('number')
+        expect(after).to.be.a('number')
+        expect(after!).lessThan(before!)
+        expect(after!).greaterThan(0)
+        const hero = await app.rect('event-hero')
+        expect(
+          hero == null || hero.bottom <= after!,
+          'the hero scrolled away'
+        ).equals(true)
+        await ctx.checkpoint(
+          'final-stream-phone',
+          { expect: [{ text: 'Top 3rd' }], golden: { mask: UNDER_GLASS } },
+          app.m
+        )
+        await ctx.checkpoint(
+          'final-stream-reads',
+          {
+            readBack: async () => {
+              await facesAndSummaries(app)
+            }
           },
-          golden: { mask: MASKS }
-        },
-        app.m
-      )
+          app.m
+        )
+        await app.screenshot('plays-final-phone.png')
+
+        // The first home run opens into its pitches, clocked by the radar.
+        const homer = await lineOfOutcome(app, 'Home Run')
+        await app.tapLine(homer)
+        const rows = await app.until('the home run’s pitches', async () => {
+          const found = await app.pitchRows(homer)
+          return found.length > 0 ? found : undefined
+        })
+        await ctx.checkpoint(
+          'expanded-line',
+          {
+            readBack: async () => {
+              expect(rows[0]).match(/^1/)
+              for (const row of rows) expect(row).match(/\d+ mph/)
+              // The count on every pitch but the last: the at-bat is over.
+              for (const row of rows.slice(0, -1)) expect(row).match(/\d-\d/)
+              expect(rows.at(-1)).not.match(/\d-\d/)
+              expect(rows.at(-1)).match(/Exit velocity \d+ mph/)
+            },
+            golden: { mask: UNDER_GLASS }
+          },
+          app.m
+        )
+        return homer
+      })
       await app.screenshot('plays-expanded-phone.png')
       await app.tapLine(homer)
       await app.until('the line closed', async () =>
@@ -323,24 +434,28 @@ export default defineHarness({
       const column = await app.rect('plays-stream')
       // The game's pane, beside the app's sidebar.
       const pane = await app.rect('gameSection')
-      await ctx.checkpoint(
-        'wide-column',
-        {
-          expect: [{ text: 'Top 1st' }],
-          readBack: async () => {
-            expect(column).not.equals(null)
-            expect(pane).not.equals(null)
-            // One column at reading width, centred in the pane: never the
-            // pane's whole width, and no side panel beside it.
-            expect(column!.width).lessThan(pane!.width * 0.85)
-            const left = column!.left - pane!.left
-            const right = pane!.right - column!.right
-            expect(Math.abs(left - right)).lessThan(40)
+      // Pictured without scrollbars: a mesh browser's take width, which
+      // others overlay (overlayScrollbars).
+      await overlayScrollbars(app.web, async () => {
+        await ctx.checkpoint(
+          'wide-column',
+          {
+            expect: [{ text: 'Top 1st' }],
+            readBack: async () => {
+              expect(column).not.equals(null)
+              expect(pane).not.equals(null)
+              // One column at reading width, centred in the pane: never the
+              // pane's whole width, and no side panel beside it.
+              expect(column!.width).lessThan(pane!.width * 0.85)
+              const left = column!.left - pane!.left
+              const right = pane!.right - column!.right
+              expect(Math.abs(left - right)).lessThan(40)
+            },
+            golden: { mask: MASKS }
           },
-          golden: { mask: MASKS }
-        },
-        app.m
-      )
+          app.m
+        )
+      })
       await app.screenshot('plays-final-wide.png')
     },
 
@@ -379,25 +494,29 @@ export default defineHarness({
       // above the 3rd's scored lines, which open.
       const lastImported = indexes[indexes.indexOf(third!) - 1]
       expect(await opens(app, lastImported)).equals(false)
-      await app.m.scrollUntilVisible({
-        element: { css: `[data-testid="plays-line-${third!}"]` },
-        centerElement: true
+      // Pictured without scrollbars: a mesh browser's take width, which
+      // others overlay (overlayScrollbars).
+      await overlayScrollbars(app.web, async () => {
+        await app.m.scrollUntilVisible({
+          element: { css: `[data-testid="plays-line-${third!}"]` },
+          centerElement: true
+        })
+        await app.m.waitForAnimationToEnd()
+        await app.m.tapOn({ css: `[data-testid="plays-line-${lastImported}"]` })
+        await app.m.waitForAnimationToEnd()
+        expect(await app.pitchRows(lastImported)).deep.equals([])
+        for (const index of [lastImported, third!]) {
+          const box = await app.rect(`plays-line-${index}`)
+          expect(box, `line ${index} drawn`).not.equals(null)
+          expect(box!.top, `line ${index} on screen`).greaterThan(0)
+          expect(box!.bottom, `line ${index} on screen`).lessThan(PHONE.height)
+        }
+        await ctx.checkpoint(
+          'imported-beside-scored',
+          { expect: [{ text: 'Top 3rd' }], golden: { mask: UNDER_GLASS } },
+          app.m
+        )
       })
-      await app.m.waitForAnimationToEnd()
-      await app.m.tapOn({ css: `[data-testid="plays-line-${lastImported}"]` })
-      await app.m.waitForAnimationToEnd()
-      expect(await app.pitchRows(lastImported)).deep.equals([])
-      for (const index of [lastImported, third!]) {
-        const box = await app.rect(`plays-line-${index}`)
-        expect(box, `line ${index} drawn`).not.equals(null)
-        expect(box!.top, `line ${index} on screen`).greaterThan(0)
-        expect(box!.bottom, `line ${index} on screen`).lessThan(PHONE.height)
-      }
-      await ctx.checkpoint(
-        'imported-beside-scored',
-        { expect: [{ text: 'Top 3rd' }], golden: { mask: MASKS } },
-        app.m
-      )
       await app.screenshot('plays-imported-phone.png')
       await app.tapLine(third!)
       await app.until('the 3rd inning line’s pitches', async () =>
@@ -424,21 +543,25 @@ export default defineHarness({
       await openGame(app, games.final)
       expect(await app.pills()).includes('Plays')
       await openPlays(app)
-      await ctx.checkpoint(
-        'members-only',
-        {
-          expect: [{ text: MEMBERS_ONLY }, { text: 'Request membership' }],
-          readBack: async () => {
-            expect(await eventsReads(app, games.final)).deep.equals([])
-            // The page did ask the API, for the game itself: the timings see it.
-            expect(await app.requests()).includes(
-              `/api/v1/games/${games.final}`
-            )
+      // Pictured without scrollbars: a mesh browser's take width, which
+      // others overlay (overlayScrollbars).
+      await overlayScrollbars(app.web, async () => {
+        await ctx.checkpoint(
+          'members-only',
+          {
+            expect: [{ text: MEMBERS_ONLY }, { text: 'Request membership' }],
+            readBack: async () => {
+              expect(await eventsReads(app, games.final)).deep.equals([])
+              // The page did ask the API, for the game itself: the timings see it.
+              expect(await app.requests()).includes(
+                `/api/v1/games/${games.final}`
+              )
+            },
+            golden: { mask: MASKS }
           },
-          golden: { mask: MASKS }
-        },
-        app.m
-      )
+          app.m
+        )
+      })
       await app.screenshot('plays-members-only-phone.png')
     },
 
@@ -453,21 +576,25 @@ export default defineHarness({
       )
       await openGame(app, games.final)
       await openPlays(app)
-      await ctx.checkpoint(
-        'signed-out',
-        {
-          expect: [{ text: SIGN_IN_FIRST }, { text: 'Log in / Sign up' }],
-          readBack: async () => {
-            expect(await eventsReads(app, games.final)).deep.equals([])
-            // The page did ask the API, for the game itself: the timings see it.
-            expect(await app.requests()).includes(
-              `/api/v1/games/${games.final}`
-            )
+      // Pictured without scrollbars: a mesh browser's take width, which
+      // others overlay (overlayScrollbars).
+      await overlayScrollbars(app.web, async () => {
+        await ctx.checkpoint(
+          'signed-out',
+          {
+            expect: [{ text: SIGN_IN_FIRST }, { text: 'Log in / Sign up' }],
+            readBack: async () => {
+              expect(await eventsReads(app, games.final)).deep.equals([])
+              // The page did ask the API, for the game itself: the timings see it.
+              expect(await app.requests()).includes(
+                `/api/v1/games/${games.final}`
+              )
+            },
+            golden: { mask: MASKS }
           },
-          golden: { mask: MASKS }
-        },
-        app.m
-      )
+          app.m
+        )
+      })
       appendFileSync(
         log,
         [

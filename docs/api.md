@@ -220,6 +220,47 @@ game whose plays no live post wrote. Any other value is a 400.
 `POST /games/:gameId/events?answer=edits` answers a live post with what it
 wrote, in place of every play.
 
+## Written recaps
+
+`GET /games/:gameId/recap` answers a finished game's written recap to anybody
+who may see the game, and 403 `membersOnly` to anybody else. `status` is
+`absent` (not final, or no play to tell of), `pending`, `failed` or `ready`;
+`document` is null unless it is `ready`. `clips` maps a play's number to
+`{ videoId, start, end }`, in seconds, for the plays that are on video.
+
+A read is also what asks for a recap: one that is missing, whose names, teams,
+venue or date have changed since, or that failed for a reason outside the game
+at least ten minutes ago. Each of these is answered `pending`. A client doesn't
+poll for the text: the game socket sends a `recap` change, with no data, when a
+recap is asked for, written, fails or is dropped, and the client reads again. An
+app from before recaps drops it. A change of the game's names, teams, venue,
+date or videos sends none: it is seen at the next read.
+
+Game detail returns `hasRecap`, whether there is one to open. A missing flag
+from an older server is treated as false.
+
+## Model settings
+
+`GET /node/model-settings` answers a node administrator which Anthropic models
+the node uses, and 403 to anybody else. `settings` holds what is stored, with
+null for a default in use; `defaults` holds the defaults:
+
+- `tessSlug`: the Anthropic model slug Tess, the AI chatbot, answers with.
+- `tessContextTokens`: how many tokens of context she gets, a whole number from
+  100,000 to 1,000,000. A conversation close to it is made shorter.
+- `recapSlug`: the Anthropic model slug that writes game recaps.
+
+`PUT` changes the settings it is sent and leaves the rest; null puts one back
+to its default. Anthropic is asked about each slug that changes, and when it
+does not know one, has retired it, or says it lacks something the feature
+needs, the answer is 400, says which, and nothing is stored. When Anthropic
+cannot be asked (no key, a refused key, or no answer), the slug is stored and
+named in `unchecked`.
+
+A change is in use from the next question to Tess and the next recap attempt,
+on every server process, with no restart. A `tess.model` left in the server's
+config is ignored, and the server says so once as it starts.
+
 ## Public video previews and membership requests
 
 Game metadata and `/videos/:videoId/highlights` expose posters and signed stills

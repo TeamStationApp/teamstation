@@ -3,7 +3,7 @@
  * player draws its first picture at the moment being watched rather than at
  * the recording's first frame (`VideoViewProps.openAtSec`).
  *
- * The restore that follows (GameScreen's `land` and `apply`) still seeks to
+ * The restore that follows (GameScreen's `land`) still seeks to
  * the exact target; when that is the moment opened at, the phone's handle
  * answers it in place, and otherwise it is a short seek from the right
  * moment, never from frame 0.

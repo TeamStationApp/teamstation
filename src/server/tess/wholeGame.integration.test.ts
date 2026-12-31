@@ -353,7 +353,7 @@ describe("A whole game from a file, through Tess's tools", function () {
   })
 
   it('posts two files at the limit in one conversation, one after compaction, which describes neither', async () => {
-    const { compactAbove } = contextLimits(TEST_SETTINGS.model)
+    const { compactAbove } = contextLimits(TEST_SETTINGS.contextTokens)
     const games = [await game(), await game()]
     const text = gameFile(TESS_MAX_TEXT_BYTES)
     const attachmentIds = [

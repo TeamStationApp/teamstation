@@ -88,6 +88,8 @@ import {
   readRequestOf
 } from './push/queue'
 import { queueReminders } from './push/rsvpReminders'
+import { recapWriter } from './recap/model'
+import { startRecapWorker } from './recap/worker'
 import { speechSettings } from './replay/speech'
 import { accountRoutes } from './routes/account'
 import { adminRoutes } from './routes/admin'
@@ -135,6 +137,7 @@ import { pictureRoutes } from './routes/pictures'
 import { playerRoutes } from './routes/players'
 import { practicePreviewRoutes } from './routes/practicePreviews'
 import { pushRoutes } from './routes/push'
+import { recapRoutes } from './routes/recap'
 import { scheduleRoutes } from './routes/schedule'
 import { schedulePreviewRoutes } from './routes/schedulePreviews'
 import { schedulingSetupRoutes } from './routes/schedulingSetup'
@@ -164,6 +167,7 @@ import {
   eventControlIssuerOf,
   primaryHost,
   publicUrl,
+  recapSettings,
   requestDatabaseUrl,
   serverConfig,
   tessSettings
@@ -574,6 +578,8 @@ function jobsOn(
         databaseUrl: serverConfig.databaseUrl,
         log: say
       }),
+    startRecapWorker: () =>
+      startRecapWorker({ db, write: recapWriter(recapSettings(serverConfig)) }),
     // The only process that reads the push keys and sends.
     startPushSender: () =>
       supervise({
@@ -934,7 +940,13 @@ function runWorker(): void {
   )
   app.use(
     '/api/v1',
-    nodeAdministrationRoutes(db, primaryHost, mediaContext.space)
+    nodeAdministrationRoutes(db, primaryHost, {
+      space: mediaContext.space,
+      models: {
+        tess: tessSettings(serverConfig),
+        recap: recapSettings(serverConfig)
+      }
+    })
   )
   app.use(
     '/api/v1',
@@ -1035,6 +1047,7 @@ function runWorker(): void {
   )
   app.use('/api/v1', gamePlanRoutes(db))
   app.use('/api/v1', narrationRoutes(db, speechSettings(serverConfig)))
+  app.use('/api/v1', recapRoutes(db))
   app.use('/api/v1', scoreboardRoutes(db, scoreboard.store))
   app.use('/api/v1', adminRoutes())
   const stopAnalytics = startAnalytics(app, db, serverConfig.analyticsReaderUrl)

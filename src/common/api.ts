@@ -83,6 +83,7 @@ import {
   type GamePlan,
   type PlanColumnCell
 } from './gamePlan'
+import { asGameRecap, type GameRecap } from './gameRecap'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from './gameSocket'
 import type { GameStatistics, StatisticsQuery } from './gameStatistics'
 import {
@@ -108,6 +109,11 @@ import {
 } from './leagueFieldWindows'
 import { asLeagueTimes, type LeagueTimes } from './leagueTimesSummary'
 import { asLocality, type Locality } from './locality'
+import {
+  asModelSettingsAnswer,
+  type ModelSettingsAnswer,
+  type StoredModelSettings
+} from './modelSettings'
 import {
   asNodeAccounts,
   type NodeAccount,
@@ -1350,6 +1356,11 @@ export const asGameDetail = withEventMetadata(
     status: asString,
     homeScore: asNullable(asNumber),
     awayScore: asNullable(asNumber),
+    /**
+     * Whether the game has a written recap to open (`gameRecap`): it is final
+     * and holds a play to tell of. An older server sends none.
+     */
+    hasRecap: asOptional(asBoolean, false),
     ingestStatus: asString,
     ingestMessage: asNullable(asString),
     /** `teamstation` once TeamStation scores the game, and nothing else may. */
@@ -3827,6 +3838,25 @@ export const asTessStep: Cleaner<TessStep> = raw => {
   return conversationId == null ? step : { ...step, conversationId }
 }
 
+const asTessAttachmentRefShape = asObject({
+  id: asString,
+  name: asString,
+  kind: asTessAttachmentKind,
+  /** Its bytes were replaced by a description to keep the conversation short. */
+  described: asBoolean,
+  /** Its bytes are gone, and nothing could describe them. */
+  undescribed: asOptional(asBoolean)
+})
+/** A file on a message, with `undescribed` only when it is. */
+const asTessAttachmentRef: Cleaner<
+  Omit<ReturnType<typeof asTessAttachmentRefShape>, 'undescribed'> & {
+    undescribed?: boolean
+  }
+> = raw => {
+  const { undescribed, ...attachment } = asTessAttachmentRefShape(raw)
+  return { ...attachment, ...(undescribed === true ? { undescribed } : {}) }
+}
+
 /**
  * One message of the conversation as the app shows it: the person's text
  * with their attachments, or Tess's reply with the changes she proposed in
@@ -3837,15 +3867,7 @@ const asTessMessageShape = asObject({
   id: asString,
   role: asLiteral('user', 'assistant'),
   text: asString,
-  attachments: asArray(
-    asObject({
-      id: asString,
-      name: asString,
-      kind: asTessAttachmentKind,
-      /** Its bytes were replaced by a description to keep the conversation short. */
-      described: asBoolean
-    })
-  ),
+  attachments: asArray(asTessAttachmentRef),
   changes: asArray(asTessChange),
   createdAt: asString,
   /** The id the app sent a message of the person's with, if it sent one. */
@@ -5381,6 +5403,30 @@ export class TeamStationClient {
   /** A node administrator sets every node setting at once. */
   async setNodeSettings(settings: NodeSettingsSave): Promise<NodeSettings> {
     return await this.request('PUT', '/node/settings', asNodeSettings, settings)
+  }
+
+  /** Which Anthropic models the node uses, for a node administrator. */
+  async modelSettings(): Promise<ModelSettingsAnswer> {
+    return await this.request(
+      'GET',
+      '/node/model-settings',
+      asModelSettingsAnswer
+    )
+  }
+
+  /**
+   * A node administrator changes any of the model settings; null puts one
+   * back to its default. A slug Anthropic does not know is refused.
+   */
+  async setModelSettings(
+    update: Partial<StoredModelSettings>
+  ): Promise<ModelSettingsAnswer> {
+    return await this.request(
+      'PUT',
+      '/node/model-settings',
+      asModelSettingsAnswer,
+      update
+    )
   }
 
   /** A node administrator sets or replaces search's Jev API key. */
@@ -8149,6 +8195,17 @@ export class TeamStationClient {
       'GET',
       `/games/${encodeURIComponent(gameId)}/box-score`,
       asBoxScore,
+      undefined,
+      readOptions(options)
+    )
+  }
+
+  /** A finished game's written recap, and where its plays are on video. */
+  async gameRecap(gameId: string, options?: ReadOptions): Promise<GameRecap> {
+    return await this.request(
+      'GET',
+      `/games/${encodeURIComponent(gameId)}/recap`,
+      asGameRecap,
       undefined,
       readOptions(options)
     )

@@ -5,7 +5,8 @@ import {
   defaultEventTab,
   eventEnded,
   eventEndTime,
-  gameSectionOrder
+  gameSectionOrder,
+  openingEventTab
 } from './eventTabPolicy'
 
 describe('event default and scheduled end policy', () => {
@@ -81,5 +82,30 @@ describe('event default and scheduled end policy', () => {
     expect(
       gameSectionOrder({ ...event, videos: live }, Date.parse(startAt))
     ).deep.equals(['watch', 'boxScore', 'info'])
+  })
+  it('puts a written recap before the rest, for a page that opens and no page already open', () => {
+    const final = {
+      ...event,
+      status: 'final',
+      hasScoringEvents: true,
+      hasRecap: true
+    }
+    expect(gameSectionOrder(final)).deep.equals([
+      'recap',
+      'boxScore',
+      'watch',
+      'info'
+    ])
+    expect(openingEventTab(final)).equals('recap')
+    expect(defaultEventTab(final)).equals('boxScore')
+    const filmed = { ...final, videos: [{ status: 'live' }] }
+    expect(openingEventTab(filmed)).equals('recap')
+    expect(defaultEventTab(filmed)).equals('watch')
+    // Without one, a page opens where it would turn to.
+    expect(openingEventTab({ ...final, hasRecap: false })).equals('boxScore')
+    // A dinner has only its Info, whatever it is marked with.
+    const dinner = { ...final, eventKind: 'event' as const }
+    expect(gameSectionOrder(dinner)).deep.equals(['info'])
+    expect(openingEventTab(dinner)).equals('info')
   })
 })

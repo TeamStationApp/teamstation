@@ -1,9 +1,33 @@
-import React, { useRef, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, {
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
+import { Pressable, Text, type View } from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import type { TeamStationClient } from '../../common/api'
 import { Button } from '../components/Button'
+import { ChangingMessage } from '../components/ChangingMessage'
+import { ContentShow } from '../components/contentEase'
+import {
+  HIDE_MOTION,
+  SHOW_MOTION,
+  useMovedTransition
+} from '../components/presenceMotion'
 import { RadioMark } from '../components/RadioMark'
+import { Reveal } from '../components/Reveal'
+import { useHeldHeight } from '../components/useHeldHeight'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { WarningSheet } from '../components/WarningSheet'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -14,7 +38,15 @@ const resourceName = {
   plays: 'Plays'
 } as const
 
-/** A request is explicit and names one team; it never grants access itself. */
+/** The page has scrolled by then, and that has been drawn. */
+const SCROLLED_MS = 50
+
+/**
+ * A request is explicit and names one team; it never grants access itself.
+ *
+ * What it says changes in place: its words cross-fade as their height eases,
+ * and the teams to choose from and the button open and close.
+ */
 export function MembershipAccess({
   client,
   signedIn,
@@ -22,6 +54,7 @@ export function MembershipAccess({
   onSignIn,
   onClose,
   presentation = 'inline',
+  visible,
   resource = 'stats'
 }: {
   client: TeamStationClient
@@ -30,13 +63,19 @@ export function MembershipAccess({
   onSignIn: () => void
   onClose?: () => void
   presentation?: 'inline' | 'sheet'
-  resource?: 'stats' | 'videos' | 'plays' | 'replay'
+  /** Whether the sheet is up: closed by it, it slides away still drawn. */
+  visible?: boolean
+  resource?: 'stats' | 'videos' | 'plays' | 'replay' | 'recap'
 }): React.ReactElement {
   const theme = useTheme()
   const [choices, setChoices] = useState<typeof teams>()
   const [selected, setSelected] = useState<string>()
   const [busy, setBusy] = useState(false)
-  const [sent, setSent] = useState(false)
+  // Once sent, what it says in answer comes as the rest `moves`, or, on the
+  // wall with Reduce Motion, once the wall has faded out as it stood: it then
+  // fades in with the wall, and only then.
+  const [sent, setSent] = useState<'leaving' | 'faded' | 'moves'>()
+  const reduced = useMotionPreference(true)
   const [error, setError] = useState<string>()
   const keys = useRef(new Map<string, string>())
   const action = async (): Promise<void> => {
@@ -45,7 +84,7 @@ export function MembershipAccess({
       onSignIn()
       return
     }
-    if (sent) {
+    if (sent != null) {
       onClose?.()
       return
     }
@@ -83,7 +122,7 @@ export function MembershipAccess({
         teamId: selected,
         idempotencyKey: key
       })
-      setSent(true)
+      setSent(reduced && presentation === 'inline' ? 'leaving' : 'moves')
     } catch (error) {
       setError(
         error instanceof Error
@@ -94,7 +133,8 @@ export function MembershipAccess({
       setBusy(false)
     }
   }
-  const message = sent
+  const answered = sent != null && sent !== 'leaving'
+  const message = answered
     ? 'Membership request sent'
     : resource === 'videos'
       ? lstrings.game_videos_members_only
@@ -102,21 +142,25 @@ export function MembershipAccess({
         ? lstrings.game_replay_members_only
         : resource === 'plays'
           ? lstrings.plays_members_only
-          : teams.length === 1
-            ? 'You need to be a member of this team to see individual player stats.'
-            : lstrings.box_score_members_only
+          : resource === 'recap'
+            ? lstrings.recap_members_only
+            : teams.length === 1
+              ? 'You need to be a member of this team to see individual player stats.'
+              : lstrings.box_score_members_only
   const detail =
     error ??
-    (sent
+    (answered
       ? resource === 'replay'
         ? lstrings.game_replay_members_after_request
-        : `A team administrator will review your request. ${resourceName[resource]} become available after approval.`
+        : resource === 'recap'
+          ? lstrings.recap_members_after_request
+          : `A team administrator will review your request. ${resourceName[resource]} become available after approval.`
       : !signedIn
         ? 'Log in or create an account first to request membership.'
         : choices != null
           ? 'Choose a team. Its administrators will review your request.'
           : undefined)
-  const actionLabel = sent
+  const actionLabel = answered
     ? 'Done'
     : !signedIn
       ? 'Log in / Sign up'
@@ -126,46 +170,88 @@ export function MembershipAccess({
   const onAction = (): void => {
     action().catch(() => undefined)
   }
-  const choicesView =
-    !sent &&
-    choices?.map(team => (
-      <Pressable
-        key={team.id}
-        accessibilityRole="radio"
-        accessibilityLabel={team.name}
-        accessibilityState={{ checked: selected === team.id }}
-        disabled={busy}
-        onPress={() => {
-          setSelected(team.id)
-        }}
+  const choosing = choices != null && !answered
+  // What is below something that came or went, for Reduce Motion.
+  const arrangement = `${message}\n${detail ?? ''}\n${choosing}\n${answered}`
+  const moved = useMovedTransition(arrangement)
+  const { onLayout, style: held } = useHeldHeight(arrangement)
+  // The answer is far shorter than the teams it replaces: a page scrolled down
+  // them goes back up to it. With Reduce Motion the wall fades out where it
+  // is first, and in once the page is there.
+  const opacity = useSharedValue(1)
+  const fade = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  const show = useContext(ContentShow)
+  const wall = useRef<React.ComponentRef<typeof View>>(null)
+  const goUp = useCallback(
+    (animated: boolean): void => {
+      if (wall.current != null) show?.(wall.current, animated)
+      if (animated) return
+      opacity.value = withDelay(
+        SCROLLED_MS,
+        withTiming(1, SHOW_MOTION),
+        ReduceMotion.Never
+      )
+    },
+    [show, opacity]
+  )
+  const gone = useCallback((): void => {
+    setSent('faded')
+  }, [])
+  const told = useRef(false)
+  useLayoutEffect(() => {
+    if (sent == null || told.current) return
+    if (sent === 'leaving') {
+      opacity.value = withTiming(0, HIDE_MOTION, done => {
+        if (done === true) scheduleOnRN(gone)
+      })
+      return
+    }
+    told.current = true
+    goUp(sent === 'moves')
+  }, [sent, goUp, gone, opacity])
+  const rows = choices?.map(team => (
+    <Pressable
+      key={team.id}
+      accessibilityRole="radio"
+      accessibilityLabel={team.name}
+      accessibilityState={{ checked: selected === team.id }}
+      // react-native-web draws no `aria-checked` from the state above.
+      aria-checked={selected === team.id}
+      disabled={busy}
+      onPress={() => {
+        setSelected(team.id)
+        // It answers what was asked for, or changes what failed.
+        setError(undefined)
+      }}
+      style={{
+        padding: theme.rem(0.75),
+        minHeight: 48,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: theme.rem(0.75),
+        borderBottomWidth: 1,
+        borderBottomColor:
+          presentation === 'sheet' ? '#806100' : theme.secondaryTextColor
+      }}
+    >
+      <Text
         style={{
-          padding: theme.rem(0.75),
-          minHeight: 48,
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: theme.rem(0.75),
-          borderBottomWidth: 1,
-          borderBottomColor:
-            presentation === 'sheet' ? '#806100' : theme.secondaryTextColor
+          flex: 1,
+          color: presentation === 'sheet' ? '#211B00' : theme.primaryTextColor,
+          fontFamily: theme.semiBoldTextFont,
+          fontSize: theme.rem(1)
         }}
       >
-        <Text
-          style={{
-            flex: 1,
-            color:
-              presentation === 'sheet' ? '#211B00' : theme.primaryTextColor,
-            fontFamily: theme.semiBoldTextFont,
-            fontSize: theme.rem(1)
-          }}
-        >
-          {team.name}
-        </Text>
-        <RadioMark on={selected === team.id} />
-      </Pressable>
-    ))
+        {team.name}
+      </Text>
+      <RadioMark on={selected === team.id} />
+    </Pressable>
+  ))
+  const gap = theme.rem(1)
   if (presentation === 'sheet')
     return (
       <WarningSheet
+        visible={visible}
         message={message}
         detail={detail}
         actionLabel={actionLabel}
@@ -173,48 +259,62 @@ export function MembershipAccess({
         onClose={() => onClose?.()}
         busy={busy}
       >
-        {choicesView}
+        <Reveal shown={choosing} layout={moved}>
+          {rows}
+        </Reveal>
       </WarningSheet>
     )
   return (
-    <View
+    <Animated.View
+      ref={wall}
       testID="statsMembershipAccess"
-      style={{ gap: theme.rem(1), padding: theme.rem(1) }}
+      onLayout={onLayout}
+      style={[{ gap, padding: gap }, held, fade]}
     >
-      <Text
-        accessibilityRole="alert"
-        style={{
+      <ChangingMessage
+        // Unseen as they change, its words stand there at once.
+        key={String(sent === 'faded')}
+        message={message}
+        detail={detail}
+        gap={gap}
+        messageStyle={{
           color: theme.primaryTextColor,
           fontFamily: theme.semiBoldTextFont,
           fontSize: theme.rem(1.125),
           textAlign: 'center'
         }}
+        detailStyle={{
+          color: theme.primaryTextColor,
+          fontFamily: theme.regularTextFont,
+          fontSize: theme.rem(1),
+          textAlign: 'center'
+        }}
+      />
+      {/* What the answer takes away has faded with the wall already. */}
+      <Reveal
+        shown={choosing}
+        fadesOut={sent == null}
+        gapBefore={gap}
+        layout={moved}
       >
-        {message}
-      </Text>
-      {detail != null && (
-        <Text
-          style={{
-            color: theme.primaryTextColor,
-            fontFamily: theme.regularTextFont,
-            fontSize: theme.rem(1),
-            textAlign: 'center'
-          }}
-        >
-          {detail}
-        </Text>
-      )}
-      {choicesView}
-      {!sent && (
+        {rows}
+      </Reveal>
+      <Reveal
+        shown={!answered}
+        fadesOut={sent == null}
+        gapBefore={gap}
+        layout={moved}
+      >
         <Button
           label={actionLabel}
           onPress={onAction}
-          busy={busy}
+          busy={busy || sent === 'leaving'}
           color="#1565C0"
           textColor="#FFFFFF"
           style={{ alignSelf: 'center' }}
+          eases
         />
-      )}
-    </View>
+      </Reveal>
+    </Animated.View>
   )
 }

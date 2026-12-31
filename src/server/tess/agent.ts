@@ -1,5 +1,11 @@
 import type { TessChange, TessChatAsk, TessScreen } from '../../common/api'
-import { badRequest, HttpError, tooLarge } from '../../common/errors'
+import {
+  badRequest,
+  HttpError,
+  tooLarge,
+  unavailable
+} from '../../common/errors'
+import { modelSettingLabel } from '../../common/modelSettings'
 import {
   ownedAttachments,
   pendingRegistrationPages,
@@ -19,7 +25,8 @@ import {
   contextLimits,
   describeAttachments,
   estimateTokens,
-  fitPictures
+  fitPictures,
+  summarizeBefore
 } from './compaction'
 import {
   appendMessages,
@@ -42,6 +49,7 @@ import {
   countTokens,
   isTooLarge,
   isTooLong,
+  isUnknownModel,
   MAX_TOKENS,
   type MessageParam,
   type MessagesRequest,
@@ -185,21 +193,30 @@ export async function runTurn(
   )
   if (text === '' && attachments.length === 0)
     throw badRequest('Say something to Tess')
-  return await withTurn(
-    deps.db,
-    user.userId,
-    input.clientId,
-    async (signal, startedAt, owner) =>
-      await turn(
-        deps,
-        user,
-        input,
-        text,
-        attachments,
-        { signal, startedAt, chat: chatAppOf(user, owner, signal, onEvent) },
-        onEvent
-      )
-  )
+  try {
+    return await withTurn(
+      deps.db,
+      user.userId,
+      input.clientId,
+      async (signal, startedAt, owner) =>
+        await turn(
+          deps,
+          user,
+          input,
+          text,
+          attachments,
+          { signal, startedAt, chat: chatAppOf(user, owner, signal, onEvent) },
+          onEvent
+        )
+    )
+  } catch (error) {
+    if (!isUnknownModel(error)) throw error
+    throw unavailable(
+      user.isAdmin
+        ? `Anthropic does not know the model slug "${deps.settings.model}". Change "${modelSettingLabel('tessSlug')}" on Node administration.`
+        : 'Tess is unavailable right now'
+    )
+  }
 }
 
 /** The claim a turn runs under: what stops it, and when it began. */
@@ -483,7 +500,7 @@ async function buildRequest(
  * attachments is measured with
  * `count_tokens`; one without is taken at the size the last request and its
  * answer had, with the message's own at its most, and measured when that
- * exceeds the model's threshold. Above that the conversation is compacted
+ * exceeds the threshold. Above that the conversation is compacted
  * first, down to nothing but the message when it must be; still too large
  * with the message, it is refused. Compaction cannot make the message
  * itself smaller, so it is measured alone first: one that would not fit
@@ -499,7 +516,9 @@ async function guard(
   content: StoredBlock[],
   onEvent?: TurnEvents
 ): Promise<void> {
-  const { compactAbove, inputCeiling } = contextLimits(deps.settings.model)
+  const { compactAbove, inputCeiling } = contextLimits(
+    deps.settings.contextTokens
+  )
   let told = false
   const preparing = async (): Promise<void> => {
     if (told) return
@@ -546,14 +565,14 @@ async function guard(
  * again, until she answers in text. After MAX_TOOL_ROUNDS tool batches, the
  * next call permits no tools and asks for her final answer. Any tool calls
  * returned despite that choice receive an error. A call the provider refuses
- * for its length is sent again, once, after the conversation is compacted;
- * one it refuses for its bytes, once, after its attachments are described.
- * The size of the last request and its answer is saved; above the model's
- * threshold the conversation is compacted; a compaction that fails then leaves the
- * answer as it is, to be tried again before the next message. When she
- * fails after storing a round, the size it had is saved, so the next
- * message is measured against it. Each call is streamed, and what it tells
- * goes to `onEvent` with each step.
+ * for its length is sent again after the conversation is compacted, and once
+ * more with only this turn kept; one it refuses for its bytes, once, after
+ * its attachments are described. The size of the last request and its answer
+ * is saved; above the threshold the conversation is compacted; a compaction
+ * that fails then leaves the answer as it is, to be tried again before the
+ * next message. When she fails after storing a round, the size it had is
+ * saved, so the next message is measured against it. Each call is streamed,
+ * and what it tells goes to `onEvent` with each step.
  *
  * The person can stop her (`signal`): a call out is given up at once, and
  * the signal is looked at before each call and after each tool. A tool
@@ -574,7 +593,7 @@ async function respond(
   onEvent?: TurnEvents
 ): Promise<void> {
   const { db, settings } = deps
-  const { compactAbove } = contextLimits(settings.model)
+  const { compactAbove } = contextLimits(settings.contextTokens)
   const { userId } = user
   const relay = relayOf(onEvent)
   const step = async (
@@ -625,6 +644,16 @@ async function respond(
       compacted = true
       if (isTooLong(error)) {
         known = await compact(deps, userId, measure)
+        request = await build()
+        try {
+          return await once(toolChoice)
+        } catch (still) {
+          // The model's window is smaller than the context size set, which
+          // compaction measures by: everything before this turn goes too.
+          if (!isTooLong(still) || !(await summarizeBefore(deps, userId, 1)))
+            throw still
+          known = await measure()
+        }
       } else await describeAttachments(deps, userId)
       request = await build()
       return await once(toolChoice)
@@ -961,7 +990,7 @@ function contentOf(result: ToolResultBlock): string {
 /**
  * Tool results that keep the next request, `request` with this round, under
  * the ceiling: a result that would not fit at its estimate is replaced by a
- * note asking for less. Above the model's threshold the round is counted,
+ * note asking for less. Above the threshold the round is counted,
  * and the largest results give way until it fits.
  */
 async function fitted(
@@ -970,7 +999,9 @@ async function fitted(
   response: MessagesResponse,
   results: ToolResultBlock[]
 ): Promise<ToolResultBlock[]> {
-  const { compactAbove, inputCeiling } = contextLimits(deps.settings.model)
+  const { compactAbove, inputCeiling } = contextLimits(
+    deps.settings.contextTokens
+  )
   const tooLarge = (result: ToolResultBlock): ToolResultBlock => ({
     ...result,
     content: TOO_LARGE_NOW,

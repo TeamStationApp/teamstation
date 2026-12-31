@@ -1,11 +1,14 @@
+import type React from 'react'
 import {
   useCallback,
   useEffect,
   useLayoutEffect,
   useReducer,
-  useRef
+  useRef,
+  useState
 } from 'react'
-import { Platform } from 'react-native'
+import { Platform, type ViewStyle } from 'react-native'
+import type Animated from 'react-native-reanimated'
 import {
   type AnimationObject,
   type BaseAnimationBuilder,
@@ -27,7 +30,7 @@ import {
   withSequence,
   withTiming
 } from 'react-native-reanimated'
-import { scheduleOnRN } from 'react-native-worklets'
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { useDrawnStart } from './drawnStart'
 import { ONE_FRAME, paced, standStill } from './pacedMotion'
@@ -96,7 +99,10 @@ const webBezier = (
 /** `FADE_EASE` as a bezier, for a builder on the web. */
 const WEB_FADE_EASE = webBezier(1 / 3, 2 / 3, 2 / 3, 1)
 
-/** Eases a fade out on the web; the phones' own default already slows to a stop. */
+/**
+ * Eases a fade out on the web. On the phones what comes keeps their own default,
+ * which already slows to a stop, and what goes takes `ENDS_EARLY`.
+ */
 const eased = <B extends ComplexAnimationBuilder<{ opacity: number }>>(
   fade: B
 ): B => (Platform.OS === 'web' ? fade.easing(WEB_FADE_EASE) : fade)
@@ -259,6 +265,27 @@ export const FADE_OUT_MS = 120
  */
 const DRAWN_MS = 220
 
+/** A height or a width easing to another, for `withTiming`: a `Reveal`'s. */
+export const SIZE_MOTION = {
+  duration: 220,
+  easing: SIZE_EASE,
+  reduceMotion: ReduceMotion.Never
+}
+
+/** An opacity as something comes in place, for `withTiming`. */
+export const SHOW_MOTION = {
+  duration: FADE_IN_MS,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+
+/** An opacity as something goes from its place, for `withTiming`. */
+export const HIDE_MOTION = {
+  duration: FADE_OUT_MS,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+
 /** What comes in place fades in: an `Animated.View`'s `entering`. */
 export const FADE_IN = eased(
   FadeIn.duration(FADE_IN_MS).reduceMotion(ReduceMotion.Never)
@@ -364,10 +391,21 @@ function letPressesThrough(): void {
 if (Platform.OS === 'web' && typeof document !== 'undefined')
   letPressesThrough()
 
+/**
+ * On the phones Reanimated can drop the last frames of an `exiting` and leave
+ * the view as it last drew it until the app next draws something, so a fade
+ * ends before its time does, with nothing left to see.
+ */
+export const ENDS_EARLY = (progress: number): number => {
+  'worklet'
+  return FADE_EASE(Math.min(1, progress * 1.5))
+}
+
+const FADE_AWAY = FadeOut.duration(FADE_OUT_MS).reduceMotion(ReduceMotion.Never)
+
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
-export const FADE_OUT = eased(
-  FadeOut.duration(FADE_OUT_MS).reduceMotion(ReduceMotion.Never)
-)
+export const FADE_OUT =
+  Platform.OS === 'web' ? eased(FADE_AWAY) : FADE_AWAY.easing(ENDS_EARLY)
 
 /**
  * A `Reveal`'s `onGone` for a row of a virtualized list, called with the
@@ -551,6 +589,64 @@ export function useEasedOpacity(
 }
 
 /**
+ * Draws a view nowhere in the very render that gives it, keeping its place in
+ * the layout: not an opacity, which would lose to the one Reanimated holds.
+ */
+const OUT_OF_SIGHT: ViewStyle = { transform: [{ translateX: 100_000 }] }
+
+/**
+ * On the phones, the style of a view that what is above it moves, given in
+ * place of a `layout`, which there would fade the view for a change of its
+ * own size too, and never sees a move of its own parent. With Reduce Motion
+ * on, as `arrangement` changes, it fades in where it now stands. `swaps` is
+ * `useMovedTransition`'s.
+ *
+ * Android draws the render that moves the view a frame before the opacity
+ * given in its commit, so there that render itself draws it out of sight,
+ * and the fade starts once its opacity is known to be 0.
+ */
+export function useMovedFade(
+  arrangement: string,
+  swaps = false
+): React.ComponentProps<typeof Animated.View>['style'] {
+  const reduced = useMotionPreference(true)
+  const opacity = useSharedValue(1)
+  const [last, setLast] = useState({ arrangement, swaps, fades: 0 })
+  const [seen, setSeen] = useState(0)
+  let { fades } = last
+  if (last.arrangement !== arrangement || last.swaps !== swaps) {
+    if (
+      last.arrangement !== arrangement &&
+      Platform.OS !== 'web' &&
+      (reduced || swaps || last.swaps)
+    )
+      fades += 1
+    setLast({ arrangement, swaps, fades })
+  }
+  const waits = Platform.OS === 'android' && seen !== fades
+  useLayoutEffect(() => {
+    if (fades === 0) return
+    if (!waits) {
+      opacity.value = 0
+      opacity.value = withTiming(1, SHOW_MOTION)
+      return
+    }
+    scheduleOnUI(() => {
+      'worklet'
+      opacity.value = 0
+      // Drawn in the next frame; it may be in sight again in the one after.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          scheduleOnRN(setSeen, fades)
+        })
+      })
+    })
+  }, [fades, waits, opacity])
+  const faded = useAnimatedStyle(() => ({ opacity: opacity.value }))
+  return waits ? [faded, OUT_OF_SIGHT] : faded
+}
+
+/**
  * The `layout` of a view that what comes and goes above it moves, keeping its
  * own size. Moving, it needs none: what comes and goes eases its own height
  * (`Reveal`), and this view goes along through the layout. With Reduce
@@ -561,12 +657,17 @@ export function useEasedOpacity(
  * other, which would start by showing the view whole: it comes back at its
  * newest place in the fade under way. `onWeb` is the cross-fade it takes
  * there.
+ *
+ * `swaps` is for what stands above it while that changes at once with motion
+ * on too, by a `Reveal still`: through the render that turns it off, this
+ * view fades across as with Reduce Motion.
  */
 export function useMovedTransition(
   arrangement: string,
-  onWeb: BaseAnimationBuilder = CROSS_FADE
+  onWeb: BaseAnimationBuilder = CROSS_FADE,
+  swaps = false
 ): BaseAnimationBuilder | undefined {
-  return useMovedTransitions({ only: arrangement }, onWeb).only
+  return useMovedTransitions({ only: arrangement }, onWeb, swaps).only
 }
 
 /**
@@ -577,19 +678,20 @@ export function useMovedTransition(
  */
 export function useMovedTransitions<K extends string>(
   arrangements: Record<K, string>,
-  onWeb: BaseAnimationBuilder = CROSS_FADE
+  onWeb: BaseAnimationBuilder = CROSS_FADE,
+  swaps = false
 ): Record<K, BaseAnimationBuilder | undefined> {
   const reduced = useMotionPreference(true)
-  const last = useRef(arrangements)
-  const was = last.current
+  const last = useRef({ arrangements, swaps })
+  const { arrangements: was, swaps: swapped } = last.current
+  const fades = reduced || swaps || swapped
   // By the clock the fades themselves run on, which nobody can set.
   const fadesUntil = useRef<Partial<Record<K, number>>>({})
   const now = performance.now()
   useEffect(() => {
-    const before = last.current
-    if (before === arrangements) return
-    last.current = arrangements
-    if (!reduced) return
+    const { arrangements: before } = last.current
+    last.current = { arrangements, swaps }
+    if (before === arrangements || !fades) return
     const at = performance.now()
     for (const key of Object.keys(arrangements) as K[])
       if (
@@ -600,7 +702,7 @@ export function useMovedTransitions<K extends string>(
   })
   const moves: Partial<Record<K, BaseAnimationBuilder>> = {}
   for (const key of Object.keys(arrangements) as K[]) {
-    if (!reduced) moves[key] = undefined
+    if (!fades) moves[key] = undefined
     else if (Platform.OS !== 'web') moves[key] = PHONE_CROSS_FADE
     else
       moves[key] =

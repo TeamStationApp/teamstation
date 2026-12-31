@@ -98,6 +98,11 @@ export function attachHls(
    */
   let wantsToPlay = !handle.paused
   let recovering = false
+  const setRecovering = (now: boolean): void => {
+    if (recovering === now) return
+    recovering = now
+    intent?.onRecovery?.(now)
+  }
   /**
    * The player reported an error and has not shown a picture since. A play
    * pressed now goes to a player that has given up: AVPlayer, once it has
@@ -187,7 +192,7 @@ export function attachHls(
     failed = false
     if (timer != null) clearTimeout(timer)
     timer = undefined
-    if (held) recovering = true
+    if (held) setRecovering(true)
     reloadKeepingPlace(held)
     if (!held) handle.play().catch(() => undefined)
   }
@@ -248,7 +253,7 @@ export function attachHls(
     reloads = 0
     if (!recovering) return
     const wanted = (intent?.wantsToPlay() ?? wantsToPlay) && handle.paused
-    recovering = false
+    setRecovering(false)
     if (wanted) handle.play().catch(() => undefined)
   }
   handle.addEventListener('canplay', recovered)
@@ -282,7 +287,7 @@ export function attachHls(
       return
     }
     if (timer != null) return
-    recovering = true
+    setRecovering(true)
     reloads += 1
     // Three tries at the same address and then the address is the suspect
     // anyway, whatever the error said.

@@ -101,7 +101,8 @@ export interface GameSocketOptions {
   /**
    * The window one screen notice's `changed` frames are spread over, so the
    * screens following a scope do not all read at the same instant.
-   * `SCREEN_NOTICE_SPREAD_MS` unless given; 0 tells at once.
+   * `SCREEN_NOTICE_SPREAD_MS` unless given; 0 tells at once. A recap's notice
+   * is spread the same.
    */
   screenNoticeSpreadMs?: number
   fanout?: Omit<GameFanoutOptions, 'db' | 'feed' | 'authorize' | 'onResync'>
@@ -431,6 +432,7 @@ export function attachGameSocket(
     )
   }
   const fanout = new GameFanout({
+    recapSpreadMs: screenNoticeSpreadMs,
     ...options.fanout,
     db,
     feed,

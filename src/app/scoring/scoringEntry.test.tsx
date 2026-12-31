@@ -12,6 +12,9 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
+import { holdTimers } from '../../test/heldTimers'
+import { SHOW_MOTION } from '../components/presenceMotion'
+import { MAPPING_WAIT_MS } from '../player/wallMapping'
 import { ScoreGameScreen } from '../scoreboard/ScoreGameScreen'
 import { GameScreen } from '../screens/GameScreen'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -299,131 +302,136 @@ describe('game actions preserve box score and videos', function () {
       'true'
     )
   })
-  it('switches available recordings and returns from the box score at the same moment', async function () {
-    const client = new TeamStationClient({ baseUrl: '/api/v1' })
-    const video = asVideoSummary({
-      id: 'v1',
-      title: 'Game — Home plate',
-      numCameras: 1,
-      kind: 'primary',
-      status: 'ready',
-      storage: 'local',
-      startAt: '2026-09-22T10:00:00Z',
-      durationSec: 300,
-      width: 1920,
-      height: 1080,
-      codecs: null
+  for (const left of ['inside the fade', 'after the fade'])
+    it(`switches available recordings and returns from the box score at the same moment, left ${left}`, async function () {
+      const client = new TeamStationClient({ baseUrl: '/api/v1' })
+      const video = asVideoSummary({
+        id: 'v1',
+        title: 'Game — Home plate',
+        numCameras: 1,
+        kind: 'primary',
+        status: 'ready',
+        storage: 'local',
+        startAt: '2026-09-22T10:00:00Z',
+        durationSec: 300,
+        width: 1920,
+        height: 1080,
+        codecs: null
+      })
+      client.game = async () => ({
+        ...gameFixture,
+        videos: [video, { ...video, id: 'v2', title: 'Game — Outfield' }]
+      })
+      client.teams = async () => []
+      client.highlights = async () => ({
+        withheld: null,
+        droppedCount: 0,
+        highlights: [
+          {
+            eventId: 'e1',
+            atBatIndex: 1,
+            title: 'Alex single',
+            startOffsetSec: 20,
+            playOffsetSec: 23,
+            eventType: 'single',
+            isScoringPlay: true,
+            stillUrl: '',
+            description: 'Alex reaches first.'
+          }
+        ]
+      })
+      client.playback = async id => ({
+        videoId: id,
+        storage: 'local',
+        url: '/sample.mp4',
+        expiresAt: null,
+        durationSec: 300,
+        unavailable: false
+      })
+      client.boxScore = async () => ({
+        batting: [],
+        pitching: [],
+        stats: undefined
+      })
+      // Save the host method for restoration; it is never called unbound.
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const play = window.HTMLMediaElement.prototype.play
+      // Save the host method for restoration; it is never called unbound.
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const pause = window.HTMLMediaElement.prototype.pause
+      // Save the host method for restoration; it is never called unbound.
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const load = window.HTMLMediaElement.prototype.load
+      window.HTMLMediaElement.prototype.play = async () => undefined
+      window.HTMLMediaElement.prototype.pause = () => undefined
+      window.HTMLMediaElement.prototype.load = () => undefined
+      const moments: Array<[string, number]> = []
+      const timers = holdTimers(SHOW_MOTION.duration, MAPPING_WAIT_MS)
+      const scoringReturns: unknown[] = []
+      try {
+        await render(
+          <GameScreen
+            signedIn
+            client={client}
+            gameId="g1"
+            autoPlay
+            startAtSec={7}
+            onScoreGame={resume => {
+              scoringReturns.push(resume)
+            }}
+            onMoment={(id, sec) => {
+              moments.push([id, sec])
+            }}
+          />
+        )
+        const player = document.querySelector('video')
+        expect(player).not.equals(null)
+        await act(async () => {
+          player?.dispatchEvent(new window.Event('loadedmetadata'))
+        })
+        expect(player?.currentTime).equals(7)
+        const highlight = Array.from(
+          document.querySelectorAll<HTMLElement>('[tabindex="0"]')
+        ).find(node => node.textContent?.includes('Alex single') === true)
+        await act(async () => {
+          highlight?.click()
+        })
+        expect(moments).deep.includes(['v1', 20])
+        await act(async () => {
+          button('Outfield')?.click()
+        })
+        expect(moments).deep.includes(['v2', 20])
+        if (left === 'after the fade') await timers.end(SHOW_MOTION.duration)
+        await act(async () => {
+          button('Box score')?.click()
+        })
+        await act(async () => {
+          button('Videos')?.click()
+        })
+        // The last recording's picture has gone, and the next one's has loaded
+        // and been told where the moment is in it.
+        await timers.end(SHOW_MOTION.duration)
+        const restored = document.querySelector('video')
+        await act(async () => {
+          restored?.dispatchEvent(new window.Event('loadedmetadata'))
+        })
+        await timers.end(MAPPING_WAIT_MS)
+        expect(restored?.currentTime).equals(20)
+        await act(async () => {
+          button('Score')?.click()
+        })
+        expect(scoringReturns).deep.equals([
+          { videoId: 'v2', at: 20, autoPlay: false }
+        ])
+      } finally {
+        timers.restore()
+        await act(async () => {
+          root?.unmount()
+          root = undefined
+        })
+        window.HTMLMediaElement.prototype.play = play
+        window.HTMLMediaElement.prototype.pause = pause
+        window.HTMLMediaElement.prototype.load = load
+      }
     })
-    client.game = async () => ({
-      ...gameFixture,
-      videos: [video, { ...video, id: 'v2', title: 'Game — Outfield' }]
-    })
-    client.teams = async () => []
-    client.highlights = async () => ({
-      withheld: null,
-      droppedCount: 0,
-      highlights: [
-        {
-          eventId: 'e1',
-          atBatIndex: 1,
-          title: 'Alex single',
-          startOffsetSec: 20,
-          playOffsetSec: 23,
-          eventType: 'single',
-          isScoringPlay: true,
-          stillUrl: '',
-          description: 'Alex reaches first.'
-        }
-      ]
-    })
-    client.playback = async id => ({
-      videoId: id,
-      storage: 'local',
-      url: '/sample.mp4',
-      expiresAt: null,
-      durationSec: 300,
-      unavailable: false
-    })
-    client.boxScore = async () => ({
-      batting: [],
-      pitching: [],
-      stats: undefined
-    })
-    // Save the host method for restoration; it is never called unbound.
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const play = window.HTMLMediaElement.prototype.play
-    // Save the host method for restoration; it is never called unbound.
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const pause = window.HTMLMediaElement.prototype.pause
-    // Save the host method for restoration; it is never called unbound.
-    // eslint-disable-next-line @typescript-eslint/unbound-method
-    const load = window.HTMLMediaElement.prototype.load
-    window.HTMLMediaElement.prototype.play = async () => undefined
-    window.HTMLMediaElement.prototype.pause = () => undefined
-    window.HTMLMediaElement.prototype.load = () => undefined
-    const moments: Array<[string, number]> = []
-    const scoringReturns: unknown[] = []
-    try {
-      await render(
-        <GameScreen
-          signedIn
-          client={client}
-          gameId="g1"
-          autoPlay
-          startAtSec={7}
-          onScoreGame={resume => {
-            scoringReturns.push(resume)
-          }}
-          onMoment={(id, sec) => {
-            moments.push([id, sec])
-          }}
-        />
-      )
-      const player = document.querySelector('video')
-      expect(player).not.equals(null)
-      await act(async () => {
-        player?.dispatchEvent(new window.Event('loadedmetadata'))
-      })
-      expect(player?.currentTime).equals(7)
-      const highlight = Array.from(
-        document.querySelectorAll<HTMLElement>('[tabindex="0"]')
-      ).find(node => node.textContent?.includes('Alex single') === true)
-      await act(async () => {
-        highlight?.click()
-      })
-      expect(moments).deep.includes(['v1', 20])
-      await act(async () => {
-        button('Outfield')?.click()
-      })
-      await act(async () => {
-        player?.dispatchEvent(new window.Event('loadedmetadata'))
-      })
-      expect(moments.some(([id]) => id === 'v2')).equals(true)
-      await act(async () => {
-        button('Box score')?.click()
-      })
-      await act(async () => {
-        button('Videos')?.click()
-      })
-      const restored = document.querySelector('video')
-      await act(async () => {
-        restored?.dispatchEvent(new window.Event('loadedmetadata'))
-      })
-      expect(restored?.currentTime).equals(20)
-      await act(async () => {
-        button('Score')?.click()
-      })
-      expect(scoringReturns).deep.equals([
-        { videoId: 'v2', at: 20, autoPlay: false }
-      ])
-    } finally {
-      await act(async () => {
-        root?.unmount()
-        root = undefined
-      })
-      window.HTMLMediaElement.prototype.play = play
-      window.HTMLMediaElement.prototype.pause = pause
-      window.HTMLMediaElement.prototype.load = load
-    }
-  })
 })

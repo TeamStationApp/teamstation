@@ -108,6 +108,8 @@ describe('a phone watching a live game whose camera is away', function () {
     handle: NativeVideoHandle
     player: ReturnType<typeof androidPlayer>
     gaveUp: () => boolean
+    /** What the page was told of its recovery, in order. */
+    recoveries: boolean[]
     /** Another screen covers the page, which lets go of its player. */
     cover: () => void
     /** The page is shown again. */
@@ -126,6 +128,7 @@ describe('a phone watching a live game whose camera is away', function () {
       viewerWants = false
     })
     let gaveUp = false
+    const recoveries: boolean[] = []
     const show = (): (() => void) =>
       attachHls(
         handle,
@@ -133,7 +136,13 @@ describe('a phone watching a live game whose camera is away', function () {
         () => {
           gaveUp = true
         },
-        { wantsToPlay: () => viewerWants, isLive: () => true }
+        {
+          wantsToPlay: () => viewerWants,
+          onRecovery: now => {
+            recoveries.push(now)
+          },
+          isLive: () => true
+        }
       )
     let detach = show()
     await handle.play()
@@ -143,6 +152,7 @@ describe('a phone watching a live game whose camera is away', function () {
       handle,
       player,
       gaveUp: () => gaveUp,
+      recoveries,
       cover: () => {
         detach()
       },
@@ -470,6 +480,17 @@ describe('a phone watching a live game whose camera is away', function () {
       handle.handleReadyForDisplay({ isReadyForDisplay: true })
       expect(handle.paused).equals(false)
       expect(heard).deep.equals(['play'])
+    })
+
+    it('tells the page it is loading itself afresh, until it has a picture', async function () {
+      const { handle, recoveries } = await stalled(25)
+      expect(recoveries, 'the error’s').deep.equals([true])
+      handle.handleBuffer({ isBuffering: false })
+      expect(recoveries).deep.equals([true, false])
+      second()
+      expect(recoveries, 'the watch’s').deep.equals([true, false, true])
+      handle.handleReadyForDisplay({ isReadyForDisplay: true })
+      expect(recoveries).deep.equals([true, false, true, false])
     })
 
     it('keeps a pause the viewer makes while it loads', async function () {

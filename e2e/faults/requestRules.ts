@@ -91,7 +91,9 @@ export const REQUEST_CLASSES: RequestClassRow[] = [
     name: 'live-streams',
     method: 'GET',
     path: /^\/api\/v1\/games\/([^/]+)\/live-streams$/
-  }
+  },
+  // A game's written recap, alone: the game's other reads go through.
+  { name: 'recap', method: 'GET', path: /^\/api\/v1\/games\/[^/]+\/recap$/ }
 ]
 
 export const RULE_ACTIONS = [

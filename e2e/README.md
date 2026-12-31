@@ -15,7 +15,7 @@ Its flags, exit codes, secrets and goldens are in `e2e/runner/README.md`. TeamSt
 npm run e2e -- exec --secret-names anthropic -- npm run test.models
 ```
 
-`test.models` (`scripts/testModels.mjs`) runs the real-model evals, the `*.models.ts` files under `src/` (dictation's interpreter cases and Tess's), and reports each one's cases passed and the tokens and dollars it spent. They are not end-to-end scenarios and not legacy suite files: `validate` does not list them.
+`test.models` (`scripts/testModels.mjs`) runs the real-model evals, the `*.models.ts` files under `src/` (dictation's interpreter cases, the game recaps' and Tess's), or the one that `--file <path>` after `npm run test.models --` names, and reports each one's cases passed and the tokens and dollars it spent. They are not end-to-end scenarios and not legacy suite files: `validate` does not list them.
 
 `npm run e2e` (`core/cli.ts`) answers the authoring commands itself:
 
@@ -191,6 +191,7 @@ A rule is `{ class, action, person?, conversation?, beforeAtMost?, times?, holdM
 | `umpire-requirements-read` | `GET /api/v1/leagues/:l/umpire-requirements`; `conversation` names the league            |
 | `season-read`              | `GET /api/v1/seasons/:s`; `conversation` names the season                                |
 | `socket`                   | the upgrade of `/socket`; it takes every action but `empty` and `without`                |
+| `recap`                    | `GET /api/v1/games/:id/recap`                                                            |
 
 - `person` is a user id: the rule matches only requests whose session (bearer token, else the session cookie) is that user's. The fault server asks the API's `/api/v1/auth/me` with the request's own credentials, and remembers the answer for a minute; requests with the same credential that arrive while it asks share that one question. A request it could not name (the API refused, failed or timed out) has no person and meets no person's rule. `conversation` matches only that conversation's path.
 - `action`: `fail` answers `status` (400–599, 503 by default) with `{ code, message }`, `code` an API error code (`internal` by default, as a real server failure reads); `empty` answers 200 `[]` (`history` and `history-page` only); `without` forwards the request and leaves `fields` (a list of names) out of the JSON object answered, as a server that does not send them yet would, with no `etag`, so the next read is a whole one; `defer` holds the request until the rule is released or cleared, then forwards it; `hold-then-release` holds it for `holdMs`, or until released or cleared, then forwards it; `hold-then-fail` holds it the same way, then fails it.

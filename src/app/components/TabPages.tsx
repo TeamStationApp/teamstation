@@ -23,6 +23,7 @@ import Animated, {
   ReduceMotion,
   type SharedValue,
   useAnimatedStyle,
+  useSharedValue,
   withDelay,
   withTiming
 } from 'react-native-reanimated'
@@ -33,6 +34,7 @@ import { useContentInset } from './contentInset'
 import { coveredPage } from './coveredPage'
 import { REVERSE_HOLD_MS, useMountOrder } from './mountOrder'
 import { FIRST_STEPS, ONE_FRAME, paced } from './pacedMotion'
+import { SHOW_MOTION } from './presenceMotion'
 import { readNow } from './readNow'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -58,6 +60,8 @@ interface PageSlide {
   span: number
 }
 const PageSlideContext = createContext<PageSlide | undefined>(undefined)
+/** Whether the `fill` page this is in took another's place at once (`fades`). */
+const PageSwappedContext = createContext(false)
 
 /**
  * Where a page in `role` is while `progress` runs from 0 to 1. The arriving
@@ -98,6 +102,21 @@ function useSlideStyle(): ReturnType<typeof useAnimatedStyle> {
 }
 
 /**
+ * The opacity of what takes another's place at once: from nothing in its
+ * first frame where it `fades`, whole otherwise. A value of its own rather
+ * than an `entering`, which a browser draws whole for one frame before it
+ * starts when what enters is drawn again meanwhile.
+ */
+function useSwapFade(fades: boolean): ReturnType<typeof useAnimatedStyle> {
+  const opacity = useSharedValue(fades ? 0 : 1)
+  useLayoutEffect(() => {
+    if (fades) opacity.value = withTiming(1, SHOW_MOTION)
+    // Only as it is first drawn.
+  }, [])
+  return useAnimatedStyle(() => ({ opacity: opacity.value }))
+}
+
+/**
  * Whether this is inside a `fill` page that is sliding. Its own background
  * would hide the other page's content, which is sliding beside its own.
  */
@@ -124,11 +143,12 @@ export function SlidingContent(
 ): React.ReactElement {
   const { style, ...rest } = props
   const role = useContext(PageSlideContext)?.role
+  const swapped = useContext(PageSwappedContext)
   return (
     <Animated.View
       {...rest}
       dataSet={role == null ? undefined : { pageContent: '', pageRole: role }}
-      style={[style, useSlideStyle()]}
+      style={[style, useSlideStyle(), useSwapFade(swapped)]}
     />
   )
 }
@@ -287,10 +307,23 @@ export interface TabPagesProps {
    * week's header does under the pinned pills: on the web, a container that
    * hides what overflows it would be what it sticks to. With Reduce Motion no
    * page slides and a height changes at once: nothing is cut then, for a taller
-   * list to be seen for all of its fade over the shorter one that follows.
+   * list to be seen for all of its fade over the shorter one that follows. A
+   * browser that can't clip without scrolling has the pages as without it.
    */
   sticky?: boolean
+  /**
+   * With Reduce Motion on, where a page takes another's place at once, it
+   * fades in: with `keepHead`, only what would have slid.
+   */
+  fades?: boolean
   children: React.ReactNode
+}
+
+/** Whether this browser clips without scrolling: one that can't say is taken to. */
+function clips(): boolean {
+  if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function')
+    return true
+  return CSS.supports('overflow', 'clip')
 }
 
 interface Page {
@@ -390,9 +423,12 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
    * while it slides out.
    */
   const heights = useRef(new Map<string, number>())
-  const [shown, setShown] = useState<{ page: string; slide?: Slide }>({
-    page
-  })
+  const [shown, setShown] = useState<{
+    page: string
+    slide?: Slide
+    /** It took another page's place with no slide. */
+    swapped?: boolean
+  }>({ page })
   let current = shown
   if (shown.page !== page) {
     const previous = committed.current
@@ -474,10 +510,11 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
         }
       }
     }
-    current = { page, slide }
+    current = { page, slide, swapped: slide == null }
     setShown(current)
   }
   const { slide } = current
+  const fades = props.fades === true && reduced && current.swapped === true
 
   useLayoutEffect(() => {
     committed.current = { key: page, index, node: children }
@@ -593,6 +630,8 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
   // `fill` page scrolls inside itself, and ends in its own scroller.
   const room =
     Platform.OS === 'web' && !fill ? theme.rem(SHADOW_ROOM_REM) : undefined
+  const swapped = useContext(PageSwappedContext)
+  const fade = useSwapFade(!fill && swapped)
 
   return (
     <Animated.View
@@ -614,6 +653,7 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
         },
         room != null && { paddingBottom: room, marginBottom: -room },
         !fill && carried,
+        fade,
         leavingHeight != null && { minHeight: leavingHeight }
       ]}
     >
@@ -644,6 +684,7 @@ export function TabPages(props: TabPagesProps): React.ReactElement {
               keepHead={keepHead}
               inset={bleed ? inset : undefined}
               still={reduced}
+              fades={fades}
             >
               {waiting ? (
                 <ActivityIndicator
@@ -676,6 +717,8 @@ function PageFrame(props: {
   inset: { left: number; right: number } | undefined
   /** Reduced motion: pages swap at once, with nothing to slide. */
   still: boolean
+  /** It takes another's place at once, and fades in there. */
+  fades: boolean
   children: React.ReactNode
 }): React.ReactElement {
   const {
@@ -689,7 +732,8 @@ function PageFrame(props: {
     fill,
     keepHead,
     inset,
-    still
+    still,
+    fades
   } = props
   const moving = useAnimatedStyle(() => {
     // A page that keeps its head stays where it is: its content slides.
@@ -718,6 +762,7 @@ function PageFrame(props: {
       ]
     }
   })
+  const fade = useSwapFade(fades && !keepHead)
   // A kept page is out of the way as a leaving one is, and hidden.
   const leaving = role === 'outgoing' || role === 'kept'
   // A page inside a page that is leaving is leaving too.
@@ -736,33 +781,38 @@ function PageFrame(props: {
     <PageActiveContext.Provider value={outer && !leaving}>
       <PageMovesContext.Provider value={moves}>
         <PageSlideContext.Provider value={slide}>
-          <Animated.View
-            dataSet={{
-              page: pageKey,
-              pageRole: role,
-              ...coveredPage(role === 'kept')
-            }}
-            aria-hidden={leaving}
-            importantForAccessibility={leaving ? 'no-hide-descendants' : 'auto'}
-            style={[
-              fill ? styles.filled : leaving ? styles.layer : undefined,
-              // The arriving page's hero and pills over the leaving one's.
-              keepHead && { zIndex: leaving ? 0 : 1 },
-              leaving &&
-                inset != null && {
-                  left: inset.left,
-                  right: inset.right
-                },
-              { pointerEvents: leaving ? 'none' : 'auto' },
-              role === 'kept' && styles.kept,
-              // Swapped at once, a page put by in the commit that shows the
-              // next is hidden in it too, not a frame later by its move.
-              role === 'kept' && still && styles.hidden,
-              moving
-            ]}
-          >
-            {props.children}
-          </Animated.View>
+          <PageSwappedContext.Provider value={keepHead && fades}>
+            <Animated.View
+              dataSet={{
+                page: pageKey,
+                pageRole: role,
+                ...coveredPage(role === 'kept')
+              }}
+              aria-hidden={leaving}
+              importantForAccessibility={
+                leaving ? 'no-hide-descendants' : 'auto'
+              }
+              style={[
+                fill ? styles.filled : leaving ? styles.layer : undefined,
+                // The arriving page's hero and pills over the leaving one's.
+                keepHead && { zIndex: leaving ? 0 : 1 },
+                leaving &&
+                  inset != null && {
+                    left: inset.left,
+                    right: inset.right
+                  },
+                { pointerEvents: leaving ? 'none' : 'auto' },
+                fade,
+                role === 'kept' && styles.kept,
+                // Swapped at once, a page put by in the commit that shows the
+                // next is hidden in it too, not a frame later by its move.
+                role === 'kept' && still && styles.hidden,
+                moving
+              ]}
+            >
+              {props.children}
+            </Animated.View>
+          </PageSwappedContext.Provider>
         </PageSlideContext.Provider>
       </PageMovesContext.Provider>
     </PageActiveContext.Provider>
@@ -774,7 +824,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden'
   },
   // Cuts what overflows it and scrolls nothing; no phone has it, nor needs it.
-  clip: (Platform.OS === 'web'
+  clip: (Platform.OS === 'web' && clips()
     ? { overflow: 'clip' }
     : {}) as unknown as ViewStyle,
   open: {

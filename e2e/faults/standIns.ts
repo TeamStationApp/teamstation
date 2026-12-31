@@ -8,6 +8,7 @@ import {
   type FakeAnswer,
   type FakeAnthropic,
   fakeAnthropic,
+  type FakeRecapScript,
   type ScriptEntry
 } from '../../src/test/fakeAnthropic'
 import type { PlacesOverride } from '../core/placesStub'
@@ -16,14 +17,14 @@ import { ScoringOutage } from './scoringOutage'
 import type { MapProfile, readLivePlacesProfile } from './stackConfig'
 
 /**
- * The services a stack's server calls that a test scripts: Tess's model and
- * dictation's recogniser, each on a loopback port of its own, and what the
- * fault server does on the way to the API for them, a read delay and a log
- * of the requests it forwarded. The fault server hosts them; `stackConfig.ts`
- * points the server at their ports.
+ * The services a stack's server calls that a test scripts: Tess's model, which
+ * writes the recaps too, and dictation's recogniser, each on a loopback port
+ * of its own, and what the fault server does on the way to the API for them, a
+ * read delay and a log of the requests it forwarded. The fault server hosts
+ * them; `stackConfig.ts` points the server at their ports.
  */
 
-/** Where the scripted model listens: Tess's and dictation's Anthropic. */
+/** Where the scripted model listens: Tess's, dictation's and recaps' Anthropic. */
 export const MODEL_PORT = 9301
 /** Where the speech recogniser listens: dictation's xAI STT socket. */
 export const SPEECH_PORT = 9302
@@ -497,12 +498,45 @@ async function bodyOf(req: IncomingMessage): Promise<unknown> {
 }
 
 /**
+ * How a test asks for recaps to be answered: held until the next word on
+ * them, failed with a status or a stop reason, or with this document.
+ */
+function recapScript(body: unknown): FakeRecapScript {
+  const keys = ['hold', 'fail', 'document']
+  const { hold, fail, document } = (body ?? {}) as Record<string, unknown>
+  if (
+    body == null ||
+    typeof body !== 'object' ||
+    Object.keys(body).some(key => !keys.includes(key)) ||
+    (hold !== undefined && typeof hold !== 'boolean') ||
+    (fail !== undefined &&
+      typeof fail !== 'string' &&
+      !(Number.isInteger(fail) && Number(fail) >= 400 && Number(fail) <= 599))
+  )
+    throw new Error(
+      'the recap script is { hold?: boolean, fail?: a status from 400 to 599 or a stop reason, document? }'
+    )
+  return {
+    ...(hold === undefined ? {} : { hold }),
+    ...(fail === undefined ? {} : { fail: fail as number | string }),
+    ...(document === undefined ? {} : { document })
+  }
+}
+
+/**
  * The stand-ins' routes. `/__tess/beacon` is public, as the scripted HTML
  * reaches it; the rest are under `/__e2e/` and the caller has checked the
  * token:
  *
  *   PUT /__e2e/model/script  [{ match: { source, flags }, rounds }]
  *   GET /__e2e/model/calls   { calls, totals }
+ *   PUT /__e2e/model/recap   { hold?, fail?, document? }
+ *   DELETE /__e2e/model/recap  releases what is held, and resets
+ *   PUT /__e2e/model/unknown  the model slugs it does not know
+ *   PUT /__e2e/model/slugCheck  { status }: fails every question about a slug,
+ *                               or answers again when null
+ *   PUT /__e2e/model/tokens  how many tokens a character takes, or null for
+ *                            the fixed counts
  *   PUT /__e2e/speech        { heard }
  *   GET /__e2e/speech        { heard, begun, said }
  *   PUT /__e2e/delay         { prefix, ms } | null
@@ -571,6 +605,46 @@ export function standInRoute(
     put(body => {
       standIns.model.setScript(fromWire(body))
       return { entries: (body as unknown[]).length }
+    })
+  } else if (route === 'model/recap' && req.method === 'PUT') {
+    put(body => {
+      const script = recapScript(body)
+      standIns.model.setRecap(script)
+      return script
+    })
+  } else if (route === 'model/recap' && req.method === 'DELETE') {
+    standIns.model.setRecap()
+    json(res, 200, { released: true })
+  } else if (route === 'model/unknown' && req.method === 'PUT') {
+    put(body => {
+      if (!Array.isArray(body) || body.some(slug => typeof slug !== 'string'))
+        throw new Error('the unknown models are a list of slugs')
+      standIns.model.setUnknown(body as string[])
+      return { unknown: body as string[] }
+    })
+  } else if (route === 'model/slugCheck' && req.method === 'PUT') {
+    put(body => {
+      const status = (body as { status?: unknown } | null)?.status
+      if (
+        status !== null &&
+        !(
+          Number.isInteger(status) &&
+          Number(status) >= 400 &&
+          Number(status) <= 599
+        )
+      )
+        throw new Error('the slug check is { status: 400 to 599, or null }')
+      standIns.model.setSlugCheck(status as number | null)
+      return { status }
+    })
+  } else if (route === 'model/tokens' && req.method === 'PUT') {
+    put(body => {
+      if (body !== null && !(typeof body === 'number' && body > 0))
+        throw new Error(
+          'the tokens of a character are a number above 0, or null'
+        )
+      standIns.model.setTokens(body)
+      return { perCharacter: body }
     })
   } else if (route === 'model/calls' && req.method === 'GET') {
     json(res, 200, {

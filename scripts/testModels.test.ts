@@ -28,6 +28,7 @@ import {
 } from './modelUsage.cjs'
 import {
   casesText,
+  chosenTests,
   MODEL_TESTS,
   modelConfig,
   runModels,
@@ -35,6 +36,7 @@ import {
   spendText
 } from './testModels.mjs'
 
+const TESS_MODELS = 'src/server/tess/tess.models.ts'
 const NONE = { input: 0, output: 0, write5m: 0, write1h: 0, read: 0 }
 
 describe('testModels', function () {
@@ -159,10 +161,76 @@ describe('testModels', function () {
     expect(result.lines.find(l => l.includes('promptCases'))).contains(
       'cases ?'
     )
-    // Five files spent, dictatedDefense twice: the total adds every attempt.
+    // Six files spent, dictatedDefense twice: the total adds every attempt.
     expect(result.lines.at(-1)).equals(
-      'total\trequests 12, tokens in 600 out 60 cache-write 30 cache-read 300, $0.0600'
+      'total\trequests 14, tokens in 700 out 70 cache-write 35 cache-read 350, $0.0700'
     )
+  })
+
+  it('runs one eval that --file names, and nothing for any other command line', function () {
+    const file = 'src/server/recap/recap.models.ts'
+    expect(chosenTests([])).equals(MODEL_TESTS)
+    const [test, ...others] = chosenTests(['--file', file])
+    expect(test.file).equals(file)
+    expect(others).deep.equals([])
+    for (const argv of [
+      ['--file'],
+      ['--file', 'src/server/recap/other.models.ts'],
+      ['--file', file, '--again'],
+      [file],
+      ['--files', file],
+      // Only Tess's cases can be asked of another model.
+      ['--file', file, '--model', 'claude-demo-1'],
+      ['--file', TESS_MODELS, '--model'],
+      ['--file', TESS_MODELS, '--model', '--again'],
+      ['--file', TESS_MODELS, '--model', 'claude-demo-1', 'more']
+    ])
+      expect(() => chosenTests(argv), argv.join(' ')).throws(
+        'usage: npm run test.models'
+      )
+    const ran: Array<string | undefined> = []
+    const result = runModels(
+      { TS_DICTATION_CONFIG: '/keys/dictation.json' },
+      () => null,
+      (_node: string, args: string[]) => {
+        ran.push(args.at(-1))
+        return { status: 0 }
+      },
+      [test]
+    )
+    expect(ran).deep.equals([file])
+    expect(result.results.map(each => each.file)).deep.equals([file])
+    // With no key it alone is reported skipped.
+    expect(
+      runModels(
+        {},
+        () => null,
+        () => ({ status: 0 }),
+        [test]
+      ).lines
+    ).lengthOf(1)
+  })
+
+  it("asks Tess's cases of the model --model names", function () {
+    const ran: string[][] = []
+    const [test] = chosenTests([
+      '--file',
+      TESS_MODELS,
+      '--model',
+      'claude-demo-1'
+    ])
+    runModels(
+      { TS_DICTATION_CONFIG: '/keys/dictation.json' },
+      () => null,
+      (_node: string, args: string[]) => {
+        ran.push(args.slice(-3))
+        return { status: 0 }
+      },
+      [test]
+    )
+    expect(ran).deep.equals([[TESS_MODELS, '--model', 'claude-demo-1']])
+    // The list itself is as it was: the next run asks the default.
+    expect(chosenTests(['--file', TESS_MODELS])[0]).not.have.property('extra')
   })
 
   it('names the models it could not price', function () {
@@ -329,6 +397,15 @@ describe('testModels', function () {
       const million = { ...NONE, input: 1e6, output: 1e6 }
       expect(priceOf('claude-sonnet-5-5', million)).closeTo(12, 1e-9)
       expect(priceOf('claude-opus-5-5', million)).closeTo(24, 1e-9)
+      expect(priceOf('claude-sonnet-5-6', million)).closeTo(12, 1e-9)
+      expect(
+        priceOf('claude-sonnet-5-6', {
+          ...NONE,
+          write5m: 1e6,
+          write1h: 1e6,
+          read: 1e6
+        })
+      ).closeTo(2.5 + 4 + 0.1, 1e-9)
       expect(
         priceOf('claude-haiku-5-5', {
           input: 50000,

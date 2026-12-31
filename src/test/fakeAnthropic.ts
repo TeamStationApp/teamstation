@@ -21,6 +21,16 @@ import { sseOf, streamEvents } from './anthropicStream'
  * slow enough to stop); summaries and descriptions are not streamed and are
  * answered at once. A stream the server gives up is written no further.
  *
+ * A request for a structured answer (`output_config.format`) asks for a game's
+ * recap, and is answered with a document of its own, by default one made from
+ * the game it was given (`fakeRecap`). A test can hold it, fail it, or say
+ * what it answers (`setRecap`). It is kept with the game it was given, and
+ * with no usage, which is Tess's to add up.
+ *
+ * `GET /v1/models/{id}` knows every model, and what each can do, but those a
+ * test says it does not (`setUnknown`), which no message is answered with
+ * either; `setSlugCheck` fails the question itself.
+ *
  * Every request is kept, without the system prompt and the tool
  * definitions, which are the same each time, and served at
  * `GET /__tess/requests`.
@@ -70,12 +80,28 @@ export interface FakeCall {
   stopReason?: string
   /** It was asked for as a stream. */
   stream?: boolean
+  /** The request's length in characters: its system prompt, tools and messages. */
+  characters?: number
+  /** The game a recap was asked of, listed as the request arrives. */
+  recap?: Record<string, any>
   usage?: {
     input_tokens: number
     output_tokens: number
     cache_creation_input_tokens: number
     cache_read_input_tokens: number
   }
+}
+
+/** How the recap requests that arrive from now on are answered. */
+export interface FakeRecapScript {
+  /** Answers none of them until the next `setRecap`. */
+  hold?: boolean
+  /** A refused status, or the reason a whole answer stopped short. */
+  fail?: number | string
+  /** The `retry-after` a refused status carries, in seconds. */
+  retryAfterSec?: number
+  /** The recap written; one made from the game when absent. */
+  document?: unknown
 }
 
 export interface FakeAnthropic {
@@ -94,7 +120,36 @@ export interface FakeAnthropic {
     requests: number
   }
   setScript: (entries: ScriptEntry[]) => void
+  /**
+   * Scripts the recap requests from now on, or with nothing puts them back
+   * to the default answer. Requests held until now are answered as the
+   * script they arrived under says, unless this one holds too.
+   */
+  setRecap: (script?: FakeRecapScript) => void
+  /** The model slugs it does not know, in place of those given before. */
+  setUnknown: (slugs: readonly string[]) => void
+  /** Fails every `GET /v1/models/{id}` with this status; null answers again. */
+  setSlugCheck: (status: number | null) => void
+  /**
+   * Counts a request's tokens by its length, this many to a character, both
+   * for `count_tokens` and as the input each answer says it read. Null puts
+   * the fixed figures back.
+   */
+  setTokens: (perCharacter: number | null) => void
+  /** What `GET /v1/models/{id}` says the models can do. */
+  setCapabilities: (capabilities: unknown) => void
   close: () => Promise<void>
+}
+
+/** What a model of today can do, as far as TeamStation asks. */
+export const FAKE_CAPABILITIES = {
+  effort: {
+    supported: true,
+    medium: { supported: true },
+    high: { supported: true }
+  },
+  structured_outputs: { supported: true },
+  thinking: { supported: true, types: { adaptive: { supported: true } } }
 }
 
 /** Each answer's tokens, the same every time so a test can add them up. */
@@ -196,6 +251,31 @@ export function answerFor(
   return typeof answer === 'function' ? answer(request) : answer
 }
 
+/** The most plays a made recap tells of, and the most words of each. */
+const RECAP_PLAYS = 12
+const RECAP_PLAY_WORDS = 25
+
+/** A valid recap of the game a request gives, one sentence to a play. */
+export function fakeRecap(game: Record<string, any>): unknown {
+  const side = (one: any): string => `${one?.name} ${one?.score ?? 0}`
+  const score = `${side(game.away)}, ${side(game.home)}`
+  const plays = ((game.plays ?? []) as Array<{ play: number; text: string }>)
+    .slice(0, RECAP_PLAYS)
+    .map(({ play, text }) => ({
+      text: text.split(/\s+/).slice(0, RECAP_PLAY_WORDS).join(' '),
+      kind: 'play',
+      plays: [play]
+    }))
+  return {
+    headline: score,
+    dateLine: game.date,
+    paragraphs: [
+      [{ text: `The game ended ${score}.`, kind: 'summary', plays: [] }],
+      ...(plays.length === 0 ? [] : [plays])
+    ]
+  }
+}
+
 async function bodyOf(req: IncomingMessage): Promise<Record<string, any>> {
   const chunks: Buffer[] = []
   for await (const chunk of req) chunks.push(Buffer.from(chunk as Buffer))
@@ -219,6 +299,12 @@ export async function fakeAnthropic(
   } = {}
 ): Promise<FakeAnthropic> {
   let script = options.script ?? []
+  let recap: FakeRecapScript = {}
+  const held = new Set<() => void>()
+  let unknown: ReadonlySet<string> = new Set()
+  let slugCheck: number | null = null
+  let perCharacter: number | null = null
+  let capabilities: unknown = FAKE_CAPABILITIES
   const delayMs = options.streamDelayMs ?? STREAM_DELAY_MS
   const calls: FakeCall[] = []
   const server: Server = createServer((req, res) => {
@@ -231,15 +317,69 @@ export async function fakeAnthropic(
       send(200, calls)
       return
     }
+    const asked = /^\/v1\/models\/([^/]+)$/.exec(path)?.[1]
+    if (req.method === 'GET' && asked != null) {
+      const id = decodeURIComponent(asked)
+      calls.push({ path, model: id })
+      if (slugCheck != null)
+        send(slugCheck, { type: 'error', error: { type: 'fake_error' } })
+      else if (unknown.has(id))
+        send(404, { type: 'error', error: { type: 'not_found_error' } })
+      else send(200, { type: 'model', id, lifecycle: 'active', capabilities })
+      return
+    }
     if (req.method !== 'POST' || !path.startsWith('/v1/messages')) {
       send(404, { type: 'error', error: { type: 'not_found_error' } })
       return
     }
     bodyOf(req)
       .then(async body => {
-        if (path === '/v1/messages/count_tokens') {
+        if (unknown.has(String(body.model))) {
           calls.push({ path, model: body.model })
-          send(200, { input_tokens: 2000 })
+          send(404, { type: 'error', error: { type: 'not_found_error' } })
+          return
+        }
+        const characters = JSON.stringify([
+          body.system,
+          body.tools,
+          body.messages
+        ]).length
+        const counted = (fixed: number): number =>
+          perCharacter == null ? fixed : Math.ceil(characters * perCharacter)
+        if (path === '/v1/messages/count_tokens') {
+          calls.push({ path, model: body.model, characters })
+          send(200, { input_tokens: counted(2000) })
+          return
+        }
+        if (body.output_config?.format != null) {
+          const { hold, fail, retryAfterSec, document } = recap
+          const game = JSON.parse(String(body.messages?.[0]?.content))
+          calls.push({ path, model: body.model, recap: game })
+          if (hold === true)
+            await new Promise<void>(resolve => held.add(resolve))
+          if (typeof fail === 'number') {
+            if (retryAfterSec != null)
+              res.setHeader('retry-after', String(retryAfterSec))
+            send(fail, { type: 'error', error: { type: 'fake_error' } })
+            return
+          }
+          send(200, {
+            id: `msg_fake_${calls.length}`,
+            type: 'message',
+            role: 'assistant',
+            model: body.model,
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(document ?? fakeRecap(game))
+              }
+            ],
+            stop_reason: fail ?? 'end_turn',
+            usage: {
+              input_tokens: FAKE_INPUT_TOKENS,
+              output_tokens: FAKE_OUTPUT_TOKENS
+            }
+          })
           return
         }
         const messages = (body.messages ?? []) as FakeMessage[]
@@ -253,7 +393,7 @@ export async function fakeAnthropic(
         }
         const answer = answerFor(script, request)
         const usage = {
-          input_tokens: FAKE_INPUT_TOKENS,
+          input_tokens: counted(FAKE_INPUT_TOKENS),
           output_tokens: FAKE_OUTPUT_TOKENS,
           cache_creation_input_tokens: options.cacheTokens?.write ?? 0,
           cache_read_input_tokens: options.cacheTokens?.read ?? 0
@@ -261,6 +401,7 @@ export async function fakeAnthropic(
         calls.push({
           path,
           model: body.model,
+          characters,
           request,
           stopReason: answer.stopReason ?? 'end_turn',
           usage,
@@ -333,6 +474,24 @@ export async function fakeAnthropic(
     },
     setScript: entries => {
       script = entries
+    },
+    setRecap: (next = {}) => {
+      recap = next
+      if (next.hold === true) return
+      for (const answer of held) answer()
+      held.clear()
+    },
+    setUnknown: slugs => {
+      unknown = new Set(slugs)
+    },
+    setSlugCheck: status => {
+      slugCheck = status
+    },
+    setTokens: next => {
+      perCharacter = next
+    },
+    setCapabilities: next => {
+      capabilities = next
     },
     close: async () => {
       await new Promise<void>((resolve, reject) => {

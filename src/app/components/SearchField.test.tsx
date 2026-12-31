@@ -161,4 +161,42 @@ describe('the search field', () => {
       expect(style.minHeight, value).equals('44px')
     }
   })
+
+  it('F4: eases to faint and back as it is held, and stands there when first drawn so', async () => {
+    const draw = async (disabled: boolean): Promise<void> => {
+      await mount(
+        <SearchField
+          testID="field"
+          placeholder="Search players"
+          value=""
+          disabled={disabled}
+          onChangeText={() => undefined}
+        />
+      )
+    }
+    const opacity = (): number =>
+      Number(
+        getComputedStyle(
+          document.querySelector<HTMLElement>('[data-testid="field"]')!
+        ).opacity
+      )
+    const settled = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 500))
+      })
+    }
+    await draw(false)
+    await draw(true)
+    expect(opacity(), 'held').greaterThan(0.5)
+    await settled()
+    expect(opacity()).equals(0.5)
+    await draw(false)
+    expect(opacity(), 'let go').lessThan(1)
+    await settled()
+    expect(opacity()).equals(1)
+    await act(async () => root?.unmount())
+    root = undefined
+    await draw(true)
+    expect(opacity(), 'first drawn').equals(0.5)
+  })
 })

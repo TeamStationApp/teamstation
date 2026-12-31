@@ -259,7 +259,7 @@ async function publicGame(
     return sent
       .map(({ path }) => path)
       .filter(path =>
-        /\/api\/v1\/(videos\/[^/]+\/playback|games\/[^/]+\/(box-score|scheduling)|events\/[^/]+\/info|teams$|divisions\/[^/]+\/teams$)/.test(
+        /\/api\/v1\/(videos\/[^/]+\/playback|games\/[^/]+\/(box-score|recap|scheduling)|events\/[^/]+\/info|teams$|divisions\/[^/]+\/teams$)/.test(
           path
         )
       )

@@ -20,6 +20,7 @@ import { Badge } from '../components/Badge'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { PickerDialog } from '../components/PickerDialog'
 import {
+  FADE_OUT_MS,
   useMovedTransition,
   useReorderedRows
 } from '../components/presenceMotion'
@@ -27,6 +28,7 @@ import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { SlideSlot } from '../components/SlideSlot'
 import { useHeld } from '../components/stateMotion'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { useReducedSwap } from '../components/useReducedSwap'
 import { Wheel } from '../components/Wheel'
 import { lstrings, sprintf } from '../locales/strings'
@@ -112,7 +114,13 @@ const DivisionRow = React.memo(function DivisionRow({
       detailContent={
         // A re-read that gives it requirements eases its height, the
         // hint and the badges taking each other's place through a fade.
-        <Reveal resizes testID={`division-requirements-${division.id}`}>
+        // Always on show, it goes only with what holds it: the copy under a
+        // finger, whose drop would leave its fade behind.
+        <Reveal
+          resizes
+          fadesOut={false}
+          testID={`division-requirements-${division.id}`}
+        >
           <InPlaceFade id={division.requirement == null ? 'none' : 'set'}>
             <View style={s.row}>
               {division.requirement == null ? (
@@ -304,14 +312,8 @@ export function UmpireRequirementsScreen({
   }, [client, league, live, run, firstDivisionId, reveals])
   const editing = divisionIds != null
   const reordering = order != null
-  // With Reduce Motion the grips and the ticks change places inside the
-  // list's own fade.
-  const { drawn: gripped, fade } = useReducedSwap(
-    reordering,
-    String(reordering)
-  )
   const sortable = !editing && divisions.length >= 2
-  const shownDivisions = useMemo(
+  const listed = useMemo(
     () =>
       order ??
       divisions.filter(
@@ -319,6 +321,13 @@ export function UmpireRequirementsScreen({
       ),
     [order, divisions, divisionIds]
   )
+  // With Reduce Motion the grips and the ticks change places inside the
+  // list's own fade, and so do the rows a Cancel puts back.
+  const { drawn, fade } = useReducedSwap(
+    { gripped: reordering, divisions: listed },
+    String(reordering)
+  )
+  const { gripped, divisions: shownDivisions } = drawn
   // A division a re-read adds grows in and one it drops collapses out; those
   // of the first read stand there.
   const rows = useLeaving(shownDivisions, divisionKey)
@@ -333,6 +342,25 @@ export function UmpireRequirementsScreen({
   // aimed; any other change of order (Cancel) slides the rows back.
   const dropped = useRef(false)
   const reordered = useReorderedRows(rows.entries, dropped)
+  // Then no row fades by itself: a drop stands where it landed. The phones
+  // take a row's `layout` from the draw before, so it is away for the whole
+  // of Sort, and back once the list has faded in without its grips.
+  const reduced = useMotionPreference(true)
+  const [sorted, setSorted] = useState(gripped)
+  useEffect(() => {
+    if (gripped) {
+      setSorted(true)
+      return
+    }
+    const timer = setTimeout(() => {
+      setSorted(false)
+    }, FADE_OUT_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [gripped])
+  const rowLayout =
+    reduced && (gripped || sorted) ? undefined : (moved ?? reordered.layout)
   const readBefore = useRef(false)
   useEffect(() => {
     if (divisions.length > 0) readBefore.current = true
@@ -365,7 +393,7 @@ export function UmpireRequirementsScreen({
             index={shown ? index : -1}
             shown={shown}
             appear={fresh && readBefore.current}
-            layout={moved ?? reordered.layout}
+            layout={rowLayout}
             types={types}
             editing={editing}
             reordering={reordering}

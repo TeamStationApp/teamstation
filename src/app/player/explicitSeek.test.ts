@@ -2,6 +2,8 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { onExplicitSeek, seekTo } from './explicitSeek'
+import type { VideoHandle } from './videoHandle'
+import { seekBy } from './zones'
 
 describe('a seek the viewer made', function () {
   it('tells every party waiting on the player, then moves it', function () {
@@ -21,5 +23,15 @@ describe('a seek the viewer made', function () {
     const other = { currentTime: 0 }
     seekTo(other, 3)
     expect(other.currentTime).equals(3)
+  })
+
+  it('says how far a step was asked to go, whatever room there is for it', function () {
+    const video = { currentTime: 0, duration: 4 }
+    const heard: Array<number | undefined> = []
+    onExplicitSeek(video, stepSec => heard.push(stepSec))
+    seekBy(video as VideoHandle, -10)
+    seekBy(video as VideoHandle, 10)
+    seekTo(video, 2, 'scrub')
+    expect(heard).deep.equals([-10, 10, undefined])
   })
 })

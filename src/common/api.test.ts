@@ -4,6 +4,7 @@ import { expect } from 'chai'
 import { asString } from 'cleaners'
 import { describe, it } from 'mocha'
 
+import { gameFixture } from '../test/gameFixture'
 import { mintedRosterEntry } from '../test/mintedRosterEntry'
 import { testPasswordParameters } from '../test/passwordFixtures'
 import { practiceDeviceFixture } from '../test/practiceDeviceFixture'
@@ -739,6 +740,35 @@ describe('api client', function () {
     await client.unregisterPush('psh_1')
     expect(client.offline).equals(true)
     expect(told).deep.equals([true])
+  })
+
+  it('reads and changes the node’s model settings', async function () {
+    const answer = {
+      settings: {
+        tessSlug: 'claude-demo-tess',
+        tessContextTokens: null,
+        recapSlug: null
+      },
+      defaults: {
+        tessSlug: 'claude-sonnet-5-6',
+        tessContextTokens: 200_000,
+        recapSlug: 'claude-sonnet-5-6'
+      },
+      unchecked: ['tessSlug']
+    }
+    const { fetch, calls } = stubFetch(200, answer)
+    const client = new TeamStationClient({
+      baseUrl: 'http://example.com/api/v1',
+      fetch
+    })
+    const update = { tessSlug: 'claude-demo-tess', recapSlug: null }
+    expect(await client.modelSettings()).deep.equals(answer)
+    expect(await client.setModelSettings(update)).deep.equals(answer)
+    const url = 'http://example.com/api/v1/node/model-settings'
+    expect(calls.map(call => [call.method, call.url, call.body])).deep.equals([
+      ['GET', url, undefined],
+      ['PUT', url, JSON.stringify(update)]
+    ])
   })
 
   it('sets and clears the node’s Jev key', async function () {
@@ -3852,6 +3882,26 @@ describe('api client', function () {
       'http://x/api/v1/teams/tem%201/stats',
       'http://x/api/v1/teams/tem_1/stats?divisionId=sea%201'
     ])
+  })
+
+  it('reads a game’s recap, and takes a game from an older server to have none', async function () {
+    const recap = {
+      status: 'ready',
+      document: {
+        headline: 'Hawks Hold On',
+        dateLine: 'April 18, 2026',
+        paragraphs: [[{ text: 'The Hawks won.', kind: 'summary', plays: [0] }]]
+      },
+      clips: { 0: { videoId: 'vid_a', start: 1, end: 9.5 } }
+    }
+    const { fetch, calls } = stubFetch(200, recap)
+    const client = new TeamStationClient({ baseUrl: 'http://x/api/v1', fetch })
+    expect(await client.gameRecap('gam 1')).deep.equals(recap)
+    expect(calls[0].url).equals('http://x/api/v1/games/gam%201/recap')
+    expect(asGameDetail(gameFixture).hasRecap).equals(false)
+    expect(asGameDetail({ ...gameFixture, hasRecap: true }).hasRecap).equals(
+      true
+    )
   })
 
   it("reads a game whose stored line score carries Gumbo's innings", async function () {

@@ -7,6 +7,7 @@ import { Text, View } from 'react-native'
 import { fakeWindowSize } from '../../test/windowSize'
 import { PagedList } from './PagedList.tsx'
 import { PageScrollContext, REST_MS, usePageScrollSource } from './pageScroll'
+import { holdScrollAnchoring } from './scrollAnchoring'
 import { TabPages } from './TabPages'
 
 const ROW = 100
@@ -414,6 +415,28 @@ describe('PagedList in a browser', function () {
       root!.unmount()
     })
     root = undefined
+    expect(page.style.overflowAnchor).equals('')
+  })
+
+  it('keeps scroll anchoring off for something else that still holds it', async function () {
+    const letGo = holdScrollAnchoring(page)
+    await render(
+      <Scroller>
+        <PagedList
+          data={[0]}
+          keyOf={String}
+          estimatedItemSize={ROW}
+          renderItem={() => row('only')}
+          onStartReached={() => undefined}
+        />
+      </Scroller>
+    )
+    await act(async () => {
+      root!.unmount()
+    })
+    root = undefined
+    expect(page.style.overflowAnchor).equals('none')
+    letGo()
     expect(page.style.overflowAnchor).equals('')
   })
 

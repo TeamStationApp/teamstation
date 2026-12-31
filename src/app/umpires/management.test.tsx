@@ -3,7 +3,8 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { AccessibilityInfo } from 'react-native'
+import { AccessibilityInfo, Platform } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { TeamStationClient } from '../../common/api'
 import type {
@@ -1733,13 +1734,87 @@ describe('management.test.tsx', () => {
       await key(row(0), 'ArrowDown')
       await key(row(0), 'Enter')
       expect(names()).deep.equals(['Summer', 'Spring', 'Fall'])
-      await press('Cancel sorting divisions')
+      await cancelSort()
       expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
       expect(saves).deep.equals([])
       // Sort again starts from the order read, not the one cancelled.
       await sort()
       expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
     })
+    for (const os of ['web', 'ios', 'android'] as const)
+      it(`with Reduce Motion, fades no row of its own at a drop or a Cancel, whose order changes under the list’s one fade: ${os}`, async () => {
+        const own = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+        Object.defineProperty(Platform, 'OS', { ...own, value: os })
+        try {
+          await threeDivisions('reduced')
+          const list = document.querySelector(
+            '[data-testid="division-priority-list"]'
+          )!
+          const first = (): Element =>
+            list.querySelector('[data-testid^="division-priority-row-"]')!
+          const fades = (): boolean =>
+            propsAbove<RevealProps>(first(), Reveal)[0].layout != null
+          await sort()
+          expect(fades()).equals(false)
+          await key(row(0), ' ')
+          await key(row(0), 'ArrowDown')
+          await key(row(0), 'Enter')
+          expect(names()).deep.equals(['Summer', 'Spring', 'Fall'])
+          expect(fades()).equals(false)
+          // Each order seen, with how much of the list shows.
+          const seen: Array<[string, number, boolean]> = []
+          const look = (): void => {
+            seen.push([
+              names().join(' '),
+              Number(list.parentElement!.style.opacity),
+              fades()
+            ])
+          }
+          const watch = new window.MutationObserver(look)
+          watch.observe(list.parentElement!, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['style']
+          })
+          await press('Cancel sorting divisions')
+          look()
+          await faded()
+          watch.disconnect()
+          expect(seen[0][0]).equals('Summer Spring Fall')
+          const back = seen.find(([order]) => order === 'Spring Summer Fall')!
+          expect(back[1]).lessThan(0.05)
+          expect(back[2]).equals(false)
+          expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
+          // A division that joins later fades the rows it moves again.
+          // The web gives a row its fade only in the draw that moves it.
+          expect(fades()).equals(os !== 'web')
+        } finally {
+          Object.defineProperty(Platform, 'OS', own)
+        }
+      })
+    for (const os of ['ios', 'android'] as const)
+      it(`with Reduce Motion, has only the row itself fade out as it goes, nothing in the copy a finger holds: ${os}`, async () => {
+        const own = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+        Object.defineProperty(Platform, 'OS', { ...own, value: os })
+        try {
+          await threeDivisions('reduced')
+          const detail = document.querySelector(
+            '[data-testid="division-requirements-spring"]'
+          )!
+          const row = detail.closest(
+            '[data-testid="division-priority-row-spring"]'
+          )!
+          const fading = (node: Element): number =>
+            propsAbove<{ exiting?: unknown }>(node, Animated.View).filter(
+              ({ exiting }) => exiting != null
+            ).length
+          expect(fading(row)).equals(1)
+          expect(fading(detail)).equals(1)
+        } finally {
+          Object.defineProperty(Platform, 'OS', own)
+        }
+      })
     it(
       'leaves reorder mode when the list is read again on coming back',
       steadily(async () => {

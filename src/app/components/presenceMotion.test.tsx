@@ -5,20 +5,13 @@ import Animated, {
   type AnimationObject,
   type EasingFunctionFactory,
   FadeIn,
-  FadeOut,
   ReduceMotion,
   useAnimatedStyle
 } from 'react-native-reanimated'
 
 import { steadily } from '../../test/steadyClock'
 import { byTestId, render, rerender, unmount } from '../../test/tessTestKit'
-import {
-  FADE_EASE,
-  FADE_IN,
-  FADE_OUT,
-  FADE_OUT_MS,
-  useEasedValue
-} from './presenceMotion'
+import { FADE_EASE, FADE_IN, FADE_OUT, useEasedValue } from './presenceMotion'
 
 describe('a shade that eases where it stands', () => {
   let reached: Array<[number, number]> = []
@@ -127,12 +120,10 @@ describe('the fades of what comes and goes in place', () => {
     }
   })
 
-  // The phones' builders are given no curve (`presenceMotion.native.test.ts`),
-  // so this is the one Reanimated falls to there.
-  const phones = [
-    { way: 'in', Fade: FadeIn, ms: 160, from: 0, to: 1 },
-    { way: 'out', Fade: FadeOut, ms: FADE_OUT_MS, from: 1, to: 0 }
-  ]
+  // The phones' `FADE_IN` is given no curve (`presenceMotion.native.test.ts`),
+  // so this is the one Reanimated falls to there. `FADE_OUT` takes
+  // `ENDS_EARLY`, whose own test is in `Reveal.test.tsx`.
+  const phones = [{ way: 'in', Fade: FadeIn, ms: 160, from: 0, to: 1 }]
   for (const { way, Fade, ms, from, to } of phones)
     it(`slow to a stop on a phone, which keeps Reanimated’s own curve: ${way}`, () => {
       const drawn = Fade.duration(ms).reduceMotion(ReduceMotion.Never).build()

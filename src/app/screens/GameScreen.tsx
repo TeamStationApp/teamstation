@@ -16,7 +16,6 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import {
   asGameDetail,
@@ -44,7 +43,7 @@ import {
   GameHeroCard,
   GlassView,
   HandoffView,
-  LivePill,
+  LiveMark,
   LivePillHeld,
   PillTabs,
   Screen,
@@ -63,7 +62,6 @@ import {
   useContentInset
 } from '../components/contentInset'
 import { EventTagText } from '../components/EventTagText'
-import { GivesWay } from '../components/GivesWay'
 import type { HeroReplayButtonProps } from '../components/HeroReplayButton'
 import { PagedList } from '../components/PagedList'
 import {
@@ -73,9 +71,9 @@ import {
   PinnedSpacer
 } from '../components/PinnedBands'
 import type { PinnedHead } from '../components/pinnedHead'
-import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
+import { SHOW_MOTION } from '../components/presenceMotion'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
-import { useScreenBottom } from '../components/Screen'
+import { useColumnSide, useScreenBottom } from '../components/Screen'
 import { TabPages } from '../components/TabPages'
 import { usePinnedTabs } from '../components/usePinnedTabs'
 import { useNoticedRead } from '../hooks/useNoticedRead'
@@ -89,19 +87,22 @@ import { landingSec, sameMoment, switchTarget } from '../player/angleSwitch'
 import { attachHls } from '../player/attachHls'
 import { playerDebug } from '../player/debugFlag'
 import { playerEngine } from '../player/engine'
-import { seekTo } from '../player/explicitSeek'
+import { onExplicitSeek, seekTo } from '../player/explicitSeek'
 import { heldSource } from '../player/heldSource'
 import { livePlaybackRetryDelay } from '../player/liveRejoin'
 import { multiAngleSupported } from '../player/multiCam/support'
 import { angleLabels, defaultAngles } from '../player/multiCam/takes'
 import { notSupported } from '../player/multiCam/tileNotice'
 import { MultiCamView } from '../player/MultiCamView'
+import { ON_PICTURE } from '../player/onPicture'
 import { cardOpenSec } from '../player/openAt'
+import { PictureCover, PictureState } from '../player/PictureState'
 import { playableHere } from '../player/playable'
 import { playbackOutcome, startFetchLog } from '../player/playbackFetchLog'
-import { markSeek, playbackOf } from '../player/playbackSession'
+import { markedSeek, playbackOf } from '../player/playbackSession'
 import { PlayerSurface } from '../player/PlayerSurface'
 import { pictureRect } from '../player/scoreboardOverlay/overlayLayout'
+import { SEEK_TOLERANCE } from '../player/seekTracker'
 import { SinglePlayerReadout } from '../player/SinglePlayerReadout'
 import { useGameSponsors } from '../player/sponsors/useGameSponsors'
 import { isStillLive } from '../player/stillLive'
@@ -120,6 +121,7 @@ import { VideoView } from '../player/VideoView'
 import {
   placedAlone,
   resumeSecondsAt,
+  secondsAt,
   wallAt,
   windowOf
 } from '../player/wallClock'
@@ -144,20 +146,30 @@ import { cacheStyles, useTheme } from '../theme/ThemeContext'
 import type { Theme } from '../theme/types'
 import { BoxScore } from './BoxScore'
 import { EventInfoTab } from './EventInfoTab'
-import { defaultEventTab, eventEndTime } from './eventTabPolicy'
+import {
+  defaultEventTab,
+  eventEndTime,
+  openingEventTab
+} from './eventTabPolicy'
 import { gameStatusLine, winnerOf } from './format'
+import { GameRecapSection } from './GameRecapSection'
 import {
   gameActions,
+  type GameTabPill,
   gameTabs,
   hasPlaysPill,
+  hasRecapPill,
   heroCoachSides,
-  heroReplay
+  heroReplay,
+  sectionIndex
 } from './gameTabs'
 import { GameWatchLayout } from './GameWatchLayout'
 import { watchHandoff } from './gameWatchLayoutProps'
 import { showVideoLivePill } from './livePillPolicy'
 import { MembershipAccess } from './MembershipAccess'
 import { openableTeams as teamsWithAPage } from './openableTeams'
+import { recapPlayerSize, RecapSidePlayer, RecapSlot } from './RecapPlayer'
+import { useGameRecap } from './useGameRecap'
 import { VideoMembershipSheet } from './VideoMembershipSheet'
 
 export interface GamePlaybackReturn {
@@ -295,7 +307,42 @@ export interface GameScreenProps {
   onNotice?: (message: string, tone?: 'error') => void
 }
 
-type Tab = 'info' | 'boxScore' | 'watch' | 'plays'
+type Tab = 'recap' | 'info' | 'boxScore' | 'watch' | 'plays'
+
+/** Where the viewer is in a recording, for its player to pick up from. */
+interface Place {
+  videoId: string
+  /** Seconds into the video, or */
+  sec?: number
+  /** the wall time to put it at: an angle switch's, or the full-screen player's. */
+  wallMs?: number
+  /**
+   * Where a phone's player opens the new source (`cardOpenSec`): an angle
+   * switch's moment, unrounded, so the restore's seek to it is answered where
+   * the player already stands.
+   */
+  openSec?: number
+  playing: boolean
+}
+
+const NO_VIDEOS: VideoSummary[] = []
+
+/**
+ * The section a page nobody has chosen one on turns to when its game is
+ * read: the one it `opens` on, or the game's default one. A viewer on Recap
+ * stays there while its pill stands.
+ */
+function sectionFor(
+  game: GameDetail,
+  current: Tab,
+  opens: boolean,
+  now = Date.now()
+): Tab {
+  if (opens) return openingEventTab(game, now)
+  return current === 'recap' && hasRecapPill(game)
+    ? current
+    : defaultEventTab(game, now)
+}
 
 /**
  * What each of a game's videos is called on the strip under the picture.
@@ -418,6 +465,9 @@ const highlightKey = (highlight: Highlight): string => highlight.eventId
 /** How long a chosen highlight's full account stays under the video. */
 const DESCRIPTION_SECONDS = 90
 
+/** How late a camera's first picture of a play may be for it to have filmed it. */
+const FILMED_SLACK_MS = 2000
+
 /**
  * A highlight chosen in the app opens in the full-screen player, which closes
  * at its end; in a browser it plays in the page's own picture.
@@ -495,13 +545,14 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     (angles?.length ?? 0) > 0
       ? 'watch'
       : undefined)
-  const [tab, setTab] = useState<Tab>(requestedTab ?? 'info')
+  /** The section chosen, by the viewer or for them; `tab` is the one shown. */
+  const [heldTab, setTab] = useState<Tab>(requestedTab ?? 'info')
   /** An explicit Videos entry requests play once its source is ready. */
   const watchPlayRequest = useRef<string | null>(null)
   const explicitSelection = useRef(requestedTab != null)
   /**
-   * The tab the screen last fell back to from a missing Plays, and for which
-   * game. The address that reports it comes back as `initialTab`; that is
+   * The tab the screen last fell back to from a missing Plays or Recap, and
+   * for which game. The address that reports it comes back as `initialTab`; that is
    * still the screen's choice, not the viewer's.
    */
   const fallbackTab = useRef<{ gameId: string; tab: Tab } | null>(null)
@@ -533,11 +584,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const gameRequest = useRef(0)
   /** Whether this game has been shown since it was opened. */
   const shown = useRef(false)
+  /** The game the server has first answered here: that answer opens the page. */
+  const openedGame = useRef<string | undefined>(undefined)
   const videoHints = useRef({ onTitle, initialVideoId })
   videoHints.current = { onTitle, initialVideoId }
   /** Shows `found`, unless a newer read of this game has started since. */
   const showGame = useCallback(
-    (found: GameDetail, request: number): void => {
+    (found: GameDetail, request: number, answered: boolean): void => {
       if (
         !live.current ||
         currentGameId.current !== gameId ||
@@ -545,6 +598,14 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       )
         return
       setGame(found)
+      // Set with the game, so the page first draws the section it opens on.
+      // Recap only then, by the server's first answer: a stored copy painted
+      // before it does not open the page, and a recap that comes later is
+      // put in front of nobody.
+      const opens = answered && openedGame.current !== gameId
+      if (opens) openedGame.current = gameId
+      if (!explicitSelection.current)
+        setTab(current => sectionFor(found, current, opens))
       // The video playing takes its fresh entry: a camera that ended reads
       // as no longer live, and a start the phone corrected is the one an
       // angle switch maps through.
@@ -602,7 +663,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       try {
         const found = await client.game(gameId)
         storedGame.current.answered()
-        showGame(found, request)
+        showGame(found, request, true)
       } catch (error) {
         if (
           live.current &&
@@ -626,7 +687,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       `/games/${encodeURIComponent(gameId)}`,
       asGameDetail,
       stored => {
-        showGame(stored, gameRequest.current)
+        showGame(stored, gameRequest.current, false)
       }
     )
   }, [client, gameId, showGame])
@@ -675,7 +736,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   useEffect(() => {
     if (game == null) return
     if (game.eventKind === 'event') setTab('info')
-    else if (!explicitSelection.current) setTab(defaultEventTab(game, clockNow))
+    else if (!explicitSelection.current)
+      setTab(current => sectionFor(game, current, false, clockNow))
   }, [game, clockNow, requestedTab])
   useEffect(() => {
     if (game == null) return
@@ -802,10 +864,22 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [video, setVideo] = useState<VideoSummary | undefined>(undefined)
   // Which members-only thing a viewer reached for: the game's videos, or its
   // live game and replay from the hero's button.
-  const [membershipWarning, setMembershipWarning] = useState<
-    'videos' | 'replay' | null
-  >(null)
+  // Closed, its sheet slides away still drawn; opened again, it is a new one.
+  const [membershipSheet, setMembershipSheet] = useState<{
+    resource: 'videos' | 'replay'
+    opening: number
+    visible: boolean
+  }>()
+  const askMembership = (resource: 'videos' | 'replay'): void => {
+    setMembershipSheet(last => ({
+      resource,
+      opening: (last?.opening ?? 0) + 1,
+      visible: true
+    }))
+  }
   const [highlights, setHighlights] = useState<Highlight[]>([])
+  /** The video they are of: the last one's, until the chosen one's are here. */
+  const [highlightsFor, setHighlightsFor] = useState<string>()
   const [withheld, setWithheld] = useState<string | null>(null)
   const [dropped, setDropped] = useState(0)
   const [box, setBox] = useState<BoxScoreData | undefined>(undefined)
@@ -860,7 +934,11 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    */
   const [addressAttempt, setAddressAttempt] = useState(0)
   const [activeEventId, setActiveEventId] = useState<string | undefined>()
-  const [chosen, setChosen] = useState<Highlight | undefined>(undefined)
+  const [chosen, setChosen] = useState<
+    (Highlight & { videoId?: string }) | undefined
+  >(undefined)
+  /** Seconds the video has played on since `chosen`. */
+  const chosenPlayed = useRef(0)
   /**
    * Where to pick up after the source changes, for an angle switch.
    *
@@ -869,23 +947,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * playback URL is fetched a moment later — and cleared, so by the time the
    * new video loaded there was nothing left to restore and it started at zero.
    */
-  const [resumeAt, setResumeAt] = useState<
-    | {
-        videoId: string
-        /** Seconds into the video, or */
-        sec?: number
-        /** the wall time to put it at, from the full-screen player. */
-        wallMs?: number
-        /**
-         * Where a phone's player opens the new source (`cardOpenSec`): an
-         * angle switch's moment, unrounded, so the restore's seek to it is
-         * answered where the player already stands.
-         */
-        openSec?: number
-        playing: boolean
-      }
-    | undefined
-  >(undefined)
+  const [resumeAt, setResumeAt] = useState<Place | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
   /** Open while saying the grid is not offered in this browser. */
   const [anglesUnavailable, setAnglesUnavailable] = useState(false)
@@ -957,6 +1019,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * highlight column leaves the same room in portrait and landscape.
    */
   const [tabsHeight, setTabsHeight] = useState(0)
+  /** The same band's, as the sections draw it: the recap's player pegs there. */
+  const [stripHeight, setStripHeight] = useState(0)
   /**
    * How tall the camera-angle buttons are, so the picture can leave room.
    *
@@ -975,17 +1039,48 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const shortWindow = useRef(false)
   const progress = handoff.progress
   const pinnedHandoff = watchHandoff(handoff, shortWindow)
-  // Plays asked for where there is no Plays pill — an address's `?tab=plays`
-  // on a game nobody has pitched in, or the pill gone after an undo took the
-  // game's last pitch away — is the game's default section instead, and the
-  // address says so (`below` shows nothing for it meanwhile).
-  const playsMissing = game != null && tab === 'plays' && !hasPlaysPill(game)
+  const {
+    read: recap,
+    retry: retryRecap,
+    open: openedClip,
+    openClip
+  } = useGameRecap({
+    client,
+    gameId,
+    enabled:
+      heldTab === 'recap' &&
+      game != null &&
+      hasRecapPill(game) &&
+      props.signedIn === true &&
+      !game.nonMemberView,
+    videos: game?.videos ?? NO_VIDEOS,
+    socket: props.socket
+  })
+  // A section asked for whose pill is not there — an address's `?tab=plays`
+  // on a game nobody has pitched in, `?tab=recap` on one still being played,
+  // or a pill gone after an undo took the game's last pitch away or the game
+  // was reopened — is the game's default section instead, from this very
+  // render on, and the address says so. So is a recap the server says there
+  // is none of.
+  const sectionGone =
+    game != null &&
+    ((heldTab === 'plays' && !hasPlaysPill(game)) ||
+      (heldTab === 'recap' &&
+        (!hasRecapPill(game) || recap.state === 'absent')))
+  const tab: Tab = sectionGone ? defaultEventTab(game, clockNow) : heldTab
+  // The pills as last drawn: one that goes still counts in which way the
+  // section that takes over from it slides in.
+  const pillsNow = useRef<GameTabPill[]>([])
+  const drawnPills = useRef<GameTabPill[]>([])
+  useLayoutEffect(() => {
+    drawnPills.current = pillsNow.current
+  })
+  if (game == null) pillsNow.current = []
   // A game being scored, on its Plays, follows its newest play down the
   // page, for a viewer who may read the plays.
   const followPlays =
     game != null &&
     tab === 'plays' &&
-    !playsMissing &&
     game.status === 'inProgress' &&
     props.signedIn === true &&
     !game.nonMemberView
@@ -1029,13 +1124,16 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     if (followPlays) stopPlays()
   }, [followPlays, stopPlays])
   useEffect(() => {
-    if (game == null || !playsMissing) return
+    if (!sectionGone) return
+    const named = explicitSelection.current
     explicitSelection.current = false
-    const next = defaultEventTab(game, clockNow)
-    fallbackTab.current = { gameId, tab: next }
-    setTab(next)
-    onTab?.(next)
-  }, [game, gameId, playsMissing, clockNow, onTab])
+    setTab(tab)
+    // An address that named the section is put right. A page that opened on
+    // its default section named none, and its address stands.
+    if (!named) return
+    fallbackTab.current = { gameId, tab }
+    onTab?.(tab)
+  }, [gameId, sectionGone, tab, onTab])
   const headerScore = useMemo(
     () =>
       game == null ? null : game.eventKind === 'event' ? (
@@ -1084,6 +1182,17 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     previous: mode.current
   })
   mode.current = layout.mode
+  // The recap's player: a 16:9 picture with nothing pegged under it.
+  const recapMode = useRef<WatchMode>('stacked')
+  const recapLayout = watchLayout({
+    width: width - insets.left - insets.right,
+    height,
+    chromeHeight: headerHeight + stripHeight,
+    aspect: 16 / 9,
+    previous: recapMode.current
+  })
+  recapMode.current = recapLayout.mode
+  const columnSide = useColumnSide()
   const sideBySide = layout.mode === 'sideBySide'
   // A phone held sideways. The picture is as tall as the window allows and no
   // taller, so there is nothing under it to peg a description to.
@@ -1227,6 +1336,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       .then(found => {
         if (!live) return
         setHighlights(found.highlights)
+        setHighlightsFor(videoId)
         setDropped(found.droppedCount)
         setWithheld(found.withheld)
       })
@@ -1252,12 +1362,57 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const pendingSince = useRef<{ videoId: string; at: number } | undefined>(
     undefined
   )
+  /**
+   * The last recording's picture, still up as another is chosen: it stays for
+   * the time the black over it takes to fade in, and only then goes.
+   */
+  const outgoing = playback?.url != null && playbackFor !== videoId
+  const outgoingRef = useRef(outgoing)
+  outgoingRef.current = outgoing
+  /** The video whose address the card holds. */
+  const picturedFor = useRef<string | undefined>(undefined)
+  picturedFor.current = playback?.url == null ? undefined : playbackFor
+  /** Another recording has been chosen: black until its picture is there. */
+  const [coming, setComing] = useState(false)
+  const lastVideoId = useRef<string | undefined>(undefined)
+  /** The picture as last drawn for its own video, for it to go as it was. */
+  const lastPicture = useRef<React.ReactElement | null>(null)
+  /** What waits for the last recording's player to be off the page. */
+  const whenGone = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => {
+    if (playback != null) return
+    whenGone.current?.()
+    whenGone.current = undefined
+  }, [playback])
   useEffect(() => {
     if (videoId == null || nonMemberView || props.signedIn !== true) return
     const forVideoId = videoId
     let live = true
-    setPlayback(undefined)
-    setPlaybackFor(undefined)
+    const another =
+      lastVideoId.current != null && lastVideoId.current !== videoId
+    lastVideoId.current = videoId
+    if (another && picturedFor.current === videoId) {
+      // Chosen again before it had gone: it stays, and the black goes, at
+      // once or as its player lands.
+      if (landing.current) landRef.current?.()
+      else setComing(false)
+      setPlaybackFailedFor(undefined)
+      return
+    }
+    if (another) setComing(true)
+    const clear = (): void => {
+      setPlayback(undefined)
+      setPlaybackFor(undefined)
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // Its player goes in a draw of its own, before the next one's address.
+    const gone = outgoingRef.current
+      ? new Promise<void>(resolve => {
+          whenGone.current = resolve
+          timer = setTimeout(clear, SHOW_MOTION.duration)
+        })
+      : undefined
+    if (gone == null) clear()
     setPlaybackFailedFor(undefined)
     // Each video's asks back off from the first wait, not from where the
     // last video's had got to.
@@ -1271,22 +1426,25 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     })
     client
       .playback(forVideoId)
-      .then(found => {
+      .then(async found => {
         asked.answered(playbackOutcome(found))
+        if (gone != null) await gone
         if (!live) return
         if (found.url == null && found.pending === true)
           pendingSince.current = { videoId: forVideoId, at: Date.now() }
         setPlayback(found)
         setPlaybackFor(forVideoId)
       })
-      .catch((error: unknown) => {
+      .catch(async (error: unknown) => {
         asked.failed(error)
+        if (gone != null) await gone
         if (!live) return
         setPlayback(undefined)
         setPlaybackFailedFor(forVideoId)
       })
     return () => {
       live = false
+      clearTimeout(timer)
     }
     // A player that gave up on its address asks for a new one.
   }, [client, videoId, nonMemberView, props.signedIn, addressAttempt])
@@ -1394,6 +1552,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   ])
 
   const playbackUrl = playback?.url ?? null
+  /** The address of the video chosen, once it is known. */
+  const chosenUrl = outgoing ? null : playbackUrl
   /**
    * A live video whose first segment is still to come, and is being asked for
    * again: it is getting ready, not unavailable.
@@ -1410,17 +1570,17 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    */
   const unsupported =
     !playable &&
-    (playingCodecs != null || playbackUrl != null || videoStatus !== 'live')
+    (playingCodecs != null || chosenUrl != null || videoStatus !== 'live')
   /** What stands in the picture's place, while there is none to show. */
   const notice = unsupported
     ? 'unsupported'
-    : playback == null
+    : playback == null || outgoing
       ? offline || playbackFailedFor === videoId
         ? 'offline'
         : 'gettingReady'
       : gettingReady
         ? 'gettingReady'
-        : playbackUrl == null
+        : chosenUrl == null
           ? 'unavailable'
           : undefined
 
@@ -1436,7 +1596,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    *   as `startAtSec`. The first tap worked only by accident — it took the
    *   link branch below — and every tap after it re-attached the source and
    *   dropped the reader at the start of the game.
-   * - The angle switch's own `setResumeAt(undefined)`, at the end of a
+   * - The angle switch's own clearing of `resumeAt`, at the end of a
    *   successful resume, re-ran the effect and undid the resume it had just
    *   finished.
    *
@@ -1444,7 +1604,28 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * source changes, and nothing else can reach in and restart it.
    */
   const resumeAtRef = useRef(resumeAt)
-  resumeAtRef.current = resumeAt
+  /**
+   * Where the viewer last asked to be, for the player to be put at: the last
+   * one asked for is the only one, and until a player has been put there it
+   * is where they are, whatever a player says. Into the ref as well, for a
+   * source attached or loaded before the state has rendered.
+   */
+  const goTo = useCallback((place: Place | undefined): void => {
+    resumeAtRef.current = place
+    setResumeAt(place)
+  }, [])
+  /**
+   * The attached player is still on its way to its resume: until it lands,
+   * the time it reads is not the viewer's.
+   */
+  const landing = useRef(false)
+  /**
+   * Videos is the section shown. Another one chosen slides in beside it, and
+   * its player is there, still loading, until that has landed: the place kept
+   * for the way back is not that player's to take.
+   */
+  const watching = useRef(false)
+  watching.current = tab === 'watch'
   /** The grid's ✕ closed it, so its going leaves the resume alone. */
   const closedByX = useRef(false)
   const startAtSecRef = useRef(startAtSec)
@@ -1491,9 +1672,9 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const playAttached = useRef<(() => void) | null>(null)
   useEffect(() => {
     watchPlayRequest.current = null
-    setResumeAt(undefined)
+    goTo(undefined)
     viewerWants.current = false
-  }, [gameId])
+  }, [gameId, goTo])
   /**
    * The card plays silent until its own sound square turns it on — or, in a
    * browser, a highlight chosen here or on a player's page, which is heard as
@@ -1502,11 +1683,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [cardSound, setCardSound] = useState(
     () => props.highlightUntil != null && !highlightOpensFullScreen()
   )
-  /**
-   * In a browser, a highlight chosen before the picture has its metadata:
-   * where it lands once it has, which a seek made sooner may not have done.
-   */
-  const aimedAt = useRef<number | null>(null)
   /**
    * The card is on its way back from the full-screen player, to the moment
    * it left: covered until it lands there.
@@ -1540,14 +1716,16 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const lastTimeFor = useRef<string | undefined>(undefined)
   /** The video whose first attach `autoPlay` has had: a new address for it does not autoplay again. */
   const autoPlayedFor = useRef<string | undefined>(undefined)
-  /** The picture's own mapping onto the wall clock, from its stream's dates. */
-  const mappingRef = useRef<WallMapping | null>(null)
+  /** The attached stream's own mapping onto the wall clock, from its dates. */
+  const mappingRef = useRef<{ videoId?: string; mapping: WallMapping } | null>(
+    null
+  )
   /** The server's wall timeline for it, as its board has it. */
   const timelineRef = useRef<{
     videoId: string | undefined
     timeline: WallTimeline | null
   } | null>(null)
-  /** A resume waiting on a mapping, to look again when one arrives. */
+  /** Puts the attached player at its resume, once it can be put there. */
   const landRef = useRef<(() => void) | null>(null)
   const takeTimeline = useCallback((timeline: WallTimeline | null): void => {
     timelineRef.current = { videoId: placeFor.current.videoId, timeline }
@@ -1575,52 +1753,153 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             player == null ? null : seekableEndOf(player)
           )
         : null) ??
-      mappingRef.current ??
+      (mappingRef.current?.videoId === of.id
+        ? mappingRef.current.mapping
+        : null) ??
       fromStart(of)
     )
   }
+
+  /** Whether the time the attached player reads is the viewer's place. */
+  const settled = useCallback(
+    (): boolean =>
+      watching.current &&
+      !suspended.current &&
+      !outgoingRef.current &&
+      !landing.current,
+    []
+  )
+
+  /**
+   * Where the viewer is in the recording chosen. Everything that leaves it
+   * (another section, another camera, scoring, the full-screen player) asks
+   * here, not the player: that may still be the last recording's, going to
+   * black, or a new one that has not landed and reads 0, or the moment a
+   * phone opened it at, paused, and then the place is where it is going.
+   */
+  const placeNow = (): Place | undefined => {
+    if (video == null) return undefined
+    const resume = resumeAtRef.current
+    if (resume?.videoId === video.id) return resume
+    const player = outgoingRef.current ? null : playerRef.current
+    const stands =
+      player == null
+        ? undefined
+        : {
+            videoId: video.id,
+            // One the phone app's absence stopped can have lost its place.
+            sec: player.leftOffSec ?? player.currentTime,
+            // It is still wanted. One loading itself afresh reads paused, of
+            // itself.
+            playing:
+              player.interrupted === true ||
+              (recovering.current ? viewerWants.current : !player.paused)
+          }
+    if (
+      player != null &&
+      !landing.current &&
+      (player.currentTime > 0 || player.readyState >= HAVE_METADATA)
+    )
+      return stands
+    // An address's moment, before its video has loaded.
+    if (
+      startAtSec != null &&
+      startAtSec > 0 &&
+      !startedFromLink.current &&
+      video.id === initialVideoId
+    )
+      return {
+        videoId: video.id,
+        sec: startAtSec,
+        playing: player == null ? props.autoPlay !== false : viewerWants.current
+      }
+    // One loading itself afresh reads 0, paused.
+    return stands != null && lastTimeFor.current === video.id
+      ? {
+          ...stands,
+          sec: player?.leftOffSec ?? lastTime.current,
+          playing: viewerWants.current || player?.interrupted === true
+        }
+      : stands
+  }
+
+  /** A place in the recording chosen, in seconds into it. */
+  const secOf = (of: VideoSummary, place: Place): number =>
+    place.sec ??
+    (place.wallMs == null
+      ? null
+      : landingSec(of, inlineMapping(of), place.wallMs)) ??
+    0
 
   useEffect(() => {
     const element = playerNode
     if (element == null) return
     const onTime = (): void => {
-      if (!suspended.current && element.currentTime > 0) {
+      if (settled() && element.currentTime > 0) {
         lastTime.current = element.currentTime
         lastTimeFor.current = placeFor.current.videoId
       }
     }
+    // A seek of the viewer's own is where they are instead. Not ten seconds
+    // either way of a player still to land: that is from no place of theirs.
+    const stopHearing = onExplicitSeek(element, () => {
+      if (outgoingRef.current) return
+      if (landing.current && markedSeek(element) === 'seek_by') return
+      const plays = landing.current && resumeAtRef.current?.playing === true
+      landing.current = false
+      goTo(undefined)
+      if (plays) playAttached.current?.()
+    })
     const onPlay = (): void => {
       viewerWants.current = true
     }
     const onPause = (): void => {
-      if (!suspended.current && !recovering.current) viewerWants.current = false
+      // A browser's player says pause as it is reset; a phone's reload says
+      // nothing, so a pause heard during one is a pause.
+      if (suspended.current || (recovering.current && Platform.OS === 'web'))
+        return
+      viewerWants.current = false
     }
     element.addEventListener('timeupdate', onTime)
+    // One sent to a moment its address never brings has no time update there.
+    element.addEventListener('seeking', onTime)
     element.addEventListener('play', onPlay)
     element.addEventListener('pause', onPause)
     return () => {
+      stopHearing()
       element.removeEventListener('timeupdate', onTime)
+      element.removeEventListener('seeking', onTime)
       element.removeEventListener('play', onPlay)
       element.removeEventListener('pause', onPause)
     }
-  }, [playerNode])
+  }, [playerNode, goTo, settled])
 
   // Uncovered once the picture is at that moment: the resume sets its time
   // and the player draws the frame there a moment later, when it says the
   // seek is done.
+  const arriving = coming && chosenUrl != null
   useEffect(() => {
-    if (!backFromGrid || resumeAt != null) return
+    if (!backFromGrid && !arriving) return
+    // One chosen in a hurry can leave the resume of the one before it.
+    if (resumeAt != null && (backFromGrid || resumeAt.videoId === videoId))
+      return
     const element = playerNode
+    // Another recording's player is about to be drawn, or is loading.
+    const loading =
+      arriving && (element == null || element.readyState < HAVE_METADATA)
+    if (loading && element == null) return
     const uncover = (): void => {
       setBackFromGrid(false)
+      setComing(false)
     }
     // Gone already, or never on its way: nothing to wait for. A browser's
     // player says when its seek is done and over, and the event for it may
     // have come before this listened.
     if (
       element == null ||
-      element.readyState < HAVE_METADATA ||
-      (element as { seeking?: boolean }).seeking === false
+      (!loading &&
+        (element.readyState < HAVE_METADATA ||
+          (element as { seeking?: boolean }).seeking === false))
     ) {
       uncover()
       return
@@ -1632,22 +1911,26 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     }
     element.addEventListener('seeked', uncover)
     element.addEventListener('timeupdate', landed)
+    // Another recording may start where it opens, with nothing to seek.
+    if (arriving) element.addEventListener('canplay', landed)
     return () => {
       element.removeEventListener('seeked', uncover)
       element.removeEventListener('timeupdate', landed)
+      element.removeEventListener('canplay', landed)
     }
-  }, [backFromGrid, resumeAt, playerNode])
+  }, [backFromGrid, arriving, resumeAt, videoId, playerNode])
   // And never longer than this from the close, whatever the resume does: one
   // that cannot land must not leave the card black.
   useEffect(() => {
-    if (!backFromGrid) return
+    if (!backFromGrid && !arriving) return
     const timer = setTimeout(() => {
       setBackFromGrid(false)
+      setComing(false)
     }, UNCOVER_MS)
     return () => {
       clearTimeout(timer)
     }
-  }, [backFromGrid])
+  }, [backFromGrid, arriving])
 
   /**
    * Where the player stood as its screen was covered, read from the element
@@ -1657,11 +1940,10 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * app's absence stopped was playing, at the place it was left, though its
    * return has not played it yet: a link opened from outside the app covers
    * the game first. `unplayed` is such a live game left while still opening:
-   * it has no place, and joins at its live point.
+   * it has no place, and joins at its live point. One that has not landed
+   * keeps the resume it is waiting for.
    */
-  const covered = useRef<
-    { sec: number; playing: boolean; unplayed: boolean } | undefined
-  >(undefined)
+  const covered = useRef<Place | 'unplayed' | undefined>(undefined)
   /**
    * Whether this screen's player has had its source. A screen mounted out
    * of sight (beneath the top) has played nothing: it keeps the moment it
@@ -1682,25 +1964,31 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const playAfterAddress = useRef(false)
   useLayoutEffect(() => {
     const element = playerNode
+    const place = standDown && element != null ? placeNow() : undefined
     covered.current =
-      onShow || showAngles || element == null
+      place == null || element == null
         ? undefined
-        : {
-            sec:
-              element.leftOffSec ??
-              (element.currentTime > 0
-                ? element.currentTime
-                : lastTime.current),
-            playing:
-              viewerWants.current ||
-              !element.paused ||
-              element.interrupted === true,
-            unplayed:
-              element.interrupted === true &&
-              element.leftOffSec == null &&
-              gaveUpOn.current?.live === true &&
-              lastTimeFor.current !== gaveUpOn.current.videoId
-          }
+        : place === resumeAtRef.current
+          ? place
+          : showAngles
+            ? undefined
+            : element.interrupted === true &&
+                element.leftOffSec == null &&
+                gaveUpOn.current?.live === true &&
+                lastTimeFor.current !== place.videoId
+              ? 'unplayed'
+              : {
+                  videoId: place.videoId,
+                  sec:
+                    element.leftOffSec ??
+                    (element.currentTime > 0 ||
+                    lastTimeFor.current !== place.videoId
+                      ? place.sec
+                      : lastTime.current),
+                  playing: viewerWants.current || place.playing
+                }
+    // Only as it is covered.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playerNode, onShow, showAngles])
 
   useEffect(() => {
@@ -1710,15 +1998,15 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     // Where it had got to, so the re-attach on the way back picks it up. The
     // source itself is detached below — four tiles on a phone should not be
     // sharing the decoder with a fifth player nobody is looking at.
-    if (covered.current?.unplayed === true) playAfterAddress.current = true
+    if (covered.current === 'unplayed') playAfterAddress.current = true
     else
-      setResumeAt({
-        videoId: video.id,
-        sec: covered.current?.sec ?? element.leftOffSec ?? lastTime.current,
-        playing:
-          covered.current?.playing ??
-          (viewerWants.current || element.interrupted === true)
-      })
+      goTo(
+        covered.current ?? {
+          videoId: video.id,
+          sec: element.leftOffSec ?? lastTime.current,
+          playing: viewerWants.current || element.interrupted === true
+        }
+      )
     element.pause()
     // Only as it stands down.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1736,19 +2024,40 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     const playAgain = playAfterAddress.current
     playAfterAddress.current = false
     attached.current = true
+    const { videoId, playbackFor: forId } = placeFor.current
+    const resumes =
+      forId === videoId &&
+      videoId != null &&
+      resumeAtRef.current?.videoId === videoId
+    landing.current = resumes
+    // The first attach of a video only: a new address for it (the player gave
+    // up) plays as the viewer had it, `playAgain`, paused or not.
+    const firstAttach = autoPlayedFor.current !== videoId
+    autoPlayedFor.current = videoId
     // Only this attachment may answer a refused play. A detached picture
     // must not restart after its metadata or play promise arrives late.
     let current = true
     const play = (): void => {
       if (!current || suspended.current) return
+      const refused = (error: unknown): boolean =>
+        error instanceof Error && error.name === 'NotAllowedError'
+      // Refused silent too, it stands paused until the viewer plays it.
+      const stays = (): void => {
+        if (current && element.paused) viewerWants.current = false
+      }
       Promise.resolve(element.play()).catch((error: unknown) => {
-        const refused =
-          error instanceof Error && error.name === 'NotAllowedError'
-        if (refused) playbackOf(element)?.refused()
-        if (!refused || !current || element.muted) return
+        if (!refused(error)) return
+        playbackOf(element)?.refused()
+        if (!current) return
+        if (element.muted) {
+          stays()
+          return
+        }
         element.muted = true
         setCardSound(false)
-        element.play().catch(() => undefined)
+        element.play().catch((again: unknown) => {
+          if (refused(again)) stays()
+        })
       })
     }
     playAttached.current = play
@@ -1777,39 +2086,35 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       playbackUrl,
       () => {
         // The address failed while the page was covered. What waits for this
-        // attachment, a place or a play, waits for the next address instead,
-        // and is written back as below, for a cover or a give-up before then.
+        // attachment, a place or a play, waits for the next address instead.
         if (attaching) {
           refused = true
           const waiting = resumeAtRef.current
-          if (waiting != null && waiting.videoId === placeFor.current.videoId) {
+          if (waiting != null && waiting.videoId === placeFor.current.videoId)
             viewerWants.current = waiting.playing || playOnEntry
-            lastTime.current = waiting.sec ?? lastTime.current
-          } else if (playAgain) viewerWants.current = true
+          else if (playAgain) viewerWants.current = true
           playAfterAddress.current = playAgain || playOnEntry
           setAddressAttempt(attempt => attempt + 1)
           return
         }
         const gaveUp = gaveUpOn.current
-        // Stopped by the app's absence, it is still wanted. Written back, as
-        // the new address's player starts with no absence and says `play`
-        // only after its metadata: a cover or another give-up before then
-        // has only this to go by. The place likewise.
+        // Stopped by the app's absence, it is still wanted.
         const interrupted = element.interrupted === true
         if (interrupted) viewerWants.current = true
         // One still wanted is not the viewer's pause: a reload has stopped it.
         const pausedAt = viewerWants.current ? null : element.pausedPlaceSec
-        lastTime.current = element.leftOffSec ?? pausedAt ?? lastTime.current
-        const played = gaveUp != null && lastTimeFor.current === gaveUp.videoId
-        const keepsPlace = interrupted || pausedAt != null
-        if (gaveUp?.live === true && !(keepsPlace && played))
-          playAfterAddress.current = viewerWants.current
+        playAfterAddress.current = viewerWants.current
         // Only once it has played: before that, a link's moment or a resume
         // still pending is where the new address goes, not the start.
-        else if (gaveUp != null && played) {
-          setResumeAt({
+        if (
+          gaveUp != null &&
+          (!gaveUp.live || interrupted || pausedAt != null) &&
+          !landing.current &&
+          lastTimeFor.current === gaveUp.videoId
+        ) {
+          goTo({
             videoId: gaveUp.videoId,
-            sec: lastTime.current,
+            sec: element.leftOffSec ?? pausedAt ?? lastTime.current,
             playing: viewerWants.current
           })
         }
@@ -1821,7 +2126,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           if (current) recovering.current = now
         },
         onWallMapping: mapping => {
-          mappingRef.current = mapping
+          mappingRef.current =
+            mapping == null ? null : { videoId: forId, mapping }
           if (mapping == null) noDates()
           else landRef.current?.()
         },
@@ -1834,139 +2140,134 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     )
     attaching = false
 
-    const resume = resumeAtRef.current
-    const { videoId, playbackFor: forId } = placeFor.current
     const waited = pendingSince.current
     if (waited != null && waited.videoId === videoId) {
       playbackOf(element)?.pending(Date.now() - waited.at)
       pendingSince.current = undefined
     }
 
-    const stop = (): void => {
-      clearTimeout(datesTimer)
-      clearTimeout(timelineTimer)
-      landRef.current = null
+    // A wall time: where it falls in this source is known once the source
+    // says how it maps onto the wall clock — as `inlineMapping`, the server's
+    // wall timeline, or that it has none, then its stream's dates, then its
+    // start — and it is sought only once the footage there can be sought to.
+    // The angle it came from was placed by its timeline, and a live stream's
+    // dates run seconds behind its frames: landing by them put a switch 4.5 s
+    // before the moment.
+    const mappingOf = (placed: VideoSummary): WallMapping | null => {
+      const end = (): number | null => seekableEndOf(element)
+      // As `inlineMapping`: no start, its own media time.
+      if (placed.startAt == null) return fromMedia(end)
+      const held = timelineRef.current
+      const anchors =
+        held?.videoId === placed.id ? (held.timeline?.anchors ?? []) : []
+      if (anchors.length > 0) return fromAnchors(anchors, end)
+      // A timeline that has answered with no anchors is not waited for.
+      const answered = held?.videoId === placed.id && held.timeline != null
+      if (!timelineDone && !answered) return null
+      if (mappingRef.current != null) return mappingRef.current.mapping
+      if (!datesDone) return null
+      return fromStart(placed, end)
     }
+    /** The footage has had its time to reach the moment. */
+    let footageDone = false
+    /** Seconds into this source of a wall time, once it can be sought to. */
+    const reached = (placed: VideoSummary, wallMs: number): number | null => {
+      const by = mappingOf(placed)
+      if (by == null) return null
+      let target =
+        landingSec(placed, by, wallMs, placed.status === 'live') ??
+        resumeSecondsAt(placed, wallMs, element.duration)
+      // A recording ends where its file does, whatever its row says: a
+      // moment past that lands on its last picture, rather than waiting
+      // for footage that is never coming with the picture held still.
+      if (
+        placed.status !== 'live' &&
+        Number.isFinite(element.duration) &&
+        target > element.duration
+      ) {
+        target = element.duration
+      }
+      const seekable = seekableEndOf(element)
+      if (seekable == null || target <= seekable + SEEKABLE_SLACK_SEC)
+        return target
+      // Nor for long where its length is not known: on the newest there is.
+      return footageDone ? seekable : null
+    }
+    // Its metadata is in once it says so, whatever `readyState` reads.
+    let metadata = false
+    let footageTimer: ReturnType<typeof setTimeout> | undefined
+    // To wherever the viewer has asked for by now: another camera and back,
+    // or a highlight, can have moved it since the source was attached.
+    const land = (): void => {
+      const to = resumeAtRef.current
+      const placed = placeFor.current.video
+      if (!watching.current || !metadata || !landing.current) return
+      if (to == null || placed == null) return
+      if (to.videoId !== forId || placed.id !== forId) return
+      const target =
+        to.sec ?? (to.wallMs == null ? 0 : reached(placed, to.wallMs))
+      if (target == null) return
+      landing.current = false
+      goTo(undefined)
+      // As the viewer's own seek, so nothing that joins a live stream at
+      // its edge takes it back; reported as the restore it is.
+      seekTo(element, target, 'restore')
+      if (to.playing) play()
+    }
+    const loaded = (): void => {
+      metadata = true
+      footageTimer ??= setTimeout(() => {
+        footageDone = true
+        land()
+      }, UNCOVER_MS)
+      land()
+    }
+    // It loads itself afresh: its metadata is to come again, and is heard
+    // after what puts the player back where it was has heard it.
+    const reloading = (): void => {
+      metadata = false
+      element.removeEventListener('loadedmetadata', loaded)
+      element.addEventListener('loadedmetadata', loaded)
+    }
+    const reloads = ['emptied', 'reopened'] as const
+    const landsOn = ['progress', 'durationchange', 'timeupdate'] as const
+    landRef.current = land
+    for (const name of landsOn) element.addEventListener(name, land)
+    for (const name of reloads) element.addEventListener(name, reloading)
+    element.addEventListener('loadedmetadata', loaded)
     const stand = (): void => {
       current = false
       recovering.current = false
       if (playAttached.current === play) playAttached.current = null
+      clearTimeout(datesTimer)
+      clearTimeout(timelineTimer)
+      clearTimeout(footageTimer)
+      if (landRef.current === land) landRef.current = null
+      for (const name of landsOn) element.removeEventListener(name, land)
+      for (const name of reloads) element.removeEventListener(name, reloading)
+      element.removeEventListener('loadedmetadata', loaded)
       detach()
     }
-    if (refused) {
-      stop()
-      return stand
-    }
-
-    // Picking up where the other angle was, once the new source is attached.
-    if (resume != null && resume.videoId === videoId && forId === videoId) {
-      const placed = placeFor.current.video
-      const wallMs = resume.wallMs
-      if (wallMs != null && placed != null) {
-        // A wall time: where it falls in this source is known once the source
-        // says how it maps onto the wall clock — as `inlineMapping`, the
-        // server's wall timeline, or that it has none, then its stream's
-        // dates, then its start — and it is sought only once the footage
-        // there can be sought to. The angle it came from was placed by its
-        // timeline, and a live stream's dates run seconds behind its frames:
-        // landing by them put a switch 4.5 s before the moment.
-        const events = [
-          'loadedmetadata',
-          'progress',
-          'durationchange',
-          'timeupdate'
-        ] as const
-        const mapping = (): WallMapping | null => {
-          const end = (): number | null => seekableEndOf(element)
-          // As `inlineMapping`: no start, its own media time.
-          if (placed.startAt == null) return fromMedia(end)
-          const held = timelineRef.current
-          const anchors =
-            held?.videoId === placed.id ? (held.timeline?.anchors ?? []) : []
-          if (anchors.length > 0) return fromAnchors(anchors, end)
-          // A timeline that has answered with no anchors is not waited for.
-          const answered = held?.videoId === placed.id && held.timeline != null
-          if (!timelineDone && !answered) return null
-          if (mappingRef.current != null) return mappingRef.current
-          if (!datesDone) return null
-          return fromStart(placed, end)
-        }
-        // Its metadata is in once it says so, whatever `readyState` reads.
-        let metadata = element.readyState >= HAVE_METADATA
-        const land = (): void => {
-          if (!metadata) return
-          const by = mapping()
-          if (by == null) return
-          let target =
-            landingSec(placed, by, wallMs, placed.status === 'live') ??
-            resumeSecondsAt(placed, wallMs, element.duration)
-          // A recording ends where its file does, whatever its row says: a
-          // moment past that lands on its last picture, rather than waiting
-          // for footage that is never coming with the picture held still.
-          if (
-            placed.status !== 'live' &&
-            Number.isFinite(element.duration) &&
-            target > element.duration
-          ) {
-            target = element.duration
-          }
-          const seekable = seekableEndOf(element)
-          if (seekable != null && target > seekable + SEEKABLE_SLACK_SEC) return
-          for (const name of events) element.removeEventListener(name, land)
-          element.removeEventListener('loadedmetadata', loaded)
-          stop()
-          // As the viewer's own seek, so nothing that joins a live stream at
-          // its edge takes it back; reported as the restore it is.
-          seekTo(element, target, 'restore')
-          if (resume.playing || playOnEntry) play()
-          setResumeAt(undefined)
-        }
-        const loaded = (): void => {
-          metadata = true
-          land()
-        }
-        landRef.current = land
-        for (const name of events) element.addEventListener(name, land)
-        element.addEventListener('loadedmetadata', loaded)
-        land()
-        return () => {
-          for (const name of events) element.removeEventListener(name, land)
-          element.removeEventListener('loadedmetadata', loaded)
-          stop()
-          stand()
-        }
-      }
-      const apply = (): void => {
-        markSeek(element, 'restore')
-        element.currentTime =
-          resume.sec ?? resumeSecondsAt(placed, resume.wallMs, element.duration)
-        if (resume.playing || playOnEntry) play()
-        setResumeAt(undefined)
-      }
-      stop()
-      if (element.readyState >= HAVE_METADATA) apply()
-      else element.addEventListener('loadedmetadata', apply, { once: true })
-      return () => {
-        element.removeEventListener('loadedmetadata', apply)
-        stand()
-      }
-    }
-    stop()
+    if (refused) return stand
+    if (element.readyState >= HAVE_METADATA) loaded()
+    if (resumes) return stand
 
     // A link to a moment: start there, and start playing, because that is
     // what the person who sent the link meant by sending it. An explicit
     // paused return from another page keeps that intent instead.
     const linkAt = startAtSecRef.current
     if (linkAt != null && linkAt > 0 && !startedFromLink.current) {
+      if (firstAttach ? autoPlayRef.current !== false : playAgain)
+        viewerWants.current = true
       // Started once it has run: a source swapped before its metadata (an
       // address failing over) waits again for the next one's.
       const jump = (): void => {
-        startedFromLink.current = true
         // A highlight chosen while it waited is where the viewer wants to
         // be, and lands there itself.
-        if (aimedAt.current != null) return
+        if (startedFromLink.current) return
+        startedFromLink.current = true
         element.currentTime = linkAt
-        if (playOnEntry || autoPlayRef.current !== false) play()
+        if (viewerWants.current) play()
       }
       if (element.readyState >= HAVE_METADATA) jump()
       else element.addEventListener('loadedmetadata', jump, { once: true })
@@ -1979,21 +2280,18 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     // A live game reached by its Videos address plays as it would from a tap
     // on Videos: a viewer following a link to a game in progress came to
     // watch it, and a still first picture looks like a broken stream.
-    // The first attach of a video only: a new address for it (the player gave
-    // up) plays as the viewer had it, `playAgain`, paused or not.
-    const firstAttach = autoPlayedFor.current !== placeFor.current.videoId
-    autoPlayedFor.current = placeFor.current.videoId
     const asked =
       firstAttach &&
       (autoPlayRef.current === true ||
         (autoPlayRef.current === 'live' && playingLive.current))
     if (playOnEntry || playAgain || asked) {
+      viewerWants.current = true
       // Silent unless a highlight brought it here, which every browser lets
       // start on its own; heard, it falls back to silent if refused. If it
       // will not start at all, a tap opens the player, and saying so would
       // be noise.
       const start = (): void => {
-        play()
+        if (viewerWants.current) play()
       }
       element.addEventListener('loadedmetadata', start, { once: true })
       start()
@@ -2003,7 +2301,42 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       }
     }
     return stand
-  }, [playbackUrl, playerNode, standDown, gameId, attach])
+  }, [playbackUrl, playerNode, standDown, gameId, goTo, attach])
+
+  // Back on Videos before its player had gone: one still on its way lands
+  // now, and one that had landed has played on, and is where the viewer is.
+  useEffect(() => {
+    if (tab !== 'watch' || playAttached.current == null) return
+    if (landing.current) landRef.current?.()
+    else if (!outgoingRef.current) goTo(undefined)
+  }, [tab, goTo])
+
+  /**
+   * A second of one recording as a place in another: the same moment. As a
+   * wall time, from the first one's own mapping: where it falls in the other
+   * is known only once that one is attached. A recording with no start, on
+   * either side, copies the position instead.
+   */
+  const placeIn = (
+    to: VideoSummary,
+    of: VideoSummary,
+    sec: number,
+    playing: boolean,
+    wallMs?: number
+  ): Place & { openSec: number } => {
+    const from = inlineMapping(of)
+    const openSec = sameMoment(of, to, sec, { from })
+    const at =
+      of.startAt == null || to.startAt == null
+        ? null
+        : (wallMs ?? switchTarget(of, from, sec))
+    return {
+      videoId: to.id,
+      ...(at == null ? { sec: openSec } : { wallMs: at }),
+      openSec,
+      playing
+    }
+  }
 
   /**
    * The other recording, from the same moment, still playing.
@@ -2020,38 +2353,47 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     // is not for it, nor for its own camera once they come back to it.
     if (props.highlightUntil != null && next.id !== current?.id)
       onAngles?.({ highlightUntil: null })
-    if (player == null || current == null || next.id === current.id) {
+    if (next.id === current?.id) {
+      setVideo(next)
+      return
+    }
+    // Chosen again before it had gone: its player is still where it was.
+    if (
+      player != null &&
+      outgoingRef.current &&
+      picturedFor.current === next.id &&
+      !landing.current
+    ) {
+      goTo(undefined)
+      setVideo(next)
+      onMoment?.(next.id, Math.round(player.currentTime))
+      return
+    }
+    const place = placeNow()
+    if (current == null || place == null) {
       setVideo(next)
       // Public previews have no player, but their selected camera still belongs
       // in the address so sign-in can return to it.
-      if (next.id !== current?.id) onMoment?.(next.id, 0)
+      onMoment?.(next.id, 0)
       return
     }
     // Worked out before the swap, and handed to the effect that attaches the
     // new source. Listening for `loadedmetadata` here does not work: changing
     // the video re-runs `attachHls`, which resets the element *after* the
     // listener has fired, so the seek was being undone a moment later.
-    // As a wall time, from this source's own mapping: where it falls in the
-    // next one is known only once that one is attached. A recording with no
-    // start, on either side, copies the position instead.
-    const fromMapping = inlineMapping(current)
-    const sec = sameMoment(current, next, player.currentTime, {
-      from: fromMapping
-    })
-    const wallMs =
-      current.startAt == null || next.startAt == null
-        ? null
-        : switchTarget(current, fromMapping, player.currentTime)
-    setResumeAt(
-      wallMs == null
-        ? { videoId: next.id, sec, openSec: sec, playing: !player.paused }
-        : { videoId: next.id, wallMs, openSec: sec, playing: !player.paused }
+    const there = placeIn(
+      next,
+      current,
+      secOf(current, place),
+      place.playing,
+      place.wallMs
     )
+    goTo(there)
     setVideo(next)
     // The address names the angle, so it has to follow the angle. Without
     // this it went on naming the one you switched away from, and copying the
     // link mid-game handed somebody a different camera.
-    onMoment?.(next.id, Math.round(sec))
+    onMoment?.(next.id, Math.round(there.openSec))
   }
 
   /**
@@ -2059,18 +2401,18 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * videos page's picture has no controls of its own, and a tap on it is
    * what watching it means.
    */
-  const openPlayer = (sec: number, untilSec?: number): void => {
-    if (video == null) return
+  const openPlayer = (sec: number, untilSec?: number, of = video): void => {
+    if (of == null) return
     // Its wall times by its own mapping, which knows where a stream's gaps
     // and discontinuities are, as its start time does not.
-    const mapping = inlineMapping(video)
+    const mapping = inlineMapping(of)
     onAngles?.({
-      angles: [video.id],
-      audio: video.id,
+      angles: [of.id],
+      audio: of.id,
       zoom: null,
       at: null,
       from: {
-        videoId: video.id,
+        videoId: of.id,
         sec,
         wallMs: mapping.wallAt(sec),
         ...(untilSec == null
@@ -2081,54 +2423,93 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     })
   }
 
+  /** Whether a recording was running at a wall time, and not cut off then. */
+  const filmed = (of: VideoSummary, wallMs: number): boolean => {
+    const mapping = inlineMapping(of)
+    const mapped = mapping.secAt(wallMs)
+    // A moment in a gap maps to the first picture after it.
+    const shows = mapped == null ? null : mapping.wallAt(mapped)
+    if (shows != null && Math.abs(shows - wallMs) > FILMED_SLACK_MS)
+      return false
+    const sec = mapped ?? secondsAt(of, wallMs)
+    return (
+      sec == null ||
+      (sec >= 0 && (of.durationSec == null || sec <= of.durationSec))
+    )
+  }
+
   const jumpTo = (highlight: Highlight): void => {
     if (props.signedIn === null) return
     if (nonMemberView || !props.signedIn) {
-      setMembershipWarning('videos')
+      askMembership('videos')
       return
     }
+    if (video == null) return
     setActiveEventId(highlight.eventId)
-    setChosen(highlight)
+    // Its own object, so the same play chosen again starts its time again.
+    setChosen({ ...highlight, videoId: highlightsFor })
+    chosenPlayed.current = 0
+    // Its seconds are the listed video's.
+    const { startOffsetSec, endOffsetSec } = highlight
+    const listed = game?.videos.find(({ id }) => id === highlightsFor)
+    let to = video
+    let place: Place = { videoId: to.id, sec: startOffsetSec, playing: true }
+    if (listed != null && listed.id !== video.id) {
+      const there = placeIn(video, listed, startOffsetSec, true)
+      // A camera that did not film the play leaves it to the one that did.
+      if (there.wallMs == null || filmed(video, there.wallMs)) place = there
+      else {
+        to = listed
+        place = { ...place, videoId: to.id }
+      }
+    }
+    const sec = secOf(to, place)
     // The address follows, so the moment somebody is looking at is the moment
     // they can send to somebody else.
-    if (video != null)
-      onMoment?.(video.id, Math.round(highlight.startOffsetSec))
-    // The picture goes there too: in the app so it is there on the way back,
-    // in a browser because that is where it is watched.
-    const player = playerRef.current
-    if (player != null) seekTo(player, highlight.startOffsetSec)
-    // Only when it can play here at all, as the picture's own tap: otherwise
-    // the player opens on a picture that can only say it cannot.
-    if (playback?.url == null || !playable) return
-    // In the app, watched in the full-screen player from the play on, which
-    // closes at the highlight's end. In a browser, in the picture, where it is.
-    if (highlightOpensFullScreen()) {
-      openPlayer(highlight.startOffsetSec, highlight.endOffsetSec)
-      return
-    }
+    onMoment?.(to.id, Math.round(sec))
     // The viewer has chosen where to be: a re-attach later (an address
     // failing over) is not to send them back to a link's moment, this
     // highlight's included, once they have watched on.
     startedFromLink.current = true
-    // Heard, as the full-screen player would have been: the sound goes on
-    // inside the tap, the one moment a browser lets it start.
-    setCardSound(true)
+    // The picture goes there too: in the app so it is there on the way back,
+    // in a browser because that is where it is watched. A recording still on
+    // its way goes there as it lands, and the last one's player is left
+    // alone; so does one whose stream has yet to say how long it is, which
+    // can drop a seek made sooner.
+    const player =
+      outgoingRef.current || to !== video ? null : playerRef.current
+    if (player != null) seekTo(player, sec)
+    const waits = player == null || player.readyState < HAVE_METADATA
+    if (player != null) landing.current = waits
+    goTo(waits ? place : undefined)
+    if (to !== video) {
+      // Its player may not have gone yet: that one is put there.
+      if (picturedFor.current === to.id) landing.current = true
+      setVideo(to)
+    }
+    // In a browser it is heard, as the full-screen player would have been:
+    // the sound goes on inside the tap, the one moment a browser lets it
+    // start.
+    const canPlay = to === video ? playable : playableHere(to.codecs)
+    const inPicture = canPlay && !highlightOpensFullScreen()
+    if (inPicture) setCardSound(true)
+    // Only when it can play here at all, as the picture's own tap: otherwise
+    // the player opens on a picture that can only say it cannot. The address
+    // here is the shown camera's: one gone back to asks for its own.
+    if (!canPlay || (to === video && playback?.url == null)) return
+    // In the app, watched in the full-screen player from the play on, which
+    // closes at the highlight's end. In a browser, in the picture, where it is.
+    if (highlightOpensFullScreen()) {
+      openPlayer(
+        sec,
+        endOffsetSec == null ? undefined : sec + endOffsetSec - startOffsetSec,
+        to
+      )
+      return
+    }
     if (player == null) return
     player.muted = false
     player.play().catch(() => undefined)
-    // A seek made before the stream has said how long it is can be dropped:
-    // made again, and played, once it has.
-    if (player.readyState < HAVE_METADATA) {
-      const at = highlight.startOffsetSec
-      aimedAt.current = at
-      const land = (): void => {
-        if (aimedAt.current !== at) return
-        aimedAt.current = null
-        player.currentTime = at
-        player.play().catch(() => undefined)
-      }
-      player.addEventListener('loadedmetadata', land, { once: true })
-    }
   }
 
   // A mounted row keeps the handler it was drawn with, and this one reads what
@@ -2186,19 +2567,32 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // The chosen play's full account clears itself a minute and a half after the
   // moment it seeks to — measured in **played** time, not wall clock. A timer
   // would run down while the video is paused and the description would be gone
-  // by the time anybody looked back at it.
+  // by the time anybody looked back at it. Another camera's player than the
+  // one it is listed for has the play at another second of its own, and takes
+  // the time on from the last's.
   useEffect(() => {
-    const player = playerRef.current
+    const player = playerNode
     if (player == null || chosen == null) return
+    let start: number | undefined
     const onTime = (): void => {
-      const since = player.currentTime - chosen.startOffsetSec
-      if (since < 0 || since > DESCRIPTION_SECONDS) setChosen(undefined)
+      if (!settled()) return
+      // One the phone app's absence stopped can have lost its place.
+      const now = player.leftOffSec ?? player.currentTime
+      start ??=
+        placeFor.current.videoId === chosen.videoId
+          ? chosen.startOffsetSec
+          : now - chosenPlayed.current
+      const since = now - start
+      // A player can say it is at the play a hair before it.
+      if (since < -SEEK_TOLERANCE || since > DESCRIPTION_SECONDS)
+        setChosen(undefined)
+      else chosenPlayed.current = since
     }
     player.addEventListener('timeupdate', onTime)
     return () => {
       player.removeEventListener('timeupdate', onTime)
     }
-  }, [chosen])
+  }, [chosen, playerNode, settled])
 
   // The game's sponsorship, for the card and the grid of angles alike: the
   // game's league's, signed in, kept up to date while any angle is live.
@@ -2231,6 +2625,35 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   }
 
   const pickerNames = angleNames(game.videos)
+  const picture =
+    notice != null || playbackUrl == null ? null : (
+      // No controls of its own: the card's press grid is its controls.
+      // Silent until its sound square says otherwise, so it leaves the
+      // phone's audio session to whatever was playing.
+      <VideoView
+        // A phone's detach leaves its player holding the stream, so the
+        // angles take the address away; the resume brings the moment back
+        // when they close.
+        source={heldSource(playbackUrl, {
+          anglesUp: showAngles,
+          platform: Platform.OS
+        })}
+        onHandle={takePlayer}
+        controls={false}
+        muted={!cardSound}
+        live={freshStatus === 'live'}
+        // A phone opens the new address at the moment it is going to, not at
+        // the recording's first frame. Read with the game's own status, as
+        // `live` is.
+        openAtSec={cardOpenSec(
+          resumeAt,
+          video == null
+            ? undefined
+            : { ...video, status: freshStatus ?? video.status }
+        )}
+      />
+    )
+  if (!outgoing) lastPicture.current = picture
   /**
    * A side's name and mark answer a press, where there is a page behind them.
    *
@@ -2277,9 +2700,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     // poor reward for having looked at the box score.
     const player = playerRef.current
     if (next === 'watch') {
-      setResumeAt(resume =>
-        resume == null ? resume : { ...resume, playing: true }
-      )
+      const resume = resumeAtRef.current
+      if (resume != null) goTo({ ...resume, playing: true })
       // A quick return can reuse the outgoing tab's still-mounted player.
       // It needs the new intent even when no attachment effect runs.
       if (player != null && playAttached.current != null) {
@@ -2288,12 +2710,9 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         playAttached.current()
       }
     }
-    if (next !== 'watch' && player != null && video != null) {
-      setResumeAt({
-        videoId: video.id,
-        sec: player.currentTime,
-        playing: !player.paused
-      })
+    if (next !== 'watch') {
+      const place = placeNow()
+      if (place != null) goTo(place)
     }
     explicitSelection.current = true
     fallbackTab.current = null
@@ -2361,13 +2780,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             ]}
             onPress={() => {
               if (action.id === 'score') {
-                const player = playerRef.current
+                const place = placeNow()
                 props.onScoreGame?.(
-                  player != null && video != null
+                  place != null && video != null
                     ? {
                         videoId: video.id,
-                        at: player.currentTime,
-                        autoPlay: !player.paused
+                        at: secOf(video, place),
+                        autoPlay: place.playing
                       }
                     : undefined
                 )
@@ -2423,7 +2842,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const openReplay = (): void => {
     if (props.signedIn === null) return
     if (nonMemberView || !props.signedIn) {
-      setMembershipWarning('replay')
+      askMembership('replay')
       return
     }
     props.onReplay?.()
@@ -2545,13 +2964,15 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
 
   const pills = gameTabs({ game, now: clockNow })
   // Which way a section change slides: by the pills' order.
-  const tabIndex = pills.findIndex(item => item.id === tab)
+  const tabIndex = sectionIndex(drawnPills.current, pills, tab)
+  pillsNow.current = pills
   const tabs = (
     <PillTabs
       tabs={pills}
       selected={tab}
       onSelect={next => {
         if (
+          next !== 'recap' &&
           next !== 'info' &&
           next !== 'boxScore' &&
           next !== 'watch' &&
@@ -2564,6 +2985,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       accessibilityLabel="Game sections"
       // The sections and the Videos layout each draw this strip.
       handover={sectionsHandover}
+      easesTabs
     />
   )
 
@@ -2651,7 +3073,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             busy: props.signedIn === null
           }}
           onPress={() => {
-            if (props.signedIn !== null) setMembershipWarning('videos')
+            if (props.signedIn !== null) askMembership('videos')
           }}
           style={{
             width: layout.videoWidth,
@@ -2672,7 +3094,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               }
             />
           </View>
-          {isLive && <LivePill />}
+          <LiveMark shown={isLive} />
         </Pressable>
       ) : (
         <PlayerSurface
@@ -2689,24 +3111,60 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           scoreboard={pictureBoard}
           sponsors={sponsors}
           gameId={gameId}
-          playable={playback?.url != null && playable}
+          playable={chosenUrl != null && playable}
+          // Kept for as it lands, and for whatever leaves it before then.
+          onPlayPress={plays => {
+            viewerWants.current = plays
+            const resume = resumeAtRef.current
+            if (landing.current && resume != null)
+              goTo({ ...resume, playing: plays })
+          }}
           onOpen={
-            playback?.url == null || !playable
+            chosenUrl == null || !playable
               ? undefined
               : () => {
-                  openPlayer(playerRef.current?.currentTime ?? lastTime.current)
+                  const place = placeNow()
+                  openPlayer(
+                    place == null || video == null
+                      ? lastTime.current
+                      : secOf(video, place)
+                  )
                 }
           }
         >
-          {isLive && <LivePill />}
-          {notice === 'offline' ? (
-            // Offline, or the address could not be read: the poster the
-            // phone keeps, not a spinner that never ends.
-            <View
-              testID="gameVideoPosterOffline"
-              pointerEvents="none"
-              style={styles.inPlace}
-            >
+          <LiveMark shown={isLive} />
+          {outgoing ? lastPicture.current : picture}
+          {debug && picture != null ? (
+            <SinglePlayerReadout element={playerNode} state={debugState} />
+          ) : null}
+          {/* Black over the last recording's picture as another is chosen,
+              and off the new one once it is there. And while the full-screen
+              player is up, its source detached, and on its way back to where
+              that player left it: the frame it had before, or the
+              recording's first, is not that moment, and a sheet pulled down
+              shows this card. It fades in as the grid's sheet slides up over
+              the card, and off the restored picture once it lands. */}
+          <PictureCover
+            shown={backFromGrid || showAngles || outgoing || coming}
+            testID="gameVideoLanding"
+          />
+          <PictureState
+            // Told apart by its words too, which change as another of the
+            // game's videos becomes one this browser can play.
+            state={notice === 'unsupported' ? cannotPlay : notice}
+            testID={
+              notice === 'gettingReady'
+                ? 'gameVideoWaiting'
+                : notice === 'offline'
+                  ? 'gameVideoPosterOffline'
+                  : undefined
+            }
+          >
+            {notice === 'gettingReady' ? (
+              <ActivityIndicator color={ON_PICTURE} />
+            ) : notice === 'offline' ? (
+              // Offline, or the address could not be read: the poster the
+              // phone keeps, not a spinner that never ends.
               <VideoPoster
                 uri={playing?.posterUrl}
                 size="hero"
@@ -2716,76 +3174,17 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
                     : timecode(playing.durationSec)
                 }
               />
-            </View>
-          ) : notice == null && playbackUrl != null ? (
-            // No controls of its own: the card's press grid is its controls.
-            // Silent until its sound square says otherwise, so it leaves the
-            // phone's audio session to whatever was playing.
-            <>
-              <VideoView
-                // A phone's detach leaves its player holding the stream, so
-                // the angles take the address away; the resume brings the
-                // moment back when they close.
-                source={heldSource(playbackUrl, {
-                  anglesUp: showAngles,
-                  platform: Platform.OS
-                })}
-                onHandle={takePlayer}
-                controls={false}
-                muted={!cardSound}
-                live={freshStatus === 'live'}
-                // A phone opens the new address at the moment it is going
-                // to, not at the recording's first frame. Read with the
-                // game's own status, as `live` is.
-                openAtSec={cardOpenSec(
-                  resumeAt,
-                  video == null
-                    ? undefined
-                    : { ...video, status: freshStatus ?? video.status }
-                )}
-              />
-              {debug ? (
-                <SinglePlayerReadout element={playerNode} state={debugState} />
-              ) : null}
-              {/* Black while the full-screen player is up, its source
-                  detached, and on its way back to where that player left it:
-                  the frame it had before, or the recording's first, is not
-                  that moment — and a sheet pulled down shows this card. */}
-              {backFromGrid || showAngles ? (
-                // Fades in as the grid's sheet slides up over the card, and
-                // off the restored picture once it lands.
-                <Animated.View
-                  testID="gameVideoLanding"
-                  entering={FADE_IN}
-                  exiting={FADE_OUT}
-                  style={styles.landing}
-                  pointerEvents="none"
-                />
-              ) : null}
-            </>
-          ) : null}
-          <View pointerEvents="none" style={styles.inPlace}>
-            <GivesWay
-              // Told apart by its words too, which change as another of the
-              // game's videos becomes one this browser can play.
-              id={notice === 'unsupported' ? cannotPlay : (notice ?? 'playing')}
-            >
-              {notice === 'unsupported' ? (
-                // Nothing here can decode it: said, rather than a dead
-                // picture, and nothing is fetched for it.
-                <Text style={styles.message}>{cannotPlay}</Text>
-              ) : notice === 'gettingReady' ? (
-                <ActivityIndicator color={theme.primaryTextColor} />
-              ) : notice === 'unavailable' ? (
-                // The row says there is a video and its files are not there.
-                // Saying so beats a player that shows black and never explains
-                // itself.
-                <Text style={styles.message}>
-                  {lstrings.game_video_unavailable}
-                </Text>
-              ) : null}
-            </GivesWay>
-          </View>
+            ) : (
+              // Nothing here can decode it, or the row says there is a video
+              // and its files are not there: said, rather than a black
+              // picture that never explains itself.
+              <Text style={[styles.message, { color: ON_PICTURE }]}>
+                {notice === 'unsupported'
+                  ? cannotPlay
+                  : lstrings.game_video_unavailable}
+              </Text>
+            )}
+          </PictureState>
         </PlayerSurface>
       )}
 
@@ -2996,12 +3395,9 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         if (closed || atWallMs == null || video == null) return
         viewerWants.current = playing
         setBackFromGrid(true)
-        const back = { videoId: video.id, wallMs: atWallMs, playing }
-        // Into the ref as well: the grid goes in the same commit as the
-        // picture's source is attached again, which reads it before the
-        // state has rendered.
-        resumeAtRef.current = back
-        setResumeAt(back)
+        // The grid goes in the same commit as the picture's source is
+        // attached again, which reads it before the state has rendered.
+        goTo({ videoId: video.id, wallMs: atWallMs, playing })
       }}
       onClose={(atWallMs, playing) => {
         // The videos page's picture goes back to the moment the player had
@@ -3013,14 +3409,10 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         // to go back to.
         if (atWallMs != null || resumeAtRef.current != null)
           setBackFromGrid(true)
-        if (video != null)
-          setResumeAt(current =>
-            atWallMs != null
-              ? { videoId: video.id, wallMs: atWallMs, playing }
-              : current == null
-                ? undefined
-                : { ...current, playing }
-          )
+        const resume = resumeAtRef.current
+        if (video != null && atWallMs != null)
+          goTo({ videoId: video.id, wallMs: atWallMs, playing })
+        else if (video != null && resume != null) goTo({ ...resume, playing })
         onAngles?.({
           angles: [],
           audio: null,
@@ -3076,19 +3468,50 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             }
           />
         )
+      ) : tab === 'recap' ? (
+        <GameRecapSection
+          key={gameId}
+          client={client}
+          game={game}
+          signedIn={props.signedIn}
+          onSignIn={() => props.onSignIn?.()}
+          read={recap}
+          onRetry={retryRecap}
+          onOpenClip={openClip}
+          playerAbove={!recapLayout.short && openedClip != null}
+          beside={
+            recapLayout.short
+              ? {
+                  player: (
+                    <RecapSidePlayer
+                      client={client}
+                      videos={game.videos}
+                      open={openedClip}
+                      width={recapLayout.videoWidth}
+                      height={recapLayout.videoHeight}
+                    />
+                  ),
+                  playerWidth: recapLayout.videoWidth,
+                  sideWidth: recapLayout.sideWidth,
+                  top: headerHeight + stripHeight,
+                  shift: pinned.pillsShift,
+                  column: columnSide,
+                  insets
+                }
+              : undefined
+          }
+        />
       ) : tab === 'plays' ? (
-        playsMissing ? null : (
-          <PlaysTab
-            key={gameId}
-            client={client}
-            game={game}
-            signedIn={props.signedIn}
-            onSignIn={() => props.onSignIn?.()}
-            socket={props.socket}
-            onLayout={onPlaysLayout}
-            onToggleLine={onPlaysLineToggle}
-          />
-        )
+        <PlaysTab
+          key={gameId}
+          client={client}
+          game={game}
+          signedIn={props.signedIn}
+          onSignIn={() => props.onSignIn?.()}
+          socket={props.socket}
+          onLayout={onPlaysLayout}
+          onToggleLine={onPlaysLineToggle}
+        />
       ) : (
         <BoxScore
           membershipAccess={
@@ -3134,6 +3557,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           */}
             <TabPages
               fill
+              fades
               keepHead={!short}
               page={tab === 'watch' ? 'watch' : 'sections'}
               index={tabIndex}
@@ -3184,8 +3608,42 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
                   wide
                 >
                   <CardBand part={pinned.cardBand}>{scoreboard}</CardBand>
-                  <PillBand part={pinned.pillBand}>{tabs}</PillBand>
-                  <TabPages page={tab} index={tabIndex}>
+                  <PillBand
+                    part={pinned.pillBand}
+                    under={
+                      recapLayout.short ? undefined : (
+                        <RecapSlot
+                          key={gameId}
+                          client={client}
+                          videos={game.videos}
+                          open={openedClip}
+                          drawn={pinned.pillBand.underDrawn}
+                          {...recapPlayerSize(
+                            Math.min(
+                              width - columnSide.left - columnSide.right,
+                              theme.rem(theme.maxContentWidthRem)
+                            ),
+                            height
+                          )}
+                        />
+                      )
+                    }
+                  >
+                    <View
+                      onLayout={event => {
+                        setStripHeight(event.nativeEvent.layout.height)
+                      }}
+                    >
+                      {tabs}
+                    </View>
+                  </PillBand>
+                  <TabPages
+                    fades
+                    // The recap's player sticks to the page's own scroller.
+                    sticky={recapLayout.short}
+                    page={tab}
+                    index={tabIndex}
+                  >
                     <PinnedContent
                       key={tab}
                       part={pinned.content}
@@ -3207,10 +3665,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           </View>
         </View>
       </LivePillHeld>
-      {membershipWarning != null && props.signedIn !== null && (
+      {membershipSheet != null && props.signedIn !== null && (
         <VideoMembershipSheet
+          key={membershipSheet.opening}
+          visible={membershipSheet.visible}
           client={client}
-          resource={membershipWarning}
+          resource={membershipSheet.resource}
           signedIn={props.signedIn}
           teams={[
             { id: game.homeTeamId, name: game.homeTeamName },
@@ -3220,7 +3680,9 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
             props.onSignIn?.()
           }}
           onClose={() => {
-            setMembershipWarning(null)
+            setMembershipSheet(last =>
+              last == null ? last : { ...last, visible: false }
+            )
           }}
         />
       )}
@@ -3591,29 +4053,6 @@ const getStyles = cacheStyles((theme: Theme) =>
       maxWidth: theme.rem(22),
       padding: theme.rem(0.75),
       textAlign: 'center'
-    },
-    /** Over the picture while it is on its way back from full screen. */
-    landing: {
-      position: 'absolute',
-      top: 0,
-      right: 0,
-      bottom: 0,
-      left: 0,
-      backgroundColor: '#000000'
-    },
-    /**
-     * What stands in the picture's place — loading, gone, or not playable
-     * here — in the middle of it: at the top it sat under the game's board,
-     * which hid the first half of the words.
-     */
-    inPlace: {
-      position: 'absolute',
-      top: 0,
-      right: 0,
-      bottom: 0,
-      left: 0,
-      alignItems: 'center',
-      justifyContent: 'center'
     }
   })
 )
