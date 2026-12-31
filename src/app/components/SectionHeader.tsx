@@ -5,6 +5,7 @@ import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { InPlaceFade } from './InPlaceFade'
 import { CarriedFade } from './Moved'
+import { Reveal } from './Reveal'
 
 export interface SectionHeaderProps {
   title: string
@@ -30,6 +31,12 @@ export interface SectionHeaderProps {
    * an add beside the count of what it adds to.
    */
   noteActions?: HeaderAction[]
+  /**
+   * Eases to the height of its `noteActions` when the first joins a header
+   * already drawn, moving what is below it; it is as tall as its count until
+   * then, and stays as tall as they are after. Not with `actions`.
+   */
+  easesHeight?: boolean
   /**
    * The lines the title may take before it is cut short: more than one for
    * a long title beside several actions on a phone.
@@ -70,6 +77,7 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     actions = [],
     awaitsActions = false,
     noteActions = [],
+    easesHeight = false,
     titleLines = 1,
     uppercase = true,
     crosses = false
@@ -103,7 +111,7 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
       // Pills that join a header already drawn fade in too.
       appear={drawn.current}
       anchor="end"
-      style={styles.held}
+      style={[styles.held, easesHeight && styles.asCount]}
     >
       <View style={styles.right}>
         {set.map(action => (
@@ -192,6 +200,18 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
         words
       )}
       <View style={styles.right}>
+        {easesHeight && (
+          // Alone in giving the header its height, on every frame: the title,
+          // the count and the pills keep to its middle as it grows, and none
+          // is cut.
+          <View testID="section-header-strut" style={styles.strut}>
+            <Reveal resizes leavesAtOnce>
+              <View
+                style={had.current.noteActions ? styles.tall : styles.low}
+              />
+            </Reveal>
+          </View>
+        )}
         {had.current.noteActions && pills('note', noteActions)}
         {had.current.note && (
           // Each count in a pill of its own width, the old one leaving from
@@ -246,6 +266,13 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // So a count that grows beside it moves no edge of it.
   ownWidth: { alignSelf: 'flex-start' as const },
   held: { minHeight: 48 },
+  // Pills that take the count's height of the header, drawn and pressed over
+  // all of their own.
+  asCount: { marginVertical: Math.min(0, (theme.rem(1.5) - 48) / 2) },
+  // No width, and no gap after it.
+  strut: { width: 0, marginRight: -theme.rem(theme.spaceSmRem) },
+  low: { height: theme.rem(1.5) },
+  tall: { height: 48 },
   // As tall with no count, which fades out where it stood.
   count: { minHeight: theme.rem(1.5) },
   right: {
