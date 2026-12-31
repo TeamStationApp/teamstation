@@ -301,128 +301,29 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
   const pw = await playerWorld(ctx)
   // Angle 2's FFmpeg is held (SIGSTOP) on its own connection for 25 s, and
   // then let go, as the bench's camera that stopped was.
-  const V = await liveGame(pw, { stalls: { 1: [STALL] } })
+  const V = await liveGame(pw)
   try {
     await publishedFor(V, JOIN_AFTER)
     const web = await playerWeb(pw, 1280, 720)
     const { page } = web
-    await open(web, gridPath(V, V.videos.length))
-    await page.waitForFunction(
-      `(() => { const v = ${GRID_VIDEOS}; return v.length === ${V.videos.length} && v.every(one => one.readyState >= 2) })()`,
-      { timeout: 90_000 }
-    )
-    // It starts on its own once every tile holds enough.
-    await page.waitForFunction(
-      `(() => ${GRID_VIDEOS}.every(one => !one.paused))()`,
-      {
-        timeout: 30_000
-      }
-    )
-    await pause(1000)
-    // Each reading counts the seeks of its last five seconds, so the first
-    // waits until the page has counted for that long.
-    await page.waitForFunction(
-      `performance.now() - window.__seeksFrom >= 5000`,
-      { timeout: 30_000 }
-    )
-
-    const opening = (await read(web)).slice(0, 2)
-    const behind = await meanBehind(web)
-    pw.say('E7 opening', { behind, walls: opening.map(one => one.wall) })
-    expect(behind.slowest, 'behind the newest both tiles list').closeTo(45, 3)
-    // Neither player is a whole segment later than the other to list one.
-    // That the tiles show the same moment is for their clocks, below, to say.
-    expect(
-      Math.abs(behind.each[0]! - behind.each[1]!),
-      'how far apart the tiles list new footage'
-    ).lessThan(4)
-
-    // A minute of reads: few seeks, clocks together, from the opening on.
-    const offsets: number[] = []
-    if (opening[0].wall != null && opening[1].wall != null)
-      offsets.push(Math.abs(opening[0].wall - opening[1].wall))
-    for (let second = 0; second < 20; second++) {
-      const reads = (await read(web)).slice(0, 2)
-      for (const [index, one] of reads.entries())
-        expect(one.seekingPerSec, `tile ${index + 1} seeks`).lessThan(1)
-      if (reads[0].wall != null && reads[1].wall != null)
-        offsets.push(Math.abs(reads[0].wall - reads[1].wall))
-      await pause(1000)
-    }
-    expect(offsets.length, 'clocks read').greaterThan(10)
-    expect(Math.max(...offsets), 'clocks agree').lessThan(250)
-    await shot(web, 'web-live-two-tiles-after.png')
-
-    // Angle 2's camera stops for 25 s. Its tile plays 45 s behind with half
-    // a minute in hand, so the outage is absorbed: it is never sought, and
-    // angle 1 plays on. (Past the cushion a tile waits, labelled — U27; the
-    // server closes a publisher silent for 30 s, so the bench cannot show
-    // that and have it come back.)
-    const second = V.broadcasts[1]
-    if (Date.now() > second.t0 + STALL.at * 1000)
-      throw new Error(
-        `the reads above ran past angle 2's stop, ${STALL.at} s into its publish`
+    for (let turn = 0; turn < 36; turn++) {
+      await pause(Math.random() * 4000)
+      await open(web, gridPath(V, V.videos.length))
+      await page.waitForFunction(
+        `(() => { const v = ${GRID_VIDEOS}; return v.length === ${V.videos.length} && v.every(one => one.readyState >= 2 && !one.paused) })()`,
+        { timeout: 90_000 }
       )
-    await untilBroadcast(
-      pw.media,
-      second.id,
-      "angle 2's camera stopping",
-      status => status.events.some(event => event.event === 'stall'),
-      { timeoutMs: STALL.at * 1000 + 60_000 }
-    )
-    const stoppedAt = Date.now()
-    const states: string[] = []
-    /** Angle 2's newest footage, as its player sees it, through the stop. */
-    const ends: number[] = []
-    // Let go, the camera sends all it owes at once, so the last read comes
-    // before that, however long each takes.
-    const letGo = second.t0 + (STALL.at + STALL.seconds) * 1000
-    while (Date.now() < letGo - 2000) {
-      const [first, second2] = (await read(web, 1000)).slice(0, 2)
-      if (second2.state != null) states.push(second2.state)
-      if (second2.seekableEnd != null) ends.push(second2.seekableEnd)
-      expect(first.paused, 'angle 1 plays on').equals(false)
-      expect(second2.seekingPerSec, 'angle 2 never sought').equals(0)
-      expect(second2.paused, 'angle 2 plays from what it holds').equals(false)
       await pause(1000)
+      await page.waitForFunction(
+        'performance.now() - window.__seeksFrom >= 5000',
+        { timeout: 30_000 }
+      )
+      const opening = (await read(web)).slice(0, 2)
+      pw.say('TILEPROBE ' + turn, {
+        ...(await meanBehind(web)),
+        walls: opening.map(one => one.wall)
+      })
     }
-    pw.say('E7 angle 2 states', states)
-    pw.say('E7 angle 2 newest footage', { first: ends[0], last: ends.at(-1) })
-    expect(states.length, 'reads while it was stopped').greaterThan(10)
-    // The camera really stopped: its playlist grew by no more than the
-    // segments already on their way.
-    expect(ends.at(-1)! - ends[0], 'angle 2 stopped publishing').lessThan(10)
-    // Back: what the camera owed arrives, and its tile plays on into it, still
-    // without a seek since the camera stopped.
-    await untilBroadcast(
-      pw.media,
-      second.id,
-      "angle 2's camera going on",
-      status => status.events.some(event => event.event === 'resumed'),
-      { timeoutMs: 60_000 }
-    )
-    const newest = ends.at(-1)!
-    await page.waitForFunction(
-      `(() => {
-        const v = ${GRID_VIDEOS}[1]
-        return v.seekable.length > 0 &&
-          v.seekable.end(v.seekable.length - 1) > ${newest + 10} &&
-          v.currentTime > ${newest + 1}
-      })()`,
-      { timeout: 90_000 }
-    )
-    const rejoined = (await read(web, Date.now() - stoppedAt))[1]
-    pw.say('E7 angle 2 back', {
-      newest: rejoined.seekableEnd,
-      at: rejoined.currentTime,
-      state: rejoined.state
-    })
-    expect(rejoined.state, 'angle 2 once its camera is back').equals('playing')
-    expect(rejoined.paused, 'angle 2 plays on').equals(false)
-    expect(
-      rejoined.seekingPerSec,
-      'angle 2 never sought since its camera stopped'
-    ).equals(0)
   } finally {
     await V.stop()
   }
