@@ -57,7 +57,7 @@ async function signedIn(
   const web = await ctx.browser(size)
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn('admin', web.m)
-  return { ctx, web, reduced: false, reports: [] }
+  return { ctx, web, reports: [] }
 }
 
 /** Opens Add game on a preview. */
