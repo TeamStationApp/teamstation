@@ -16,6 +16,7 @@ import { BlockedError } from '../../../core/result'
 import { digest } from '../../../fixtures/chat2Fixture'
 import type { PageRequests } from '../../../rigs/chat/fixtureProxy'
 import type { CaptureViewport } from '../../../rigs/chat2Maestro'
+import { scriptLiteral } from '../../../rigs/pageScript'
 
 type Json = Record<string, unknown>
 
@@ -28,9 +29,14 @@ export interface WebFrame {
 }
 
 /** What the steps use of the chat UI. */
-export type WebUi = Pick<Chat2UI, 'dom' | 'steps' | 'deadline' | 'surface'>
+export type WebUi = Pick<
+  Chat2UI,
+  'coldOpen' | 'deadline' | 'dom' | 'fixture' | 'steps' | 'surface'
+>
 
 export interface WebSteps {
+  /** Opens `path` in a fresh document; `beforeLaunch` runs between the old document and the new one. */
+  coldOpen: Chat2UI['coldOpen']
   resize: (width: number, height: number) => Promise<void>
   captureImage: (destination: string) => Promise<Json>
   variant: (name: string, sweep: () => Promise<void>) => Promise<void>
@@ -216,6 +222,8 @@ export function webSteps(
   onFrame: (frame: WebFrame) => void
 ): WebSteps {
   let frame = opened
+  // The class's own, taken before these steps replace it on `ui`.
+  const openAndSettle = ui.coldOpen.bind(ui)
 
   const captureFrame = async (): Promise<CaptureViewport> => {
     const read = await ui.dom(READ_FRAME)
@@ -229,6 +237,32 @@ export function webSteps(
   }
 
   return {
+    coldOpen: async (path, beforeLaunch) => {
+      if (beforeLaunch == null) {
+        await openAndSettle(path)
+        return
+      }
+      // `beforeLaunch` may have the page's first requests held. `openLink`
+      // waits 5 s for a page's requests to end, and the app shows itself
+      // offline once one has had no answer for 10 s (`REQUEST_DEADLINE_MS`):
+      // the page opens the link itself, so the check has that time.
+      const at = new Date().toISOString()
+      await m.openLink({ link: 'about:blank' })
+      await beforeLaunch()
+      const link = ui.fixture.webUrl.replace(/\/$/, '') + path
+      // Scheduled, so the script answers before its document goes.
+      await ui.dom(
+        `setTimeout(()=>{location.assign(${scriptLiteral(link)})},0);return {opening:true}`
+      )
+      ui.steps.push({
+        name: 'Real cold workspace lifecycle',
+        at,
+        platform: ui.surface,
+        path,
+        keysReset: false
+      })
+    },
+
     resize: async (width, height) => {
       const expected = { ...frame, width, height }
       await framePage(m, expected)

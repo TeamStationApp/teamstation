@@ -63,6 +63,9 @@ function page(
   const read: Json = { ...TOUCH, scale: 1, scrollX: 0, scrollY: 0 }
   let reads = 0
   const m = {
+    openLink: async (value: Json) => {
+      sent.push(value)
+    },
     setViewport: async (value: Json) => {
       sent.push(value)
       const taken = {
@@ -92,7 +95,15 @@ function page(
     surface: 'web-touch',
     deadline: AbortSignal.timeout(60_000),
     steps: [] as Json[],
+    fixture: { webUrl: 'https://app.example.test/' },
+    coldOpen: async (path: string) => {
+      sent.push({ settled: path })
+    },
     dom: async (script: string) => {
+      if (script.includes('location.assign')) {
+        sent.push({ script })
+        return { opening: true }
+      }
       if (script.includes('prefers-color-scheme'))
         return {
           dark: media['prefers-color-scheme'] === 'dark',
@@ -316,6 +327,48 @@ describe('conversationWeb: a browser page through Mason', function () {
     })
   })
 
+  describe('coldOpen', function () {
+    it('has the page open the link itself after beforeLaunch, never waiting for its held requests', async function () {
+      const { steps, ui, sent } = page()
+      await steps.coldOpen('/chat/cnv_a', async () => {
+        sent.push('held')
+      })
+      expect(sent).deep.equals([
+        { link: 'about:blank' },
+        'held',
+        {
+          script:
+            'setTimeout(()=>{location.assign("https:\\u002f\\u002fapp.example.test\\u002fchat\\u002fcnv_a")},0);return {opening:true}'
+        }
+      ])
+      expect(ui.steps).to.have.length(1)
+      expect(ui.steps[0]).to.include({
+        name: 'Real cold workspace lifecycle',
+        platform: 'web-touch',
+        path: '/chat/cnv_a',
+        keysReset: false
+      })
+    })
+
+    it('leaves the page where it was when beforeLaunch fails', async function () {
+      const { steps, ui, sent } = page()
+      const error = await failure(
+        steps.coldOpen('/chat/cnv_a', () => {
+          throw new Error('the rule was refused')
+        })
+      )
+      expect(error.message).equals('the rule was refused')
+      expect(sent).deep.equals([{ link: 'about:blank' }])
+      expect(ui.steps).deep.equals([])
+    })
+
+    it('opens as the chat UI does when nothing runs before the page', async function () {
+      const { steps, sent } = page()
+      await steps.coldOpen('/chat')
+      expect(sent).deep.equals([{ settled: '/chat' }])
+    })
+  })
+
   it('is Blocked without a script before the page, and runs no check', async function () {
     const { steps, sent } = page()
     const error = await failure(
@@ -361,6 +414,7 @@ describe('conversationWeb: a browser page through Mason', function () {
       }
     }
     const ui = {
+      coldOpen: async () => {},
       dom: async () => ({ form: keys.length === 0, busy: keys.length === 0 })
     }
     const { submitWhileBusy: again } = webSteps(
