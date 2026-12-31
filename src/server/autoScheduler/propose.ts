@@ -16,7 +16,11 @@ import { type Tallies, tally } from './cancel'
 import { type Crossover, crossoversOf } from './placementChecks'
 import type { Snapshot } from './snapshot'
 
-/** Older apps cannot send notices or release a scheduler's held approvals. */
+/**
+ * Older apps cannot send notices or release a scheduler's held approvals, and
+ * those from before a schedule had practices do not show the ones they would
+ * publish.
+ */
 export function requireScheduleSendSupport(supported: boolean): void {
   if (!supported)
     throw gone(
@@ -26,8 +30,8 @@ export function requireScheduleSendSupport(supported: boolean): void {
 
 /**
  * Older apps build with an engine that requires exhibition input and reads
- * no other league's: they are refused a preparation rather than sent input
- * they would misread.
+ * no other league's, or place no practices: they are refused a preparation
+ * rather than sent input they would misread.
  */
 export function requireRunInputSupport(supported: boolean): void {
   if (!supported)

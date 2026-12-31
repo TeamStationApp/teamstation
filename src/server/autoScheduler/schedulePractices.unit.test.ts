@@ -19,8 +19,9 @@ import type {
   PreviewResult
 } from '../../common/schedulePreviews'
 import { practiceDeviceFixture } from '../../test/practiceDeviceFixture'
-import { withQueryReplies } from '../../test/queryReplies'
+import { type QueryStep, withQueryReplies } from '../../test/queryReplies'
 import * as access from '../access'
+import * as locks from '../db/advisoryLocks'
 import * as rights from '../groups/rights'
 import * as practiceSettings from '../scheduler/practiceSettings'
 import * as setup from '../scheduler/setup'
@@ -29,6 +30,7 @@ import * as facts from '../venues/fieldWarnings'
 import * as leagueWindows from '../venues/leagueFieldWindows'
 import * as calendar from '../venues/occupancy'
 import * as ownership from '../venues/ownership'
+import * as cancel from './cancel'
 import * as calendars from './practiceInput'
 import type { LeaguePractices } from './practiceView'
 import {
@@ -37,7 +39,11 @@ import {
   previewFor,
   previewView
 } from './previews'
+import * as previews from './previews'
+import * as propose from './propose'
+import { publishPreview } from './publish'
 import * as reschedules from './reschedule'
+import * as changes from './scheduleChanges'
 import type { DivisionKind, Snapshot } from './snapshot'
 import * as snapshots from './snapshot'
 
@@ -310,10 +316,9 @@ describe('preparing practices with a schedule', () => {
       practices: true
     })
     // Of every division, also of the one it makes no practices for.
-    expect(replaceable.mock.calls[0].arguments[1]).deep.equals([
-      'majors',
-      'minors',
-      'tee'
+    expect(replaceable.mock.calls[0].arguments.slice(1, 3)).deep.equals([
+      ['lea_west'],
+      ['majors', 'minors', 'tee']
     ])
     expect(read.mock.calls[0].arguments[1]).deep.include({
       kinds,
@@ -395,8 +400,9 @@ describe('preparing practices with a schedule', () => {
       details: { existingGames: 0, existingPractices: 2 }
     })
     // Every division's, whichever kind it is now set up for.
-    for (const { arguments: asked } of [read.mock.calls[0], old.mock.calls[0]])
-      expect(asked[1]).deep.equals(['majors', 'minors', 'tee'])
+    const every = ['majors', 'minors', 'tee']
+    expect(read.mock.calls[0].arguments[1]).deep.equals(every)
+    expect(old.mock.calls[0].arguments[2]).deep.equals(every)
     ahead.push({ status: 'scheduled', start_at: new Date('2027-04-01') })
     await assert.rejects(prepare(ask), {
       message: 'These divisions already have upcoming games and practices',
@@ -940,6 +946,270 @@ describe('taking a device’s practices with its games', () => {
   })
 })
 
+describe('publishing practices with a schedule', () => {
+  beforeEach(() => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    mock.method(locks, 'lockKeys', async () => undefined)
+    mock.method(previews, 'lockLeaguesForWrite', async () => undefined)
+    mock.method(previews, 'currentHoldings', async () => ({
+      holdings: [],
+      headCoaches: {}
+    }))
+    mock.method(snapshots, 'runGames', async () => [])
+    mock.method(snapshots, 'pendingSchedulerProposals', async () => [])
+    mock.method(reschedules, 'gamesToReschedule', async () => [])
+    mock.method(cancel, 'cancelAsRescheduled', async () => [])
+    mock.method(propose, 'proposePlanned', async () => undefined)
+  })
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  const kept = [practice('hawks'), practice('owls', '02')]
+  const open = (
+    changes: Record<string, unknown> = {}
+  ): Record<string, unknown> => ({
+    id: 'spv_one',
+    league_id: 'lea_west',
+    created_by: actor.userId,
+    created_at: clock.now(),
+    mode: 'full',
+    input: snapshotOf({
+      existing: 'replace',
+      replacePracticeIds: ['tev_old', 'tev_started']
+    }),
+    options: [option()],
+    blocking: null,
+    edits: { option: 0, rejectedGameKeys: [], addedGames: [] },
+    status: 'open',
+    published_option: null,
+    published_at: null,
+    removed_games: null,
+    removed_practices: null,
+    result_hash: null,
+    practices: {
+      practiceFields: [],
+      joinedTeams: [],
+      sharedCoaches: [],
+      options: [
+        { practices: kept, shortfalls: [], joinedTeamIds: {}, bookedOver: {} }
+      ]
+    },
+    ...changes
+  })
+  /** The old practice that has yet to start, on a field of its own. */
+  const old = {
+    id: 'tev_old',
+    team_id: 'rays',
+    division_id: 'minors',
+    field_id: 'south'
+  }
+  /** The league each division is in when the preview is published. */
+  const leagueNow = { majors: 'lea_west', minors: 'lea_east' }
+  const attempt = async (
+    row: Record<string, unknown>,
+    supportsPractices = true,
+    moved: Partial<typeof leagueNow> = {}
+  ): Promise<{
+    answer: Awaited<ReturnType<typeof publishPreview>>
+    row: Record<string, unknown>
+    inserted: number
+  }> => {
+    const store = storage(row)
+    let inserted = 0
+    let answer: Awaited<ReturnType<typeof publishPreview>> | undefined
+    await withQueryReplies(
+      query => {
+        const { sql } = query
+        if (sql.includes('from "venue_fields"'))
+          return [{ id: 'north', deleted_at: null, name: 'Example Park' }]
+        if (sql.includes('from "divisions"'))
+          return Object.entries({ ...leagueNow, ...moved }).map(
+            ([id, league]) => ({ id, league_id: league })
+          )
+        if (sql.startsWith('insert into "team_events"')) inserted++
+        if (sql.startsWith('select') && sql.includes('from "team_events"'))
+          return [old]
+        return store.replies(query)
+      },
+      async db => {
+        answer = await publishPreview(db, actor, 'spv_one', 0, clock, {
+          supportsPractices
+        })
+      }
+    )
+    return { answer: answer!, row: store.row(), inserted }
+  }
+
+  it('checks them against one read without what it replaces, refreshes the warnings and marks the divisions once', async () => {
+    const inputs = mock.method(calendars, 'practiceInputs', async () => [
+      league(),
+      east()
+    ])
+    const warned = mock.method(
+      facts,
+      'refreshFieldWarnings',
+      async () => undefined
+    )
+    const marked = mock.method(
+      changes,
+      'markSchedulesChanged',
+      async () => undefined
+    )
+    const { answer, row, inserted } = await attempt(open())
+    expect(answer.practices).deep.equals({ scheduled: 2, removed: 1 })
+    expect(answer.preview.options[0]).not.any.keys(
+      'practices',
+      'shortfalls',
+      'joinedTeamIds',
+      'bookedOver'
+    )
+    expect(row).include({ status: 'published', removed_practices: 1 })
+    expect(inserted).equals(1)
+    expect(inputs.mock.callCount()).equals(1)
+    // The one that has started since the build holds its time.
+    expect(inputs.mock.calls[0].arguments[4]).deep.include({
+      leaveOut: ['tev_old']
+    })
+    expect(warned.mock.callCount()).equals(1)
+    const [, fields, , gameIds, who, leagueIds] = warned.mock.calls[0].arguments
+    expect(new Set(fields)).deep.equals(new Set(['south', 'north']))
+    expect([gameIds, who]).deep.equals([[], 'record'])
+    expect(leagueIds).include('lea_west')
+    expect(marked.mock.callCount()).equals(1)
+    expect(new Set(marked.mock.calls[0].arguments[1])).deep.equals(
+      new Set(['majors', 'minors'])
+    )
+  })
+
+  it('names the practices that no longer fit, and leaves out those an added game displaced', async () => {
+    const west = league()
+    west.input.divisions[0].teamIds = ['hawks']
+    west.input.fields[0].availability.blackouts = ['2027-03-02']
+    let leagues = [west, east()]
+    mock.method(calendars, 'practiceInputs', async () => leagues)
+    mock.method(facts, 'refreshFieldWarnings', async () => undefined)
+    mock.method(changes, 'markSchedulesChanged', async () => undefined)
+    await assert.rejects(attempt(open()), {
+      status: 409,
+      details: {
+        stale: [
+          {
+            gameKey: 'device owls 02',
+            problem:
+              'A practice no longer fits its field, its team or its dates.'
+          }
+        ]
+      }
+    })
+    const { answer } = await attempt(
+      open({
+        edits: {
+          option: 0,
+          rejectedGameKeys: [],
+          addedGames: [],
+          displacedPracticeKeys: ['device owls 02']
+        }
+      })
+    )
+    expect(answer.practices?.scheduled).equals(1)
+    // A division that has left its league's input.
+    leagues = [east()]
+    await assert.rejects(attempt(open()), { status: 409 })
+  })
+
+  it('names a division that left its league beside the practices of the others that no longer fit', async () => {
+    const own = east()
+    own.input.fields[0].availability.blackouts = ['2027-03-03']
+    const inputs = mock.method(calendars, 'practiceInputs', async () => [own])
+    const rays = practice('rays', '03', 16, 'minors')
+    const row = open({
+      practices: {
+        practiceFields: [],
+        joinedTeams: [],
+        sharedCoaches: [],
+        options: [
+          {
+            practices: [...kept, rays],
+            shortfalls: [],
+            joinedTeamIds: {},
+            bookedOver: {}
+          }
+        ]
+      }
+    })
+    await assert.rejects(attempt(row, true, { majors: 'lea_east' }), {
+      status: 409,
+      details: {
+        stale: [
+          {
+            gameKey: 'majors',
+            problem: 'A division in this preview has since left its league.'
+          },
+          {
+            gameKey: rays.key,
+            problem:
+              'A practice no longer fits its field, its team or its dates.'
+          }
+        ]
+      }
+    })
+    expect(inputs.mock.calls[0].arguments[2]).deep.equals([
+      { leagueId: 'lea_east', divisionIds: ['minors'] }
+    ])
+  })
+
+  it('refuses an app that shows no practices', async () => {
+    await assert.rejects(attempt(open(), false), {
+      status: 410,
+      message: /Update the app/
+    })
+  })
+})
+
+describe('what holds the fields of an open preview of several leagues', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  it('is their own bookings whenever it was asked for with practices, as its build had it', async () => {
+    mock.method(facts, 'fieldFacts', async () => new Map())
+    mock.method(leagueWindows, 'leagueFieldWindowsOf', async () => new Map())
+    mock.method(ownership, 'venueRoles', async () => new Map())
+    mock.method(calendar, 'occupancy', async () => [])
+    mock.method(calendar, 'teamEventHolds', async () => ({
+      fieldHolds: [],
+      teamHolds: [],
+      practiceDays: []
+    }))
+    const leagues = ['lea_west', 'lea_east']
+    const heldIn = async (changes: Partial<Snapshot>): Promise<unknown> => {
+      const snap = snapshotOf({
+        engine: engineInput({ divisions: [games], leagues }),
+        avoidHeadCoachConflicts: false,
+        ...changes
+      })
+      // No division has practice dates.
+      for (const division of snap.divisions) division.practices = false
+      let run: unknown
+      const settings: QueryStep = ['from "division_schedule_settings"', []]
+      await withQueryReplies([settings], async db => {
+        const { role } = await previews.currentHoldings(
+          db,
+          'lea_west',
+          snap,
+          clock,
+          []
+        )
+        run = role.run
+      })
+      return run
+    }
+    expect(await heldIn({})).deep.equals(new Set(leagues))
+    expect(await heldIn({ practices: undefined })).equals(undefined)
+    const alone = engineInput({ divisions: [games] })
+    expect(await heldIn({ engine: alone })).equals(undefined)
+  })
+})
+
 describe('the practice inputs of a run', () => {
   afterEach(() => {
     mock.restoreAll()
@@ -1179,16 +1449,24 @@ describe('the practice inputs of a run', () => {
       },
       async db => {
         expect(
-          await calendars.schedulerPractices(db, [], clock.now())
+          await calendars.schedulerPractices(db, ['lea_west'], [], clock.now())
         ).deep.equals([])
         expect(
-          await calendars.schedulerPractices(db, ['majors'], clock.now())
+          await calendars.schedulerPractices(
+            db,
+            ['lea_west'],
+            ['majors'],
+            clock.now()
+          )
         ).deep.equals(['tev_one'])
       }
     )
     expect(statements).length(1)
     expect(statements[0].parameters).deep.equals([
       'majors',
+      // Of the league's own teams and its divisions', as for the games.
+      'lea_west',
+      'lea_west',
       clock.now(),
       'practice',
       'scheduled'

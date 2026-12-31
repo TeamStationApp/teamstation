@@ -21,9 +21,9 @@ import {
   noteProposalScheduleScopes
 } from '../schedule/gameApprovals'
 import { divisionRows } from '../scheduler/setup'
-import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import { cancelAsRescheduled, type Tallies, tally } from './cancel'
+import { deletePractices } from './practices'
 import { lockLeaguesForWrite } from './previews'
 import { resolveListed } from './publish'
 import { markSchedulesChanged } from './scheduleChanges'
@@ -473,29 +473,9 @@ export async function clearSchedule(
       }
     }
     if (practices.length > 0) {
-      await trx
-        .deleteFrom('team_events')
-        .where('id', '=', anyOf(practiceIds))
-        .execute()
-      // A team that left the division still needs its next summary once its last practice goes.
-      const recipients = new Map<
-        string,
-        { division_id: string; team_id: string }
-      >()
-      for (const { division_id: divisionId, team_id: teamId } of practices)
-        if (divisionId != null) {
-          changedDivisions.add(divisionId)
-          recipients.set(divisionId + ' ' + teamId, {
-            division_id: divisionId,
-            team_id: teamId
-          })
-        }
-      for (const run of runsOf([...recipients.values()]))
-        await trx
-          .insertInto('pending_schedule_summary_teams')
-          .values(run)
-          .onConflict(oc => oc.columns(['division_id', 'team_id']).doNothing())
-          .execute()
+      await deletePractices(trx, practices)
+      for (const { division_id: divisionId } of practices)
+        if (divisionId != null) changedDivisions.add(divisionId)
       if (manageable.size > 0) {
         const memberships = await trx
           .selectFrom('division_teams')
@@ -510,8 +490,6 @@ export async function clearSchedule(
       }
       for (const practice of practices)
         if (practice.field_id != null) affectedFields.add(practice.field_id)
-      for (const teamId of new Set(practices.map(p => p.team_id)))
-        noteScopeChange(trx, { teamId })
     }
     if (affectedFields.size > 0 || affectedGames.size > 0)
       await refreshFieldWarnings(
