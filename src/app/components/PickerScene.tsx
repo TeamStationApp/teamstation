@@ -27,7 +27,9 @@ export interface PickerSceneProps {
 /**
  * The frame of a long or searchable picker (`docs/ui-rules.md`): a scene of
  * its own that slides up over the screen, its title and a red Cancel staying
- * at the top while what it offers scrolls. With Reduce Motion on it fades.
+ * at the top while what it offers scrolls. It takes its answer on reduced
+ * motion from `useMotionPreference.ts`, which is off today; turned on, a
+ * reader who has asked for less motion has it fade instead.
  */
 export function PickerScene(props: PickerSceneProps): React.ReactElement {
   const { visible = true, title, cancelLabel, testID, onClose, onShow } = props

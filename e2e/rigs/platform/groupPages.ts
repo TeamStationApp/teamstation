@@ -19,21 +19,17 @@ export const PHONE = { width: 402, height: 874 }
 
 /**
  * A touch page of `size`, signed in as `role` of the world seeded last.
- * `still` asks for reduced motion, so nothing on the page moves by itself:
- * an affiliation line too long for its row is a ticker that scrolls through
- * it, and a golden must not catch it part way. `timeZone` is the zone the
- * page draws its hours in; without one it is the browser's own, which on a
- * shared browser is its machine's.
+ * `timeZone` is the zone the page draws its hours in; without one it is the
+ * browser's own, which on a shared browser is its machine's.
  */
 export async function signedInPage(
   ctx: HarnessContext,
   role: string,
   size = PHONE,
-  options: { still?: boolean; timeZone?: string } = {}
+  options: { timeZone?: string } = {}
 ): Promise<WebSession> {
   const web = await ctx.browser(size, {
     touch: size,
-    ...(options.still === true ? { reducedMotion: true } : {}),
     ...(options.timeZone == null ? {} : { timeZone: options.timeZone })
   })
   await web.m.openLink({ link: `${ctx.stack.origin}/sign-in` })
@@ -98,13 +94,17 @@ const INITIALS_TILE = '[data-testid="emblem"]'
  * finds them all. `also` names more of what varies, as CSS selectors each
  * of whose drawn matches is masked: rows whose order follows their ids.
  * `texts` are patterns for leaf texts that follow the clock the world was
- * seeded at, such as an event's day and time.
+ * seeded at, such as an event's day and time. With `cutLines`, a line of text
+ * wider than the box that cuts it has that box masked whole, in place of the
+ * line: such a line (a person's affiliations) pans through its box, and a
+ * golden would catch it part way.
  */
 export async function stableGolden(
   web: Web,
   nonce: string,
   also: string[] = [],
-  texts: RegExp[] = []
+  texts: RegExp[] = [],
+  options: { cutLines?: boolean } = {}
 ): Promise<GoldenOptions> {
   const patterns = scriptLiteral(texts.map(text => [text.source, text.flags]))
   await web.m.evalBrowserScript({
@@ -125,6 +125,15 @@ export async function stableGolden(
           node.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
       if (drawn) node.setAttribute('${VOLATILE}', '')
     }
+    // The nearest box that clips a line, when the line is wider than it.
+    const cutter = line => {
+      for (let box = line.parentElement; box !== null; box = box.parentElement) {
+        if (!/hidden|clip|auto|scroll/.test(getComputedStyle(box).overflow)) continue
+        const room = box.getBoundingClientRect().width
+        return line.getBoundingClientRect().width > room + 1 ? box : null
+      }
+      return null
+    }
     for (const node of document.querySelectorAll('body *')) {
       if ('value' in node && String(node.value).includes(${scriptLiteral(nonce)})) {
         mark(node)
@@ -132,6 +141,11 @@ export async function stableGolden(
       }
       if (node.children.length !== 0) continue
       const text = String(node.textContent)
+      const cut = ${options.cutLines === true} && text !== '' ? cutter(node) : null
+      if (cut !== null) {
+        mark(cut)
+        continue
+      }
       if (text.includes(${scriptLiteral(nonce)})) mark(node)
       else if (patterns.some(pattern => pattern.test(text))) mark(node)
       else if (/^[\\p{Lu}\\p{N}]{1,2}$/u.test(text)) {

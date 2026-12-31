@@ -13,6 +13,7 @@ const appHelpers = [
   'src/test/concurrentScoring/safariIdentity.test.ts',
   'src/test/fakeScoreboardSocket.ts',
   'src/test/gridDraws.ts',
+  'src/test/ignoredReduceMotion.tsx',
   'src/test/PagedListStandIn.tsx',
   'src/test/responderDrag.ts',
   'src/test/scoringHelpers.ts'

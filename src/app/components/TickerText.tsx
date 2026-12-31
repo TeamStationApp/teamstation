@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
-  AccessibilityInfo,
   Animated,
   Easing,
   Platform,
@@ -9,6 +8,8 @@ import {
   type TextStyle,
   View
 } from 'react-native'
+
+import { useMotionPreference } from './useMotionPreference'
 
 /** Wider than any line a ticker draws. */
 const TICKER_STRIP_WIDTH = 10000
@@ -44,29 +45,9 @@ export function TickerText({
 }): React.ReactElement {
   const [width, setWidth] = useState(0)
   const [textWidth, setTextWidth] = useState(0)
-  const [reduceMotion, setReduceMotion] = useState(true)
+  const reduceMotion = useMotionPreference()
   const text = useRef<React.ComponentRef<typeof Text>>(null)
   const offset = useRef(new Animated.Value(0)).current
-  useEffect(() => {
-    let live = true
-    let changed = false
-    const subscription = AccessibilityInfo.addEventListener(
-      'reduceMotionChanged',
-      value => {
-        changed = true
-        setReduceMotion(value)
-      }
-    )
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then(value => {
-        if (live && !changed) setReduceMotion(value)
-      })
-      .catch(() => undefined)
-    return () => {
-      live = false
-      subscription.remove()
-    }
-  }, [])
   // A browser reads the line's full width even where it is cut: its text's
   // own extent, fractions rounded up so the panned line never ellipsizes.
   const measureWeb = (fallback?: number): void => {

@@ -1,15 +1,33 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Preserve and restore API functions in the test harness. */
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+import React, { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo } from 'react-native'
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
+import {
+  type FrameClock,
+  installFrameClock,
+  runFrames
+} from '../../test/frameClock'
+import { ignoredReduceMotion } from '../../test/ignoredReduceMotion'
 import { GuidanceDetail } from '../scoring/GuidanceDetail'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
+import { LibraryMotion } from './LibraryMotion'
 import {
+  followsSystemMotion,
+  followSystemMotion,
+  launchDrawn,
+  pageReducedMotion,
+  reducedMotionNow,
   resetMotionPreference,
   SharedMotionPreference,
   useMotionPreference
@@ -213,5 +231,123 @@ describe('live motion preference and guidance shadow', () => {
       changed(false)
     })
     expect(host.textContent).equals('falsefalse')
+  })
+})
+
+describe('the app as it ships, with the system reporting Reduce Motion on', () => {
+  let system: ReturnType<typeof ignoredReduceMotion>
+  let clock: FrameClock | undefined
+  beforeEach(() => {
+    system = ignoredReduceMotion()
+  })
+  afterEach(() => {
+    clock?.restore()
+    clock = undefined
+    system.restore()
+  })
+
+  it('answers off from the first render, remembered or not, and asks and watches nothing', async () => {
+    const answers: string[] = []
+    function Told(props: { remembered?: boolean }): React.ReactElement {
+      const reduced = useMotionPreference(props.remembered)
+      answers.push(String(reduced))
+      return <i>{String(reduced)}</i>
+    }
+    const views = (
+      <>
+        <Told />
+        <Told remembered />
+      </>
+    )
+    await mount(views)
+    expect(answers).deep.equals(['false', 'false'])
+    await act(async () => {
+      system.announce()
+    })
+    expect(host.textContent).equals('falsefalse')
+    expect(reducedMotionNow()).equals(false)
+    expect(pageReducedMotion()).equals(false)
+    expect(followsSystemMotion()).equals(false)
+    expect(system.asked).deep.equals([])
+  })
+
+  it('leaves a list its own answer', async () => {
+    await mount(
+      <SharedMotionPreference.Provider value>
+        <Probe />
+      </SharedMotionPreference.Provider>
+    )
+    expect(host.textContent).equals('true')
+    expect(system.asked).deep.equals([])
+  })
+
+  it('knows the launch is drawn once the first views that ask are committed', async () => {
+    const seen: boolean[] = []
+    function Launch(): React.ReactElement {
+      useMotionPreference()
+      seen.push(launchDrawn())
+      return <i />
+    }
+    expect(launchDrawn()).equals(false)
+    await mount(<Launch key="first" />)
+    await mount(<Launch key="later" />)
+    expect(seen).deep.equals([false, true])
+    resetMotionPreference()
+    expect(launchDrawn()).equals(false)
+    // Following the system, a view waits for its answer instead.
+    followSystemMotion(true)
+    expect(launchDrawn()).equals(true)
+  })
+
+  /** A box whose fade leaves Reduce Motion to Reanimated. */
+  function Fades({ on }: { on: boolean }): React.ReactElement {
+    const opacity = useSharedValue(0)
+    useEffect(() => {
+      if (on)
+        opacity.value = withTiming(1, { duration: 160, easing: Easing.linear })
+    }, [on, opacity])
+    const style = useAnimatedStyle(() => ({ opacity: opacity.value }))
+    return <Animated.View testID="fades" style={style} />
+  }
+  const opacity = (): number =>
+    Number(
+      host.querySelector<HTMLElement>('[data-testid="fades"]')!.style.opacity
+    )
+
+  // An entry point mounts `LibraryMotion` and the app in one commit, so what
+  // plays as the app first comes has to find it set already.
+  for (const when of ['in the first commit', 'later'])
+    it(`has Reanimated play what names no Reduce Motion of its own, ${when}`, async () => {
+      const fades = (on: boolean): React.ReactElement => (
+        <>
+          <LibraryMotion />
+          <Fades on={on} />
+        </>
+      )
+      clock = installFrameClock()
+      if (when === 'later') await mount(fades(false))
+      await mount(fades(true))
+      const seen: number[] = []
+      for (let frame = 0; frame < 16; frame++) {
+        await runFrames(clock, 16)
+        seen.push(opacity())
+      }
+      expect(seen.filter(value => value > 0 && value < 1).length).at.least(5)
+      expect(seen.at(-1)).equals(1)
+    })
+
+  it('leaves Reanimated its own reading while the app follows the system', async () => {
+    followSystemMotion(true)
+    const fades = (on: boolean): React.ReactElement => (
+      <>
+        <LibraryMotion />
+        <Fades on={on} />
+      </>
+    )
+    clock = installFrameClock()
+    await mount(fades(false))
+    await mount(fades(true))
+    await runFrames(clock, 16)
+    expect(opacity()).equals(1)
   })
 })

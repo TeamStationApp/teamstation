@@ -1,9 +1,19 @@
 import { expect } from 'chai'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, useRef } from 'react'
-import { createRoot } from 'react-dom/client'
+import { createRoot, type Root } from 'react-dom/client'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
-import type { NavTabId } from './tabBarModel'
+import { ignoredReduceMotion } from '../../test/ignoredReduceMotion'
+import { ThemeProvider } from '../theme/ThemeContext'
+import { AppNavCapsule } from './AppNavCapsule'
+import { LibraryMotion } from './LibraryMotion'
+import { NAV_TABS, type NavTabId } from './tabBarModel'
 import { useCapsuleDrag } from './useCapsuleDrag'
+import {
+  resetMotionPreference,
+  useMotionPreference
+} from './useMotionPreference'
 
 describe('selecting a lower tab with a drag', () => {
   it('previews each new slot, honors release bounds and delivers one request', async () => {
@@ -137,5 +147,87 @@ describe('selecting a lower tab with a drag', () => {
         root.unmount()
       })
     }
+  })
+})
+
+describe('the capsule’s labels as the app ships, with the system reporting Reduce Motion on', () => {
+  let system: ReturnType<typeof ignoredReduceMotion>
+  let host: HTMLElement
+  let root: Root
+  const draw = async (view: React.ReactElement | null): Promise<void> => {
+    await act(async () => {
+      root.render(
+        <ThemeProvider>
+          <LibraryMotion />
+          <GestureHandlerRootView>{view}</GestureHandlerRootView>
+        </ThemeProvider>
+      )
+    })
+    // Reanimated starts a web entrance on the frame after its view mounts.
+    await new Promise<void>(resolve =>
+      requestAnimationFrame(() => {
+        resolve()
+      })
+    )
+  }
+  beforeEach(async () => {
+    system = ignoredReduceMotion()
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    // As at launch, it is set in a commit before the app's own.
+    await draw(null)
+    resetMotionPreference()
+  })
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount()
+    })
+    host.remove()
+    system.restore()
+  })
+  const bar = (compact: boolean): React.ReactElement => (
+    <AppNavCapsule
+      mode="floating"
+      selected="schedule"
+      onSelect={() => undefined}
+      bottom={21}
+      compact={compact}
+      reduced={false}
+    />
+  )
+  /** How each label drawn comes: standing, or fading in over some time. */
+  const labels = (): string[] =>
+    [...host.querySelectorAll<HTMLElement>('[role="tab"]')].flatMap(tab => {
+      const label = [...tab.children].find(
+        child => child.textContent === tab.getAttribute('aria-label')
+      ) as HTMLElement | undefined
+      if (label == null) return []
+      const { animationDuration, visibility } = label.style
+      if (animationDuration !== '') return [`fades in ${animationDuration}`]
+      return [visibility === 'hidden' ? 'hidden' : 'stands']
+    })
+  const all = (look: string): string[] => NAV_TABS.map(() => look)
+
+  it('stand from the first frame in the bar the launch draws, and fade in as it comes back to full', async () => {
+    await draw(bar(false))
+    expect(labels()).deep.equals(all('stands'))
+    await draw(bar(true))
+    await draw(bar(false))
+    expect(labels()).deep.equals(all('fades in 0.16s'))
+    expect(system.asked).deep.equals([])
+  })
+
+  it('fade in with a bar that comes after another view has asked', async () => {
+    function Asks(): React.ReactElement {
+      return <i>{String(useMotionPreference())}</i>
+    }
+    await draw(<Asks />)
+    await draw(
+      <>
+        <Asks />
+        {bar(false)}
+      </>
+    )
+    expect(labels()).deep.equals(all('fades in 0.16s'))
   })
 })
