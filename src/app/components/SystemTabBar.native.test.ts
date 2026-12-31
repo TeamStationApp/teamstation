@@ -45,7 +45,8 @@ type RenderedBar = React.ReactElement<{
 
 function renderBar(
   theme: Theme,
-  options: AppNavProps & { reduced?: boolean; compact?: boolean }
+  options: AppNavProps & { reduced?: boolean; compact?: boolean },
+  reducesMotion = false
 ): RenderedBar {
   const mocks: Record<string, unknown> = {
     react: React,
@@ -55,7 +56,8 @@ function renderBar(
     './tabBarModel': tabBarModel,
     './navClearance': navClearance,
     './navGeometry': { NAV_BOTTOM_GAP: 21, NAV_NATIVE_HEIGHT_ABOVE_INSET: 49 },
-    './TSTabBarNativeComponent': 'UITabBar'
+    './TSTabBarNativeComponent': 'UITabBar',
+    './useMotionPreference': { useMotionPreference: () => reducesMotion }
   }
   const element = loadNative('SystemTabBar.ios.tsx', mocks).SystemTabBar(
     options
@@ -156,6 +158,18 @@ describe('the compact and opaque native tab bar', () => {
       badge: true
     })
   })
+})
+
+describe('the motion of the native tab bar', () => {
+  for (const answer of [false, true])
+    it(`tells UIKit the app's own answer, ${String(answer)}`, () => {
+      const bar = renderBar(
+        tsBallpark,
+        { selected: 'home', mode: 'floating', onSelect: () => {} },
+        answer
+      )
+      expect(bar.props.children.props.reducesMotion).equals(answer)
+    })
 })
 
 describe('availability of the system tab bar', () => {
