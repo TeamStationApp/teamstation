@@ -1,16 +1,20 @@
 import { expect } from 'chai'
 
 import { signedOutUnlessAs } from '../../../core/accountSession'
+import { onCloudAndroid } from '../../../core/cloudPhone'
 import type { FixtureManifest } from '../../../core/fixtures'
+import { keyboardShowing } from '../../../core/keyboard'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import { EMAIL_FIELD } from '../../../core/signIn'
 import {
+  appBug,
   defineHarness,
   type HarnessContext,
   type StackControl
 } from '../../../core/spec'
 import { typeInto, typeIntoField } from '../../../core/typeInto'
+import { lowestButton, type TreeNode } from '../../../rigs/app/lowestButton'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import {
   analyticsRowsWhen,
@@ -67,12 +71,49 @@ async function tapIfShown(m: any, text: string, timeout = 3000): Promise<void> {
  * `next`, is already up (a phone's Return can send it). The tap names the
  * label as plain text: a browser then looks among its buttons first, where
  * the regex `^Sign in$` would find the page header's own "Sign in" title
- * and tap that instead (`e2e/core/signIn.ts` does the same).
+ * and tap that instead (`e2e/core/signIn.ts` does the same). On Android the
+ * keyboard the field raised stays over the button, whose node the tree
+ * still lists, so the tap lands on the keyboard and sends nothing: a
+ * keyboard that is up is hidden first (only one that is up: with none,
+ * Android's hide is Back, which leaves the screen), as `signIn.ts` does. A
+ * cloud Android phone's hide leaves the app (`onCloudAndroid`), so there the
+ * keyboard's action key sends the field instead.
+ * `byButton` taps the lowest button so labelled by its point, for a label
+ * the screen also gives a title. An iPhone with iOS 27 can take that tap
+ * with the number pad up and send nothing (seen once: the code typed, the
+ * button's centre tapped, the screen unchanged), so when `next` is still
+ * not up the keyboard's own Go is pressed, which submits the field.
  */
-async function send(m: any, label: string, next: string): Promise<void> {
+async function send(
+  m: any,
+  label: string,
+  next: string,
+  android: boolean,
+  byButton = false
+): Promise<void> {
   if (await shows(m, next, 2000)) return
+  if (android && (await onCloudAndroid(m))) {
+    await m.pressKey({ key: 'Enter' }).catch(() => undefined)
+    if (await shows(m, next, 2000)) return
+  } else if (
+    android &&
+    typeof m.hideKeyboard === 'function' &&
+    (await keyboardShowing(m)) === true
+  ) {
+    await m.hideKeyboard()
+    if (await shows(m, next, 2000)) return
+  }
   if (!(await shows(m, `^${label}$`, 3000))) return
-  await m.tapOn({ text: label })
+  const point = byButton
+    ? lowestButton((await m.hierarchy()) as TreeNode, label)
+    : undefined
+  await m.tapOn(point == null ? { text: label } : { point })
+  if (
+    byButton &&
+    !(await shows(m, next, 5000)) &&
+    (await shows(m, '^Go$', 1000))
+  )
+    await m.tapOn({ text: '^Go$' })
 }
 
 /** The stack's control routes, or blocked: the checks read its database. */
@@ -106,19 +147,22 @@ async function signUp(
   // An address of this world's alone: one an earlier run signed up on the
   // same stack would sign in to that account, with no onboarding.
   const email = ctx.address(`signup-${nonce}`)
+  const android = ctx.surface === 'android-app'
   await m.assertVisible({ text: 'E-mail address', timeout: 30_000 })
   await typeIntoField(m, EMAIL_FIELD, email)
   const asked = Date.now()
-  await send(m, 'Send me a sign-in code', '^Sign-in code$')
+  await send(m, 'Send me a sign-in code', '^Sign-in code$', android)
   await m.assertVisible({ text: '^Sign-in code$', timeout: 15_000 })
   const mail = await ctx.mail(email, 'TeamStation', { since: asked - 5000 })
   const code = /\b(\d{6})\b/.exec(mail.subject)?.[1] ?? ''
   expect(code, 'the e-mailed sign-in code').matches(/^\d{6}$/)
   await typeInto(m, 'Sign-in code', code)
-  await send(m, 'Sign in', 'What is your name?')
+  // The screen's header is titled "Sign in" too: on the iPhone the form's
+  // own button is tapped where the tree draws it (lowestButton).
+  await send(m, 'Sign in', 'What is your name?', android, !android)
   await m.assertVisible({ text: 'What is your name?', timeout: 15_000 })
   await typeInto(m, 'Name', SIGNUP_NAME)
-  await send(m, 'Continue', 'Choose your photo')
+  await send(m, 'Continue', 'Choose your photo', android)
   await m.assertVisible({ text: 'Choose your photo', timeout: 15_000 })
   await m.tapOn({ text: 'Use my initials' })
   await ctx.checkpoint('signed-up', {
@@ -136,6 +180,31 @@ async function searchAndFollow(m: any, name: string): Promise<void> {
   await m.assertVisible({ text: `Open ${name}`, timeout: 15_000 })
   await m.tapOn({ text: `Follow ${name}` })
   await m.assertVisible({ text: `Unfollow ${name}`, timeout: 15_000 })
+}
+
+/**
+ * Waits until the stack's analytics rows hold `newAccount`'s
+ * `search_submitted`. The Search tab counts a search after a 250 ms settle
+ * and the client sends its events every 5 s, so leaving the tab (a full
+ * page load on the web, a sign-out on a phone) right after the search can
+ * lose it.
+ */
+async function searchCounted(
+  ctx: HarnessContext,
+  options: { token: string; since: string; app: string; newAccount: string }
+): Promise<void> {
+  await analyticsRowsWhen(
+    ctx.stack.origin,
+    options.token,
+    eventsQuery({ since: options.since, app: options.app }),
+    rows => {
+      expect(
+        hasEventBy(rows, 'search_submitted', options.newAccount),
+        'the search counted'
+      ).equals(true)
+    },
+    30_000
+  )
 }
 
 /**
@@ -177,14 +246,17 @@ async function expectFunnel(
       ]
       const missing = missingEvents(rows, options.events)
       expect(missing, `events missing: ${missing.join(', ')}`).deep.equals([])
+      // Each person's own: the new account signs in too, and the second
+      // one's sign-in is stored some seconds after it.
+      for (const [event, by, who] of [
+        ['account_created', options.newAccount, 'the new account'],
+        ['onboarding_completed', options.newAccount, 'the new account'],
+        ['login_succeeded', second.userId, 'the second account']
+      ] as const)
+        expect(hasEventBy(rows, event, by), `${event} by ${who}`).equals(true)
     },
     90_000
   )
-  expect(hasEventBy(rows, 'account_created', options.newAccount)).equals(true)
-  expect(hasEventBy(rows, 'onboarding_completed', options.newAccount)).equals(
-    true
-  )
-  expect(hasEventBy(rows, 'login_succeeded', second.userId)).equals(true)
   expect(
     leakedValues(rows, [
       ...options.privateValues,
@@ -228,6 +300,7 @@ async function onWeb(ctx: HarnessContext): Promise<void> {
 
   await m.openLink({ link: `${ctx.stack.origin}/discover` })
   await searchAndFollow(m, world.ids.joinTeamName)
+  await searchCounted(ctx, { token, since, app: WEB_APP, newAccount })
 
   // The join team's invite link: asked, accepted, and the team looked at.
   await m.openLink({ link: `${ctx.stack.origin}/i/${world.ids.joinCode}` })
@@ -274,6 +347,7 @@ async function onPhone(ctx: HarnessContext): Promise<void> {
 
   await openInApp(m, appId, appLink('discover'))
   await searchAndFollow(m, world.ids.joinTeamName)
+  await searchCounted(ctx, { token, since, app: PHONE_APP, newAccount })
   if (ctx.surface === 'android-app') await m.pressKey({ key: 'BACK' })
   else await tapIfShown(m, '^Back$')
 
@@ -334,10 +408,15 @@ export default defineHarness({
   guards: [],
   faults: [],
   manual: false,
-  quarantine: {
-    reason:
-      "app bug: following a team on the web records no follow_changed event (measured 2026-12-07 on a stack at the search_submitted fix: the follow was never stored, 37 s before sign-out). The funnel also opens the invite link with a full page load right after its search, which can come within the Search tab's 250 ms settle, before the search is counted",
-    since: '2026-12-07'
+  // Switched off on the web for app bug #607; delete the entry to run it there again.
+  disabled: {
+    'signup-funnel': {
+      ...appBug(
+        607,
+        'following a team on the web records no follow_changed event: the follow is never stored'
+      ),
+      surfaces: ['web-chromium']
+    }
   },
   scenarios: {
     'signup-funnel': async ctx => {
