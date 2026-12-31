@@ -669,6 +669,23 @@ export class ScoringSession {
     return this.knownMutation == null ? undefined : { ...this.knownMutation }
   }
 
+  /**
+   * The last scored change in what this session shows: its own while the
+   * server has not answered it, else the one the server last answered with.
+   * An own change since undone, which leaves nothing to save, is none.
+   */
+  get shownScoringMutation(): ScoringMutation | undefined {
+    if (!this.mutationPending || this.authoredMutation == null)
+      return this.observedScoringMutation
+    const { plays, remove, currentPlay } = this.change()
+    return this.attemptedSave != null ||
+      plays.length > 0 ||
+      remove.length > 0 ||
+      currentPlay !== undefined
+      ? { ...this.authoredMutation }
+      : this.observedScoringMutation
+  }
+
   /** Capture the calibrated time of input before rendering or animation runs. */
   captureScoringAction(at = this.now().getTime()): ScoringMutation {
     // Calibration may move wall time backwards. Keep local action identities
