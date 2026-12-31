@@ -10,8 +10,8 @@ import {
 } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
 import { nativeProp } from '../../test/assessmentUiHarness'
-import { leaves, standingText } from '../../test/fadingCopy'
-import { propsOf } from '../../test/fiberProps'
+import { leaves, standing, standingText, wordsOf } from '../../test/fadingCopy'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
   type FrameClock,
   installFrameClock,
@@ -37,13 +37,18 @@ import {
   type Measured,
   moves,
   nameNode,
+  stackedHeight,
+  strutHeight,
   UNDER
 } from '../../test/peopleRows'
+import { boxIn, layOutEach, layOutWide } from '../../test/revealDom'
 import { LevelPeopleTab } from '../screens/LevelPeopleTab'
 import { getTheme } from '../theme/ThemeContext'
 import { CardDivider } from './Card'
 import { RowMotion } from './EasedRow'
-import { PeopleList, PersonRow } from './PeopleList'
+import { peopleAdds, PeopleList, PersonRow } from './PeopleList'
+import { Reveal } from './Reveal'
+import { SectionHeader } from './SectionHeader'
 
 const BADGE = '[data-testid="settings-pill-badge"]'
 
@@ -187,8 +192,11 @@ describe('a people list read again while it shows', function () {
   )
   /** The list drawn for the first time. */
   async function open(people: RosterEntry[], onOpen?: Opens): Promise<void> {
+    await start(list(people, onOpen))
+  }
+  async function start(first: React.ReactElement): Promise<void> {
     restore = preferMotion(false)
-    await mount(list(people, onOpen))
+    await mount(first)
     clock = installFrameClock(performance.now())
   }
   /** The elements drawn that read exactly `words`, in a leaving copy or not. */
@@ -364,6 +372,178 @@ describe('a people list read again while it shows', function () {
       false
     ])
     expect(linesMove()).deep.equals([false])
+  })
+
+  describe('its sections', function () {
+    const ruth = someone(1, 'Babe Ruth')
+    const raines = someone(2, 'Tim Raines', { section: 'staff' })
+    const judge = someone(3, 'Aaron Judge', { section: 'spectator' })
+    let putBack: () => void
+    beforeEach(() => {
+      putBack = layOutEach(stackedHeight)
+    })
+    afterEach(() => {
+      putBack()
+    })
+
+    /** A list that keeps Admins and Staff, whose reader may add to both. */
+    const keeps = (
+      people: RosterEntry[],
+      mayAdd = true
+    ): React.ReactElement => (
+      <PeopleList
+        people={people}
+        kept={['admin', 'staff']}
+        adds={mayAdd ? peopleAdds('Demo Playoffs', () => undefined) : {}}
+      />
+    )
+    const header = (heading: string): Element =>
+      standing('[dir="auto"]').find(node => node.textContent === heading)!
+        .parentElement!
+    /** The box that grows a section in and collapses it. */
+    const sectionBox = (heading: string): HTMLElement =>
+      header(heading).parentElement!.parentElement!
+    /** The part of a section that holds `node`: its card, or its add. */
+    const part = (heading: string, node: Element): HTMLElement =>
+      boxIn(header(heading).parentElement!, node)
+    const pressable = (label: string): Element =>
+      document.querySelector(`[aria-label="${label}"]`)!
+    const goes = (box: Element): boolean =>
+      box.getAttribute('aria-hidden') === 'true'
+    /** Drawn at its own height, with nothing playing. */
+    const rests = (box: HTMLElement): boolean =>
+      ['', 'auto'].includes(box.style.height) && !goes(box)
+
+    it('comes with its first person and goes with its last, header and card together', async function () {
+      await open([ruth])
+      await redraw(list([ruth, judge]))
+      const box = sectionBox('SPECTATORS')
+      expect(box.style.height).equals('0px')
+      expect(rests(part('SPECTATORS', boxOf('Aaron Judge')))).equals(true)
+      expect(rests(sectionBox('ADMINS'))).equals(true)
+      await play(64)
+      expect(Number.parseFloat(box.style.height)).greaterThan(0)
+      await play(PLAYED_MS)
+      expect(rests(box)).equals(true)
+
+      await redraw(list([ruth]))
+      expect(goes(box)).equals(true)
+      // Drawn as it last was, its count too.
+      expect(box.textContent).includes('SPECTATORS1')
+      expect(box.textContent).includes('Aaron Judge')
+      await play(PLAYED_MS)
+      expect(text()).not.includes('SPECTATORS')
+      expect(text()).not.includes('Aaron Judge')
+    })
+
+    it('has no fade to play on show, for a list that is taken away whole', async function () {
+      const reveals = (
+        node: Element
+      ): Array<{ shown?: boolean; leavesAtOnce?: boolean }> =>
+        propsAbove<{ shown?: boolean; leavesAtOnce?: boolean }>(
+          node,
+          Reveal
+        ).map(({ shown, leavesAtOnce }) => ({ shown, leavesAtOnce }))
+      await open([ruth, judge])
+      const row = boxOf('Aaron Judge')
+      for (const box of [boxOf('Babe Ruth'), row])
+        expect(reveals(box)).deep.equals([
+          { shown: true, leavesAtOnce: true },
+          { shown: true, leavesAtOnce: true }
+        ])
+      // Emptied, a section still goes as any does.
+      await redraw(list([ruth]))
+      expect(row.isConnected).equals(true)
+      expect(reveals(row).at(-1)).deep.equals({
+        shown: false,
+        leavesAtOnce: false
+      })
+      await redraw(<></>)
+      expect(text()).equals('')
+    })
+
+    it('follows the window’s edge as it is dragged, easing nothing after it', async function () {
+      putBack()
+      let width = 402
+      // Narrower, his badge goes under his name: a taller row.
+      const wrapped = (node: Element): number =>
+        width < 402 && node.contains(boxOf('Babe Ruth')) ? 11 : 0
+      const heights = layOutEach(node => stackedHeight(node) + wrapped(node))
+      const widths = layOutWide(() => width)
+      putBack = () => {
+        heights()
+        widths()
+      }
+      await open([ruth, judge])
+      for (const to of [390, 402]) {
+        width = to
+        await redraw(list([ruth, judge]))
+        expect(rests(sectionBox('ADMINS'))).equals(true)
+        expect(rests(part('ADMINS', boxOf('Babe Ruth')))).equals(true)
+      }
+    })
+
+    it('exchanges its card for its add where it is kept, and back', async function () {
+      await start(keeps([ruth]))
+      const add = part('STAFF', pressable('Add Staff to Demo Playoffs'))
+      expect(rests(add)).equals(true)
+      await redraw(keeps([ruth, raines]))
+      const card = part('STAFF', boxOf('Tim Raines'))
+      expect(card.style.height).equals('0px')
+      expect(goes(add)).equals(true)
+      expect(rests(sectionBox('STAFF'))).equals(true)
+      expect(wordsOf(header('STAFF'))).equals('STAFFAdd Staff1')
+      await play(PLAYED_MS)
+      expect(rests(card)).equals(true)
+      expect(add.isConnected).equals(false)
+
+      await redraw(keeps([ruth]))
+      expect(goes(card)).equals(true)
+      expect(card.textContent).includes('Tim Raines')
+      expect(wordsOf(header('STAFF'))).equals('STAFF0')
+      const again = document.querySelectorAll(
+        '[aria-label="Add Staff to Demo Playoffs"]'
+      )
+      // The header's own fades out as the one under it grows in.
+      expect(again).has.length(2)
+      expect(part('STAFF', again[1]).style.height).equals('0px')
+      await play(PLAYED_MS)
+      expect(text()).not.includes('Tim Raines')
+      expect(rests(sectionBox('STAFF'))).equals(true)
+    })
+
+    it('stands at once with the first people, though nothing was drawn before', async function () {
+      await open([])
+      expect(text()).equals('')
+      await redraw(list([ruth, judge]))
+      for (const [heading, name] of [
+        ['ADMINS', 'Babe Ruth'],
+        ['SPECTATORS', 'Aaron Judge']
+      ]) {
+        expect(rests(sectionBox(heading)), heading).equals(true)
+        expect(rests(part(heading, boxOf(name))), name).equals(true)
+      }
+    })
+
+    it('has each header with people grow for the adds a reader gains', async function () {
+      await start(keeps([ruth], false))
+      expect(
+        propsOf<{ easesHeight?: boolean }>(SectionHeader).map(
+          props => props.easesHeight
+        )
+      ).deep.equals([true, true])
+      await redraw(keeps([ruth]))
+      const heights = (): number[] =>
+        ['ADMINS', 'STAFF'].map(heading => strutHeight(header(heading)))
+      expect(heights()).deep.equals([24, 24])
+      const add = part('STAFF', pressable('Add Staff to Demo Playoffs'))
+      expect(add.style.height).equals('0px')
+      await play(64)
+      expect(heights()[0]).within(25, 47)
+      await play(PLAYED_MS)
+      expect(heights()).deep.equals([48, 24])
+      expect(rests(add)).equals(true)
+    })
   })
 
   describe('laid out as a browser lays it out', function () {
