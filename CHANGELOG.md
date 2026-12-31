@@ -497,6 +497,7 @@
 - fixed: The placeholder that plays for an existing player added for one game is named after their own team when home and away were swapped since
 - fixed: Changes that could not be sent after swapping home and away stay on the phone when another scorer adds a pitch, instead of being deleted
 - fixed: A phone whose scoring was stuck behind a placeholder on the wrong side, after home and away were swapped, sends what it holds once the app is updated
+- fixed: After swapping home and away without a signal, scoring no longer stops with "Some saved plays could not be read back" when somebody else changed a lineup meanwhile
 
 ## 1.6.2 (2026-12-18)
 
