@@ -317,10 +317,11 @@ describe('preparing practices with a schedule', () => {
       existing: 'replace',
       practices: true
     })
-    // Only of the divisions it makes practices for.
+    // Of every division, also of the one it makes no practices for.
     expect(replaceable.mock.calls[0].arguments[1]).deep.equals([
       'majors',
-      'minors'
+      'minors',
+      'tee'
     ])
     expect(read.mock.calls[0].arguments[1]).deep.include({
       kinds,
