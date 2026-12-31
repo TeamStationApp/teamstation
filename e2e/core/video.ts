@@ -21,7 +21,7 @@ import {
   toolOutputDir
 } from './cappedText'
 import { masonClientEnv } from './masonHome'
-import { BlockedError } from './result'
+import { BlockedError, HarnessError } from './result'
 import { requireMasonBin } from './settings'
 import { noteShortfall, SHORTFALL } from './shortfalls'
 import { toolPath } from './tools'
@@ -338,9 +338,13 @@ export function recordingOf(result: unknown, name: string): string {
 /**
  * Records the device's screen through maestro-d around `action`, and keeps
  * the recording as `<runDir>/<name>.mp4`, which it answers with the time
- * the recording had started by (ms since 1970), to place moments in it. The
- * recording is stopped whatever the action does; a failed action keeps its
- * recording as evidence and still fails.
+ * its start was answered (`startedAtMs`) and the time its stop was answered
+ * (`stoppedAtMs`), both ms since 1970, to place moments in it. A device may
+ * begin drawing its recording a moment after its start is answered, so a
+ * frame placed from `startedAtMs` can read early; its last frame is drawn
+ * before the stop is answered, so a frame placed back from `stoppedAtMs`
+ * never reads early. The recording is stopped whatever the action does; a
+ * failed action keeps its recording as evidence and still fails.
  */
 export async function recordScreen(
   device: RecordableDevice,
@@ -348,7 +352,7 @@ export async function recordScreen(
   name: string,
   action: () => Promise<void>,
   now: () => number = Date.now
-): Promise<{ file: string; startedAtMs: number }> {
+): Promise<{ file: string; startedAtMs: number; stoppedAtMs: number }> {
   await device.startRecording({ path: name })
   const startedAtMs = now()
   let failure: Error | undefined
@@ -358,11 +362,37 @@ export async function recordScreen(
     failure = error instanceof Error ? error : new Error(JSON.stringify(error))
   }
   const stopped = await device.stopRecording({ path: name })
+  const stoppedAtMs = now()
   mkdirSync(runDir, { recursive: true })
   const file = join(runDir, `${name}.mp4`)
   writeFileSync(file, await device.artifact(recordingOf(stopped, name)))
   if (failure !== undefined) throw failure
-  return { file, startedAtMs }
+  return { file, startedAtMs, stoppedAtMs }
+}
+
+/**
+ * `recordScreen` for a film a check measures: when the action ran to its
+ * end and the device then gives no recording, nothing was seen to fail, so
+ * it is the harness's error and not the scenario's failure.
+ */
+export async function recordMeasured(
+  device: RecordableDevice,
+  runDir: string,
+  name: string,
+  action: () => Promise<void>
+): Promise<Awaited<ReturnType<typeof recordScreen>>> {
+  let acted = false
+  try {
+    return await recordScreen(device, runDir, name, async () => {
+      await action()
+      acted = true
+    })
+  } catch (error) {
+    if (!acted) throw error
+    throw new HarnessError(
+      `the recording ${name} was lost: ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
 }
 
 /** A page being recorded: how it stops and its recording is written. */
@@ -903,6 +933,27 @@ export function frameTimes(file: string, run: RunTool = runTool): number[] {
   // Over the cap, the whole list is only on disk: read it a chunk at a time, never as one string.
   eachOutputLine(probe, 'stdout', take)
   return times.sort((a, b) => a - b)
+}
+
+/**
+ * How long a recording lasts, in seconds, as its container says: past its
+ * last frame's presentation time when the screen held still at its end (an
+ * iPhone's recording draws no frame while nothing moves). Undefined when
+ * ffprobe gives no number.
+ */
+export function recordingSeconds(
+  file: string,
+  run: RunTool = runTool
+): number | undefined {
+  const probe = run(toolPath('ffprobe'), [
+    ...['-v', 'error', '-show_entries', 'format=duration'],
+    ...['-of', 'csv=p=0', file]
+  ])
+  if (probe.status !== 0) {
+    throw new Error(`ffprobe could not read ${file}: ${probe.stderr}`)
+  }
+  const seconds = Number(String(probe.stdout ?? '').trim())
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined
 }
 
 /**

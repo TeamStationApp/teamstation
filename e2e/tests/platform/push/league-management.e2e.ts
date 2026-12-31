@@ -155,18 +155,36 @@ async function onePush(
   return found[0]
 }
 
-/** L's Notifications, on `mode`, once `words` are on it. */
+/** What the row of notice `id` reads, or nothing while it is not listed. */
+async function rowText(
+  web: Awaited<ReturnType<typeof pushBrowser>>,
+  id: string
+): Promise<string> {
+  return await web.web.evaluate((row: string) => {
+    const node = document.querySelector<HTMLElement>(`[data-testid="${row}"]`)
+    return node == null ? '' : node.innerText
+  }, `notification-row-${id}`)
+}
+
+/**
+ * L's Notifications, on `mode`, once `words` are on it, or in the row of
+ * notice `id`: two notices can read the same.
+ */
 async function notifications(
   ctx: HarnessContext,
   web: Awaited<ReturnType<typeof pushBrowser>>,
   mode: 'Pending' | 'History',
-  words: string
+  words: string,
+  id?: string
 ): Promise<void> {
   await open(ctx, web, '/notifications')
   if (mode === 'History') await web.m.tapOn({ text: '^History$' })
   await until(
-    `${words} in ${mode}`,
-    async () => (await pageText(web)).includes(words),
+    id == null ? `${words} in ${mode}` : `${words} in ${mode}, as ${id}`,
+    async () =>
+      (id == null ? await pageText(web) : await rowText(web, id)).includes(
+        words
+      ),
     60000
   )
   // A list fades in, and a golden marks only what is drawn: a mark made in
@@ -978,10 +996,11 @@ export default defineHarness({
         bClient.assignUmpire(near1, { slot, userId: umpire.userId })
       )
       const quiet = await arrives('umpireSignUp', 1, false)
-      const { title: quietTitle } = quiet
-      await notifications(ctx, web, 'History', quiet.title)
+      // The first sign-up's notice, listed too, reads the same: only its id
+      // tells the new one from it.
+      await notifications(ctx, web, 'History', quiet.title, quiet.id)
       await ctx.checkpoint('quiet-notice-listed', {
-        expect: [{ text: quietTitle }]
+        expect: [{ id: `notification-row-${quiet.id}` }]
       })
     }
   }

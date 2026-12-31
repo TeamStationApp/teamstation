@@ -1,8 +1,9 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import type { FixtureAccount } from '../../core/fixtures'
 import { BlockedError } from '../../core/result'
-import type { E2eContext } from '../../core/spec'
+import type { E2eContext, HarnessContext } from '../../core/spec'
 import {
   clearSignInLimits,
   type CoachApp,
@@ -10,13 +11,17 @@ import {
   ERROR_PLAN,
   type Found,
   literal,
+  openCoachApp,
+  type Rect,
   savePlan,
+  screenWindow,
   scrollTo,
   serverKeptOnHubPhone,
   signedInName,
   signedOutUnlessAs,
   stackSql,
-  teamPath
+  teamPath,
+  windowOf
 } from './coachApp'
 
 /** A context whose stack has these control routes, or none. */
@@ -222,6 +227,95 @@ describe('the game plan rig', function () {
   it("opens a team at its own page's address", function () {
     expect(teamPath('tem_home')).equals('/teams/tem_home')
     expect(teamPath('a b')).equals('/teams/a%20b')
+  })
+
+  it("takes the root's bounds as the window, else the application's or the largest", function () {
+    const box = (width: number, height: number): Rect => ({
+      x: 0,
+      y: 0,
+      width,
+      height
+    })
+    expect(
+      windowOf({ bounds: box(402, 874), children: [{ bounds: box(900, 900) }] })
+    ).deep.equals(box(402, 874))
+    // A Device Farm iPhone's root has no bounds; its status bar may come first.
+    expect(
+      windowOf({
+        children: [
+          { type: 'StatusBar', bounds: box(402, 54) },
+          {
+            type: 'Application',
+            bounds: box(402, 874),
+            children: [{ bounds: box(40, 40) }]
+          }
+        ]
+      })
+    ).deep.equals(box(402, 874))
+    // A list's content runs far past the screen.
+    expect(
+      windowOf({
+        children: [
+          {
+            type: 'Application',
+            bounds: box(393, 852),
+            children: [{ bounds: box(361, 3406) }]
+          }
+        ]
+      })
+    ).deep.equals(box(393, 852))
+    expect(windowOf({ children: [{ text: 'no bounds' }] })).equals(undefined)
+    expect(screenWindow({ bounds: box(402, 874) })).deep.equals(box(402, 874))
+    expect(() => screenWindow({ children: [{ text: 'no bounds' }] })).throws(
+      'The screen has no bounds'
+    )
+  })
+
+  it("opens the phone's app as the account it holds, and reads its window where the root has none", async function () {
+    // The app is given its three seconds to keep the server's address.
+    this.timeout(10000)
+    const { m: screen, steps } = accountScreen('Dave Roberts')
+    const { children: signedIn } = await screen.hierarchy()
+    const m = {
+      ...screen,
+      hierarchy: async () => ({
+        children: [
+          ...signedIn,
+          {
+            type: 'Application',
+            bounds: { x: 0, y: 0, width: 393, height: 852 }
+          }
+        ]
+      }),
+      stopApp: async () => undefined,
+      killApp: async () => undefined,
+      launchApp: async () => undefined,
+      openLink: async ({ link }: { link: string }) => steps.push(`link ${link}`)
+    }
+    const cleared: unknown[] = []
+    const ctx = {
+      ...onStack({
+        rateLimits: async (asked: unknown) => cleared.push(asked)
+      }),
+      surface: 'ios-app',
+      app: () => 'app.example.develop',
+      attached: () => m,
+      signIn: async () => steps.push('sign in')
+    } as unknown as HarnessContext
+    const app = await openCoachApp(ctx, {
+      role: 'coach',
+      displayName: 'Dave Roberts'
+    } as unknown as FixtureAccount)
+    expect(cleared).has.length(1)
+    expect(steps).deep.equals([
+      'link teamstation-develop://server?origin=https%3A%2F%2Fstack.example.test'
+    ])
+    expect(await app.window()).deep.equals({
+      x: 0,
+      y: 0,
+      width: 393,
+      height: 852
+    })
   })
 
   it('matches a line literally, whatever it holds', function () {

@@ -13,6 +13,7 @@ import {
   findById,
   flatten,
   missingPeople,
+  noticeIn,
   resultRows,
   rowInside,
   rowToSwipe,
@@ -145,10 +146,18 @@ async function addBoth(
     timeout: 15000
   })
   await m.tapOn({ id: 'add-people-submit' })
-  await m.assertVisible({ text: addedNotice(2, 0), timeout: 20000 })
-  // The notice leaves by itself after five seconds, which a checkpoint's
-  // own reads of a phone can outlast, so it is asserted above and not
-  // again here.
+  // The notice leaves by itself after five seconds, and an assertion that
+  // starts once the tap has settled can miss all of it on an iPhone. So the
+  // tree is read as soon as the tap has answered, and again until the notice
+  // shows; the checkpoint, whose own reads can outlast the notice, does not
+  // look for it.
+  const noticeBy = Date.now() + 20000
+  let noticed = false
+  while (!noticed && Date.now() < noticeBy) {
+    noticed = noticeIn((await m.hierarchy()) as ViewNode, 2, 0)
+    if (!noticed) await pause(250)
+  }
+  expect(noticed, `the notice "${addedNotice(2, 0)}" after Add`).equals(true)
   await ctx.checkpoint('accounts-added', {
     expect: [{ id: 'add-people-submit', absent: true }],
     readBack: async () => {

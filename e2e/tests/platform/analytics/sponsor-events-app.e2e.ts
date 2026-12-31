@@ -1,7 +1,14 @@
 import { signedOutUnlessAs } from '../../../core/accountSession'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
-import { expectStored, placeRow } from '../../../rigs/platform/sponsorEvents'
+import { seedGolden } from '../../../rigs/platform/seedMasks'
+import {
+  expectStored,
+  placeRow,
+  reelViewsStored,
+  rowPictured,
+  rowTapsStored
+} from '../../../rigs/platform/sponsorEvents'
 import {
   acceptReel,
   recordedReelGame,
@@ -14,10 +21,10 @@ import {
  * `platform/analytics/sponsor-events`, on the phone. Signed out first, the
  * public Yankees Schedule keeps the American League's row on screen 6 s and
  * it is tapped (Safari opens its address); then the Yankees player, signed
- * in, watches the reel for 6 s twice, keeps the row on screen 6 s and taps
- * it, has it on screen under 5 s, swipes it away and back for 5 s, and goes
- * to the home screen, which sends what the app has queued. The stored
- * events are the web's: two reel views, three row views, two taps.
+ * in, watches the reel for 6 s twice, keeps the row on screen 6 s, swipes it
+ * away, has it back under 5 s, swipes it away and back for 5 s, and taps it,
+ * which leaves the app and so sends what it has queued. The stored events
+ * are the web's: two reel views, three row views, two taps.
  */
 
 const wait = async (ms: number): Promise<void> => {
@@ -41,9 +48,15 @@ async function onIosApp(ctx: HarnessContext): Promise<void> {
 
   /**
    * Taps the row until Safari has its address: a tap while an older page of
-   * the Schedule lands can find the row moved from under it.
+   * the Schedule lands can find the row moved from under it. On an iPhone
+   * with iOS 27 the driver's tree can stay the app's while Safari is in
+   * front, so Safari's address is not read there (one run: Safari on
+   * example.test, the next try's scroll looking for the row in it). Whether
+   * that tree still shows the row says nothing either way, so there the tap
+   * is proven by its event: the `taps`-th stored for the row, which the app
+   * sends as it leaves for Safari.
    */
-  const tapRow = async (): Promise<void> => {
+  const tapRow = async (taps: number): Promise<void> => {
     for (let attempt = 1; ; attempt++) {
       await device.scrollUntilVisible({
         element: { id: ROW_ID },
@@ -58,6 +71,11 @@ async function onIosApp(ctx: HarnessContext): Promise<void> {
         })
         return
       } catch (error) {
+        const stored = await rowTapsStored(setup, rowId, taps).then(
+          () => true,
+          () => false
+        )
+        if (stored) return
         if (attempt === 3) throw error
       }
     }
@@ -77,7 +95,7 @@ async function onIosApp(ctx: HarnessContext): Promise<void> {
   await open(schedule)
   await rowOnScreen()
   await wait(6500)
-  await tapRow()
+  await tapRow(1)
   // Back, fresh, at the sign-in screen; going to Safari sent what was queued.
   await device.launchApp({ appId, stopApp: true })
   await device.assertVisible({
@@ -93,14 +111,19 @@ async function onIosApp(ctx: HarnessContext): Promise<void> {
       `games/${setup.gameId}?angles=${game.video}&t=${Math.max(0, game.startSec - 1).toFixed(1)}`
     )
     await device.assertVisible({ id: 'sponsor-reel', timeout: 60_000 })
+    // Seen once, and not read again: over a playing video an iPhone with
+    // iOS 27 takes seconds to read its tree, longer than is left of a 12 s
+    // reel. That it stayed on for its five seconds is the stored view's to
+    // say, which the app sends only then.
     await wait(6500)
     if (play === 0) {
       await ctx.checkpoint('reel-viewed', {
-        expect: [{ id: 'sponsor-reel' }],
-        golden: { mask: [{ id: 'sponsor-reel' }] }
+        expect: [{ id: 'grid-touches' }],
+        readBack: async () => {
+          await reelViewsStored(setup, 1)
+        }
+        // No golden: the game plays on behind it.
       })
-    } else {
-      await device.assertVisible({ id: 'sponsor-reel', timeout: 1000 })
     }
     // Out of the reel before the next play of it.
     await open(
@@ -113,28 +136,61 @@ async function onIosApp(ctx: HarnessContext): Promise<void> {
   await open(schedule)
   await rowOnScreen()
   await wait(6500)
+  const { mask: varying = [] } = await seedGolden(device, {
+    nonce: setup.world.nonce,
+    // The days by their ids: only a loose pattern tells a day of the month.
+    ids: ['emblem', 'schedule-date', 'schedule-time']
+  })
+  // On an iPhone Mason finds an id anywhere in another (`schedule-date` in
+  // each game's `schedule-date-separator`), which would use up the indexes of
+  // the games below, so each is asked for whole. Its first match, index 0, is
+  // the one iOS answers with, not the first of the list the other indexes
+  // count in, so all are counted from that list's end.
+  const mask = varying.map(({ id, index }) => ({
+    id: `^${String(id)}$`,
+    index: String(Number(index) - varying.filter(one => one.id === id).length)
+  }))
   await ctx.checkpoint('row-viewed', {
     expect: [{ id: ROW_ID }],
-    golden: {}
+    golden: {
+      mask,
+      excludeIosStatusBar: true
+    }
   })
-  await tapRow()
-  // Back from Safari the app opens on its home: the Schedule again.
-  await device.launchApp({ appId })
-  await open(schedule)
-  // Away as soon as it is there: the phone's swipes are slow.
-  await device.assertVisible({ id: ROW_ID, timeout: 60_000 })
-  for (let i = 0; i < 2; i++)
-    await device.swipe({ start: '50%,85%', end: '50%,10%', duration: 200 })
+  // Away slowly enough to stop where the finger does, so that one flick
+  // brings the list back to its top, where the row is.
+  const away = async (): Promise<void> => {
+    await device.swipe({ start: '50%,85%', end: '50%,10%', duration: 1000 })
+  }
+  const back = async (): Promise<void> => {
+    await device.swipe({
+      start: '50%,30%',
+      end: '50%,95%',
+      duration: 200,
+      waitToSettleTimeoutMs: 0
+    })
+  }
+  await away()
+  await device.assertNotVisible({ id: ROW_ID, timeout: 5000 })
+  // Back for one picture and away at once: nothing is read in between, since
+  // reading an iPhone's tree can itself take the five seconds that make a
+  // view. A stay that was a view, or a row that was never left, is a fourth
+  // one, which `expectStored` refuses.
+  await back()
+  const picture: Uint8Array = await device.screenshot()
+  await away()
+  rowPictured(ctx, picture, 'row-short-stay.png')
   await device.assertNotVisible({ id: ROW_ID, timeout: 5000 })
   await wait(3000)
+  await back()
   await device.scrollUntilVisible({
     element: { id: ROW_ID },
     direction: 'UP',
     timeout: 60_000
   })
   await wait(5500)
-  // Backgrounded, the app sends what it has queued.
-  await device.pressKey({ key: 'home' })
+  // Going to the browser, the app sends what it has queued.
+  await tapRow(2)
   await expectStored(ctx, setup, {
     player: setup.world.accounts.yankeesPlayer.userId,
     row: rowId,

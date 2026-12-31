@@ -145,9 +145,7 @@ export default defineHarness({
               retryTapIfNoChange: false
             })
         },
-        composerBox,
-        // Not by the strongest edge, which on an iPhone is the keyboard's own.
-        true
+        composerBox
       )
       await ctx.checkpoint('composer-over-keyboard', {
         expect: [{ id: 'chat-composer' }],

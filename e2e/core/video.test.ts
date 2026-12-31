@@ -18,7 +18,7 @@ import { runInNewContext } from 'node:vm'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { BlockedError } from './result'
+import { BlockedError, HarnessError } from './result'
 import { toolPath } from './tools'
 import {
   decodeComplaints,
@@ -39,6 +39,7 @@ import {
   PICTURE_STATE_SCRIPT,
   type PictureState,
   pictureStateScript,
+  recordMeasured,
   recordPage,
   recordScreen,
   runFfmpeg,
@@ -116,6 +117,7 @@ describe('the video layer', function () {
     const dir = scratch()
     try {
       const steps: string[] = []
+      let clock = 0
       const device = {
         startRecording: async (options: { path: string }) => {
           steps.push(`start ${options.path}`)
@@ -136,17 +138,26 @@ describe('the video layer', function () {
         async () => {
           steps.push('action')
         },
-        () => 42
+        () => {
+          // Each stamp notes the steps it follows.
+          steps.push(`now ${clock}`)
+          return (clock += 1000)
+        }
       )
       expect(steps).deep.equals([
         'start motion',
+        'now 0',
         'action',
         'stop motion',
+        'now 1000',
         'fetch recordings/motion-2.mp4'
       ])
+      // The start is stamped once the start is answered, the stop once the
+      // stop is answered, after the action, and before the file is fetched.
       expect(kept).deep.equals({
         file: join(dir, 'motion.mp4'),
-        startedAtMs: 42
+        startedAtMs: 1000,
+        stoppedAtMs: 2000
       })
       expect(readFileSync(kept.file, 'utf8')).equals('movie')
       // A failed action is still recorded, kept as evidence, and still fails;
@@ -175,6 +186,62 @@ describe('the video layer', function () {
       expect(readFileSync(join(dir, 'nested', 'broken.mp4'), 'utf8')).equals(
         'partial'
       )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports a measured film the device never gave as the harness’s error', async function () {
+    const dir = scratch()
+    try {
+      const device = {
+        startRecording: async (): Promise<void> => {},
+        stopRecording: async () => ({}),
+        artifact: async () => Buffer.from('movie')
+      }
+      const kept = await recordMeasured(device, dir, 'good', async () => {})
+      expect(readFileSync(kept.file, 'utf8')).equals('movie')
+
+      const lostBy = async (
+        reason: unknown,
+        action = async (): Promise<void> => {}
+      ): Promise<unknown> =>
+        await recordMeasured(
+          {
+            ...device,
+            stopRecording: async () => {
+              throw reason
+            }
+          },
+          dir,
+          'lost',
+          action
+        ).catch((error: unknown) => error)
+      const lost = await lostBy(new Error('the recording has no video'))
+      expect(lost).instanceOf(HarnessError)
+      expect(String(lost)).includes(
+        'the recording lost was lost: the recording has no video'
+      )
+      expect(String(await lostBy('helper-failed'))).includes('helper-failed')
+
+      // A recording that never starts, and an action that fails, stay theirs.
+      const refused = await recordMeasured(
+        {
+          ...device,
+          startRecording: async () => {
+            throw new Error('CAPTURE_UNAVAILABLE')
+          }
+        },
+        dir,
+        'refused',
+        async () => {}
+      ).catch((error: unknown) => error)
+      expect(refused).not.instanceOf(HarnessError)
+      const failed = await recordMeasured(device, dir, 'failed', async () => {
+        throw new Error('the action failed')
+      }).catch((error: unknown) => error)
+      expect(failed).not.instanceOf(HarnessError)
+      expect(String(failed)).includes('the action failed')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -491,6 +558,18 @@ describe('the video layer: whole frames and their times', function () {
     expect(ok.calls[0].args).includes('packet=pts_time')
     const bad = fakeRun(() => ({ status: 1, stderr: 'no such file' }))
     expect(() => frameTimes('b.mp4', bad.run)).throws('no such file')
+  })
+
+  it('reads a recording’s length from its container, and none from no number', async function () {
+    const { recordingSeconds } = await import('./video')
+    const ok = fakeRun(() => ({ stdout: '29.124084\n' }))
+    expect(recordingSeconds('a.mp4', ok.run)).equals(29.124084)
+    expect(ok.calls[0].file).equals(toolPath('ffprobe'))
+    expect(ok.calls[0].args).includes('format=duration')
+    const none = fakeRun(() => ({ stdout: 'N/A\n' }))
+    expect(recordingSeconds('a.mp4', none.run)).equals(undefined)
+    const bad = fakeRun(() => ({ status: 1, stderr: 'no such file' }))
+    expect(() => recordingSeconds('b.mp4', bad.run)).throws('no such file')
   })
 
   it('hands each whole gray frame over once, across chunk edges', async function () {

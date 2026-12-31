@@ -3,9 +3,10 @@ import { dirname } from 'node:path'
 
 import { expect } from 'chai'
 
+import { REQUEST_DEADLINE_MS } from '../../../../src/common/api'
 import type { FixtureAccount } from '../../../core/fixtures'
 import { readJson } from '../../../core/readback'
-import { BlockedError } from '../../../core/result'
+import { BlockedError, HarnessError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { appLink } from '../../../rigs/app/pointAtStack'
 import {
@@ -15,6 +16,13 @@ import {
   openCoachApp,
   openFullGameScoring
 } from '../../../rigs/coach/coachApp'
+import {
+  answeredBy,
+  boardMissed,
+  boardPictured,
+  boardUpBy
+} from '../../../rigs/platform/boardShots'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * A pitch whose save is still on its way when the scorer leaves, and
@@ -33,6 +41,23 @@ import {
  * before anything is asserted, so a run on a build without the fix records
  * what that build does.
  */
+
+/**
+ * The pictures taken once scoring is opened again, a third of a second or
+ * more apart. The first few come with the tap's own request: what a request
+ * brings back is timed with it, and the board is usually up by then. The
+ * rest are taken only when it is not, to go on past the held request's
+ * deadline.
+ */
+const SHOTS = Array.from({ length: 8 }, (_, i) => `reopening-${i}`)
+const LATER_SHOTS = Array.from({ length: 32 }, (_, i) => `reopening-${i + 8}`)
+
+/** A picture each, and up to half a second between two: a wait may end sooner though the loading screen's spinner still turns. */
+const picturing = (names: string[]): Array<Record<string, unknown>> =>
+  names.flatMap(name => [
+    { takeScreenshot: name },
+    { waitForAnimationToEnd: { timeout: 500 } }
+  ])
 
 interface World {
   scorekeeper: FixtureAccount
@@ -162,6 +187,11 @@ export default defineHarness({
         online = await callsOnServer(ctx, world)
       }
       expect(online, 'the first Ball reached the server').deep.equals(['B'])
+      // The button: the undo bar above it names the first pitch, Ball, too.
+      const ball = (await app.nodes()).find(
+        node => node.id === 'Ball' && node.type === 'Button'
+      )
+      expect(ball?.bounds, 'where Ball is').not.equals(undefined)
       let cleared = false
       await setFault('api-hang')
       try {
@@ -171,24 +201,76 @@ export default defineHarness({
         // send as no signal and queues it.
         // One request, run on the device's host: driven step by step through
         // the hub it takes longer than the deadline.
+        // Nothing in it reads the scoring screen's tree, which takes some
+        // phones seconds: Ball is tapped where it was read, and pictures say
+        // that scoring was left and when its board was up again.
+        const at = ball!.bounds!
+        const steps = [
+          {
+            tapOnPoint: {
+              ...tapPoint({
+                x: at.x + at.width / 2,
+                y: at.y + at.height / 2
+              }),
+              waitToSettleTimeoutMs: 0,
+              retryTapIfNoChange: false
+            }
+          },
+          { openLink: appLink(`games/${world.game}`) },
+          { waitForAnimationToEnd: { timeout: 800 } },
+          { takeScreenshot: 'left' },
+          { openLink: appLink(`games/${world.game}/score`) },
+          ...picturing(SHOTS)
+        ]
         const tapped = Date.now()
-        await m.run(
-          [
-            { tapOn: { id: 'Ball' } },
-            { openLink: appLink(`games/${world.game}`) },
-            {
-              extendedWaitUntil: { notVisible: { text: 'Ball' }, timeout: 8000 }
-            },
-            { openLink: appLink(`games/${world.game}/score`) },
-            { takeScreenshot: 'reopened-opening' }
-          ],
-          { cwd: dirname(ctx.artifact('reopened-opening.png')) }
-        )
-        seen.push({ step: 'reopening-after-ms', ms: Date.now() - tapped })
-        // Opened in the window: what the screen shows until the board is up.
+        const cwd = dirname(ctx.artifact('left.png'))
+        const pictured = (
+          names: string[],
+          count: number
+        ): Array<{ step: number; board: boolean }> =>
+          names.map((name, i) => ({
+            step: count - 2 * (names.length - i),
+            board: boardPictured(ctx.artifact(`${name}.png`))
+          }))
+        const savedAfter = (names: string[]): number =>
+          answeredBy(names.map(name => ctx.artifact(`${name}.png`))) - tapped
+        let results: Array<{ durationMs: number }> | undefined = (
+          await m.run(steps, { cwd })
+        )?.results
+        let count = steps.length
+        let elapsed = savedAfter(['left', ...SHOTS])
+        let pictures = pictured(SHOTS, count)
+        if (!pictures.some(picture => picture.board)) {
+          const later = (await m.run(picturing(LATER_SHOTS), { cwd }))?.results
+          // Without both runs' times no picture can be placed.
+          results =
+            results == null || later == null
+              ? undefined
+              : [...results, ...later]
+          count += 2 * LATER_SHOTS.length
+          elapsed = savedAfter(LATER_SHOTS)
+          pictures = [...pictures, ...pictured(LATER_SHOTS, count)]
+        }
+        seen.push({
+          step: 'reopened-after-ms',
+          ms: boardUpBy(elapsed, count, results, pictures),
+          missed: boardMissed(REQUEST_DEADLINE_MS, results, pictures),
+          elapsed,
+          // Not the answers themselves: a picture's holds all of it.
+          steps: results?.map(step => step.durationMs)
+        })
+        if (boardPictured(ctx.artifact('left.png')))
+          throw new HarnessError(
+            'scoring was still on screen when it was opened again'
+          )
         await m.extendedWaitUntil({ visible: { id: 'Ball' }, timeout: 30000 })
-        seen.push({ step: 'reopened-after-ms', ms: Date.now() - tapped })
         await note('reopened')
+        // The board is up here: where its words cannot be read even now, the
+        // pictures before say nothing of the app.
+        if (!boardPictured(ctx.artifact('reopened.png')))
+          throw new HarnessError(
+            "the board's words cannot be read in a picture"
+          )
         // Past the request deadline, still held.
         await sleep(15000)
         await note('after-deadline')
@@ -223,14 +305,24 @@ export default defineHarness({
         seen.find(entry => entry.step === step)
       // The native board draws its count on the field, with no label to
       // read: its screenshots (`reopened.png`, `strike-while-held.png`) show
-      // it. What is read: scoring opened at once on the phone's copy, inside
-      // the deadline, rather than waiting on the server.
-      const opening = seen.find(entry => entry.step === 'reopening-after-ms')
-      const opened = seen.find(entry => entry.step === 'reopened-after-ms')
+      // it. What is read: the board was up again, with no word that it could
+      // not load, while the held request was still in flight (the phone's
+      // request deadline), timed from just before the device's own run that
+      // taps Ball. How fast it opened is a comparison
+      // with develop on the same phone (`observations.json` keeps the
+      // timings), not a fixed limit.
+      const opened = at('reopened-after-ms')
       expect(
-        Number(opened?.ms) - Number(opening?.ms),
-        'scoring opened without waiting on the server (ms)'
-      ).lessThan(5000)
+        opened?.missed,
+        `a picture surely past the held request's ${REQUEST_DEADLINE_MS} ms deadline shows no board yet`
+      ).equals(false)
+      if (opened?.ms == null || Number(opened.ms) >= REQUEST_DEADLINE_MS)
+        throw new HarnessError(
+          `the pictures do not say whether the board was up before the held request's ${REQUEST_DEADLINE_MS} ms deadline: up by ${String(opened?.ms)} ms at most`
+        )
+      expect(at('reopened')?.board, 'what the board read once up again')
+        .a('string')
+        .not.matches(/Unable to load|Retry/)
       expect(
         await callsOnServer(ctx, world),
         'every pitch, in order, on the server'

@@ -227,8 +227,8 @@ export default defineHarness({
   surfaces: {
     'web-chromium': {
       devices: [],
-      // It plays the HEVC recording and the H.264 reel over it.
-      browser: { role: 'browser', needs: ['video'], codecs: ['hevc'] }
+      // It plays the recording and the reel over it, both H.264.
+      browser: { role: 'browser', needs: ['video'], codecs: ['h264'] }
     }
   },
   services: [],

@@ -73,7 +73,10 @@ export const CLOUD_LACKS_FEATURES = [
  * limits one to that platform.
  */
 export const CLOUD_LACKS_STEPS = [
-  ['screen recording', /\b(startRecording|stopRecording|recordScreen)\s*\(/],
+  [
+    'screen recording',
+    /\b(startRecording|stopRecording|recordScreen|recordMeasured)\s*\(/
+  ],
   [
     'screen stream',
     /\b(startStream|openStream|streamScreen)\s*\(|\.stream\s*\(/

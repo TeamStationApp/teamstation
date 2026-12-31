@@ -7,8 +7,11 @@ import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import { readJson } from '../../core/readback'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
+import { headerBottom, tabBarTop } from '../app/clearView'
 import { navTab } from '../app/navTab'
 import { screenBox } from '../app-shell/screenBox'
+
+export { headerBottom, tabBarTop }
 
 /**
  * The existing-player specs' navigation on the TeamStation app, as
@@ -50,6 +53,7 @@ export interface Node {
   text?: string
   accessibilityText?: string
   id?: string
+  focused?: boolean
   bounds?: { x: number; y: number; width: number; height: number }
   children?: Node[]
 }
@@ -135,17 +139,6 @@ async function tapSection(m: any, name: string): Promise<void> {
     retryTapIfNoChange: false
   })
   await settle(m)
-}
-
-/** The top of the floating tab bar, or Infinity where none is drawn. */
-export function tabBarTop(nodes: Node[]): number {
-  return Math.min(
-    ...nodes
-      .filter(
-        node => node.text === 'Tab Bar' || (node.id ?? '').startsWith('tab-')
-      )
-      .map(node => node.bounds?.y ?? Infinity)
-  )
 }
 
 /** The bounds of the first node whose text or label `pattern` matches. */
@@ -266,33 +259,6 @@ export async function pinUnderHeader(
 }
 
 /**
- * The lowest bottom edge of a node `heads` names in the screen's top third,
- * or 0. Every match counts, not the first: a phone with three-button
- * navigation lists its bar's own Back, at the foot of the screen, before
- * the app's.
- */
-export function headerBottom(
-  nodes: Node[],
-  heads: RegExp[],
-  screen: { height: number }
-): number {
-  return Math.max(
-    0,
-    ...nodes
-      .filter(
-        node =>
-          node.bounds != null &&
-          node.bounds.height > 0 &&
-          node.bounds.y + node.bounds.height <= screen.height / 3 &&
-          [node.text, node.accessibilityText].some(
-            said => said != null && heads.some(pattern => pattern.test(said))
-          )
-      )
-      .map(node => node.bounds!.y + node.bounds!.height)
-  )
-}
-
-/**
  * A golden allowance for the phone's own status bar, which no selector
  * reaches (a hierarchy holds the app's windows only) and a phone in the
  * cloud cannot fix: its clock, with or without seconds, its signal, battery
@@ -389,13 +355,46 @@ export async function openFalconsSettings(
   await m.scrollUntilVisible({ element: { text: 'Create Player' } })
 }
 
-/** The scoring caret is the surface's accent; the app theme's is iOS blue. */
-export const SCORING_CARET: Array<[number, number, number]> = [[52, 211, 153]]
-export const APP_CARET: Array<[number, number, number]> = [[67, 107, 240]]
+type Rgb = [number, number, number]
 
 /**
- * How many of a field's pixels are near a caret colour in a screenshot.
- * `field` and `screen` are in points; the image is the screen in pixels.
+ * `color` as it is drawn at each of `alphas` over `under`. iOS fades its
+ * caret in and out, so a screenshot taken mid-fade holds the caret's colour
+ * blended into the field's.
+ */
+export function fadesOver(
+  color: Rgb,
+  under: Rgb,
+  alphas: number[] = [0.25, 0.5, 0.75, 1]
+): Rgb[] {
+  return alphas.map(
+    alpha =>
+      color.map((channel, i) =>
+        Math.round(under[i] + alpha * (channel - under[i]))
+      ) as Rgb
+  )
+}
+
+/**
+ * The scoring caret is the surface's accent (`#34d399`), seen at any point
+ * of its fade over the scoring input (`#243b30`); the app theme's is iOS
+ * blue, over its white search field.
+ */
+export const SCORING_CARET: Rgb[] = fadesOver([52, 211, 153], [36, 59, 48])
+export const APP_CARET: Rgb[] = fadesOver([67, 107, 240], [255, 255, 255])
+
+/**
+ * The shortest upright bar taken for a caret, in points. A caret is as tall
+ * as its line; the tallest letter of the field's text is about 12 points.
+ */
+export const CARET_TALL = 16
+
+/**
+ * How many of a field's pixels are a caret's in a screenshot: near one of
+ * its colours, and in an upright bar of that colour at least `CARET_TALL`
+ * points high. The bar tells it from the placeholder, whose letters' soft
+ * edges hold the same colours. `field` and `screen` are in points; the
+ * image is the screen in pixels.
  */
 export function caretPixels(
   png: Buffer,
@@ -410,25 +409,79 @@ export function caretPixels(
   const y0 = Math.max(0, Math.floor(field.y * sy))
   const x1 = Math.min(image.width, Math.ceil((field.x + field.w) * sx))
   const y1 = Math.min(image.height, Math.ceil((field.y + field.h) * sy))
-  let count = 0
-  for (let y = y0; y < y1; y++)
+  const near = (x: number, y: number, [cr, cg, cb]: Rgb): boolean => {
+    const at = (y * image.width + x) * 4
+    const [r, g, b] = [image.data[at], image.data[at + 1], image.data[at + 2]]
+    return Math.abs(r - cr) + Math.abs(g - cg) + Math.abs(b - cb) < 60
+  }
+  const tall = CARET_TALL * sy
+  const barPixels = (color: Rgb): number => {
+    let count = 0
     for (let x = x0; x < x1; x++) {
-      const at = (y * image.width + x) * 4
-      const [r, g, b] = [image.data[at], image.data[at + 1], image.data[at + 2]]
-      if (
-        colors.some(
-          ([cr, cg, cb]) =>
-            Math.abs(r - cr) + Math.abs(g - cg) + Math.abs(b - cb) < 60
-        )
-      )
-        count++
+      let run = 0
+      for (let y = y0; y <= y1; y++) {
+        if (y < y1 && near(x, y, color)) run++
+        else {
+          if (run >= tall) count += run
+          run = 0
+        }
+      }
     }
-  return count
+    return count
+  }
+  return Math.max(0, ...colors.map(barPixels))
+}
+
+const FIELD_TYPE = /(Text|Search)Field|EditText/
+
+/** Whether two rectangles share any of the screen. */
+const overlap = (
+  a: NonNullable<Node['bounds']>,
+  b: NonNullable<Node['bounds']>
+): boolean =>
+  a.x < b.x + b.width &&
+  b.x < a.x + a.width &&
+  a.y < b.y + b.height &&
+  b.y < a.y + a.height
+
+/**
+ * The rectangle the search field's caret is drawn in: the node reporting
+ * focus where it is labelled `label` or lies over a node so labelled (focus
+ * left in another input is not this field's), else the largest text-field
+ * node so labelled, else the largest. Not the smallest: that is the placeholder's
+ * text, inside the input and short of where the caret blinks (iOS).
+ */
+export function caretField(
+  root: Node,
+  label = 'Search players'
+): Label | undefined {
+  const drawn = flat(root).filter(
+    node =>
+      node.bounds != null && node.bounds.width > 0 && node.bounds.height > 0
+  )
+  const labelled = drawn
+    .filter(node => node.text === label || node.accessibilityText === label)
+    .sort(
+      (a, b) =>
+        b.bounds!.width * b.bounds!.height - a.bounds!.width * a.bounds!.height
+    )
+  const field =
+    drawn.find(
+      node =>
+        node.focused === true &&
+        labelled.some(other => overlap(node.bounds!, other.bounds!))
+    ) ??
+    labelled.find(node => FIELD_TYPE.test(node.type ?? '')) ??
+    labelled[0]
+  if (field == null) return undefined
+  const { x, y, width: w, height: h } = field.bounds!
+  return { label: field.text ?? field.accessibilityText ?? '', x, y, w, h }
 }
 
 /**
- * The most caret pixels the focused search field shows over a few
- * screenshots: the caret blinks, so it is looked for until one shows it.
+ * The most caret pixels the focused search field (`caretField`) shows over
+ * a few screenshots: the caret blinks, so it is looked for until one shows
+ * it.
  */
 export async function caretSeen(
   m: any,
@@ -436,9 +489,7 @@ export async function caretSeen(
 ): Promise<number> {
   await settle(m, 1200)
   const root = (await m.hierarchy()) as Node
-  const field = labelsOf(root)
-    .filter(node => node.label === 'Search players')
-    .sort((a, b) => a.w * a.h - b.w * b.h)[0]
+  const field = caretField(root)
   // The phone's own screen: Add Player's list, taller than it, is in the tree.
   const screen = screenBox(flat(root))
   if (field == null || screen == null) return 0

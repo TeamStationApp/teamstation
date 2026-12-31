@@ -1,9 +1,10 @@
 import { expect } from 'chai'
 
+import type { FixtureManifest } from '../../../core/fixtures'
 import { readJson } from '../../../core/readback'
 import type { HarnessContext } from '../../../core/spec'
+import { apiAs } from '../../../rigs/platform/existingPlayerNative'
 import {
-  api,
   go,
   literal,
   type Opened,
@@ -19,40 +20,64 @@ import {
 
 export const SIZE = { width: 390, height: 844 }
 
-export interface League extends Opened {
+/** The league, its team and what it is made of, with no browser open. */
+interface LeagueWorld {
+  world: FixtureManifest
+  ids: Record<string, string>
+  nonce: string
+  origin: string
   team: string
   league: string
   division: string
   kept: string
 }
 
-/** The world's league, with an external team it keeps beside Winter Wolves. */
-export async function league(ctx: HarnessContext): Promise<League> {
-  const opened = await openSettings(ctx, { size: SIZE })
-  const { web, ids, nonce } = opened
-  // SectionHeader draws its title in capitals (`title.toUpperCase()`).
-  await go(opened, web, '/account', 'EMAIL ADDRESSES')
+export interface League extends Opened, LeagueWorld {}
+
+/**
+ * The world's league, with an external team it keeps beside Winter Wolves.
+ * Made through the API from here: Safari on the iPhone has no browser beside
+ * it to make it in.
+ */
+async function leagueWorld(ctx: HarnessContext): Promise<LeagueWorld> {
+  const world = await ctx.fixture('settings-league')
+  const { ids, nonce } = world
   const kept = `Willow Woods Westward Wanderers ${nonce}`
-  const made = await api(web, 'POST', '/teams', {
-    kind: 'team',
-    name: kept,
-    external: true,
-    custodian: { kind: 'league', id: ids.leagueA },
-    idempotencyKey: `kept-team-${nonce}`
-  })
-  expect(made.status, JSON.stringify(made.body)).equals(201)
+  const asAdmin = await apiAs(ctx, world.accounts.admin)
+  const made = (await asAdmin('/teams', {
+    method: 'POST',
+    body: {
+      kind: 'team',
+      name: kept,
+      external: true,
+      custodian: { kind: 'league', id: ids.leagueA },
+      idempotencyKey: `kept-team-${nonce}`
+    }
+  })) as { id: string }
   await sql(
     ctx,
     'insert into division_teams (division_id, team_id, active) values ($1, $2, true)',
-    [ids.divisionA, made.body.id as string]
+    [ids.divisionA, made.id]
   )
   return {
-    ...opened,
+    world,
+    ids,
+    nonce,
+    origin: ctx.stack.origin.replace(/\/+$/, ''),
     team: `Winter Wolves ${nonce}`,
     league: `Willow Woods ${nonce}`,
     division: `Winter Weekends ${nonce}`,
     kept
   }
+}
+
+/** The league, with a desktop browser signed in as its admin. */
+export async function league(ctx: HarnessContext): Promise<League> {
+  const at = await leagueWorld(ctx)
+  const opened = await openSettings(ctx, { size: SIZE, world: at.world })
+  // SectionHeader draws its title in capitals (`title.toUpperCase()`).
+  await go(opened, opened.web, '/account', 'EMAIL ADDRESSES')
+  return { ...at, ...opened }
 }
 
 /** Where `navigationAndLeave` leaves the scenario, for its checkpoint. */
@@ -75,14 +100,20 @@ export interface Left {
  * `web-safari-ios`.
  */
 export async function navigationAndLeave(ctx: HarnessContext): Promise<Left> {
-  const opened = await league(ctx)
+  const phone = ctx.surface === 'web-safari-ios'
+  let opened: LeagueWorld
+  let m: any
+  if (phone) {
+    opened = await leagueWorld(ctx)
+    m = await ctx.mobileBrowser('phone', `${opened.origin}/sign-in`)
+    await ctx.signIn('admin', m)
+  } else {
+    const desktop = await league(ctx)
+    opened = desktop
+    m = desktop.web.m
+  }
   const { ids, origin, world } = opened
   const teamsTab = `${origin}/groups/league/${ids.leagueA}?tab=teams`
-  const phone = ctx.surface === 'web-safari-ios'
-  const m = phone
-    ? await ctx.mobileBrowser('phone', `${origin}/sign-in`)
-    : opened.web.m
-  if (phone) await ctx.signIn('admin', m)
   const open = async (): Promise<void> => {
     await m.openLink({
       link: teamsTab,

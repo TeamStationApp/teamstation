@@ -4,10 +4,10 @@ import type { FixtureManifest } from '../../../core/fixtures'
 import { keyboardShowing } from '../../../core/keyboard'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { typeIntoField } from '../../../core/typeInto'
+import { type FieldRef, typeIntoField } from '../../../core/typeInto'
 import type { GoldenOptions } from '../../../core/visual'
 import { navTab } from '../../../rigs/app/navTab'
-import { PLAYER_FORM } from '../../../rigs/appFieldIds'
+import { fieldRef, PLAYER_ENTRY, PLAYER_FORM } from '../../../rigs/appFieldIds'
 import {
   apiAs,
   APP_CARET,
@@ -15,6 +15,7 @@ import {
   home,
   keyboardAwayForChoice,
   labels,
+  type Node,
   nodesOn,
   onScreen,
   openFalcons,
@@ -64,6 +65,7 @@ async function golden(
       ids: ['emblem'],
       patterns: clock
     })),
+    excludeIosStatusBar: true,
     ...STATUS_BAR_VARIES
   }
 }
@@ -84,6 +86,26 @@ function withNoticeMasked(options: GoldenOptions): GoldenOptions {
     mask: [...(options.mask ?? []), { id: 'notification-row-.*' }]
   }
 }
+
+/**
+ * Types `text` into the scoring field the scenario has just focused. An
+ * iPhone on iOS 27 drops keys of a whole string (jersey "5" for "50"), so
+ * there it is read back and a dropped key typed again.
+ */
+async function typeInScoring(
+  ctx: HarnessContext,
+  m: any,
+  field: FieldRef,
+  text: string
+): Promise<void> {
+  if (ctx.surface === 'ios-app') await typeIntoField(m, field, text)
+  else await m.inputText({ text })
+}
+
+/** The scoring sheet's search field, found by its label. */
+const SEARCH = fieldRef('Search players')
+/** The scoring bar's line once the server has his add: his guardians know. */
+const TOLD = '.*Mookie B was added\\. Their guardians were notified\\..*'
 
 /** The Falcons' roster as their coach reads it through the API. */
 async function falconsRoster(
@@ -138,12 +160,6 @@ export default defineHarness({
   guards: [],
   faults: [],
   manual: false,
-  quarantine: {
-    reason:
-      "test-side: on Android, after the Jersey Number is typed in the Add to Roster sheet (opened with the field focused and no keyboard showing), hideKeyboard closes the sheet, so 'Add to Roster' is not found; the sheet is a Modal whose onRequestClose closes it on Back. The keyboard checkpoint this row guards passes on Android since pull request 472 (develop build 1450 failed it, 1472 passed it twice). On iOS the same checkpoint's caret-colour read-back finds no accent pixels on develop (1449) and with the fix (1471) alike",
-    since: '2026-12-07',
-    scenarios: ['scoring-rosters-add-existing']
-  },
   scenarios: {
     'scoring-rosters-add-existing': async ctx => {
       const world = await ctx.fixture('existing-player')
@@ -178,34 +194,51 @@ export default defineHarness({
         }
       })
       // The coach reads him short, so he is found by the name shown.
-      await m.inputText({ text: 'mookie' })
+      await typeInScoring(ctx, m, SEARCH, 'mookie')
       await m.assertVisible({ text: 'Choose Mookie B', timeout: 15000 })
       await keyboardAwayForChoice(ctx, m)
       await tap(m, 'Choose Mookie B')
       await ctx.checkpoint('add-to-roster-sheet', {
-        expect: [{ text: 'Add to Roster' }, { text: 'Add as Pool Player' }],
-        golden: await golden(m, world)
+        // No golden: the page behind shows around the form, with the player's
+        // own colour and the seed's names, and the tree of a phone with the
+        // form open does not list them for a mask.
+        expect: [{ text: 'Add to Roster' }, { text: 'Add as Pool Player' }]
       })
       await tap(m, 'Jersey Number')
-      await m.inputText({ text: '50' })
-      await m.hideKeyboard()
-      await tap(m, 'Add to Roster')
-      await m.assertVisible({
-        text: '.*Their guardians were notified.*',
-        timeout: 15000
-      })
+      await typeInScoring(ctx, m, PLAYER_ENTRY.jersey, '50')
+      if (ctx.surface === 'ios-app') {
+        await m.hideKeyboard()
+        await tap(m, 'Add to Roster')
+      } else {
+        // Android's hideKeyboard sends Back, which the sheet's Modal takes
+        // and closes on when no keyboard is up. Enter is the field's Done:
+        // it puts a keyboard away and leaves the sheet alone.
+        await m.pressKey({ key: 'Enter' })
+        await settle(m)
+        // The sheet's title reads Add to Roster too; the button is below.
+        await m.tapOn({
+          text: 'Add to Roster',
+          below: { text: 'Jersey Number' },
+          retryTapIfNoChange: false
+        })
+        await settle(m)
+      }
+      // Who was told shows for some seconds once the server has the add,
+      // over the line that stays: seen first, then the page as it stands.
+      await m.assertVisible({ text: TOLD, timeout: 15000 })
+      await m.assertNotVisible({ text: TOLD, timeout: 30000 })
       await ctx.checkpoint('added-roster-player', {
         expect: [
-          { text: '.*Their guardians were notified.*', timeout: 15000 },
+          { text: 'Mookie B was added\\.' },
           { text: 'Mookie B, jersey 50.*' }
-        ],
-        golden: await golden(m, world)
+        ]
+        // No golden while his new row shows no hands, which the add knows.
       })
       await tap(m, 'Away Team')
       await m.scrollUntilVisible({ element: { text: 'Add Existing Player' } })
       await tapAboveTabBar(m, 'Add Existing Player')
       await tap(m, 'Search players')
-      await m.inputText({ text: 'freddie' })
+      await typeInScoring(ctx, m, SEARCH, 'freddie')
       await m.assertVisible({ text: 'Choose Freddie F', timeout: 15000 })
       await keyboardAwayForChoice(ctx, m)
       await tap(m, 'Choose Freddie F')
@@ -283,16 +316,7 @@ export default defineHarness({
       // One tree answers for both the notice and the keyboard: a second read
       // could come after the notice has gone. Android's tree has no keyboard.
       const ios = ctx.surface === 'ios-app'
-      await eventually(async () => {
-        const nodes = await nodesOn(m)
-        expect(
-          nodes.some(node =>
-            (node.text ?? node.accessibilityText ?? '').includes(
-              'Created Walker Buehler'
-            )
-          ),
-          'the notice names him'
-        ).equals(true)
+      const standsRight = (nodes: Node[]): void => {
         const toast = nodes.find(node => node.id === 'notice-toast')?.bounds
         const foot = (toast?.y ?? NaN) + (toast?.height ?? NaN)
         if (ios) {
@@ -312,6 +336,25 @@ export default defineHarness({
             ...nodes.map(node => node.bounds?.height ?? 0)
           )
           expect(foot / window, 'its place in the window').within(0.35, 0.6)
+        }
+      }
+      // The notice goes long before this gives up: what was wrong while it
+      // stood is what fails, not that it has gone since.
+      let wrong: Error | undefined
+      await eventually(async () => {
+        const nodes = await nodesOn(m)
+        const named = nodes.some(node =>
+          (node.text ?? node.accessibilityText ?? '').includes(
+            'Created Walker Buehler'
+          )
+        )
+        if (!named && wrong != null) throw wrong
+        expect(named, 'the notice names him').equals(true)
+        try {
+          standsRight(nodes)
+        } catch (error) {
+          wrong = error as Error
+          throw error
         }
       }, 15000)
       if (!ios) {

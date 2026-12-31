@@ -144,7 +144,7 @@ async function createPlayerOffline(
   // On Android Return leaves the jersey with no Done to tap, its keyboard
   // down on a Galaxy S23 (Android 16). A phone that may still show the
   // number pad gets Enter again, the pad's Done (the jersey blurs on
-  // submit), as the point tap below would land on a key. Never Back
+  // submit), as the button's tap below would land on a key. Never Back
   // (hideKeyboard): over this Modal a Back the keyboard does not take
   // closes the sheet (keyboardAwayStep), and a Galaxy S23 has said yes for
   // a keyboard already going away.
@@ -153,8 +153,7 @@ async function createPlayerOffline(
   else if ((await keyboardShowing(m)) !== false)
     await m.pressKey({ key: 'Enter' })
   // Create Player is also the sheet's title and the roster's row behind it:
-  // on iOS the sheet's own button, the topmost; Android's tree names no
-  // buttons, so there the point where the sheet draws it.
+  // the sheet's own button is the topmost.
   // Filmed: his card fades in as the cards after it make room.
   await filmForReview(
     m,
@@ -163,8 +162,7 @@ async function createPlayerOffline(
     async () => {
       // The film's first frames can come a second after its start.
       await pauseMs(1000)
-      if (phone.platform === 'ios') await phone.tapTopButton(/^Create Player$/)
-      else await m.tapOn({ point: '50%,77%' })
+      await phone.tapTopButton(/^Create Player$/)
       await m.extendedWaitUntil({
         visible: { text: PLAYER_SHORT },
         timeout: 15000
@@ -176,11 +174,16 @@ async function createPlayerOffline(
   )
   // The same rows framed on every run: the list resting at its end.
   await pinRosterEnd(phone)
+  // No picture on an iPhone: its list comes to rest at either of two places a
+  // pixel apart at its end, which is more of the picture than may differ. The
+  // lineup's picture shows him there.
   await ctx.checkpoint(
     'roster-offline',
     {
-      expect: [{ text: PLAYER_SHORT }],
-      golden: await offlineGolden(phone, nonce)
+      expect: [{ text: PLAYER_SHORT }, { text: 'Add Existing Player' }],
+      ...(phone.platform === 'ios'
+        ? {}
+        : { golden: await offlineGolden(phone, nonce) })
     },
     m
   )
@@ -458,6 +461,9 @@ export default offlineSpec({
         })
         await drained(ctx, Date.now() - 120000, world.ids.game, 0)
         const after = await serverView(ctx, world)
+        // The masks are made from the tree, and an Android phone's has been
+        // read while the page before was still in it and the Live pill not yet.
+        await phone.m.assertVisible({ id: 'game-hero-replay', timeout: 30000 })
         await ctx.checkpoint(
           'drained-once',
           {
@@ -473,7 +479,11 @@ export default offlineSpec({
                 'the new player is in the lineup'
               ).equals(1)
             },
-            golden: await offlineGolden(phone, world.nonce)
+            // The game's Live pill breathes: caught mid-breath it alone is
+            // more of the picture than may differ.
+            golden: await offlineGolden(phone, world.nonce, [
+              'game-hero-replay'
+            ])
           },
           phone.m
         )

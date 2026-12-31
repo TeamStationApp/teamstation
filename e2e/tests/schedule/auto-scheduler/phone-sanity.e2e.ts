@@ -882,9 +882,7 @@ async function fieldManager(ctx: HarnessContext): Promise<void> {
       await delay(1500)
       await m.hideKeyboard()
     },
-    async device => await boxNamed(device, FIELD_BOX),
-    // By its look: its edge is lost to the keyboard's and the tab bar's.
-    true
+    async device => await boxNamed(device, FIELD_BOX)
   )
   if (moved != null) expect(moved).deep.equals({ up: true, down: true })
   await m.tapOn({ id: 'search-field-input' })

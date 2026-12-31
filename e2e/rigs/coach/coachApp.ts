@@ -17,6 +17,7 @@ import {
   pointAtStack,
   SERVER_LINK_SETTLE_MS
 } from '../app/pointAtStack'
+import { screenBox } from '../app-shell/screenBox'
 import { withReader } from '../readerSession'
 
 /**
@@ -50,6 +51,21 @@ export interface Node {
 
 export function flatten(node: Node): Node[] {
   return [node, ...(node.children ?? []).flatMap(flatten)]
+}
+
+/**
+ * The screen's window: the hierarchy root's bounds, or, where the root has
+ * none (a Device Farm iPhone through Appium), the screen `screenBox` finds.
+ */
+export function windowOf(root: Node): Rect | undefined {
+  return root.bounds ?? screenBox(flatten(root))
+}
+
+/** The screen's window ({@link windowOf}); throws when no node has bounds. */
+export function screenWindow(root: Node): Rect {
+  const window = windowOf(root)
+  if (window == null) throw new Error('The screen has no bounds')
+  return window
 }
 
 export function labelOf(node: Node): string {
@@ -358,11 +374,7 @@ export async function openCoachApp(
         .sort((a, b) => a.bounds!.x - b.bounds!.x)
         .map(labelOf)
     },
-    window: async () => {
-      const root = (await m.hierarchy()) as Node
-      if (root.bounds == null) throw new Error('The screen has no bounds')
-      return root.bounds
-    },
+    window: async () => screenWindow((await m.hierarchy()) as Node),
     openGame: async gameId => {
       await link(`/games/${gameId}`)
       await closeRsvp(m, async () =>

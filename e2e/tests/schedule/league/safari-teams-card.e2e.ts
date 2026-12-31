@@ -30,9 +30,7 @@ export default defineHarness({
   exclusive: false,
   surfaces: {
     'web-safari-ios': {
-      devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'allowed' }],
-      // The set-up opens the team's settings in a desktop browser.
-      browser: { role: 'browser', needs: [] }
+      devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'allowed' }]
     }
   },
   services: [],

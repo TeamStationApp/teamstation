@@ -1,10 +1,12 @@
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
 import { makeId } from '../../../src/common/ids'
 import { eventually } from '../../core/readback'
 import type { HarnessContext } from '../../core/spec'
+import { toolPath } from '../../core/tools'
+import { makeRunTool, type RunTool } from '../../core/video'
 import type { SponsorSetup } from './sponsorGame'
 import { still } from './sponsorMedia'
 
@@ -84,6 +86,26 @@ export async function placeRow(
   return placed!.id
 }
 
+/**
+ * Keeps `picture` as `name` and checks that the row's title can be read off
+ * it: the proof of a stay too short to read an iPhone's tree in, which can
+ * take the five seconds of a view.
+ */
+export function rowPictured(
+  ctx: Pick<HarnessContext, 'artifact'>,
+  picture: Uint8Array,
+  name: string,
+  run: RunTool = makeRunTool()
+): void {
+  const file = ctx.artifact(name)
+  writeFileSync(file, picture)
+  const read = run(toolPath('tesseract'), [file, 'stdout', '--psm', '11'])
+  if (read.status !== 0)
+    throw new Error(`tesseract could not read the screen: ${read.stderr}`)
+  if (!read.stdout.includes(ROW.title))
+    throw new Error(`no ${ROW.title} in ${name}`)
+}
+
 export interface StoredEvent {
   event_name: string
   user_id: string | null
@@ -107,6 +129,23 @@ export async function reelViewsStored(
       [setup.gameId]
     )
     expect(rows, 'reel views stored').length(count)
+  }, timeoutMs)
+}
+
+/** Waits until at least `count` taps of the row `row` are stored. */
+export async function rowTapsStored(
+  setup: { control: Pick<SponsorSetup['control'], 'sql'> },
+  row: string,
+  count: number,
+  timeoutMs = 30_000
+): Promise<void> {
+  await eventually(async () => {
+    const { rows } = await setup.control.sql(
+      `select event_id from analytics.events
+        where event_name = 'sponsor_row_tapped' and properties->>'er' = $1`,
+      [row]
+    )
+    expect(rows.length, 'row taps stored').at.least(count)
   }, timeoutMs)
 }
 

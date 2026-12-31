@@ -6,6 +6,7 @@ import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
+import { scrollIntoClearView } from '../../../rigs/app/clearView'
 import { navTabId } from '../../../rigs/app/navTab'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import {
@@ -511,11 +512,14 @@ async function leagueDivisionHeroes(ctx: HarnessContext): Promise<void> {
   await p.show('Save name')
   await p.visit(`groups/division/${ids.divisionA}?tab=teams`)
   await p.show('Teams')
-  await m.scrollUntilVisible({
-    element: { text: 'Unscheduled' },
-    centerElement: true,
-    timeout: 15000
+  // The explanation itself, not its heading: brought clear of the tab bar
+  // and the system bars, so the whole of it is read.
+  const explained = await scrollIntoClearView(m, {
+    text: '.*These teams are in the division.*'
   })
+  console.log(
+    `unscheduled: the explanation at y ${explained.y}–${explained.y + explained.height}`
+  )
   await p.show('.*These teams are in the division.*')
   await ctx.checkpoint(
     'unscheduled',
