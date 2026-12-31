@@ -6,6 +6,8 @@ import { AccessibilityInfo } from 'react-native'
  * Whether the app follows the system's Reduce Motion setting. Off: motion
  * plays in full for everyone, and nothing here asks the system. To support
  * the setting, turn this on, then check each caller of this module with it on.
+ * The Apple TV app's native views have a constant of their own, in
+ * TVPresentation.m.
  */
 const FOLLOWS_SYSTEM = false
 
