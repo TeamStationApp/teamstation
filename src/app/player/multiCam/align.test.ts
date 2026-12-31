@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import type { WallAnchor } from '../../../common/wallTimeline'
+import { LIVE_DELAY_SEC } from '../liveDelay'
 import type { AngleVideo } from '../wallClock'
 import { fromAnchors } from '../wallMapping'
 import {
@@ -13,6 +14,7 @@ import {
   holdExpired,
   isFinished,
   isOurSilence,
+  joinBrings,
   joinLeadSec,
   LANDING_JOIN_SEC,
   LANDING_MS,
@@ -24,6 +26,7 @@ import {
   nudgeRate,
   type Placeable,
   SEEKABLE_SLACK_SEC,
+  stillSending,
   worthCorrecting
 } from './align'
 
@@ -442,5 +445,52 @@ describe('the lead a joining tile is sent ahead by', function () {
     expect(
       joinLeadSec({ targetSec: 100, leadSec: 1.5, seekableEndSec: 99 })
     ).equals(0)
+  })
+})
+
+describe('joining again a tile its last join started late', function () {
+  it('is no help where the footage gives it no longer a lead', function () {
+    expect(joinBrings({ errorSec: 1.4, tookSec: 1.5, leadSec: 0.1 })).equals(
+      false
+    )
+    // Nor a little further out than that, a look later.
+    expect(joinBrings({ errorSec: 2.3, tookSec: 1.5, leadSec: 0.1 })).equals(
+      false
+    )
+    expect(joinBrings({ errorSec: -1.4, tookSec: 1.5, leadSec: 0.1 })).equals(
+      false
+    )
+  })
+
+  it('helps once the lead covers what it took to load', function () {
+    expect(joinBrings({ errorSec: 1.1, tookSec: 1.5, leadSec: 1.5 })).equals(
+      true
+    )
+  })
+
+  it('helps a tile much further out than it would start', function () {
+    expect(joinBrings({ errorSec: 2.5, tookSec: 1.5, leadSec: 0.1 })).equals(
+      true
+    )
+  })
+})
+
+describe('the live cameras still sending', function () {
+  it('leaves out one further behind the newest than live is', function () {
+    const limit = 500_000 - LIVE_DELAY_SEC * 1000
+    expect(stillSending([500_000, limit - 1])).deep.equals([500_000])
+    // One a few segments slower is still sending, up to that.
+    expect(stillSending([limit, 500_000, 480_000])).deep.equals([
+      limit,
+      500_000,
+      480_000
+    ])
+  })
+
+  it('keeps one that cannot say yet, and any that is alone', function () {
+    expect(stillSending([null, 500_000])).deep.equals([null, 500_000])
+    expect(stillSending([null])).deep.equals([null])
+    expect(stillSending([100_000])).deep.equals([100_000])
+    expect(stillSending([])).deep.equals([])
   })
 })
