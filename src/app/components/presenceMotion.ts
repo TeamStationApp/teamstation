@@ -752,21 +752,53 @@ const WEB_ACROSS = LinearTransition.duration(200)
   .reduceMotion(ReduceMotion.Never)
 
 /**
- * The `layout` of a view that keeps its size and is moved along its row, by
- * what comes or goes beside it: a small slide, which Reduce Motion keeps. On
- * the web it is given only in the render in which `arrangement`, which names
- * what is beside it, changed: any other change of the page would slide it
- * too. A phone always has it, since Android misses one given with the move.
+ * `SLIDE` for a view held to its end edge, whose width may change as well. It
+ * has its new size at once and slides from where that edge stood, so a change
+ * of its width alone does not move it.
+ */
+class EndSlide extends LinearTransition {
+  build = (): LayoutAnimationFunction => (values: LayoutAnimationsValues) => {
+    'worklet'
+    const timing = {
+      duration: 200,
+      easing: EASE_OUT,
+      reduceMotion: ReduceMotion.Never
+    }
+    return {
+      initialValues: {
+        originX:
+          values.currentOriginX + values.currentWidth - values.targetWidth,
+        originY: values.currentOriginY,
+        width: values.targetWidth,
+        height: values.targetHeight
+      },
+      animations: {
+        originX: withTiming(values.targetOriginX, timing),
+        originY: withTiming(values.targetOriginY, timing)
+      }
+    }
+  }
+}
+export const END_SLIDE = new EndSlide()
+
+/**
+ * The `layout` of a view moved along its row by what comes or goes beside it:
+ * a small slide, which Reduce Motion keeps. On the web it is given only in
+ * the render in which `arrangement`, which names what is beside it, changed:
+ * any other change of the page would slide it too. A phone always has it,
+ * since Android misses one given with the move: a view whose width changes
+ * there says that it is held to its `end` edge.
  */
 export function useSlidAcross(
-  arrangement: string
+  arrangement: string,
+  held: 'start' | 'end' = 'start'
 ): BaseAnimationBuilder | undefined {
   const last = useRef(arrangement)
   const moves = last.current !== arrangement
   useEffect(() => {
     last.current = arrangement
   })
-  if (Platform.OS !== 'web') return SLIDE
+  if (Platform.OS !== 'web') return held === 'end' ? END_SLIDE : SLIDE
   return moves ? WEB_ACROSS : undefined
 }
 

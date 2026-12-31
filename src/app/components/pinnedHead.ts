@@ -310,6 +310,12 @@ export interface PinnedHeadOptions {
    * opening) must not take it back down. Read in place of `followEnd`.
    */
   followsEnd?: () => boolean
+  /**
+   * Whether the content has just lost all there was to read, asked as
+   * `followsEnd` is. No room is then kept for where the page was, which would
+   * leave the viewer on an empty page: it comes back with the content's end.
+   */
+  letsGo?: () => boolean
 }
 
 interface Part {
@@ -328,7 +334,11 @@ export interface PinnedHead {
     onLayout?: (event: LayoutChangeEvent) => void
   }
   /** The band holding the card, and the band holding the pills. */
-  cardBand: Part & { style: BandStyle }
+  cardBand: Part & {
+    style: BandStyle
+    /** As `content`'s: for a box in the card, which moves all below it. */
+    ease?: EaseContent
+  }
   /**
    * `glassKey`: the band's key in `pinnedGlass`, where the head reports
    * whether its glass has started to grow (and its scene is the stack's
@@ -406,4 +416,6 @@ export interface PinnedHead {
    * so the end is the content's own. Waits for a pending anchor.
    */
   scrollToEnd: (animated: boolean) => void
+  /** Tell `onPosition` where the page is now, as a scroll there would. */
+  tellPosition: () => void
 }
