@@ -189,11 +189,19 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
     setGeared(false)
   }
   const pill = live ? (liveLabel ? LIVE_PILL : '') : status
+  // The pill takes room too, until it has shrunk away.
+  const [pilled, setPilled] = useState(pill !== '')
+  if (pill !== '' && !pilled) setPilled(true)
+  const unpill = (): void => {
+    setPilled(false)
+  }
   // Going, the pill is drawn as it last was.
   const lastPill = useRef(pill)
   if (pill !== '') lastPill.current = pill
   // What takes room beside the date: on a phone its words wrap to the rest.
-  const beside = narrow ? `${geared ? 'gear' : ''}:${lastPill.current}` : ''
+  const beside = narrow
+    ? `${geared ? 'gear' : ''}:${pilled ? lastPill.current : ''}`
+    : ''
   const hasMeta =
     props.onSettings != null ||
     dateLines != null ||
@@ -272,7 +280,7 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             </Reveal>
             <View style={styles.actions}>
               <Animated.View layout={across}>
-                <Reveal eases shown={pill !== ''}>
+                <Reveal eases shown={pill !== ''} onGone={unpill}>
                   <InPlaceFade id={lastPill.current} anchor="end">
                     {lastPill.current === LIVE_PILL ? (
                       <LivePill inline />

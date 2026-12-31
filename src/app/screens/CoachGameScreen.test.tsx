@@ -25,6 +25,7 @@ import { EMPTY_PLAN_SAME_DAY } from '../../common/planWarnings'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {} from '../../common/scoring/gumbo'
+import { validateRoster } from '../../common/scoring/lineup'
 import { ScoringSession } from '../../common/scoring/session'
 import {
   copyState,
@@ -78,7 +79,8 @@ import {
   battingOrders,
   CoachGameScreen,
   lineupsBody,
-  planContextOf
+  planContextOf,
+  withOnly
 } from './CoachGameScreen'
 import { GameScreen } from './GameScreen'
 
@@ -1149,6 +1151,24 @@ describe('Coach Game (U25)', function () {
       )
       expect(held.saved.at(-1)!.battingOrder).includes(EMPTY_SPOT)
     }
+  })
+
+  it('empties an order whose last batter is off, though an empty spot is left, so the defence alone still saves', function () {
+    const game = createDevelopmentSession(
+      gameFixture,
+      roster('away'),
+      roster('home')
+    )
+    const { home } = game.liveData.boxscore.teams
+    home.battingOrder = [201, EMPTY_SPOT, 202]
+    const one = withOnly(game, 'home', id => id !== 202)
+    expect(one.liveData.boxscore.teams.home.battingOrder).deep.equals([
+      201,
+      EMPTY_SPOT
+    ])
+    const none = withOnly(one, 'home', id => id !== 201 && id !== 202)
+    expect(none.liveData.boxscore.teams.home.battingOrder).deep.equals([])
+    expect(validateRoster(none, true)).equals(undefined)
   })
 
   it('keeps a later save on screen when an earlier one is refused, and reads the server’s lineups', async function () {

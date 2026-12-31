@@ -133,8 +133,14 @@ export function currentSetupError(
     acceptedLineup !== battingLineupKey(state)
   )
     return 'Accept the current batting lineup before scoring.'
-  // A home run limit the league leaves to game start decides the game's rules,
-  // which lock at its first pitch.
+  return ruleChoicesError(state)
+}
+
+/**
+ * The refusal while a choice the league leaves to game start is open: a home
+ * run limit decides the game's rules, which lock at the first thing scored.
+ */
+export function ruleChoicesError(state: GameState): string | undefined {
   if (rulesOf(state).pending.length > 0 && !begun(state))
     return 'Select game rule choices before scoring'
 }

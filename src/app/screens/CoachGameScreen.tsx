@@ -259,9 +259,9 @@ function presented(
 /**
  * `game` with only the players `stays` keeps on `side`, at bat and in the
  * field too. A team pitching to itself goes on doing so, and an empty spot in
- * the order stays one.
+ * the order stays one while anybody bats: an order of empty spots is none.
  */
-function withOnly(
+export function withOnly(
   game: GameState,
   side: Side,
   stays: (id: number) => boolean
@@ -272,6 +272,7 @@ function withOnly(
   team.battingOrder = team.battingOrder.filter(
     id => isEmptySpot(id) || stays(id)
   )
+  if (team.battingOrder.every(isEmptySpot)) team.battingOrder = []
   for (const position of ALL_POSITIONS) {
     const id = team.defense[position]
     if (id != null && !isSelfPitch(id) && !stays(id))

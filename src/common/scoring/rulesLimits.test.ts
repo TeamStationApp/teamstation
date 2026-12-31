@@ -612,7 +612,23 @@ describe('rule choices left to game start', function () {
     expect(currentSetupError(noOrder)).equals('No players in lineup')
   })
 
-  it('leave lineups, game flow and replays alone', function () {
+  const flow: ScoringAction[] = [
+    { type: 'gameFlow', kind: 'endHalf', keepAtBat: true },
+    { type: 'gameFlow', kind: 'override', inning: 3, top: true, outs: 1 }
+  ]
+
+  it('refuse an override and the end of a half, which lock the rules too, until they are answered', function () {
+    for (const action of flow) {
+      expect(
+        applyAction(gameUnder(choosing()), action, live).problems
+      ).deep.equals([{ code: 'notNow', message: ANSWER }])
+      expect(
+        applyAction(gameUnder(choosing('own')), action, live).problems
+      ).deep.equals([])
+    }
+  })
+
+  it('leave lineups, the end of the game and replays alone', function () {
     const start = gameUnder(choosing())
     for (const action of [
       {
@@ -621,10 +637,11 @@ describe('rule choices left to game start', function () {
         side: 'away',
         order: [9, 8, 7, 6, 5, 4, 3, 2, 1]
       },
-      { type: 'gameFlow', kind: 'endHalf', keepAtBat: true }
+      { type: 'gameFlow', kind: 'endGame' }
     ] as ScoringAction[])
       expect(applyAction(start, action, live).problems).deep.equals([])
-    expect(applyAction(start, ball).problems).deep.equals([])
+    for (const action of [ball, ...flow])
+      expect(applyAction(start, action).problems).deep.equals([])
   })
 
   it('refuse nothing once answered, or once the game has begun', function () {

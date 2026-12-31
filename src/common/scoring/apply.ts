@@ -83,6 +83,7 @@ import {
   pendingPutouts,
   playEligibility,
   previousRunnerError,
+  ruleChoicesError,
   runnerDecisionError,
   tiebreakerSetupError,
   trajectoryLabel,
@@ -3663,6 +3664,16 @@ export function applyAction(
       action.type !== 'gameFlow'
     ) {
       const problem = currentSetupError(ctx.state, acceptedLineup)
+      if (problem != null) refuse('notNow', problem)
+    }
+    // An override, a half ended or a runner placed is scoring too, which
+    // locks the game's rules: it waits for their choices, and nothing else.
+    if (
+      requireCurrentSetup &&
+      action.type === 'gameFlow' &&
+      action.kind !== 'endGame'
+    ) {
+      const problem = ruleChoicesError(ctx.state)
       if (problem != null) refuse('notNow', problem)
     }
     // All movements of one award share the board from before the first move.

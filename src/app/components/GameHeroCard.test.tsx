@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { crossed, reads } from '../../test/crossFadeDom'
+import { seenDuring } from '../../test/fadingCopy'
 import { layOutAll } from '../../test/gameFormDom'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameHeroCard } from './GameHeroCard'
@@ -233,6 +234,51 @@ describe('GameHeroCard', function () {
       })
       expect(times(false), 'the lines beside the gear').equals(1)
       expect(times(true), 'the lines as they stood').equals(fades ? 1 : 0)
+    })
+
+  for (const [width, fades] of [
+    [390, true],
+    [1280, false]
+  ] as const)
+    it(`${fades ? 'cross-fades' : 'leaves alone'} the date and time once the pill beside them has gone, ${width} points wide`, async function () {
+      const card = (status: string): React.ReactElement => (
+        <PaneFrameProvider frame={{ x: 0, y: 0, width, height: 800 }}>
+          <GameHeroCard
+            {...oct4}
+            dateLines={['Tuesday, March 2', '6:00 PM – 8:00 PM']}
+            status={status}
+          />
+        </PaneFrameProvider>
+      )
+      const container = await render(card('FORFEIT 7–0'))
+      await layOutAll()
+      const pill = (): boolean => container.textContent!.includes('FORFEIT 7–0')
+      const seen = await seenDuring(
+        async () => {
+          await act(async () => {
+            root!.render(<ThemeProvider>{card('')}</ThemeProvider>)
+          })
+          for (let waited = 0; pill() && waited < 5000; waited += 20)
+            await act(async () => {
+              await new Promise(resolve => setTimeout(resolve, 20))
+            })
+        },
+        () => ({
+          pill: pill(),
+          leaving: [
+            ...container.querySelectorAll('[data-testid="event-hero-time"]')
+          ].some(line => line.closest('[aria-hidden="true"]') != null)
+        })
+      )
+      expect(pill(), 'the pill').equals(false)
+      expect(
+        seen.some(at => at.pill && at.leaving),
+        'while the pill takes its room'
+      ).equals(false)
+      expect(
+        seen.some(at => !at.pill && at.leaving),
+        'once it has gone'
+      ).equals(fades)
     })
 
   it('keeps the picture for a side with a logo', async function () {

@@ -5343,6 +5343,121 @@ describe("the plays a game's rules turn off", function () {
     })
   })
 
+  it('drops a steal said as a plain move of the runner, and no other move', async function () {
+    const move = { runner: tagOf(3), to: '3B' }
+    const answered = async (
+      said: string,
+      rules: GameRulesForGame,
+      ...calls: Array<ReturnType<typeof call>>
+    ): Promise<unknown> => {
+      const { fetch } = provider(calls)
+      return await new Interpretation(
+        config(fetch, { rules }),
+        runner,
+        said
+      ).start()
+    }
+    const kept = { type: 'runnerMovement', runner: 3, to: '3B' }
+    const refused = {
+      code: 'illegal',
+      message: 'Stealing is off in this game.'
+    }
+    expect(
+      await answered(
+        'He steals third.',
+        iPride,
+        call('c1', 'runnerMovement', move)
+      )
+    ).deep.equals({
+      kind: 'error',
+      message: 'Nothing usable came back: Stealing is off in this game.'
+    })
+    expect(
+      await answered(
+        'Ball, and he stole third.',
+        iPride,
+        call('c1', 'pitch', { call: 'B' }),
+        call('c2', 'runnerMovement', move)
+      )
+    ).deep.equals({
+      kind: 'actions',
+      actions: [{ type: 'pitch', call: 'B' }],
+      dropped: [refused]
+    })
+    expect(
+      await answered(
+        'He steals third.',
+        iPride,
+        call('c1', 'gameFlow', {
+          kind: 'placeRunner',
+          runner: tagOf(3),
+          base: '3B'
+        })
+      )
+    ).deep.equals({
+      kind: 'error',
+      message: 'Nothing usable came back: Stealing is off in this game.'
+    })
+    // A steal its tool has no kind for is refused in the same words.
+    const kindless = call('c1', 'baseRunning', move)
+    expect(await answered('He steals third.', iPride, kindless)).deep.equals({
+      kind: 'error',
+      message: 'Nothing usable came back: Stealing is off in this game.'
+    })
+    expect(
+      JSON.stringify(await answered('He runs.', iPride, kindless))
+    ).not.contains('Stealing is off')
+    // Baseball's, a move that is no steal, and a runner's on a hit.
+    for (const [said, rules] of [
+      ['He steals third.', BASEBALL_GAME_RULES],
+      ['He goes to third.', iPride]
+    ] as const)
+      expect(
+        await answered(said, rules, call('c1', 'runnerMovement', move)),
+        said
+      ).deep.equals({ kind: 'actions', actions: [kept], dropped: [] })
+    const hit = JSON.stringify(
+      await answered(
+        'Single to left, he stole a look and goes to third.',
+        iPride,
+        call('c1', 'ballInPlay', { contact: 'swing', direction: 'left' }),
+        call('c2', 'result', { eventType: 'single' }),
+        call('c3', 'runnerMovement', move)
+      )
+    )
+    expect(hit).contains('"runnerMovement"').and.not.contains('Stealing is off')
+  })
+
+  it('teaches a softball game its short fielder, its steals and its fouls, and no Baseball game', function () {
+    const short = 'Flies out to the short fielder.'
+    expect(sentenceRules(short, false, iPride))
+      .contains('THE SHORT FIELDER')
+      .and.contains('the player after SF')
+    expect(sentenceRules(short)).not.contains('THE SHORT FIELDER')
+    for (const [said, name] of [
+      ['Courtesy foul.', 'A COURTESY FOUL'],
+      ["Foul ball, he's out.", 'A FOUL HE IS OUT ON']
+    ]) {
+      expect(sentenceRules(said, false, iPride), said)
+        .contains(name)
+        .and.contains('exactly one pitch F')
+      expect(sentenceRules(said), said).not.contains(name)
+    }
+    const steal = 'He steals second.'
+    expect(sentenceRules(steal, false, iPride))
+      .contains('A STEAL THIS GAME DOES NOT ALLOW')
+      .and.contains('Never a pitch he did not say')
+    expect(sentenceRules(steal)).equals('')
+    // A foul somebody caught is the caught foul it always was.
+    for (const said of [
+      'Foul pop, he is out.',
+      'Foul ball caught for the out.'
+    ])
+      expect(sentenceRules(said, false, iPride), said).not.contains(
+        'A FOUL HE IS OUT ON'
+      )
+  })
+
   it('says nothing of a dropped third strike nobody mentioned when the strikeout comes beside its pitch', async function () {
     const answered = async (said: string): Promise<unknown> => {
       const { fetch } = provider([

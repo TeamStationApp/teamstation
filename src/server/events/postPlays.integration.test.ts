@@ -682,6 +682,38 @@ describe('the rules a game locks at its first pitch', function () {
     })
   })
 
+  it('refuses a scored save that still asks, once the game has an answer, and takes it under the game’s rules', async function () {
+    await asking(async () => {
+      await newGame('gam_rules_unheard', DIVISION_P)
+      const asked = await resolvedRules(db, 'gam_rules_unheard')
+      expect(asked.pending).deep.equals(['homeRuns'])
+      await setAnswer('gam_rules_unheard', 'lower')
+      const answered = answeredRules(asked, 'lower')
+      const ended: ScoringAction = {
+        type: 'gameFlow',
+        kind: 'endHalf',
+        keepAtBat: true
+      }
+      const older = await open('gam_rules_unheard', { rules: asked })
+      posting = asked
+      await score(older, session => [confirmed(session), ended])
+      expect(refusals().at(-1)?.details).deep.include({
+        reason: 'rulesChanged',
+        rules: answered
+      })
+      older.close()
+      await unlocked('gam_rules_unheard')
+
+      posts = []
+      const rebuilt = await open('gam_rules_unheard', { rules: answered })
+      posting = answered
+      await accepted(rebuilt, session => [confirmed(session), ended])
+      rebuilt.close()
+      expect((await row('gam_rules_unheard')).home_run_rule).equals('lower')
+      expect((await lockOf('gam_rules_unheard')).rules).deep.equals(answered)
+    })
+  })
+
   it('locks what an answered save was scored under, and stores no answer, once the league stopped asking', async function () {
     let answered = IPRIDE_A
     await asking(async () => {

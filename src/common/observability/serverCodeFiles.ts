@@ -235,6 +235,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/dictation/models.js',
   'server/dictation/placeInstructions.js',
   'server/dictation/promptCases.models.js',
+  'server/dictation/recordedSpeech.models.js',
   'server/dictation/route.js',
   'server/dictation/scopes.js',
   'server/dictation/stt.js',

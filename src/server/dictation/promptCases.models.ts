@@ -2136,6 +2136,7 @@ async function sayIpride(state: GameState, said: string): Promise<Turn> {
     it('credits "Flies out to the short fielder." to the short fielder, with no direction made up', async function () {
       const state = iprideGame({})
       const SHORT_FIELDER = 19
+      state.meta.tagOrder.push(SHORT_FIELDER)
       const left = state.liveData.linescore.defense.LF!
       state.gameData.players[SHORT_FIELDER] = {
         ...state.gameData.players[left.id],
@@ -2149,7 +2150,7 @@ async function sayIpride(state: GameState, said: string): Promise<Turn> {
       const { actions } = decided(turn)
       const ball = actions.find(action => action.type === 'ballInPlay')
       expect(ball?.type === 'ballInPlay' && ball.fielder, dumped).equals(
-        SHORT_FIELDER
+        state.meta.tagOrder.indexOf(SHORT_FIELDER)
       )
       expect(
         actions.some(
@@ -2191,15 +2192,8 @@ async function sayIpride(state: GameState, said: string): Promise<Turn> {
       )
       const dumped = JSON.stringify(turn)
       const actions = turn.kind === 'actions' ? turn.actions : []
-      // No steal survives, whether the model called one or not.
-      expect(
-        actions.some(
-          action =>
-            action.type === 'baseRunning' &&
-            (action.kind === 'steal' || action.kind === 'caught_stealing')
-        ),
-        dumped
-      ).equals(false)
+      // Nothing moves him, a steal or a plain move, whichever the model called.
+      expect(actions, dumped).deep.equals([])
       // A steal the model did call comes back dropped with the game's words.
       if (turn.kind === 'actions' && turn.dropped.length > 0)
         expect(

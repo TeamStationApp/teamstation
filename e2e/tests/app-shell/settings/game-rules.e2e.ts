@@ -10,6 +10,7 @@ import {
   type RulesPage,
   rulesPage
 } from '../../../rigs/app-shell/gameRules'
+import { dialogClosing } from '../../../rigs/league/draftMotion'
 import { apiAs } from '../../../rigs/platform/existingPlayerNative'
 import { stackSql } from '../../../rigs/platform/offlineSpec'
 
@@ -38,7 +39,8 @@ async function moves(
   p: RulesPage,
   label: string,
   control: string,
-  act: () => Promise<void>
+  act: () => Promise<void>,
+  ignore: Array<string | RegExp> = []
 ): Promise<void> {
   if (p.web == null) {
     await act()
@@ -47,6 +49,7 @@ async function moves(
   await p.bring(control)
   const report = await checkMotion(motionPage(p.m), label, act, {
     dir: ctx.artifact('motion'),
+    ignore,
     strip: false
   })
   expect(report.changed, `${label}: the change was sampled`).equals(true)
@@ -115,6 +118,8 @@ async function iprideLeague(ctx: HarnessContext): Promise<void> {
   expect(await p.rule('homeRunLimit')).includes('Custom')
   await save(p)
   await p.frame('game-rules-screen-after.png')
+  // Save is at the page's foot: a phone has left the setting off its top.
+  await p.shows('Custom')
   await ctx.checkpoint(
     'division-limit',
     {
@@ -158,6 +163,7 @@ async function iprideLeague(ctx: HarnessContext): Promise<void> {
   await p.tap('Lower limit')
   await save(p)
   await p.frame('game-rules-between-after.png')
+  await p.shows('Lower limit')
   await ctx.checkpoint(
     'between-divisions',
     {
@@ -243,10 +249,17 @@ async function teamLeavesDivision(ctx: HarnessContext): Promise<void> {
   await recordScreen(p.m, ctx.runDir, 'team-settings-row', async () => {
     await p.tap(leave)
     await p.shows(`Leave ${name}?`)
-    await moves(ctx, p, 'row-arrives', `Leave ${name}`, async () => {
-      await p.tap(`Leave ${name}`)
-      await p.shows('Baseball — default')
-    })
+    await moves(
+      ctx,
+      p,
+      'row-arrives',
+      `Leave ${name}`,
+      async () => {
+        await p.tap(`Leave ${name}`)
+        await p.shows('Baseball — default')
+      },
+      dialogClosing(`Leave ${name}`)
+    )
   })
   await p.frame('team-settings-row-after.png')
   await ctx.checkpoint(

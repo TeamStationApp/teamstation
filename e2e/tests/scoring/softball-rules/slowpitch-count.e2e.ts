@@ -155,7 +155,7 @@ async function courtesyFoul(
       await f.tap('Called Strike')
       await f.shown('Free Foul')
     },
-    { of: /Foul/, renamed: ['Foul Ball'] }
+    { of: /Foul/, renamed: ['Foul Ball', 'Free Foul'] }
   )
   await ctx.checkpoint('foul-two-strikes', {
     expect: [{ text: '^Free Foul$' }, { text: '^Foul Ball$', absent: true }],

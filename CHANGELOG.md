@@ -2,10 +2,12 @@
 
 ## Unreleased
 
+- added: Tests: recorded softball sentences go through the whole dictation engine, from the sound to the scored play, with the other real-model tests (`npm run test.models`)
 - added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
+- changed: On the scoring field and in replays, the left and right fielders stand a little deeper and closer to center, in baseball and softball, so their names stay whole on a phone
 - changed: Add People eases what changes as you use it: the accounts found, those chosen, the messages, the roles Admin turns on and the buttons under them
 - changed: While scoring, the prompt over the field fades in and out, and eases to its new words and size
 - changed: While scoring, Done eases between dim and lit; on the phones so do the pitch, More and Ball in Play buttons
@@ -27,6 +29,8 @@
 - fixed: Tests: the people search test passes in any year, instead of failing once 2026 is over
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit
 - changed: Test infrastructure: most web tests of the scoreboard pages, and those of sponsors, chat history recovery, blocking in chat and dictated plays read their pages through Mason's own steps, so they run on the shared mesh browsers
+- fixed: Tests: the tests of the Add Player scene wait for what fades out to have gone, instead of failing on a busy test machine
+- changed: Test infrastructure: the Plays tab and live-follow tests read their pages through Mason's own steps, so they run on the shared mesh browsers
 - changed: Test infrastructure: the tests of the game recap, the AI model settings, the Plays tab and a member's request from team stats read their pages through Mason's own steps, so they run on the shared mesh browsers
 - fixed: Tests: the roster field's player-entry test measures the footer from Save Rosters while it is still disabled, instead of failing before its first swipe
 - fixed: Tests: the scoring screen's tests wait for a closing sheet to leave before checking it is gone, instead of failing on a busy test machine
@@ -185,6 +189,7 @@
 - fixed: Tests: the Valkey enqueue budget test turns its timers by hand and holds the budget to the millisecond, instead of failing on a busy test machine
 - fixed: Tests: the player and walk-up song fields carry test ids, so the end-to-end tests find each field by its id, press it where it lies and read back what was typed instead of finding it by its label
 - added: Practice Scoring, at the foot of Home: anyone signed in can pick two teams, their own or two placeholder teams, and score a whole game in the real scoring screen, by touch or by voice. Players can be edited, created and added for that game. Nothing in it is saved, and no team, roster, game or statistic changes
+- added: A practice game follows its teams' own Game Rules, by touch and by voice: each team keeps its own home run limit, and a placeholder team plays by the other team's rules
 - added: A game's Plays tab lists its at-bats half-inning by half-inning under a green heading for each half, closing each half with its runs, hits, errors and runners left. Each at-bat says what the batter did first, in bold, then what the runners did, with the result in a blue pill, the fielders who made the play, the outs it added in red and the score it made with the side that scored in green; lineup changes and notes have lines of their own. Tap an at-bat to open its pitches; a finished at-bat's last pitch shows no count. Members of either team can read it
 - added: A final game's page opens on Recap, a short written article about the game for members of either team, with its headline, its date and its plays told in order. It is written once the game is over, without the scorer waiting, and written again when the scorer corrects the game; until it is there the page says it is waiting for it
 - added: A sentence of a game's Recap that tells of one play on video is a link: tapping it plays that play in a video pinned under the pills while the text scrolls below, or beside the text on a phone held sideways. It plays on until just before the next scoring play, or stops shortly after the play when none follows, a press of play starts it again, and it plays on by itself after the connection drops

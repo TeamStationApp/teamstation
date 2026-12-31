@@ -225,21 +225,22 @@ async function filmed(
   await film.stop()
 }
 
-/** Opens a sheet from the section, and confirms it, until `then` shows. */
+/** Opens a sheet from the section, and confirms it, until `then` shows, or has left. */
 async function asked(
   ctx: HarnessContext,
   j: Judged,
   label: string,
   opener: string,
   confirm: { text: string } | { id: string },
-  then: string
+  then: string | { gone: string }
 ): Promise<void> {
   await changes(ctx, j, `${label}-sheet`, async () => {
     await tap(j.web, opener)
   })
   await changes(ctx, j, `${label}-kept`, async () => {
     await j.web.m.tapOn({ ...confirm, timeout: 15000 })
-    await contains(j.web, then)
+    if (typeof then === 'string') await contains(j.web, then)
+    else await absentSoon(j.web, then.gone)
   })
 }
 
@@ -265,6 +266,20 @@ async function divisionAdmin(
     )
 }
 
+/**
+ * Waits for a game's own page. Home, drawn behind a page as it arrives, names
+ * the same teams and results.
+ */
+async function onGame(web: WebSession): Promise<void> {
+  await web.web.waitFor(
+    () =>
+      Array.from(document.querySelectorAll('[data-testid="event-hero"]')).some(
+        node => node.getClientRects().length > 0
+      ),
+    { timeout: 30000 }
+  )
+}
+
 /** What the standings page draws under `column` on `team`'s line. */
 async function standingShown(
   web: WebSession,
@@ -276,15 +291,23 @@ async function standingShown(
       const leaves = Array.from(document.querySelectorAll('body *')).filter(
         node => node.children.length === 0 && node.getClientRects().length > 0
       )
-      const of = (words: string): DOMRect | null => {
-        const found = leaves.find(node => node.textContent === words)
-        return found == null ? null : found.getBoundingClientRect()
+      const headed = leaves.find(node => node.textContent === heading)
+      // The table's own line: Home, still behind the page, names the team too.
+      let table = headed == null ? null : headed.parentElement
+      let named: Element | undefined
+      while (table != null && named == null) {
+        const within = table
+        named = leaves.find(
+          node => node.textContent === name && within.contains(node)
+        )
+        if (named == null) table = table.parentElement
       }
-      const row = of(name)
-      const head = of(heading)
-      if (row == null || head == null) return null
+      if (headed == null || named == null || table == null) return null
+      const row = named.getBoundingClientRect()
+      const head = headed.getBoundingClientRect()
+      const inTable = leaves.filter(node => table.contains(node))
       const middle = row.top + row.height / 2
-      const cell = leaves.find(node => {
+      const cell = inTable.find(node => {
         const box = node.getBoundingClientRect()
         return (
           box.top <= middle &&
@@ -377,8 +400,11 @@ async function onForfeitAlone(s: Division, game: string): Promise<void> {
     { text: 'Confirm forfeit by both teams' },
     'Both teams forfeited'
   )
-  await asked(ctx, j, 'alone-both-undo', 'Undo forfeit', undo, 'Forfeit by')
+  await asked(ctx, j, 'alone-both-undo', 'Undo forfeit', undo, {
+    gone: 'Both teams forfeited'
+  })
   expect((await resultOf(s, game)).official).equals(null)
+  await j.web.close()
 }
 
 /** The gear, the pill, and the date beside them. */
@@ -465,9 +491,18 @@ async function onGamePage(
       OF_HEADER
     )
   }
+  // A member of the division the game is filed in: whoever has no place in a
+  // game hears no change to it on an open page.
+  const member = makeId('divisionMember')
+  await rows(
+    ctx,
+    'insert into division_members (id, user_id, division_id) values ($1, $2, $3)',
+    [member, person(s.world, 'visitors').userId, s.ids.division]
+  )
   const open = async (): Promise<void> => {
     await divisionAdmin(s, division, false)
     await visit(ctx, j.web, `/games/${game}`)
+    await onGame(j.web)
     await contains(j.web, s.names.Owls)
     await geared(j, false)
     await settle(j.web)
@@ -475,6 +510,8 @@ async function onGamePage(
   await open()
   await change()
   await filmed(ctx, j, 'game-page-gear.mp4', change)
+  await j.web.close()
+  await rows(ctx, 'delete from division_members where id = $1', [member])
   await divisionAdmin(s, division, true)
 }
 
@@ -758,6 +795,8 @@ export default defineHarness({
         await contains(web, `${s.names.Hawks} win 7–0`)
         await settle(web)
         await keep(s, web, `forfeit-confirm-${where}.png`)
+        // Each browser is given back when its part is done: the shared ones are few.
+        await web.close()
       }
 
       const bothYes = { text: 'Confirm forfeit by both teams' }
@@ -779,7 +818,9 @@ export default defineHarness({
         bothYes,
         'Both teams forfeited'
       )
-      await asked(ctx, j, 'both-undo', 'Undo forfeit', undo, 'Forfeit by')
+      await asked(ctx, j, 'both-undo', 'Undo forfeit', undo, {
+        gone: 'Both teams forfeited'
+      })
       await filmed(ctx, j, 'forfeit.mp4', async () => {
         // From the page's opening on: its sections arrive.
         await visit(ctx, j.web, settings)
@@ -787,12 +828,15 @@ export default defineHarness({
         await settle(j.web)
         await change()
       })
+      await j.web.close()
       expect(await resultOf(s, game)).deep.equals({
         status: 'scheduled',
         official: null
       })
       const admin = await judged(ctx, 'admin')
       await visit(ctx, admin.web, settings)
+      await scrollTo(admin.web, 'Both teams')
+      await settle(admin.web)
       await asked(ctx, admin, 'forfeit-again', byEagles, yes, forfeited)
       await visit(ctx, admin.web, `/games/${game}`)
       await ctx.checkpoint('header-from-settings', {
@@ -807,8 +851,27 @@ export default defineHarness({
           expect(after.get(Eagles)!.l - before.get(Eagles)!.l).equals(1)
         }
       })
+      // One team's forfeit as it stands, on the game's page and in its settings.
+      for (const [size, where] of [
+        [PHONE, 'phone'],
+        [WIDE, 'wide']
+      ] as const) {
+        const web = await signedIn(ctx, 'admin', size)
+        await visit(ctx, web, `/games/${game}`)
+        await onGame(web)
+        await contains(web, 'FORFEIT 7–0')
+        await settle(web)
+        await keep(s, web, `forfeit-game-${where}.png`)
+        await visit(ctx, web, settings)
+        await scrollTo(web, 'Undo forfeit')
+        await contains(web, forfeited)
+        await settle(web)
+        await keep(s, web, `forfeit-recorded-${where}.png`)
+        await web.close()
+      }
       await visit(ctx, admin.web, settings)
       await scrollTo(admin.web, holding('forfeited'))
+      await settle(admin.web)
       await asked(ctx, admin, 'undo-again', 'Undo forfeit', undo, 'Both teams')
       await settle(admin.web)
       await keep(s, admin.web, 'forfeit-undone.png')
@@ -830,6 +893,8 @@ export default defineHarness({
         }
       })
 
+      await admin.web.close()
+
       // The visitors' own admin schedules the team and forfeits nothing.
       const eagles = await signedIn(ctx, 'opponent', PHONE)
       await visit(ctx, eagles, settings)
@@ -839,6 +904,8 @@ export default defineHarness({
           { id: 'forfeit-section', absent: true }
         ]
       })
+
+      await eagles.close()
 
       // Nor does a scorekeeper, who may only swap home and away there.
       const keeper = person(s.world, 'visitors').userId
@@ -856,6 +923,8 @@ export default defineHarness({
           { id: 'forfeit-section', absent: true }
         ]
       })
+
+      await scorer.close()
 
       const { game: twin, division } = await betweenDivisions(s)
       for (const [size, where] of [
@@ -887,6 +956,7 @@ export default defineHarness({
             web.m
           )
         }
+        await web.close()
       }
 
       // The visitors' division's admin, from the game's page on: its gear is
@@ -931,15 +1001,18 @@ export default defineHarness({
         }
       })
       const seven = String((await standings(s)).get(Hawks)!.runsAgainst)
-      const table = await signedIn(ctx, 'visitors', WIDE)
+      // The league's admin reads the table: Demo Regular is not open to the visitors' own.
+      const table = await signedIn(ctx, 'admin', WIDE)
       await visit(ctx, table, `/divisions/${s.ids.division}?tab=standings`)
-      await contains(table, s.names.Hawks)
+      // A heading of the table's: Home, behind a page as it arrives, names the team too.
+      await contains(table, 'Streak')
       await settle(table)
       expect(
         await standingShown(table, s.names.Hawks, 'RA'),
         'the runs against the Hawks, on the page'
       ).equals(seven)
       await keep(s, table, 'forfeit-only-standings.png')
+      await table.close()
       await tap(web, 'Undo forfeit')
       await web.m.tapOn({ id: 'confirm-forfeit-undo', timeout: 15000 })
       await contains(web, 'Both teams')
@@ -947,6 +1020,7 @@ export default defineHarness({
         status: 'scheduled',
         official: null
       })
+      await web.close()
       await onForfeitAlone(s, twin)
       await onGamePage(s, twin, division)
       await forfeit(s, twin, { both: true })
@@ -956,9 +1030,12 @@ export default defineHarness({
       ] as const) {
         const seen = await signedIn(ctx, 'visitors', size)
         await visit(ctx, seen, page)
+        await onGame(seen)
         await contains(seen, 'DBL FORFEIT')
         await settle(seen)
         await keep(s, seen, `dbl-forfeit-${where}.png`)
+        // The last stays, for the checkpoint to look at.
+        if (where === 'wide') await seen.close()
       }
       await ctx.checkpoint('double-forfeit-pill', {
         expect: [],

@@ -85,7 +85,8 @@ export async function writeLockedRules(
  * rules: it is the game's where nobody has answered yet. Where another
  * scorer's was stored first, that one stays the game's: a post that folds the
  * same is taken and the game's own rules are locked, and one that folds
- * otherwise is refused with them, as one folded under any other rules is.
+ * otherwise is refused with them, as one folded under any other rules is. A
+ * post still asking the question the game has an answer to folds otherwise.
  */
 export async function lockGameRules(
   trx: Kysely<Database>,
@@ -104,14 +105,14 @@ export async function lockGameRules(
   if (locked != null) return locked
   const resolved = await resolvedGame(trx, gameId)
   let rules = posted ?? resolved.rules
-  if (posted?.answer != null) {
+  if (posted != null && (posted.answer != null || posted.pending.length > 0)) {
     const { answer, pending } = resolved.rules
     if (answer != null && answer !== posted.answer) {
       if (rulesChanged(resolved.rules, posted))
         throw rulesRefusal(resolved.rules)
       rules = resolved.rules
     }
-    if (pending.length > 0)
+    if (posted.answer != null && pending.length > 0)
       await trx
         .updateTable('games')
         .set({ home_run_rule: posted.answer })
