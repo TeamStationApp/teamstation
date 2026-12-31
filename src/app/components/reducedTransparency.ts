@@ -1,7 +1,13 @@
+import { FOLLOWS_SYSTEM_TRANSPARENCY } from './followsTransparency'
+
 /** Browsers without this preference retain the shared material fallback. */
 export function watchReducedTransparency(
   accept: (reduced: boolean) => void
 ): () => void {
+  if (!FOLLOWS_SYSTEM_TRANSPARENCY) {
+    accept(false)
+    return () => {}
+  }
   if (
     typeof window === 'undefined' ||
     typeof window.matchMedia !== 'function'

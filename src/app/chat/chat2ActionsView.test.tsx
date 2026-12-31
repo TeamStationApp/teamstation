@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React, { act, useState } from 'react'
+import React, { act, useLayoutEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
@@ -27,8 +27,6 @@ import { ChatActionOverlay } from './ChatActionOverlay'
 import type { ChatBounds } from './chatInteractionModel'
 import type { MessageSource } from './chatMessageSource'
 import { ChatOverlayHost } from './ChatOverlayHost'
-import { watchReducedTransparency } from './chatTransparency'
-import { watchReducedTransparency as watchNativeTransparency } from './chatTransparency.native'
 import { chat, member, message } from './chatViews.test.helpers'
 import {
   MessageActionOverlay,
@@ -42,7 +40,6 @@ let host: HTMLElement | undefined
 const stops: Array<() => void> = []
 const replaced = [
   [AccessibilityInfo, 'isReduceMotionEnabled'],
-  [AccessibilityInfo, 'isReduceTransparencyEnabled'],
   [AccessibilityInfo, 'addEventListener'],
   [BackHandler, 'addEventListener'],
   [Keyboard, 'addListener'],
@@ -242,7 +239,6 @@ describe('chat message presentation', function () {
     })
     window.dispatchEvent(new window.Event('resize'))
     AccessibilityInfo.isReduceMotionEnabled = async () => false
-    AccessibilityInfo.isReduceTransparencyEnabled = async () => false
     AccessibilityInfo.addEventListener = () => ({ remove: () => {} })
   })
   afterEach(async function () {
@@ -2822,70 +2818,45 @@ describe('chat message presentation', function () {
     })
   })
 
-  describe('chat reduced transparency settings', function () {
-    it('uses the readable shared fallback when the browser has no transparency preference API', function () {
-      Reflect.deleteProperty(window, 'matchMedia')
-      const values: boolean[] = []
-      watchReducedTransparency(value => values.push(value))()
-      expect(values).deep.equals([false])
-    })
-    it('observes browser changes and detaches its listener', function () {
-      let changed: (() => void) | undefined
-      let removed = 0
-      const query = {
-        matches: true,
-        addEventListener: (_event: string, accept: () => void) => {
-          changed = accept
-        },
-        removeEventListener: () => {
-          removed += 1
-        }
-      }
-      window.matchMedia = (() => query) as unknown as typeof window.matchMedia
-      const values: boolean[] = []
-      const stop = watchReducedTransparency(value => values.push(value))
-      query.matches = false
-      changed?.()
-      stop()
-      expect(values).deep.equals([true, false])
-      expect(removed).equals(1)
-    })
-
-    it('lets live native settings win a delayed initial query and ignores completion after teardown', async function () {
-      let initial: ((value: boolean) => void) | undefined
-      let changed: ((value: boolean) => void) | undefined
-      let removed = 0
-      AccessibilityInfo.isReduceTransparencyEnabled = async () =>
-        await new Promise<boolean>(resolve => {
-          initial = resolve
-        })
-      Object.defineProperty(AccessibilityInfo, 'addEventListener', {
+  describe('the backdrop of the message menu', function () {
+    it('is translucent from its first commit on a system that reduces transparency', async function () {
+      const asked: string[] = []
+      Object.defineProperty(window, 'matchMedia', {
         configurable: true,
-        writable: true,
-        value: (event: string, accept: (value: boolean) => void) => {
-          expect(event).equals('reduceTransparencyChanged')
-          changed = accept
+        value: (media: string) => {
+          asked.push(media)
           return {
-            remove: () => {
-              removed += 1
-            }
+            matches: media.includes('prefers-reduced-transparency'),
+            addEventListener: () => {},
+            removeEventListener: () => {}
           }
         }
       })
-      const values: boolean[] = []
-      const stop = watchNativeTransparency(value => values.push(value))
-      changed?.(true)
-      initial?.(false)
-      await Promise.resolve()
-      stop()
-      changed?.(false)
-      expect(values).deep.equals([true])
-      expect(removed).equals(1)
-      const stopSecond = watchNativeTransparency(value => values.push(value))
-      stopSecond()
-      initial?.(false)
-      await Promise.resolve()
-      expect(values).deep.equals([true])
+      // A test page paints both looks in one colour, so this reads the look
+      // the backdrop was asked for.
+      const opaque = (): unknown => {
+        const spotlight = host!.querySelector(
+          '[data-testid="chat-message-spotlight"]'
+        )
+        const backdrop = spotlight?.firstElementChild?.firstElementChild
+        return propsWith(backdrop as HTMLElement, 'opaque')?.opaque
+      }
+      const commits: unknown[] = []
+      function Probe(): React.ReactElement {
+        useLayoutEffect(() => {
+          commits.push(opaque())
+        })
+        return <span>Action</span>
+      }
+      await render(
+        <MessageActionOverlay {...overlay({ children: <Probe /> })} />
+      )
+      await finish()
+      expect(commits[0]).equals(false)
+      expect(opaque()).equals(false)
+      expect(
+        asked.filter(media => media.includes('transparency'))
+      ).deep.equals([])
     })
   })
 })

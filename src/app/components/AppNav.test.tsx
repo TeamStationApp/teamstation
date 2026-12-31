@@ -215,18 +215,9 @@ describe('Search navigation', () => {
     expect(dot()).equals(null)
   })
 
-  it('updates the same mounted capsule from fallback fills to opaque colors and back', async () => {
+  it('draws the mounted capsule in fallback fills, with one label weight and the chosen glyph filled', async () => {
     const host = document.createElement('div')
     document.body.append(host)
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- Keep the original for restoration and call it with its window receiver.
-    const original = window.matchMedia
-    const query = new EventTarget() as MediaQueryList
-    let reduced = false
-    Object.defineProperty(query, 'matches', { get: () => reduced })
-    window.matchMedia = media =>
-      media === '(prefers-reduced-transparency: reduce)'
-        ? query
-        : original.call(window, media)
     const rgb = (color: string): string => {
       const swatch = document.createElement('div')
       swatch.style.color = color
@@ -235,57 +226,35 @@ describe('Search navigation', () => {
     const background = (id: string): string =>
       getComputedStyle(host.querySelector('[data-testid="' + id + '"]')!)
         .backgroundColor
-    try {
-      root = createRoot(host)
-      await act(async () => {
-        root!.render(
-          <ThemeProvider>
-            <AppNav mode="floating" selected="home" onSelect={() => {}} />
-          </ThemeProvider>
-        )
-      })
-      const capsule = host.querySelector('[data-testid="tab-bar-capsule"]')
-      const label = (id: string): CSSStyleDeclaration => {
-        const tab = host.querySelector('[data-testid="tab-' + id + '"]')!
-        return getComputedStyle(tab.lastElementChild!)
-      }
-      const glyph = (id: string): string | null =>
-        host
-          .querySelector('[data-testid="tab-' + id + '"] path')!
-          .getAttribute('d')
-      for (const next of [false, true, false]) {
-        await act(async () => {
-          reduced = next
-          query.dispatchEvent(new Event('change'))
-        })
-        expect(host.querySelector('[data-testid="tab-bar-capsule"]')).equals(
-          capsule
-        )
-        expect(background('tab-bar-platter')).equals(
-          rgb(next ? theme.navOpaqueBackgroundColor : theme.glassFallbackColor)
-        )
-        expect(background('tab-bar-pill')).equals(
-          rgb(next ? theme.navOpaqueSelectedColor : theme.navSelectedColor)
-        )
-        // As on UIKit: one medium weight, the selected glyph filled.
-        expect(label('home').fontWeight).equals('500')
-        expect(label('videos').fontWeight).equals('500')
-        expect(glyph('home')).equals(TAB_GLYPHS.home.filled)
-        expect(glyph('videos')).equals(TAB_GLYPHS.videos.outlined)
-        expect(
-          getComputedStyle(host.querySelector('[data-testid="tab-bar-pill"]')!)
-            .borderTopWidth
-        ).oneOf(['', '0px'])
-        expect(label('home').color).equals(
-          rgb(next ? theme.navOpaqueActiveColor : theme.navTabActiveColor)
-        )
-        expect(label('videos').color).equals(
-          rgb(next ? theme.navOpaqueInactiveColor : theme.navTabInactiveColor)
-        )
-      }
-    } finally {
-      window.matchMedia = original
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <AppNav mode="floating" selected="home" onSelect={() => {}} />
+        </ThemeProvider>
+      )
+    })
+    const label = (id: string): CSSStyleDeclaration => {
+      const tab = host.querySelector('[data-testid="tab-' + id + '"]')!
+      return getComputedStyle(tab.lastElementChild!)
     }
+    const glyph = (id: string): string | null =>
+      host
+        .querySelector('[data-testid="tab-' + id + '"] path')!
+        .getAttribute('d')
+    expect(background('tab-bar-platter')).equals(rgb(theme.glassFallbackColor))
+    expect(background('tab-bar-pill')).equals(rgb(theme.navSelectedColor))
+    // As on UIKit: one medium weight, the selected glyph filled.
+    expect(label('home').fontWeight).equals('500')
+    expect(label('videos').fontWeight).equals('500')
+    expect(glyph('home')).equals(TAB_GLYPHS.home.filled)
+    expect(glyph('videos')).equals(TAB_GLYPHS.videos.outlined)
+    expect(
+      getComputedStyle(host.querySelector('[data-testid="tab-bar-pill"]')!)
+        .borderTopWidth
+    ).oneOf(['', '0px'])
+    expect(label('home').color).equals(rgb(theme.navTabActiveColor))
+    expect(label('videos').color).equals(rgb(theme.navTabInactiveColor))
   })
   for (const mode of ['header', 'floating'] as const) {
     it(`makes Search a tab after Schedule in the ${mode} navigation`, async () => {
