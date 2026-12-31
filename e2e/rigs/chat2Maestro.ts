@@ -2203,11 +2203,20 @@ export async function tapSectionChip(
         undefined
       )
     assert(screen != null, 'The screen must have bounds')
-    const row = nodes.filter(
+    const named = nodes.filter(
       node =>
         sections.includes(node.text ?? '') &&
         node.bounds != null &&
         node.bounds.y < screen.y + screen.height / 2
+    )
+    // A team's card names its kind, "Team", above the chips: a chip has
+    // another section's beside it.
+    const row = named.filter(node =>
+      named.some(
+        other =>
+          other.text !== node.text &&
+          Math.abs(other.bounds!.y - node.bounds!.y) < node.bounds!.height
+      )
     )
     return { screen, row }
   }
