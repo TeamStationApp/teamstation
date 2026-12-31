@@ -1,8 +1,17 @@
 import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import {
+  Platform,
+  Pressable,
+  Text,
+  View,
+  type ViewProps,
+  type ViewStyle
+} from 'react-native'
+import Reanimated from 'react-native-reanimated'
 
 import { ButtonIcon } from '../../components/ButtonIcon'
 import type { IconName } from '../../components/Icon'
+import { useEasedOpacity } from '../../components/presenceMotion'
 import { lstrings } from '../../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../../theme/ThemeContext'
 import { type PlacedIcon, placeIcons } from '../pressGrid'
@@ -69,6 +78,39 @@ export interface MultiCamBarProps {
   onInteract?: () => void
   /** Faded in when true, faded out and untouchable when false. */
   visible: boolean
+}
+
+/** How the controls come and go in a browser: the page's own transition. */
+export const WEB_CONTROLS_FADE = {
+  transitionProperty: 'opacity',
+  transitionDuration: '250ms',
+  transitionTimingFunction: 'ease'
+} as const
+
+/**
+ * A part of the player's controls, which come and go as one: the icons, the
+ * ✕ and the bar fade over the same time, from wherever they are. In a
+ * browser by `WEB_CONTROLS_FADE`, on a phone as its bar does.
+ */
+export function ControlsFade(
+  props: ViewProps & { shown: boolean }
+): React.ReactElement {
+  const { shown, style, ...rest } = props
+  if (Platform.OS !== 'web') return <EasedControls {...props} />
+  // React Native's own styles name no transition; React Native Web's do.
+  const css: ViewStyle & Record<string, unknown> = {
+    ...WEB_CONTROLS_FADE,
+    opacity: shown ? 1 : 0
+  }
+  return <View {...rest} style={[style, css]} />
+}
+
+function EasedControls(
+  props: ViewProps & { shown: boolean }
+): React.ReactElement {
+  const { shown, style, ...rest } = props
+  const fade = useEasedOpacity(shown ? 1 : 0)
+  return <Reanimated.View {...rest} style={[style, fade]} />
 }
 
 /** Where `ms` falls in the take, from 0 to 1. */
@@ -182,8 +224,8 @@ export function JumpToPresent(props: {
  * It comes and goes with the controls — the bar, or the flash of a tap — so
  * the pictures have the corner to themselves the rest of the time, and
  * whatever a viewer did to call a control up shows them the way out too.
- * Hidden it is faded out and takes no touch, so the corner is the top-right
- * square of the picture again.
+ * Hidden it fades out and takes no touch from then on, so the corner is the
+ * top-right square of the picture again.
  */
 export function ExitButton(props: {
   visible: boolean
@@ -197,13 +239,13 @@ export function ExitButton(props: {
   const theme = useTheme()
   const styles = getBarStyles(theme)
   return (
-    <View
+    <ControlsFade
+      shown={visible}
       style={[
         styles.exit,
         {
           top: top + theme.rem(theme.spaceSmRem),
-          right: right + theme.rem(theme.spaceSmRem),
-          opacity: visible ? 1 : 0
+          right: right + theme.rem(theme.spaceSmRem)
         }
       ]}
       pointerEvents={visible ? 'box-none' : 'none'}
@@ -227,7 +269,7 @@ export function ExitButton(props: {
           <Text style={styles.buttonText}>✕</Text>
         </ButtonIcon>
       </Pressable>
-    </View>
+    </ControlsFade>
   )
 }
 

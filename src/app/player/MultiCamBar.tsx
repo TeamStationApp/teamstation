@@ -9,7 +9,8 @@ import {
   getBarStyles,
   JumpToPresent,
   type MultiCamBarProps as SharedBarProps,
-  TrackStrips
+  TrackStrips,
+  WEB_CONTROLS_FADE
 } from './multiCam/barParts'
 
 export { barHeightRem, type BarAngle }
@@ -106,7 +107,7 @@ export function MultiCamBar(props: MultiCamBarProps): React.ReactElement {
         zIndex: 5,
         // However it comes or goes — a tap, a hover, the timer — it fades.
         opacity: visible ? 1 : 0,
-        transition: 'opacity 250ms ease',
+        ...WEB_CONTROLS_FADE,
         pointerEvents: 'none'
       }}
       // Inert while hidden, not merely unclickable: the scrubber would
