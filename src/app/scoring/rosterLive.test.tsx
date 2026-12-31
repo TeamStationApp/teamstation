@@ -3,7 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
-import type { GameLineupsResponse } from '../../common/api'
+import type { TeamLineups } from '../../common/api'
 import type { GameSocketEvent } from '../../common/gameSocket'
 import { copyState, type GameState } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
@@ -16,6 +16,7 @@ import {
   type GameChanges,
   LineupDigests,
   listen,
+  type RosterLineups,
   type RosterLive,
   useRosterLive
 } from './rosterLive'
@@ -23,6 +24,18 @@ import { initialScoringState } from './scoringMachine'
 
 const BANNER =
   'Someone else edited this roster. Saving may overwrite their changes. Cancel takes theirs.'
+
+/** Both sides' lineups as a change or a read gives them, told by the digest. */
+function lineups(digest: string): RosterLineups {
+  const side = (teamId: string): TeamLineups => ({
+    teamId,
+    teamName: teamId,
+    start: null,
+    changes: [],
+    current: null
+  })
+  return { away: side('away'), home: side('home'), digest }
+}
 
 describe('hearing a game', function () {
   it('hears nothing, and stops cleanly, where the socket cannot be had', function () {
@@ -42,25 +55,25 @@ describe('hearing a game', function () {
 describe('lineups digests', function () {
   it('tells of a digest that differs from the kept one, once', function () {
     const foreign: string[] = []
-    const digests = new LineupDigests(digest => foreign.push(digest))
+    const digests = new LineupDigests(({ digest }) => foreign.push(digest))
     digests.hold()
     digests.answered('d1')
-    digests.heard('d1')
-    digests.heard('d2')
-    digests.heard('d2')
+    digests.heard(lineups('d1'))
+    digests.heard(lineups('d2'))
+    digests.heard(lineups('d2'))
     expect(foreign).deep.equals(['d2'])
   })
 
   it('holds what is heard while a read is out, and drops what was read', function () {
     const foreign: string[] = []
-    const digests = new LineupDigests(digest => foreign.push(digest))
+    const digests = new LineupDigests(({ digest }) => foreign.push(digest))
     digests.hold()
-    digests.heard('d1')
+    digests.heard(lineups('d1'))
     digests.answered('d1')
     expect(foreign).deep.equals([])
     digests.hold()
-    digests.heard('read')
-    digests.heard('later')
+    digests.heard(lineups('read'))
+    digests.heard(lineups('later'))
     expect(foreign).deep.equals([])
     digests.answered('read')
     expect(foreign).deep.equals(['later'])
@@ -68,21 +81,21 @@ describe('lineups digests', function () {
 
   it('drops all it heard while its own save was out, and hears it when the save fails', function () {
     const foreign: string[] = []
-    const digests = new LineupDigests(digest => foreign.push(digest))
+    const digests = new LineupDigests(({ digest }) => foreign.push(digest))
     digests.hold()
     digests.answered('d1')
     // The save replayed the game over theirs, then its own echo came.
     digests.hold()
-    digests.heard('theirs')
-    digests.heard('mine')
+    digests.heard(lineups('theirs'))
+    digests.heard(lineups('mine'))
     digests.answered('mine', true)
     expect(foreign).deep.equals([])
-    digests.heard('mine')
+    digests.heard(lineups('mine'))
     expect(foreign).deep.equals([])
     // A save that failed keeps the digest it had, and hears what was held.
     digests.hold()
-    digests.heard('theirs')
-    digests.heard('again')
+    digests.heard(lineups('theirs'))
+    digests.heard(lineups('again'))
     digests.answered(undefined, true)
     expect(foreign).deep.equals(['theirs', 'again'])
   })
@@ -115,7 +128,7 @@ class FakeChanges implements GameChanges {
       gameId: 'g1',
       kind: 'lineups',
       at: '2026-10-12T12:00:00Z',
-      data: { digest } as unknown as GameLineupsResponse
+      data: lineups(digest)
     })
   }
 }
@@ -173,6 +186,8 @@ describe('a roster screen following the lineups', function () {
     options: {
       save?: () => Promise<string>
       read?: () => Promise<string>
+      concerns?: (lineups: RosterLineups) => boolean
+      readIn?: (lineups: RosterLineups) => boolean
     } = {}
   ): Promise<{
     changes: FakeChanges
@@ -191,7 +206,9 @@ describe('a roster screen following the lineups', function () {
         socket: changes,
         gameId: 'g1',
         dirty: changed,
-        read: options.read ?? (async () => 'd1'),
+        read: async () => lineups((await options.read?.()) ?? 'd1'),
+        concerns: options.concerns,
+        readIn: options.readIn,
         onReload: () => {
           reloads++
           setRead(value => value + 1)
@@ -275,6 +292,13 @@ describe('a roster screen following the lineups', function () {
     await changes.lineups('d2')
     expect(banner()).equals(BANNER)
     // Back to the lineup it was opened with: the batter added at the end.
+    await undone()
+    expect(banner()).equals(null)
+    expect(reloads()).equals(1)
+  })
+
+  /** The batter `dirty` took out put back at the end: a clean draft. */
+  const undone = async (): Promise<void> => {
     const add = host.querySelector<HTMLElement>(
       '[aria-label^="Add "][aria-label$=" to Lineup"]'
     )
@@ -282,8 +306,111 @@ describe('a roster screen following the lineups', function () {
       add!.click()
     })
     await settle()
-    expect(banner()).equals(null)
+  }
+
+  it('warns of a change only when it concerns the draft, asked with its own lineups', async function () {
+    const asked: RosterLineups[] = []
+    let concerned = false
+    const { changes, reloads } = await mount('coach', {
+      concerns: heard => {
+        asked.push(heard)
+        return concerned
+      }
+    })
+    // Over a clean draft nobody is asked: it is read in.
+    await changes.lineups('d2')
+    expect(asked).deep.equals([])
     expect(reloads()).equals(1)
+    await dirty()
+    await changes.lineups('d3')
+    expect(asked).deep.equals([lineups('d3')])
+    expect(banner()).equals(null)
+    expect(lineup()).equals(8)
+    concerned = true
+    await changes.lineups('d4')
+    expect(asked).deep.equals([lineups('d3'), lineups('d4')])
+    expect(banner()).equals(BANNER)
+    expect(reloads()).equals(1)
+    // One that does not concern him leaves the warning of the one that did.
+    concerned = false
+    await changes.lineups('d5')
+    expect(banner()).equals(BANNER)
+  })
+
+  it('asks of a change held during a save that fails, with that change’s lineups', async function () {
+    const asked: RosterLineups[] = []
+    let fail = (): void => undefined
+    const { changes } = await mount('coach', {
+      save: async () =>
+        await new Promise<string>((_resolve, reject) => {
+          fail = () => {
+            reject(new Error('offline'))
+          }
+        }),
+      concerns: heard => {
+        asked.push(heard)
+        return false
+      }
+    })
+    await dirty()
+    await click('Save Rosters')
+    await changes.lineups('d2')
+    await changes.lineups('d3')
+    expect(asked).deep.equals([])
+    await act(async () => {
+      fail()
+    })
+    await settle()
+    expect(asked).deep.equals([lineups('d2'), lineups('d3')])
+    expect(banner()).equals(null)
+  })
+
+  it('asks of what a reconnect reads', async function () {
+    let digest = 'd1'
+    const asked: RosterLineups[] = []
+    const { changes } = await mount('coach', {
+      read: async () => digest,
+      concerns: heard => {
+        asked.push(heard)
+        return false
+      }
+    })
+    await dirty()
+    digest = 'd2'
+    await changes.emit({ type: 'resync', gameId: 'g1' })
+    expect(asked).deep.equals([lineups('d2')])
+    expect(banner()).equals(null)
+  })
+
+  it('reads the game again once a draft a change was passed over is clean by hand, and not otherwise', async function () {
+    const { changes, reloads } = await mount('coach', {
+      concerns: () => false,
+      save: async () => 'saved'
+    })
+    // Nothing heard: nothing to read.
+    await dirty()
+    await undone()
+    expect(reloads()).equals(0)
+    await dirty()
+    await changes.lineups('d2')
+    expect(reloads()).equals(0)
+    await undone()
+    expect(reloads()).equals(1)
+    // Once: the next clean draft has nothing passed over.
+    await dirty()
+    await undone()
+    expect(reloads()).equals(1)
+    // Cancel reads the game itself.
+    await dirty()
+    await changes.lineups('d3')
+    await click('Cancel')
+    expect(reloads()).equals(2)
+    // A save's answer is newer than what was passed over before it.
+    await dirty()
+    await changes.lineups('d4')
+    await click('Save Rosters')
+    await undone()
+    expect(reloads()).equals(2)
   })
 
   it('shows nothing for its own save, before or after the answer', async function () {
@@ -452,6 +579,38 @@ describe('a roster screen following the lineups', function () {
     expect(guestRenames(followed, draft)).deep.equals([
       { gumboId: guest, firstName: 'Jon', lastName: 'Lester' }
     ])
+  })
+
+  it('keeps what was heard, beside the lineups before the first change not read in', async function () {
+    const read = new Set<string>()
+    const { changes, live } = await mount('scorekeeper', {
+      readIn: ({ digest }) => read.has(digest)
+    })
+    const heard = (): Array<string | undefined> => [
+      live().heard?.was?.digest,
+      live().heard?.now.digest
+    ]
+    expect(heard()).deep.equals([undefined, undefined])
+    await changes.lineups('d2')
+    await changes.lineups('d3')
+    expect(heard()).deep.equals(['d1', 'd3'])
+    read.add('d3')
+    await changes.lineups('d4')
+    expect(heard()).deep.equals(['d3', 'd4'])
+    await act(async () => {
+      live().clear()
+    })
+    expect(heard()).deep.equals(['d3', 'd4'])
+    await act(async () => {
+      live().start()
+    })
+    expect(live().heard).equals(undefined)
+  })
+
+  it('keeps nothing heard for a screen that does not say what it has read', async function () {
+    const { changes, live } = await mount('scorekeeper')
+    await changes.lineups('d2')
+    expect(live().heard).equals(undefined)
   })
 
   it('treats every change as another device’s when the first read fails', async function () {
