@@ -204,14 +204,17 @@ function controls(count: number, width: number, height: number) {
     )
     // At the actual icon, so its placement around the board is covered.
     await tapIn(s, reveal)
+    // One read, before the picture: the app hides both two seconds after the
+    // tap, and each command takes its time to reach the browser.
+    const shown = await state(s, full)
     if (width === 402)
       await s.shot(`${count === 0 ? 'videos' : `fullscreen${count}`}-after.png`)
-    expect((await state(s, full)).icons).equals(true)
-    expect((await state(s, full)).line).equals(true)
+    expect(shown.icons, 'a tap shows the icons').equals(true)
+    expect(shown.line, 'a tap shows the line').equals(true)
     await pause(2300)
-    expect((await state(s, full)).icons).equals(false)
-    expect((await state(s, full)).line).equals(false)
     let prior = await state(s, full)
+    expect(prior.icons, 'the icons hide again').equals(false)
+    expect(prior.line, 'the line hides again').equals(false)
     await tapIn(s, scrub, 0.7)
     let next = await state(s, full)
     expect(next.seeks, 'hidden scrub tap').equals(prior.seeks)
@@ -244,8 +247,9 @@ function controls(count: number, width: number, height: number) {
     await s.m.hoverOn({
       point: `${Math.round(middle.x + middle.w / 2)},${Math.round(middle.y + middle.h / 2)}`
     })
+    const hovered = await state(s, full)
     expect(
-      (await state(s, full)).icons && (await state(s, full)).line,
+      hovered.icons && hovered.line,
       'a hover refreshes both controls'
     ).equals(true)
     await s.m.evalBrowserScript({ script: 'window.__touchControls = true' })
