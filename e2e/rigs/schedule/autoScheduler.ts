@@ -121,6 +121,7 @@ export interface Opened {
   league: string
   /** The league's name, which carries the world's nonce. */
   leagueName: string
+  nonce: string
 }
 
 /** Seeds the world, signs its admin in, and opens its Auto-Scheduler. */
@@ -154,7 +155,12 @@ export async function openScheduler(
       expect(setup.fieldIds).lengthOf(5)
     }
   })
-  return { web, league, leagueName: `Packed League ${world.nonce}` }
+  return {
+    web,
+    league,
+    leagueName: `Packed League ${world.nonce}`,
+    nonce: world.nonce
+  }
 }
 
 /** Reads an API route as the signed-in page: its status and its JSON. */

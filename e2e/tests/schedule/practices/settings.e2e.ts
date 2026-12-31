@@ -4,7 +4,6 @@ import { expect } from 'chai'
 
 import type { ScheduleSettings } from '../../../../src/common/divisionScheduling'
 import { gameCalendarDay } from '../../../../src/common/gameTime'
-import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { VenueDetail } from '../../../../src/common/venues'
 import {
@@ -38,6 +37,7 @@ import {
   buildPracticeRun,
   openPracticeWorld,
   publishPracticeRun,
+  readPracticeRun,
   selectDivisions
 } from '../../../rigs/schedule/practiceRuns'
 import {
@@ -387,11 +387,7 @@ async function blackoutsApart(ctx: HarnessContext): Promise<void> {
   const { id } = await buildPracticeRun(world)
   await ctx.checkpoint('blackout-shortfall', {
     readBack: async () => {
-      const run = await api<PracticePreview>(
-        web,
-        'GET',
-        '/practice-previews/' + id
-      )
+      const run = await readPracticeRun(web, id)
       const days = run.practices
         .filter(practice => practice.divisionId === division)
         .map(practice =>
@@ -583,7 +579,7 @@ async function titleAndOrder(ctx: HarnessContext): Promise<void> {
 
 /**
  * The Playoffs division's three teams over one slot that holds two: the
- * preview names each sharing team's partner, publishing books both at one
+ * preview has one box naming both, publishing books both at one
  * field and time, Step 4 says how many teams a slot holds, and each team's
  * summary on Send names the team it shares with.
  */
@@ -635,29 +631,21 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
     log.push(`${name(p.teamId)}: ${p.startAt} – ${p.endAt} on ${p.fieldId}`)
   log.push(`${name(left[0])}: short of field time`)
   await topHolds(web, name(first.teamId))
-  const partners = async (): Promise<string[]> =>
-    await web.web.evaluate(() => {
-      let root: Element = document.body
-      const scene = document.querySelector('[data-scene-role="top"]')
-      if (scene !== null) root = scene
-      // The deepest elements whose text names a shared slot: each row's
-      // subtitle.
-      return [...root.querySelectorAll('*')]
-        .filter(
-          node =>
-            String(node.textContent).includes(' · Shared with ') &&
-            [...node.children].every(
-              child => !String(child.textContent).includes(' · Shared with ')
-            )
-        )
-        .map(node => {
-          const text = String(node.textContent)
-          return text.slice(text.indexOf(' · Shared with ') + 15)
-        })
-    })
   await ctx.checkpoint('practice-preview-shared', {
     readBack: async () => {
-      expect((await partners()).sort()).deep.equals(sharing.map(name).sort())
+      // One box, with its two teams between its place and its last line.
+      const boxes = await web.web.evaluate(() =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-testid="preview-practice"]'
+          )
+        ].map(box => box.innerText.split('\n').filter(line => line !== ''))
+      )
+      expect(boxes).length(1)
+      expect(boxes[0].slice(-3)).deep.equals([
+        ...sharing.map(name).sort(),
+        'Practice'
+      ])
     }
   })
   await shot(ctx, web, 'practice-preview-shared')
@@ -693,7 +681,7 @@ async function shareTeams(ctx: HarnessContext): Promise<void> {
   expect(Date.parse(String(booked[0][1]))).equals(Date.parse(first.startAt))
   const fields = await sqlRows(
     ctx,
-    'select distinct field_id from team_events where practice_preview_id=$1',
+    'select distinct field_id from team_events where schedule_preview_id=$1',
     [preview.id]
   )
   expect(fields).deep.equals([{ field_id: first.fieldId }])

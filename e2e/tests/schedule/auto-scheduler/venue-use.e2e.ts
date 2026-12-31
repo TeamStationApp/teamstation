@@ -18,7 +18,7 @@ import {
   type LeagueTimes,
   leagueTimesSummary
 } from '../../../../src/common/leagueTimesSummary'
-import type { PracticePreview } from '../../../../src/common/practicePreviews'
+import { placeholderTeamName } from '../../../../src/common/placeholderNames'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type {
@@ -60,6 +60,7 @@ import {
   openPractices,
   openStageWeb,
   pageHolds,
+  pageText,
   PHONE,
   sqlRows,
   type Stage,
@@ -74,6 +75,7 @@ import {
 import {
   buildPracticeRun,
   openPracticeWorld,
+  readPracticeRun,
   selectDivisions
 } from '../../../rigs/schedule/practiceRuns'
 import {
@@ -88,6 +90,7 @@ import {
   polled,
   readerOf,
   setDay,
+  toPageEnd,
   typeTime,
   weekSaved
 } from '../../../rigs/schedule/schedulerSteps'
@@ -479,9 +482,9 @@ async function unclaimedVenue(ctx: HarnessContext): Promise<void> {
   await chooseGameFields(world, [annex])
   expect(await gameFields(world)).deep.equals([annex])
   await world.visit(stagePaths(ids).scheduler)
-  await pageHolds(web, 'Build schedule')
-  await tapText(web, 'Build schedule')
-  await pageHolds(web, 'These divisions already have 2 upcoming games')
+  await pageHolds(web, 'Build Schedule')
+  await tapText(web, 'Build Schedule')
+  await pageHolds(web, '2 upcoming games are already scheduled')
   await tapLabel(web, 'Work around them')
   const gamePreview = await openedPreview(web)
   await pageHolds(web, 'Publish this option')
@@ -502,13 +505,13 @@ async function unclaimedVenue(ctx: HarnessContext): Promise<void> {
   // Its practices on Harbor Diamond alone.
   await choosePracticeFields(world, [diamond])
   expect(await practiceFieldIds(world)).deep.equals([diamond])
-  const practices: PracticePreview = await buildPracticeRun(world)
+  const practices = await buildPracticeRun(world)
   expect(practices.practices.length).greaterThan(0)
   expect(
     practices.practices.every(practice => practice.fieldId === diamond)
   ).equals(true)
   log.push(
-    `$ GET /api/v1/practice-previews/${practices.id}`,
+    `$ GET /api/v1/schedule-previews/${practices.id}`,
     `practices by field: ${byField(practices.practices, practices.fieldNames)}`
   )
   writeFileSync(ctx.artifact('venue-use-builds.log'), log.join('\n') + '\n')
@@ -949,8 +952,8 @@ async function buildGames(
   await web.m.openLink({
     link: `${ctx.stack.origin}/groups/league/${encodeURIComponent(league)}/scheduler`
   })
-  await pageHolds(web, 'Build schedule')
-  await tapText(web, 'Build schedule')
+  await pageHolds(web, 'Build Schedule')
+  await tapText(web, 'Build Schedule')
   // A league with upcoming games is asked what to do with them first.
   const until = Date.now() + 120000
   for (;;) {
@@ -979,6 +982,7 @@ async function buildGames(
 
 /** Publishes the preview the page shows, and waits for its answer. */
 async function publishShown(web: WebSession): Promise<void> {
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
   // The notice counts the games, "1 game" or "2 games", then says what next.
   await pageHolds(web, 'Choose Send notifications in the Auto-Scheduler')
@@ -1320,7 +1324,7 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
     start: hour,
     key: `ps7-owner-wednesday-${manifest.nonce}`
   })
-  const preview: PracticePreview = await buildPracticeRun(world)
+  const preview = await buildPracticeRun(world)
   // One hour and no sharing: one team's practice is booked over A's game,
   // and the other two are short, as all three were before.
   const placed = preview.practices.filter(
@@ -1330,18 +1334,14 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
   expect(placed).length(1)
   const week = preview.shortfalls.filter(line => line.part === 'weekdays')
   expect(week.length).greaterThan(0)
-  const row = `Week of ${monthDay(week[0].weekOf)} · ${preview.teamNames[week[0].teamId]}`
-  const practiceOver = `Booked over ${ownerName}’s game: no free time was left`
+  const row = `${preview.teamNames[week[0].teamId]}, ${names.playoffs}: 1 practice short in the week of ${monthDay(week[0].weekOf)}.`
+  const practiceOver = `Booked over ${ownerName}’s game`
   await topHolds(web, practiceOver)
   await ctx.checkpoint(
     'practice-booked-over',
     {
       readBack: async () => {
-        const read = await api<PracticePreview>(
-          web,
-          'GET',
-          `/practice-previews/${encodeURIComponent(preview.id)}`
-        )
+        const read = await readPracticeRun(web, preview.id)
         expect(read.practices.map(practice => practice.key)).deep.equals([
           placed[0].key
         ])
@@ -1361,14 +1361,12 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
     web.m
   )
   await toTop(web, row)
-  // The week's practices follow its shortfalls; the booked-over row must
-  // show in the screenshot with them.
-  // The week's heading is drawn in capitals.
-  if (!(await inView(web, practiceOver)))
-    await toTop(web, `WEEK OF ${monthDay(monday).toUpperCase()}`)
+  // The calendar follows the shortfalls; the practice's box must show in the
+  // screenshot.
+  if (!(await inView(web, practiceOver))) await toTop(web, practiceOver)
   await shot(ctx, web, 'practice-booked-over')
   log.push(
-    `$ GET /api/v1/practice-previews/${preview.id}`,
+    `$ GET /api/v1/schedule-previews/${preview.id}`,
     `B's practice build: ${preview.teamNames[placed[0].teamId]} ${placed[0].startAt}, bookedOver ${JSON.stringify(preview.bookedOver)}; ${week.length} weekday shortfalls`
   )
   writeFileSync(
@@ -2335,15 +2333,17 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
     expect(weekdayOf(starts.day), practice.startAt).equals(2)
     expect(starts.time >= '16:00' && ends.time <= '19:00').equals(true)
   }
-  // A venue's only Main field reads as the venue.
-  await topHolds(web, place.name)
+  // A venue's only Main field reads as the venue, whose name a preview cuts.
+  const short = placeholderTeamName(place.name)
+  await topHolds(web, short)
+  expect(await pageText(web)).not.includes(`${short}/`)
   await web.web.evaluate((name: string) => {
-    const row = [...document.querySelectorAll('*')].find(
-      node =>
-        node.children.length === 0 && String(node.textContent).includes(name)
+    const rows = [...document.querySelectorAll('*')].filter(
+      node => node.children.length === 0 && node.textContent === name
     )
-    if (row !== undefined) row.scrollIntoView({ block: 'center' })
-  }, place.name)
+    const last = rows[rows.length - 1]
+    if (last !== undefined) last.scrollIntoView({ block: 'center' })
+  }, short)
   await web.m.waitForAnimationToEnd()
   await shot(ctx, web, 'unclaimed-place-build')
 

@@ -40,11 +40,15 @@ function preview({
   options?: boolean
   bare?: (strip: Strip, turns: number) => boolean
 } = {}): PreviewPhone {
-  let page = 'Schedule'
+  let page = 'All Events'
   let turns = 0
   const strips = (): Strip[] => [
-    { tabs: ['Schedule', 'Fairness'], chosen: page, y: 10 },
-    page === 'Schedule'
+    {
+      tabs: ['All Events', 'Games', 'Practices', 'Fairness'],
+      chosen: page,
+      y: 10
+    },
+    page !== 'Fairness'
       ? {
           tabs: ['All divisions', 'Majors', 'Minors'],
           chosen: 'All divisions',
@@ -62,7 +66,7 @@ function preview({
       : [])
   ]
   const children = (): HierarchyNode[] => [
-    { text: 'Schedule', bounds: { x: 100, y: 250, width: 60, height: 40 } },
+    { text: 'Games', bounds: { x: 100, y: 250, width: 60, height: 40 } },
     ...strips().flatMap(strip =>
       strip.tabs.map((text, index) => ({ text, bounds: boxOf(strip, index) }))
     )
@@ -130,12 +134,18 @@ describe('the pills of a schedule preview', function () {
     )
   }
 
-  it('reads every strip as it opens, on Fairness, and back on Schedule', async function () {
+  it('reads every strip on each tab, and back on the first', async function () {
     expect(await said(preview())).equals('')
     expect(kept).deep.equals([
       'opened-pages',
       'opened-divisions',
       'opened-options',
+      'games-pages',
+      'games-divisions',
+      'games-options',
+      'practices-pages',
+      'practices-divisions',
+      'practices-options',
       'fairness-pages',
       'fairness-divisions',
       'back-pages',
@@ -156,10 +166,10 @@ describe('the pills of a schedule preview', function () {
 
   it('names the filters that lose theirs once the page is turned', async function () {
     expect(
-      await said(preview({ bare: ({ y }, turns) => y === 60 && turns === 1 }))
+      await said(preview({ bare: ({ y }, turns) => y === 60 && turns === 3 }))
     ).contains('fairness-divisions: the tab with the pill')
     expect(
-      await said(preview({ bare: ({ y }, turns) => y === 60 && turns === 2 }))
+      await said(preview({ bare: ({ y }, turns) => y === 60 && turns === 4 }))
     ).contains('back-divisions: the tab with the pill')
   })
 
@@ -170,6 +180,6 @@ describe('the pills of a schedule preview', function () {
     // Gone after the strips of the first page were read.
     phone.hierarchy = async () =>
       ++reads > 7 ? { children: [] } : await hierarchy()
-    expect(await said(phone)).contains('the preview has no Fairness tab')
+    expect(await said(phone)).contains('the preview has no Games tab')
   })
 })

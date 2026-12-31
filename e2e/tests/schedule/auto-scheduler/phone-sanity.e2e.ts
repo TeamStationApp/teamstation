@@ -1,9 +1,13 @@
-import { writeFileSync } from 'node:fs'
+import { copyFileSync, writeFileSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { expect } from 'chai'
 
 import type { CrossGroup } from '../../../../src/common/divisionScheduling'
+import type {
+  LatestPreview,
+  SchedulePreview
+} from '../../../../src/common/schedulePreviews'
 import { launchAppFresh } from '../../../core/cloudPhone'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
@@ -18,6 +22,7 @@ import {
   boxOf,
   flatten,
   measure,
+  type Node,
   proveLog
 } from '../../../rigs/app/keyboardDock'
 import { easeReach } from '../../../rigs/app/keyboardMotion'
@@ -26,15 +31,18 @@ import {
   openInApp,
   pointAtStack
 } from '../../../rigs/app/pointAtStack'
+import { apiAs } from '../../../rigs/platform/existingPlayerNative'
 import { BUILDING } from '../../../rigs/schedule/autoScheduler'
 import {
   literal,
   refuseLocation,
   sqlRows
 } from '../../../rigs/schedule/divisionStages'
+import { steer } from '../../../rigs/schedule/gridOnPhone'
 import { previewPillsShow } from '../../../rigs/schedule/previewPills'
 import {
   divisionOf,
+  keepPractices,
   type LeagueKey,
   leagueOf,
   majorsGroup,
@@ -88,6 +96,12 @@ async function phoneOf(ctx: HarnessContext, named = WORLD): Promise<Phone> {
   }
 }
 
+/** Westside's divisions, which the scenarios with practices give them to. */
+const westside = (world: FixtureManifest): string[] => [
+  divisionOf(world, 'westside', 'Majors'),
+  divisionOf(world, 'westside', 'Minors')
+]
+
 /** Keeps Westside's run in the stack's database, as its screens save it. */
 async function keptRun(
   ctx: HarnessContext,
@@ -137,7 +151,98 @@ async function autoSchedulerSteps(ctx: HarnessContext): Promise<void> {
     timeout: 120_000,
     maxScrolls: 30
   })
-  await m.scrollUntilVisible({ element: { text: 'Build schedule' } })
+  await m.scrollUntilVisible({ element: { text: 'Build Schedule' } })
+  await warningSwaps(ctx, m, world, open)
+}
+
+/**
+ * A division with no games, taken out of the run and put back, with the page's
+ * one warning in sight: its card and "No early warnings." take each other's
+ * place. By its box, not by typing a number: a phone's keyboard goes as the
+ * page is dragged, which takes the number before the warnings are in sight.
+ */
+async function warningSwaps(
+  ctx: HarnessContext,
+  m: any,
+  world: FixtureManifest,
+  open: Phone['open']
+): Promise<void> {
+  const NONE = 'No early warnings.'
+  const WARNS = '.*Minors.* has no games or practices to schedule\\..*'
+  const BOX = 'Auto-schedule Minors'
+  await sqlRows(
+    ctx,
+    'update division_schedule_settings set regular_games = 0 where division_id = $1',
+    [divisionOf(world, 'westside', 'Minors')]
+  )
+  await keptRun(ctx, world, [])
+  await open(schedulerPath(world))
+  await m.scrollUntilVisible({
+    element: { text: BOX },
+    timeout: 120_000,
+    maxScrolls: 30
+  })
+  await m.waitForAnimationToEnd()
+  const { height: tall } = await screenOf(m)
+  const middle = async (): Promise<number> => {
+    const { y, height } = await boxNamed(m, BOX)
+    return (y + height / 2) / tall
+  }
+  // Just under the top bar, the last row of the grid leaves room for the
+  // warnings over the tab bar.
+  const placed = await steer(
+    m,
+    'y',
+    0.03,
+    async () => {
+      const at = await middle()
+      return at >= 0.128 && at <= 0.16 ? 0 : at - 0.144
+    },
+    20
+  )
+  if (!placed) throw new Error('The box was not brought under the top bar')
+  await m.assertVisible({ text: WARNS })
+  const { x, y, width, height } = await boxNamed(m, BOX)
+  // Its lower part, clear of the bar.
+  const point = `${Math.round(x + width / 2)},${Math.round(y + height * 0.8)}`
+  const tells = async (count: string, builds: boolean): Promise<void> => {
+    await m.waitForAnimationToEnd()
+    const nodes: Array<Node & { enabled?: boolean }> = flatten(
+      await m.hierarchy()
+    )
+    const named = (name: string): typeof nodes =>
+      nodes.filter(node => (node.text ?? node.accessibilityText) === name)
+    const heading = boxOf(named('Early warnings')[0])!
+    const beside = named(count).filter(node => {
+      const box = boxOf(node)
+      return box != null && box.y < footOf(heading) && footOf(box) > heading.y
+    })
+    expect(beside.length, `counts ${count} beside its heading`).greaterThan(0)
+    const buttons = named('Build Schedule')
+    expect(buttons.length, 'Build Schedule buttons').greaterThan(0)
+    expect(
+      buttons.every(node => node.enabled !== false),
+      'Build Schedule can be pressed'
+    ).equals(builds)
+  }
+  await tells('1', false)
+  const { file } = await recordScreen(
+    m,
+    ctx.runDir,
+    'early-warnings-phone',
+    async () => {
+      await delay(1000)
+      for (const comes of [NONE, WARNS]) {
+        await m.tapOnPoint({ point })
+        await m.assertVisible({ text: comes, timeout: 15_000 })
+        await delay(1500)
+      }
+    }
+  )
+  copyFileSync(file, ctx.artifact('early-warnings-phone.mp4'))
+  await m.tapOnPoint({ point })
+  await m.assertVisible({ text: NONE, timeout: 15_000 })
+  await tells('0', true)
 }
 
 async function leagueSearch(ctx: HarnessContext): Promise<void> {
@@ -664,13 +769,14 @@ async function practiceSteps(ctx: HarnessContext): Promise<void> {
  */
 async function buildWindow(ctx: HarnessContext): Promise<void> {
   const { m, world, platform, open, photograph } = await phoneOf(ctx)
+  await keepPractices(ctx, westside(world))
   await open(schedulerPath(world))
   await m.scrollUntilVisible({
-    element: { text: 'Build schedule' },
+    element: { text: 'Build Schedule' },
     timeout: 60_000,
     maxScrolls: 30
   })
-  await m.tapOn({ text: 'Build schedule' })
+  await m.tapOn({ text: 'Build Schedule' })
   await m.assertVisible({ text: BUILDING, timeout: 15_000 })
   await photograph('build-window')
   await ctx.checkpoint(
@@ -680,6 +786,118 @@ async function buildWindow(ctx: HarnessContext): Promise<void> {
   )
   await previewPillsShow(m, ['Majors', 'Minors'], strip =>
     ctx.artifact(`phone-${platform}-preview-${strip}.png`)
+  )
+}
+
+/** A game's ✕ on a phone's screen. */
+interface Cross {
+  name: string
+  box: Box
+}
+
+/**
+ * A game's ✕ in the calendar of a built preview, pressed for real: each press
+ * asks whether to reject the game, the second as the first, and the answer
+ * takes it out. An iPhone once took a press back as the ✕ went faint. The
+ * rejection is read from what stays, the page and the server's preview: the
+ * toast is gone before an iPhone's tree of the whole calendar has been read.
+ */
+async function rejectsGame(ctx: HarnessContext): Promise<void> {
+  const { m, world, open, photograph } = await phoneOf(ctx)
+  await keepPractices(ctx, westside(world))
+  await open(schedulerPath(world))
+  await m.scrollUntilVisible({
+    element: { text: 'Build Schedule' },
+    timeout: 60_000,
+    maxScrolls: 30
+  })
+  await m.tapOn({ text: 'Build Schedule' })
+  await m.assertVisible({ text: 'Fairness', timeout: 180_000 })
+  await m.waitForAnimationToEnd()
+  const { width: wide, height: tall } = await screenOf(m)
+  /** Each game's ✕ on the page, named for its teams and its time. */
+  const crosses = async (): Promise<Cross[]> =>
+    flatten(await m.hierarchy()).flatMap(node => {
+      const name = node.accessibilityText ?? node.text ?? ''
+      const box = boxOf(node)
+      return box != null && name.startsWith('Reject ') && name.includes(' at ')
+        ? [{ name, box }]
+        : []
+    })
+  /** One wholly in sight, clear of the pinned rows and of the bar. */
+  const inSight = async (): Promise<Cross | undefined> =>
+    (await crosses()).find(
+      ({ box }) =>
+        box.width >= 24 &&
+        box.height >= 24 &&
+        box.x > 0 &&
+        box.x + box.width < wide &&
+        box.y > tall * 0.4 &&
+        footOf(box) < tall * 0.75
+    )
+  let found: Cross | undefined
+  for (let screen = 0; screen < 6 && found == null; screen++) {
+    // By the page's edge, which no week's own scroller takes.
+    await m.swipe({ start: '3%,72%', end: '3%,42%', duration: 500 })
+    await m.waitForAnimationToEnd()
+    found = await inSight()
+    // The week's later days are past the edge: there, or back again.
+    const [start, end] =
+      screen % 2 === 0 ? ['85%,58%', '30%,58%'] : ['30%,58%', '85%,58%']
+    for (let days = 0; days < 4 && found == null; days++) {
+      await m.swipe({ start, end, duration: 500 })
+      await m.waitForAnimationToEnd()
+      found = await inSight()
+    }
+  }
+  if (found == null) throw new Error('No game’s ✕ was brought in sight')
+  const { name, box } = found
+  const point = `${Math.round(box.x + box.width / 2)},${Math.round(box.y + box.height / 2)}`
+  const asked = { text: 'Reject this game\\?', timeout: 10_000 }
+  await m.tapOnPoint({ point })
+  await m.assertVisible(asked)
+  await photograph('reject-question')
+  await m.tapOn({ text: 'Keep this game' })
+  await m.assertNotVisible(asked)
+  await m.waitForAnimationToEnd()
+  await m.tapOnPoint({ point })
+  await m.assertVisible(asked)
+  await m.waitForAnimationToEnd()
+  await m.tapOn({ text: 'Reject' })
+  // The question first: an iPhone has nothing of the page while it stands.
+  await m.assertNotVisible(asked)
+  await ctx.checkpoint(
+    'rejected',
+    {
+      expect: [{ text: literal(name), absent: true, timeout: 20_000 }],
+      readBack: async () => {
+        // That one alone: the page is there, with the other games' own.
+        const left = (await crosses()).map(cross => cross.name)
+        expect(left, 'the other games’ ✕').not.deep.equals([])
+        expect(left).not.includes(name)
+        const read = await apiAs(ctx, world.accounts.admin)
+        const league = encodeURIComponent(leagueOf(world, 'westside'))
+        const latest = (await read(
+          `/leagues/${league}/schedule-previews/latest`
+        )) as LatestPreview
+        const { edits, options, teams } = (await read(
+          `/schedule-previews/${encodeURIComponent(latest.id)}`
+        )) as SchedulePreview
+        const teamOf = (id: string): string | undefined =>
+          teams.find(team => team.id === id)?.name
+        const rejected = options[edits.option].games
+          .filter(({ key }) => edits.rejectedGameKeys.includes(key))
+          .map(
+            ({ awayTeamId, homeTeamId }) =>
+              `Reject ${teamOf(awayTeamId)} at ${teamOf(homeTeamId)}`
+          )
+        expect(edits.rejectedGameKeys, 'the games rejected').length(1)
+        expect(rejected, 'the game rejected').deep.equals([
+          name.slice(0, name.indexOf(','))
+        ])
+      }
+    },
+    m
   )
 }
 
@@ -694,13 +912,13 @@ async function buildLogScrolledUp(ctx: HarnessContext): Promise<void> {
   const { m, world, platform, open } = await phoneOf(ctx, LONG_BUILD)
   await open(`groups/league/${encodeURIComponent(world.ids.league)}/scheduler`)
   // The grid is a phone's screen down the page; its last row brings them all.
-  for (const text of ['Auto-schedule S6', 'Build schedule'])
+  for (const text of ['Auto-schedule S6', 'Build Schedule'])
     await m.scrollUntilVisible({
       element: { text },
       timeout: 60_000,
       maxScrolls: 30
     })
-  await m.tapOn({ text: 'Build schedule' })
+  await m.tapOn({ text: 'Build Schedule' })
   await m.assertVisible({ text: '.*Finding a schedule.*', timeout: 60_000 })
   // The box smoothly at its foot after the first steps' lines.
   await delay(1000)
@@ -1038,26 +1256,36 @@ async function turnsIn(file: string, wide: number, pill: Box): Promise<Turn[]> {
   })
 }
 
+/** The preview's tabs in the order they are turned to, from All Events. */
+const TURNS = ['Games', 'Practices', 'Fairness', 'All Events']
+
 /**
- * A preview's turns, Schedule to Fairness and back, and its end as Publish
- * goes, each filmed from the phone's own screen.
+ * A preview's turns, All Events to each other tab and back, and its end as
+ * Publish goes, each filmed from the phone's own screen.
  */
 async function previewTurns(ctx: HarnessContext): Promise<void> {
   const { m, world, platform, open } = await phoneOf(ctx)
+  await keepPractices(ctx, westside(world))
   await open(schedulerPath(world))
   await m.scrollUntilVisible({
-    element: { text: 'Build schedule' },
+    element: { text: 'Build Schedule' },
     timeout: 60_000,
     maxScrolls: 30
   })
-  await m.tapOn({ text: 'Build schedule' })
+  await m.tapOn({ text: 'Build Schedule' })
   await m.assertVisible({ text: 'Fairness', timeout: 180_000 })
   await m.waitForAnimationToEnd()
-  const turn = await boxNamed(m, 'Fairness')
-  const strip = flatten(await m.hierarchy())
-    .filter(node => (node.accessibilityText ?? node.text) === 'Schedule')
-    .map(node => boxOf(node))
-    .find(box => box != null && Math.abs(box.y - turn.y) < 4)!
+  const { y: stripY } = await boxNamed(m, 'Fairness')
+  const drawn = flatten(await m.hierarchy())
+  // The bottom bar may have a tab of the same name.
+  const strip = TURNS.map(name => {
+    const box = drawn
+      .filter(node => (node.accessibilityText ?? node.text) === name)
+      .map(node => boxOf(node))
+      .find(found => found != null && Math.abs(found.y - stripY) < 4)
+    if (box == null) throw new Error(`The preview has no ${name} tab`)
+    return { name, box }
+  })
   const pointOf = ({ x, y, width, height }: Box): { point: string } => ({
     point: `${Math.round(x + width / 2)},${Math.round(y + height / 2)}`
   })
@@ -1083,12 +1311,11 @@ async function previewTurns(ctx: HarnessContext): Promise<void> {
   const { width: wide } = await screenOf(m)
   const turning = await film('preview-turns', async () => {
     await delay(1500)
-    at.fairness = Date.now()
-    await m.tapOnPoint(pointOf(turn))
-    await delay(2000)
-    at.schedule = Date.now()
-    await m.tapOnPoint(pointOf(strip))
-    await delay(2000)
+    for (const { name, box } of strip) {
+      at[name] = Date.now()
+      await m.tapOnPoint(pointOf(box))
+      await delay(2000)
+    }
   })
   // Flung by its edge, past weeks a sideways scroller would catch: reading
   // the page's hundreds of boxes between scrolls takes longer than they do.
@@ -1109,14 +1336,13 @@ async function previewTurns(ctx: HarnessContext): Promise<void> {
     await delay(4000)
   })
   const turns = await turnsIn(turning, wide, options)
-  const [away, back] = turns
   proveLog(
     ctx,
     `phone-${platform}-preview-turns.log`,
     turns
       .map(
-        ({ slideMs, heldMs, places }) =>
-          `slid ${Math.round(slideMs)} ms, held ${Math.round(heldMs)} ms, x/y@ms: ${places
+        ({ slideMs, heldMs, places }, i) =>
+          `${TURNS[i]}: slid ${Math.round(slideMs)} ms, held ${Math.round(heldMs)} ms, x/y@ms: ${places
             .map(
               ({ x, y, ms }) =>
                 `${x.toFixed(1)}/${y.toFixed(1)}@${Math.round(ms)}`
@@ -1125,7 +1351,8 @@ async function previewTurns(ctx: HarnessContext): Promise<void> {
       )
       .join('\n') + '\n'
   )
-  expect(turns.length, 'the turns filmed').equal(2)
+  expect(turns.length, 'the turns filmed').equal(TURNS.length)
+  const [toGames, toPractices, away, back] = turns
   // Fairness has fewer pinned rows: the pill goes up, then down again.
   const places = back.places.map(({ y }) => y)
   const way = places.at(-1)! - places[0]
@@ -1139,12 +1366,20 @@ async function previewTurns(ctx: HarnessContext): Promise<void> {
       easeReach(way, 2 / 60)
     )
     // With every week drawn at once the page is there in its first frame.
-    for (const { slideMs } of [away, back])
-      expect(slideMs, 'the slide that is seen, in ms').greaterThan(50)
+    for (const [i, { slideMs }] of turns.entries())
+      expect(
+        slideMs,
+        `the slide to ${TURNS[i]} that is seen, in ms`
+      ).greaterThan(50)
     // Drawing the weeks holds it no more than the turn to Fairness is held.
-    expect(back.heldMs, 'the longest stand on the way, in ms').lessThan(
-      away.heldMs + 50
-    )
+    for (const [name, { heldMs }] of [
+      ['Games', toGames],
+      ['Practices', toPractices],
+      ['All Events', back]
+    ] as const)
+      expect(heldMs, `the longest stand on the way to ${name}, in ms`).lessThan(
+        away.heldMs + 50
+      )
   }
 }
 
@@ -1163,6 +1398,7 @@ export default defineHarness({
     'src/app/screens/DivisionPracticesScreen.tsx',
     'src/app/components/ScheduleBuildModal.tsx',
     'src/app/screens/SchedulePreviewScreen.tsx',
+    'src/app/components/EasedHolds.tsx',
     'src/app/components/InPlaceFade.tsx',
     'src/app/components/Reveal.tsx',
     'src/app/components/usePinnedHead.native.ts',
@@ -1197,6 +1433,7 @@ export default defineHarness({
     'field-ranks': fieldRanks,
     'practice-steps': practiceSteps,
     'build-window': buildWindow,
+    'reject-game': rejectsGame,
     'build-log-scrolled-up': buildLogScrolledUp,
     'field-manager': fieldManager,
     'preview-turns': previewTurns

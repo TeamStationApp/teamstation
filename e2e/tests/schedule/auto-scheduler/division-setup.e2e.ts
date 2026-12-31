@@ -35,7 +35,7 @@ import {
  * chosen and their numbers set in the grid (# Games, no exhibition games),
  * a second window period from June 1 on the division's own screen, and
  * Field 1 chosen; the early warnings change live as the numbers do, and
- * Build schedule waits until the division with no field of its size is
+ * Build Schedule waits until the division with no field of its size is
  * removed. Two of its teams, flagged exhibition teams through the division,
  * still count among its teams and list under its Exhibition Teams.
  */
@@ -219,7 +219,7 @@ export default defineHarness({
               page,
               `Must fix: ${playoffs} has no chosen field that sets up as 55/80.`
             )
-            expect(await disabled(page, 'Build schedule')).equals(true)
+            expect(await disabled(page, 'Build Schedule')).equals(true)
           }
         },
         m
@@ -230,7 +230,7 @@ export default defineHarness({
         {
           readBack: async () => {
             await gone(page, 'an odd number')
-            expect(await disabled(page, 'Build schedule')).equals(true)
+            expect(await disabled(page, 'Build Schedule')).equals(true)
           }
         },
         m
@@ -255,7 +255,7 @@ export default defineHarness({
         {
           readBack: async () => {
             await gone(page, `${playoffs} has no chosen field`)
-            expect(await disabled(page, 'Build schedule')).equals(false)
+            expect(await disabled(page, 'Build Schedule')).equals(false)
             const { rows } = await sql(
               'select division_ids, field_ids from league_schedule_setups where league_id = $1',
               [ids.gamesLeague]
