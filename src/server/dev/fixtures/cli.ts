@@ -67,6 +67,7 @@ import { runPlaysGame } from './playsGame'
 import { runProductionShape } from './productionShape'
 import { runPushTeam } from './pushTeam'
 import { runRefreshNotices } from './refreshNotices'
+import { runReopenGames } from './reopenGames'
 import { runReplayGames } from './replayGames'
 import { runReplayLeague } from './replayLeague'
 import { runRunLeagues } from './runLeagues'
@@ -159,6 +160,7 @@ export const WORLDS: Record<
   messaging: runMessaging,
   'messaging-dated': runMessagingDated,
   'replay-games': runReplayGames,
+  'reopen-games': runReopenGames,
   'scoring-field': runScoringField,
   'scoring-game': runScoringGame,
   'scoring-preview': runScoringPreview,
