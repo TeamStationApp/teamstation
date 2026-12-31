@@ -66,7 +66,7 @@ import { whyEmpty } from '../events/whyEmpty'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
 import { gameAvailability } from '../games/rosterAvailability'
-import { hasScoringEventsSql } from '../games/scoringActivity'
+import { showsScoringSql } from '../games/scoringActivity'
 import { isWithdrawnKey, publicUserId } from '../games/withdrawn'
 import { publicNames } from '../groups/playerNamePrivacy'
 import {
@@ -622,7 +622,7 @@ export function teamRoutes(
         .selectFrom('games')
         .selectAll()
         .select(resolvedFenceDistance.as('resolved_fence_distance_ft'))
-        .select(hasScoringEventsSql.as('hasScoringEvents'))
+        .select(showsScoringSql.as('hasScoringEvents'))
         .where('id', '=', gameId)
         .executeTakeFirst()
       if (game == null) throw notFound()

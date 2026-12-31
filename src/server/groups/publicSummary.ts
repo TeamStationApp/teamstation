@@ -33,7 +33,7 @@ import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
 import { eventWindow, type ParsedEventList } from '../events/eventListQuery'
 import { gameIsLive } from '../games/gameLive'
-import { hasScoringEventsSql } from '../games/scoringActivity'
+import { showsScoringSql } from '../games/scoringActivity'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
 import { inSchedule, listCounts } from '../routes/divisions'
@@ -279,7 +279,7 @@ export async function publicGames(
       'games.withdrawn_by_team_id',
       'withdrawn.name as withdrawnName'
     ])
-    .select(hasScoringEventsSql.as('hasScoringEvents'))
+    .select(showsScoringSql.as('hasScoringEvents'))
     // Games the Auto-Scheduler took away leave the schedules.
     .where(visibleScheduleGame())
   if (ref.kind === 'team')
