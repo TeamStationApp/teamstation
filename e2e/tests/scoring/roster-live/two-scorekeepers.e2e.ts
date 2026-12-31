@@ -2,7 +2,11 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-import { checkMotion, type MotionReport } from '../../../core/motion'
+import {
+  checkMotion,
+  type MotionPage,
+  type MotionReport
+} from '../../../core/motion'
 import type { NetworkExchange, NetworkLog } from '../../../core/networkLog'
 import { readJson } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
@@ -11,6 +15,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { picturedPage, STRIP_WINDOW } from '../../../rigs/app/motionPage'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
 import { withReader } from '../../../rigs/readerSession'
 import {
@@ -697,14 +702,19 @@ async function judgedThenFilmed(
   walk: (watching: Watching) => Promise<void>
 ): Promise<void> {
   const reports: MotionReport[] = []
-  let watched!: Scorer
+  let watched!: MotionPage
+  /** The browser the strips are drawn in, opened for the first. */
+  let strips: Promise<WebSession> | undefined
   await walk({
     start: async scorer => {
-      watched = scorer
+      watched = picturedPage(scorer.m, async () => {
+        strips ??= ctx.browser(STRIP_WINDOW)
+        return (await strips).m
+      })
       await slowMotion(scorer.page)
     },
     step: async (label, act) => {
-      const check = await checkMotion(watched.page, label, act, {
+      const check = await checkMotion(watched, label, act, {
         dir: ctx.artifact(`motion/${dir}`),
         stripAlways: true,
         maxMs: 6000 * SLOWER,
@@ -718,8 +728,10 @@ async function judgedThenFilmed(
         `      ${label}: ${check.frames} frames, ${check.frameMs.median} ms apart; flags: ${flags.length === 0 ? 'none' : flags.join('; ')}`
       )
       expect(check.changed, `${label} was sampled`).equals(true)
+      expect(check.strip, `${label}: ${check.stripError}`).a('string')
     }
   })
+  await (await strips)?.close()
   expect(
     reports.flatMap(({ label, flags }) =>
       flags.map(flag => `${label}: ${flag.detail}`)
