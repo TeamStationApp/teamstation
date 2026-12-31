@@ -42,6 +42,7 @@ import {
   sectionHeaders,
   showsLine
 } from '../../test/sectionHeadersDom'
+import { steadily } from '../../test/steadyClock'
 import { storedPictures } from '../../test/storedPictures'
 import {
   chooseDateRange,
@@ -3443,37 +3444,43 @@ describe('what comes and goes on a venue', () => {
     }
   })
 
-  it('takes a row out only once it has gone, with its divider', async () => {
-    const restore = preferMotion(false)
-    try {
-      const two = [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
-      const { client, others } = usingClient(
-        venueDetail({ fields: two, rights: waiting() })
-      )
-      await mount(
-        <VenueScreen
-          client={client}
-          venueId="ven_demo"
-          onOpenField={() => undefined}
-          onClaimed={() => undefined}
-        />
-      )
-      await layOutAll()
-      await press('Delete Field 2')
-      await tapText('Delete')
-      await others[0].answer(
-        venueDetail({ fields: [two[0]], rights: waiting() })
-      )
-      // Still drawn, hidden, as it shrinks away.
-      const row = find('Open Field 2')
-      expect(row?.closest('[aria-hidden="true"]') ?? null).not.equals(null)
-      await settle(400)
-      expect(find('Open Field 2')).equals(undefined)
-      expect(find('Open Field 1')).not.equals(undefined)
-    } finally {
-      restore()
-    }
-  })
+  it(
+    'takes a row out only once it has gone, with its divider',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        const two = [
+          venueField(),
+          venueField({ id: 'fld_two', name: 'Field 2' })
+        ]
+        const { client, others } = usingClient(
+          venueDetail({ fields: two, rights: waiting() })
+        )
+        await mount(
+          <VenueScreen
+            client={client}
+            venueId="ven_demo"
+            onOpenField={() => undefined}
+            onClaimed={() => undefined}
+          />
+        )
+        await layOutAll()
+        await press('Delete Field 2')
+        await tapText('Delete')
+        await others[0].answer(
+          venueDetail({ fields: [two[0]], rights: waiting() })
+        )
+        // Still drawn, hidden, as it shrinks away.
+        const row = find('Open Field 2')
+        expect(row?.closest('[aria-hidden="true"]') ?? null).not.equals(null)
+        await settle(400)
+        expect(find('Open Field 2')).equals(undefined)
+        expect(find('Open Field 1')).not.equals(undefined)
+      } finally {
+        restore()
+      }
+    })
+  )
 })
 
 describe('the venue’s rows, dialogs and first load', () => {
@@ -3542,58 +3549,61 @@ describe('the venue’s rows, dialogs and first load', () => {
   const second = venueField({ id: 'fld_two', name: 'Field 2' })
   const other = { ...REQUEST, id: 'vcl_c', leagueName: 'Demo League C' }
 
-  it('takes a decided request, a withdrawn claim and a removed owner out as rows', async () => {
-    const restore = preferMotion(false)
-    try {
-      const owners = ['a', 'd'].map(league => ({
-        claimId: `vcl_${league}`,
-        leagueId: `lea_${league}`,
-        name: `Demo League ${league.toUpperCase()}`
-      }))
-      const mine = { ...REQUEST, id: 'vcl_m', leagueName: 'Demo League M' }
-      const venue = venueDetail({
-        fields: [venueField()],
-        owners,
-        claims: [REQUEST, other, mine],
-        rights: {
-          ...owner(),
-          leaveClaimIds: ['vcl_m'],
-          canRemoveOwners: true,
-          decidableClaimIds: ['vcl_b', 'vcl_c']
+  it(
+    'takes a decided request, a withdrawn claim and a removed owner out as rows',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        const owners = ['a', 'd'].map(league => ({
+          claimId: `vcl_${league}`,
+          leagueId: `lea_${league}`,
+          name: `Demo League ${league.toUpperCase()}`
+        }))
+        const mine = { ...REQUEST, id: 'vcl_m', leagueName: 'Demo League M' }
+        const venue = venueDetail({
+          fields: [venueField()],
+          owners,
+          claims: [REQUEST, other, mine],
+          rights: {
+            ...owner(),
+            leaveClaimIds: ['vcl_m'],
+            canRemoveOwners: true,
+            decidableClaimIds: ['vcl_b', 'vcl_c']
+          }
+        })
+        const rig = await show(venue)
+        await layOutAll()
+        const leaves = async (label: string, stays: string): Promise<void> => {
+          expect(gone(label), label).equals(true)
+          expect(gone(stays), stays).equals(false)
+          await settle(400)
+          expect(find(label), label).equals(undefined)
+          expect(find(stays), stays).not.equals(undefined)
         }
-      })
-      const rig = await show(venue)
-      await layOutAll()
-      const leaves = async (label: string, stays: string): Promise<void> => {
-        expect(gone(label), label).equals(true)
-        expect(gone(stays), stays).equals(false)
-        await settle(400)
-        expect(find(label), label).equals(undefined)
-        expect(find(stays), stays).not.equals(undefined)
+        await press('Decline Demo League B')
+        const declined = { ...venue, claims: [other, mine] }
+        await rig.writes[0].answer(declined)
+        await leaves('Decline Demo League B', 'Decline Demo League C')
+        await press('Withdraw Demo League M')
+        await tapText('Withdraw')
+        const withdrawn = { ...declined, claims: [other] }
+        await rig.writes[1].answer(withdrawn)
+        await leaves('Withdraw Demo League M', 'Remove Demo League D')
+        await animationsEnd()
+        await press('Remove Demo League D')
+        await tapText('Remove')
+        await rig.writes[2].answer({ ...withdrawn, owners: [owners[0]] })
+        await leaves('Remove Demo League D', 'Remove Demo League A')
+        expect(rig.writes.map(write => write.args[0])).deep.equals([
+          'decideVenueClaim',
+          'endVenueClaim',
+          'endVenueClaim'
+        ])
+      } finally {
+        restore()
       }
-      await press('Decline Demo League B')
-      const declined = { ...venue, claims: [other, mine] }
-      await rig.writes[0].answer(declined)
-      await leaves('Decline Demo League B', 'Decline Demo League C')
-      await press('Withdraw Demo League M')
-      await tapText('Withdraw')
-      const withdrawn = { ...declined, claims: [other] }
-      await rig.writes[1].answer(withdrawn)
-      await leaves('Withdraw Demo League M', 'Remove Demo League D')
-      await animationsEnd()
-      await press('Remove Demo League D')
-      await tapText('Remove')
-      await rig.writes[2].answer({ ...withdrawn, owners: [owners[0]] })
-      await leaves('Remove Demo League D', 'Remove Demo League A')
-      expect(rig.writes.map(write => write.args[0])).deep.equals([
-        'decideVenueClaim',
-        'endVenueClaim',
-        'endVenueClaim'
-      ])
-    } finally {
-      restore()
-    }
-  })
+    })
+  )
 
   it('crosses a field’s chevron to its switch and Delete as a second joins, and back', async () => {
     const venue = venueDetail({

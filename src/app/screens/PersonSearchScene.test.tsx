@@ -16,6 +16,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { measureBoxes } from '../../test/measureBoxes'
+import { steadily } from '../../test/steadyClock'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { Modal } from '../components/Modal'
 import {
@@ -167,23 +168,26 @@ describe('a scene that finds somebody', function () {
     expect(text()).includes('Searching needs a connection.')
   })
 
-  it('cross-fades its title and its list with a form, both ways', async function () {
-    const people = found({ rows: ['Mookie Betts'] })
-    await redraw(search(people))
-    expect(states().slice(0, 2)).deep.equals(['Add Player', 'search'])
-    await redraw(
-      search(people, { title: 'Add to Roster', form: <Text>Jersey</Text> })
-    )
-    expect(states().slice(0, 2)).deep.equals(['Add to Roster', 'form'])
-    await settle()
-    expect(text()).includes('Jersey')
-    expect(text()).not.includes('Mookie Betts')
-    await redraw(search(people))
-    expect(states().slice(0, 2)).deep.equals(['Add Player', 'search'])
-    await settle()
-    expect(text()).includes('Mookie Betts')
-    expect(text()).not.includes('Jersey')
-  })
+  it(
+    'cross-fades its title and its list with a form, both ways',
+    steadily(async function () {
+      const people = found({ rows: ['Mookie Betts'] })
+      await redraw(search(people))
+      expect(states().slice(0, 2)).deep.equals(['Add Player', 'search'])
+      await redraw(
+        search(people, { title: 'Add to Roster', form: <Text>Jersey</Text> })
+      )
+      expect(states().slice(0, 2)).deep.equals(['Add to Roster', 'form'])
+      await settle()
+      expect(text()).includes('Jersey')
+      expect(text()).not.includes('Mookie Betts')
+      await redraw(search(people))
+      expect(states().slice(0, 2)).deep.equals(['Add Player', 'search'])
+      await settle()
+      expect(text()).includes('Mookie Betts')
+      expect(text()).not.includes('Jersey')
+    })
+  )
 
   it('stands its notice above the dock on a phone, and at the foot in a browser', async function () {
     const notice = { id: 1, message: 'Added Mookie B' }
