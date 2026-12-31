@@ -644,6 +644,40 @@ describe('Roster tab motion', function () {
     })
   })
 
+  it('fades out each line of a card that changed, and no line that did not', async function () {
+    const was = row(1, '1')
+    const all = (first: EditRosterRow): EditRosterRow[] => [first, row(2, '2')]
+    await draw(false, { rows: all(was), onEdit: () => undefined })
+    /** The words on their way out of the two cards. */
+    const leaving = (): string[] =>
+      [
+        ...document.querySelectorAll(
+          '[data-testid="Edit roster players"] [aria-hidden="true"]'
+        )
+      ]
+        .map(each => each.textContent ?? '')
+        .filter(text => text !== '')
+    const hands = 'B:S · T:L · P · SS · CF'
+    const cases: Array<[Partial<EditRosterRow>, string[]]> = [
+      [{}, []],
+      [{ jersey: '77' }, ['#1']],
+      [{ name: 'Shohei Ohtani' }, ['Mookie Betts']],
+      [{ bats: 'left' }, [hands]],
+      [{ throws: 'right' }, [hands]],
+      [{ positions: ['P'] }, [hands]],
+      [{ name: 'Shohei Ohtani', bats: 'left' }, ['Mookie Betts', hands]]
+    ]
+    for (const [more, words] of cases) {
+      await update({ rows: all(was) })
+      await pass(400)
+      expect(leaving()).deep.equals([])
+      await update({ rows: all({ ...was, ...more }) })
+      expect(leaving(), JSON.stringify(more)).deep.equals(words)
+      await pass(400)
+      expect(leaving()).deep.equals([])
+    }
+  })
+
   it('draws the rows a read brings at their full height while a scroll position waits', async function () {
     const list = (): Element =>
       document.querySelector('[data-testid="Edit roster players"]')!

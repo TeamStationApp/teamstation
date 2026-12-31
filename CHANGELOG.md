@@ -18,6 +18,7 @@
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
 - changed: Tests: the tests of watching several cameras together move their own clock instead of waiting on the machine's, so the longest unit test file takes seconds instead of twelve minutes
 - changed: Tests: the tests of watching several cameras together also catch seven faults they used to miss, such as every angle stopping when another app pauses one
+- changed: While scoring, the other team's lineup stays up to date in an open Set Team Rosters, and the warning that someone else edited the roster shows only for a team you changed
 - fixed: While scoring, Save Rosters changes only the team you edited, so a lineup someone else has just saved for the other team is kept
 - fixed: On Android, tapping back into Add People's Search users with a name still in it shows the accounts found again, under the field, without typing another letter
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost

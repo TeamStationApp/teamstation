@@ -2,6 +2,7 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import { checkMotion, type MotionReport } from '../../../core/motion'
 import type { NetworkExchange, NetworkLog } from '../../../core/networkLog'
 import { readJson } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
@@ -12,8 +13,20 @@ import {
 } from '../../../core/spec'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
 import { withReader } from '../../../rigs/readerSession'
-import { dragLineupRow } from '../../../rigs/rosterDrag'
+import {
+  centreOf,
+  dragLineupRow,
+  pointer,
+  pointerMove
+} from '../../../rigs/rosterDrag'
 import { scenarioState } from '../../../rigs/scenarioState'
+import {
+  rest,
+  SLOWER,
+  slowMotion,
+  startFilm
+} from '../../../rigs/scoring/motionSteps'
+import { overrideBases } from '../../../rigs/scoring/port/runner-outs'
 
 /* The functions puppeteer runs in the page are transpiled by sucrase, which
    turns ?. and ?? into helpers the page does not have. */
@@ -31,7 +44,10 @@ import { scenarioState } from '../../../rigs/scenarioState'
  * saved last: the later creation time wins on both screens.
  *
  * Two people who change different teams at once keep both lineups, whether or
- * not the one who saves last has heard of the other's save.
+ * not the one who saves last has heard of the other's save. The editor of the
+ * one still changing his team shows the other team as it is saved, with no
+ * warning, and each change of it eases: judged frame by frame, then filmed on
+ * games of their own.
  */
 const WIDTH = 402
 const HEIGHT = 874
@@ -41,6 +57,11 @@ interface Edges {
   bottom: number
   height: number
 }
+/** A card of Choose Next Batter, and not the prompt over the field. */
+const NEXT_BATTER =
+  '[aria-label^="Next batter "]:not([aria-label^="Next batter is"])'
+const CHOOSE_ANOTHER =
+  'Choose a next batter in the lineup who is not already on base.'
 const BANNER =
   'Someone else edited this roster. Saving may overwrite their changes. Cancel takes theirs.'
 
@@ -71,6 +92,8 @@ const HOSTS = [
 /** The game, and the scorekeeper's API token for reading it back. */
 interface Game {
   gameId: string
+  /** Both sides' players, as the world lists them in JSON. */
+  players: string
   token: () => Promise<string>
 }
 
@@ -81,6 +104,7 @@ async function lineupGame(ctx: HarnessContext): Promise<Game> {
   let token: string | undefined
   return {
     gameId: world.ids.game,
+    players: world.ids.players,
     token: async () => {
       if (token == null) {
         const { signInTestAccount } =
@@ -312,6 +336,131 @@ class Scorer {
     )
   }
 
+  /** A lineup row or bench card, by the player its drag grip names. */
+  private card(name: string): string {
+    return `[data-roster-player]:has([aria-label="Drag ${name}"])`
+  }
+
+  /**
+   * Lifts a card from where `source` is drawn, takes it over `target` and
+   * holds it there: the function answered drops it.
+   */
+  async lift(source: string, target: string): Promise<() => Promise<void>> {
+    const from = await centreOf(this.page, source)
+    await pointer(this.m, 'move', from)
+    await pointer(this.m, 'down', from)
+    await this.page
+      .waitForSelector('[data-testid="Roster dragged card"]', {
+        timeout: 10000
+      })
+      .catch(async () => {
+        // A fielder lifts as he is moved, with no hold.
+        await pointerMove(this.m, from, { x: from.x + 20, y: from.y }, 2)
+        await this.page.waitForSelector('[data-testid="Roster dragged card"]')
+      })
+    await this.m.waitForAnimationToEnd()
+    const to = await centreOf(this.page, target)
+    await pointerMove(this.m, from, to, 4)
+    await rest(300)
+    return async () => {
+      await pointer(this.m, 'up', to)
+    }
+  }
+
+  /** Lifts one batter's or bench player's card onto a batter's row. */
+  async liftOnto(name: string, row: number): Promise<() => Promise<void>> {
+    return await this.lift(
+      this.card(name),
+      `[data-roster-target="lineup-${row}"]`
+    )
+  }
+
+  /** Puts these words in a field, over what it holds. */
+  async fill(label: string, value: string): Promise<void> {
+    const css = `[aria-label="${label}"]`
+    await this.page.waitForSelector(css)
+    await this.page.$eval(
+      css,
+      (node, value) => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          'value'
+        )!.set!.call(node, value)
+        node.dispatchEvent(new Event('input', { bubbles: true }))
+      },
+      value
+    )
+  }
+
+  /** The cards of Choose Next Batter that are not on their way out. */
+  async nextBatters(): Promise<string[]> {
+    return await this.page.$$eval(NEXT_BATTER, nodes =>
+      nodes
+        .filter(node => node.closest('[aria-hidden="true"]') == null)
+        .map(node =>
+          String(node.getAttribute('aria-label')).slice('Next batter '.length)
+        )
+    )
+  }
+
+  /** Waits for a player's card on the Roster tab to say these words. */
+  async waitCard(starts: string, words: string): Promise<void> {
+    await this.page.waitForFunction(
+      (starts: string, words: string) => {
+        const node = document.querySelector(`[aria-label^="${starts}"]`)
+        return node != null && String(node.textContent).includes(words)
+      },
+      { timeout: 15000 },
+      starts,
+      words
+    )
+  }
+
+  /** Opens a player of the Roster tab, by how his card's label starts. */
+  async tapCard(starts: string): Promise<void> {
+    const css = `[aria-label^="${starts}"][aria-label$="edit settings"]`
+    await this.page.waitForSelector(css)
+    await this.page.$eval(css, node => {
+      node.scrollIntoView({ block: 'center' })
+    })
+    await this.m.waitForAnimationToEnd()
+    await this.m.tapOn({ css, timeout: 15000 })
+  }
+
+  /** Waits for these words to show, or to be gone. */
+  async waitText(words: string, there: boolean): Promise<void> {
+    await this.page.waitForFunction(
+      (words: string, there: boolean) =>
+        String(document.body.textContent).includes(words) === there,
+      { timeout: 15000 },
+      words,
+      there
+    )
+  }
+
+  /** The id of the player at a position on the Defense tab, null when empty. */
+  async fielder(position: string): Promise<string | null> {
+    return await this.page.$eval(
+      `[data-roster-target="defense-${position}"]`,
+      node => node.getAttribute('data-roster-player')
+    )
+  }
+
+  async waitFielder(position: string, id: string | null): Promise<void> {
+    await this.page.waitForFunction(
+      (position: string, id: string | null) => {
+        const node = document.querySelector(
+          `[data-roster-target="defense-${position}"]`
+        )
+        if (node == null) return false
+        return node.getAttribute('data-roster-player') === id
+      },
+      { timeout: 15000 },
+      position,
+      id
+    )
+  }
+
   /** The roster sheet's editor is up, with no spinner in its place. */
   async editorShownWithin(ms: number): Promise<number> {
     const started = Date.now()
@@ -526,6 +675,497 @@ async function bothKept(ctx: HarnessContext, offline: boolean): Promise<void> {
   }
 }
 
+/** Makes one change on the page watched, and watches it to its end. */
+type Watch = (label: string, act: () => Promise<unknown>) => Promise<void>
+
+/** How a walk is watched: judged frame by frame, or filmed. */
+interface Watching {
+  /** Before the page watched makes its first change. */
+  start: (scorer: Scorer) => Promise<void>
+  step: Watch
+}
+
+/**
+ * A walk twice, on games of its own each time, since a filmed page draws
+ * fewer frames: first every change judged frame by frame, with a strip of its
+ * frames kept in `motion/<dir>`, then filmed as the artifact `film`. The
+ * judged walk goes on past a flag, and fails at its end naming them all.
+ */
+async function judgedThenFilmed(
+  ctx: HarnessContext,
+  { dir, film }: { dir: string; film: string },
+  walk: (watching: Watching) => Promise<void>
+): Promise<void> {
+  const reports: MotionReport[] = []
+  let watched!: Scorer
+  await walk({
+    start: async scorer => {
+      watched = scorer
+      await slowMotion(scorer.page)
+    },
+    step: async (label, act) => {
+      const check = await checkMotion(watched.page, label, act, {
+        dir: ctx.artifact(`motion/${dir}`),
+        stripAlways: true,
+        maxMs: 6000 * SLOWER,
+        // The unseen box a card is dropped on, which stands in the card's new
+        // place at once, and a modal's own unnamed box.
+        ignore: [/^Reorder /, '[dialog]']
+      })
+      reports.push(check)
+      const flags = check.flags.map(flag => `${flag.kind} ${flag.detail}`)
+      log(
+        `      ${label}: ${check.frames} frames, ${check.frameMs.median} ms apart; flags: ${flags.length === 0 ? 'none' : flags.join('; ')}`
+      )
+      expect(check.changed, `${label} was sampled`).equals(true)
+    }
+  })
+  expect(
+    reports.flatMap(({ label, flags }) =>
+      flags.map(flag => `${label}: ${flag.detail}`)
+    ),
+    'flagged motion'
+  ).deep.equals([])
+  let stop = async (): Promise<void> => undefined
+  try {
+    await walk({
+      start: async scorer => {
+        stop = await startFilm(ctx, scorer.m, film)
+        await rest()
+      },
+      step: async (_label, act) => {
+        await act()
+        await rest(1200)
+      }
+    })
+  } finally {
+    await stop()
+  }
+}
+
+/** A game-only player on the hosts, through the API. */
+async function hostGuest(ctx: HarnessContext, game: Game): Promise<void> {
+  const answer = await fetch(
+    `${ctx.stack.origin}/api/v1/games/${game.gameId}/guest-players`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${await game.token()}`,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({
+        side: 'home',
+        firstName: 'Ichiro',
+        lastName: 'Suzuki',
+        jersey: '51',
+        positions: [],
+        bats: 'left',
+        throws: 'right'
+      })
+    }
+  )
+  expect(answer.status, 'the guest made').equals(201)
+}
+
+/**
+ * B has a batter out of the visitors' order, unsaved, and watches the hosts'
+ * tabs while A saves one change of the hosts at a time.
+ */
+async function otherTeamWalk(
+  ctx: HarnessContext,
+  { start, step }: Watching
+): Promise<void> {
+  const game = await lineupGame(ctx)
+  await hostGuest(ctx, game)
+  const [a, b] = await scorers(ctx, 'bodies')
+  try {
+    await a.scoreGame(game.gameId)
+    await b.scoreGame(game.gameId)
+    await b.openRosters()
+    await b.waitLineup(VISITORS)
+    await b.tap('Remove Valdez')
+    const away = VISITORS.slice(0, -1)
+    await b.waitLineup(away)
+    await b.teamLineup('Home', HOSTS)
+    await b.settled()
+    /**
+     * One change of A's, made in an editor of its own and saved while B's
+     * page is watched: B shows it, unwarned, his own change still staged.
+     */
+    const theirs = async (
+      label: string,
+      tab: 'Lineup' | 'Defense' | 'Roster',
+      change: () => Promise<void>,
+      seen: () => Promise<void>
+    ): Promise<void> => {
+      await a.openRosters()
+      await a.tap('Home Team', 'tab')
+      await a.tap(tab, 'tab')
+      await a.m.waitForAnimationToEnd()
+      await change()
+      await a.m.waitForAnimationToEnd()
+      await step(label, async () => {
+        await a.saveShownWithin(5000)
+        await seen()
+      })
+      await a.waitSaved()
+      expect(await b.banner(), `${label}: B's notice`).equals(null)
+      expect(await b.saveDisabled(), `${label}: B's Save`).equals(false)
+    }
+    let home = [...HOSTS]
+    const lineupIs = (next: string[]) => async () => {
+      home = next
+      await b.waitLineup(next)
+    }
+    await start(b)
+    await theirs(
+      'the leadoff batter moves to third',
+      'Lineup',
+      async () => {
+        await a.dragAfter(0, 2)
+      },
+      lineupIs(['Lindor', 'Alonso', 'Ohtani', ...HOSTS.slice(3)])
+    )
+    log(`      B's Home tab shows ${home.join(', ')}`)
+    await b.shot('other-team-tab.png')
+    const without = home.filter(name => name !== 'Nimmo')
+    await theirs(
+      'a batter is removed',
+      'Lineup',
+      async () => {
+        await a.tap('Remove Nimmo')
+      },
+      lineupIs(without)
+    )
+    await theirs(
+      'he is added back',
+      'Lineup',
+      async () => {
+        await a.tap('Add Nimmo to Lineup')
+      },
+      lineupIs([...without, 'Nimmo'])
+    )
+    const guest = 'Ichiro S'
+    const batting = async (): Promise<string[]> => await a.lineup()
+    let withGuest: string[] = []
+    await theirs(
+      'the guest joins the order',
+      'Lineup',
+      async () => {
+        await a.tap(`Add ${guest} to Lineup`)
+        withGuest = await batting()
+      },
+      async () => {
+        await lineupIs(withGuest)()
+      }
+    )
+    const last = `[data-roster-target="lineup-${withGuest.length - 1}"]`
+    await b.page.$eval(last, node => {
+      node.scrollIntoView({ block: 'center' })
+    })
+    await theirs(
+      'the guest’s jersey number is corrected',
+      'Roster',
+      async () => {
+        await a.tapCard(guest)
+        await a.fill('Jersey Number', '31')
+        await a.tap('Save Player')
+        await a.waitCard(guest, '#31')
+      },
+      async () => {
+        await b.page.waitForFunction(
+          (css: string) =>
+            String(document.querySelector(css)!.textContent).includes('#31'),
+          { timeout: 15000 },
+          last
+        )
+      }
+    )
+    await b.tap('Defense', 'tab')
+    await b.page.waitForSelector('[data-roster-target="defense-SS"]')
+    await b.m.waitForAnimationToEnd()
+    const short = await b.fielder('SS')
+    const second = await b.fielder('2B')
+    await theirs(
+      'two fielders swap',
+      'Defense',
+      async () => {
+        await (
+          await a.lift(
+            '[data-roster-target="defense-SS"]',
+            '[data-roster-target="defense-2B"]'
+          )
+        )()
+        await a.waitFielder('2B', short)
+      },
+      async () => {
+        await b.waitFielder('2B', short)
+        await b.waitFielder('SS', second)
+      }
+    )
+    const { home: hosts } = JSON.parse(game.players) as {
+      home: Array<{ gumboId: number; name: string }>
+    }
+    const soto = String(hosts.find(({ name }) => name === 'Soto')!.gumboId)
+    await theirs(
+      'a bench player takes the field',
+      'Defense',
+      async () => {
+        await (
+          await a.lift(
+            `[data-testid="Defense roster grid"] [data-roster-player="${soto}"]`,
+            '[data-roster-target="defense-RF"]'
+          )
+        )()
+        await a.waitFielder('RF', soto)
+      },
+      async () => {
+        await b.waitFielder('RF', soto)
+      }
+    )
+    await b.tap('Roster', 'tab')
+    await b.page.waitForSelector('[aria-label="Create Player"]')
+    await b.page.$eval('[aria-label="Create Player"]', node => {
+      node.scrollIntoView({ block: 'end' })
+    })
+    await b.m.waitForAnimationToEnd()
+    const made = 'HOSTS A'
+    await theirs(
+      'a game-only player is added',
+      'Roster',
+      async () => {
+        await a.tap('Create Player')
+        await a.tap('Create Placeholder Player')
+        await a.tap('Create')
+        await a.waitCard(made, 'Game-only player')
+      },
+      async () => {
+        await b.waitCard(made, 'Game-only player')
+      }
+    )
+    await b.page.$eval(`[aria-label^="${made}"]`, node => {
+      node.scrollIntoView({ block: 'center' })
+    })
+    await theirs(
+      'his bats and positions are corrected',
+      'Roster',
+      async () => {
+        await a.tapCard(made)
+        await a.tap('Bats S')
+        await a.tap('Player position SS')
+        await a.tap('Save Player')
+        await a.waitCard(made, 'B:S')
+      },
+      async () => {
+        await b.waitCard(made, 'B:S')
+      }
+    )
+    // His own change is still staged, and an edit of theirs starts from A's.
+    await b.teamLineup('Away', away)
+    await b.teamLineup('Home', home)
+    await b.dragAfter(0, 2)
+    const both = await b.lineup()
+    expect(both).deep.equals([home[1], home[2], home[0], ...home.slice(3)])
+    expect(await b.banner()).equals(null)
+    await b.saveShownWithin(5000)
+    await b.waitSaved()
+    const stored = await storedOrders(ctx, game)
+    log(`      stored away ${stored.away.join(', ')}`)
+    log(`      stored home ${stored.home.join(', ')}`)
+    expect(stored.away).deep.equals(away)
+    expect(stored.home).deep.equals(both)
+  } finally {
+    await a.session.close()
+    await b.session.close()
+  }
+}
+
+/**
+ * The visitors wait for a next batter, the one due being on base. B changes
+ * their order under Choose Next Batter; then, with only the hosts changed on
+ * his page, A names the batter.
+ */
+async function nextBatterWalk(
+  ctx: HarnessContext,
+  { start, step }: Watching
+): Promise<void> {
+  const game = await lineupGame(ctx)
+  const [a, b] = await scorers(ctx, 'bodies')
+  try {
+    await a.scoreGame(game.gameId)
+    await overrideBases(
+      {
+        page: a.page,
+        press: async (css: string) => {
+          await a.page.waitForSelector(css)
+          await a.m.tapOn({ css, timeout: 15000 })
+        }
+      },
+      [['First base', 'Altuve']]
+    )
+    for (let strike = 0; strike < 3; strike++)
+      await a.tapEnabled('Called Strike')
+    const waiting = '[aria-label^="Next batter is on base."]'
+    await a.page.waitForSelector(waiting)
+    await a.waitSaved()
+    await b.scoreGame(game.gameId)
+    await b.page.waitForSelector(waiting)
+    await b.openRosters()
+    await b.waitLineup(VISITORS)
+    expect(await b.nextBatters()).deep.equals(VISITORS)
+    await b.tap('Next batter Bregman')
+    await b.m.waitForAnimationToEnd()
+    await start(b)
+    const swapped = (names: string[], one: number, two: number): string[] =>
+      names.map((name, at) =>
+        at === one ? names[two] : at === two ? names[one] : name
+      )
+    // Fourth and fifth, who swap.
+    const mine = swapped(VISITORS, 3, 4)
+    const drop = await b.liftOnto('Alvarez', 4)
+    await step('a batter dropped on another swaps with him', async () => {
+      await drop()
+      await b.waitLineup(mine)
+    })
+    expect(await b.nextBatters()).deep.equals(mine)
+    // A bench player in the place of the batter chosen.
+    const replace = await b.liftOnto('Betts', 2)
+    const with3rd = mine.map(name => (name === 'Bregman' ? 'Betts' : name))
+    await step('a bench player takes the chosen batter’s place', async () => {
+      await replace()
+      await b.waitLineup(with3rd)
+      await b.waitText(CHOOSE_ANOTHER, true)
+    })
+    expect(await b.nextBatters()).deep.equals(with3rd)
+    expect(await b.saveDisabled()).equals(true)
+    await b.tap('Cancel')
+    await b.waitLineup(VISITORS)
+    await b.waitText(CHOOSE_ANOTHER, false)
+    // Now only the hosts are changed here.
+    await b.teamLineup('Home', HOSTS)
+    await (
+      await b.liftOnto('Nimmo', 4)
+    )()
+    const hosts = swapped(HOSTS, 3, 4)
+    await b.waitLineup(hosts)
+    expect(await b.nextBatters()).deep.equals(VISITORS)
+    await a.openRosters()
+    await a.waitLineup(VISITORS)
+    await a.tap('Next batter Bregman')
+    await (
+      await a.liftOnto('Alvarez', 4)
+    )()
+    await a.waitLineup(mine)
+    await a.m.waitForAnimationToEnd()
+    await b.m.waitForAnimationToEnd()
+    await step('another person’s save names the batter', async () => {
+      await a.saveShownWithin(5000)
+      await b.page.waitForSelector(NEXT_BATTER, {
+        hidden: true,
+        timeout: 15000
+      })
+    })
+    await a.waitSaved()
+    expect(await b.nextBatters()).deep.equals([])
+    expect(await b.banner()).equals(null)
+    expect(await b.lineup()).deep.equals(hosts)
+    expect(await b.saveDisabled()).equals(false)
+    await b.saveShownWithin(5000)
+    await b.waitSaved()
+    const stored = await storedOrders(ctx, game)
+    log(`      stored away ${stored.away.join(', ')}`)
+    log(`      stored home ${stored.home.join(', ')}`)
+    expect(stored).deep.equals({ away: mine, home: hosts })
+    expect(await b.scoreboard()).includes('Bregman')
+  } finally {
+    await a.session.close()
+    await b.session.close()
+  }
+}
+
+/**
+ * A has a batter of the visitors out of the lineup, unsaved, as B saves a new
+ * order for them: A is warned over the sheet, which stays as it was, and
+ * Cancel takes B's order.
+ */
+async function sameTeamWalk(
+  ctx: HarnessContext,
+  { start, step }: Watching
+): Promise<void> {
+  const fixture = await lineupGame(ctx)
+  const [a, b] = await scorers(ctx)
+  try {
+    await a.scoreGame(fixture.gameId)
+    await b.scoreGame(fixture.gameId)
+    expect(await a.page.$('[aria-label="Undo Last play"]')).equals(null)
+    await a.openRosters()
+    // A stages a change of his own: Maldonado out of the lineup.
+    await a.tap('Remove Maldonado')
+    const mine = await a.lineup()
+    expect(mine).not.includes('Maldonado')
+    expect(await a.saveDisabled()).equals(false)
+    // The sheet's box and its footer's, before the notice comes.
+    const still = await a.sheetBoxes()
+    await b.openRosters()
+    await b.dragAfter(0, 2)
+    const theirs = await b.lineup()
+    await start(a)
+    await step('the notice slides in over the sheet', async () => {
+      await b.saveShownWithin(5000)
+      await a.page.waitForSelector('[data-testid="scoringNotice"]', {
+        timeout: 15000
+      })
+    })
+    await b.waitSaved()
+    expect(await a.banner()).equals(BANNER)
+    expect(await a.lineup()).deep.equals(mine)
+    expect(await a.saveDisabled()).equals(false)
+    // The warning is the yellow notice strip, full width at the bottom.
+    const bar = await a.page.$eval('[data-testid="scoringNotice"]', node => ({
+      bottom: node.getBoundingClientRect().bottom,
+      width: node.getBoundingClientRect().width,
+      fill: getComputedStyle(node).backgroundColor
+    }))
+    expect(bar.bottom).closeTo(HEIGHT, 1)
+    expect(bar.width).equals(WIDTH)
+    expect(bar.fill).equals('rgb(255, 211, 77)')
+    // The notice lies over the sheet's bottom: nothing under it moved or
+    // resized, and the footer bar ends at or above the notice's top.
+    const over = await a.sheetBoxes()
+    for (const key of ['sheet', 'bar'] as const)
+      for (const edge of ['top', 'bottom', 'height'] as const)
+        expect(over[key][edge], `${key} ${edge}`).closeTo(still[key][edge], 1)
+    const noticeTop = await a.page.$eval(
+      '[data-testid="scoringNotice"]',
+      node => node.getBoundingClientRect().top
+    )
+    expect(over.bar.bottom).at.most(noticeTop + 1)
+    await a.shot('roster-conflict-banner.png')
+    // Cancel drops his change and leaves the sheet open, on theirs.
+    await step('the notice slides away as Cancel takes theirs', async () => {
+      await a.tap('Cancel')
+      await a.waitLineup(theirs)
+      await a.page.waitForSelector('[data-testid="scoringNotice"]', {
+        hidden: true
+      })
+    })
+    expect(await a.saveDisabled()).equals(true)
+    await a.back()
+    // The scoring screen behind took theirs up, with no page reload: their
+    // change is the one step it can take back.
+    await a.page.waitForSelector('[aria-label="Undo Last play"]', {
+      timeout: 15000
+    })
+    await a.openRosters()
+    expect(await a.lineup()).deep.equals(theirs)
+    expect(await a.banner()).equals(null)
+    await a.tap('Back')
+  } finally {
+    await a.session.close()
+    await b.session.close()
+  }
+}
+
 /** Runs a scenario with its log kept in the run directory. */
 function logged(
   name: string,
@@ -571,7 +1211,7 @@ export default defineHarness({
   apps: [],
   secrets: [],
   costUsd: 0,
-  minutes: 25,
+  minutes: 40,
   guards: [],
   // L4 sets and clears `api-hang` itself, as setup.
   faults: [],
@@ -603,77 +1243,13 @@ export default defineHarness({
     'warns-over-staged-changes': logged(
       'warns-over-staged-changes',
       async ctx => {
-        const fixture = await lineupGame(ctx)
-        const [a, b] = await scorers(ctx)
-        await a.scoreGame(fixture.gameId)
-        await b.scoreGame(fixture.gameId)
-        expect(await a.page.$('[aria-label="Undo Last play"]')).equals(null)
-        await a.openRosters()
-        // A stages a change of his own: Maldonado out of the lineup.
-        await a.tap('Remove Maldonado')
-        const mine = await a.lineup()
-        expect(mine).not.includes('Maldonado')
-        expect(await a.saveDisabled()).equals(false)
-        // The sheet's box and its footer's, before the notice comes.
-        const still = await a.sheetBoxes()
-        await b.openRosters()
-        await b.dragAfter(0, 2)
-        const theirs = await b.lineup()
-        await b.tapEnabled('Save Rosters')
-        await b.page.waitForSelector('[aria-label="Save Rosters"]', {
-          hidden: true
-        })
-        await b.waitSaved()
-        await a.page.waitForSelector('[data-testid="scoringNotice"]', {
-          timeout: 15000
-        })
-        expect(await a.banner()).equals(BANNER)
-        expect(await a.lineup()).deep.equals(mine)
-        expect(await a.saveDisabled()).equals(false)
-        // The warning is the yellow notice strip, full width at the bottom.
-        const bar = await a.page.$eval(
-          '[data-testid="scoringNotice"]',
-          node => ({
-            bottom: node.getBoundingClientRect().bottom,
-            width: node.getBoundingClientRect().width,
-            fill: getComputedStyle(node).backgroundColor
-          })
+        await judgedThenFilmed(
+          ctx,
+          { dir: 'same-team-notice', film: 'same-team-notice.mp4' },
+          async watching => {
+            await sameTeamWalk(ctx, watching)
+          }
         )
-        expect(bar.bottom).closeTo(HEIGHT, 1)
-        expect(bar.width).equals(WIDTH)
-        expect(bar.fill).equals('rgb(255, 211, 77)')
-        // The notice lies over the sheet's bottom: nothing under it moved or
-        // resized, and the footer bar ends at or above the notice's top.
-        const over = await a.sheetBoxes()
-        for (const key of ['sheet', 'bar'] as const)
-          for (const edge of ['top', 'bottom', 'height'] as const)
-            expect(over[key][edge], `${key} ${edge}`).closeTo(
-              still[key][edge],
-              1
-            )
-        const noticeTop = await a.page.$eval(
-          '[data-testid="scoringNotice"]',
-          node => node.getBoundingClientRect().top
-        )
-        expect(over.bar.bottom).at.most(noticeTop + 1)
-        await a.shot('roster-conflict-banner.png')
-        // Cancel drops his change and leaves the sheet open, on theirs.
-        await a.tap('Cancel')
-        await a.waitLineup(theirs)
-        await a.page.waitForSelector('[data-testid="scoringNotice"]', {
-          hidden: true
-        })
-        expect(await a.saveDisabled()).equals(true)
-        await a.back()
-        // The scoring screen behind took theirs up, with no page reload: their
-        // change is the one step it can take back.
-        await a.page.waitForSelector('[aria-label="Undo Last play"]', {
-          timeout: 15000
-        })
-        await a.openRosters()
-        expect(await a.lineup()).deep.equals(theirs)
-        expect(await a.banner()).equals(null)
-        await a.tap('Back')
       }
     ),
     'different-teams-both-kept': logged(
@@ -683,6 +1259,22 @@ export default defineHarness({
         await bothKept(ctx, true)
       }
     ),
+    'other-team-shown-live': logged('other-team-shown-live', async ctx => {
+      await judgedThenFilmed(
+        ctx,
+        { dir: 'other-team', film: 'other-team-follows.mp4' },
+        async watching => {
+          await otherTeamWalk(ctx, watching)
+        }
+      )
+      await judgedThenFilmed(
+        ctx,
+        { dir: 'other-team', film: 'next-batter-follows.mp4' },
+        async watching => {
+          await nextBatterWalk(ctx, watching)
+        }
+      )
+    }),
     'other-pitch-within-3s': logged('other-pitch-within-3s', async ctx => {
       const fixture = await lineupGame(ctx)
       const [a, b] = await scorers(ctx)

@@ -158,6 +158,11 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   // keyboard is let go, as Escape lets it go, and its insertion line goes.
   if (props.onReorder == null && grab != null) setGrab(undefined)
   if (props.onDropPlayer == null && hover !== false) setHover(false)
+  const grabbed = grab != null
+  useEffect(
+    () => (grabbed ? engine.grab(source) : undefined),
+    [engine, source, grabbed]
+  )
   // A keyboard drop moves no card before it, unlike a pointer drag, which
   // has made room by then. So each card of the list remembers where it was
   // drawn at the drop, and once the new order is laid out the cards that
