@@ -5089,6 +5089,47 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     expect(tiles.A.paused).equals(true)
   })
 
+  it('puts a tile still joining back on the moment as slow motion begins (U25)', async function () {
+    this.timeout(12_000)
+    const { mc, tiles } = await grid({}, {}, () => undefined, ['A', 'B'])
+    playOn(tiles)
+    await act(async () => {
+      mc().goTo(T0 + 200_000)
+    })
+    seekTakes(tiles.B, 900)
+    playing = true
+    tiles.B.currentTime = tiles.A.currentTime - 60 - 0.8
+    playing = false
+    await until(() => tiles.B.paused, 1500)
+    expect(tiles.B.paused, 'joining').equals(true)
+    // Once while its seek is still landing, and once after.
+    for (const waited of [300, 1000]) {
+      await wait(waited)
+      await act(async () => {
+        expect(mc().beginSlow()).equals(true)
+      })
+      await wait(2000)
+      expect(tiles.B.paused, `crawls, ${waited} ms in`).equals(false)
+      expect(tiles.B.currentTime, `${waited} ms in`).closeTo(
+        tiles.A.currentTime - 60,
+        0.3
+      )
+      await act(async () => {
+        mc().endSlow()
+      })
+      await act(async () => {
+        mc().goTo(T0 + 220_000)
+      })
+      playing = true
+      tiles.B.readyState = 4
+      tiles.B.seeking = false
+      tiles.B.currentTime = tiles.A.currentTime - 60 - 0.8
+      playing = false
+      await until(() => tiles.B.paused, 1500)
+      expect(tiles.B.paused, 'joining again').equals(true)
+    }
+  })
+
   it('keeps a tile at the far side of a hole waiting there inside the window, and starts it where it stands (U17)', async function () {
     this.timeout(15_000)
     // B's camera was away for 8 s after its first 100 s.

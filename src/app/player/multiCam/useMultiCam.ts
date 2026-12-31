@@ -1687,7 +1687,8 @@ export function useMultiCam(
         if (element == null) continue
         // Waiting for the game to reach it: left alone by the watchdog, and
         // overtaken by anything somebody asked for.
-        if (joining.current.has(video.id)) {
+        const joined = joining.current.has(video.id)
+        if (joined) {
           if (mode === 'settle') continue
           stopJoining(video.id)
         }
@@ -1906,9 +1907,9 @@ export function useMultiCam(
           }
           const now = Date.now()
           // Still landing from the last seek: judge where it landed, not
-          // where it is on the way.
+          // where it is on the way. Not a join's, which goes ahead of it.
           if (
-            !(crawl.current != null && element.seeking === true) &&
+            (joined || crawl.current == null || element.seeking !== true) &&
             !(settle && isOurSilence(now, seekedAt.current.get(video.id)))
           ) {
             element.currentTime = correction.toSec
@@ -3059,6 +3060,9 @@ export function useMultiCam(
     // as playing does: the grid plays on after it without waiting for one.
     refilling.current.clear()
     for (const [id, tile] of elements.current) slowTile(held, id, tile)
+    // A join ends here with its tile ahead of the moment, in a grace that
+    // still runs: forgotten, as at a hold, so that the tile is put back.
+    for (const id of joining.current.keys()) seekedAt.current.delete(id)
     setSlow(SLOW_RATE)
     alignSlow.current(atWallRef.current, undefined, true, 'open')
     const tick = (): void => {
