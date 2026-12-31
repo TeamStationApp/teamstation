@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import { after, game, TEAMS, walk } from '../../test/scoringGames'
 import { applyAction } from './apply'
 import { BASEBALL_GAME_RULES } from './gameRules'
+import { replayPlays } from './gumbo'
 import {
   addPlayer,
   applyOverride,
@@ -17,8 +18,84 @@ import {
   startAppearance,
   validateRoster
 } from './lineup'
+import { carriedScore } from './reopenEffect'
 import { applyRosterCommands, rosterSituation } from './rosterCommands'
-import { type PlayEvent, setupOf } from './state'
+import { type GameState, type PlayEvent, setupOf } from './state'
+
+describe('the lineups of a game reopened with its score alone', function () {
+  for (const half of ['top', 'bottom'] as const) {
+    const side = half === 'top' ? 'away' : 'home'
+    /** A game whose carried score was made in the `half` of the second. */
+    const carried = (): GameState => {
+      const start = game()
+      const replayed = replayPlays(
+        {
+          plays: carriedScore({
+            linescore: {
+              innings: [
+                { num: 1, away: { runs: 2 }, home: { runs: 1 } },
+                {
+                  num: 2,
+                  away: { runs: 1 },
+                  home: { runs: half === 'top' ? null : 0 }
+                }
+              ]
+            },
+            awayScore: 3,
+            homeScore: 1
+          }),
+          currentPlay: null
+        },
+        {
+          gamePk: start.gamePk,
+          teams: TEAMS,
+          setup: setupOf(start),
+          rules: BASEBALL_GAME_RULES
+        }
+      )
+      expect(replayed.problems).deep.equals([])
+      const line = replayed.state.liveData.linescore
+      expect([line.currentInning, line.isTopInning]).deep.equals([
+        2,
+        half === 'top'
+      ])
+      return replayed.state
+    }
+
+    it(`are the ones it starts with until something is scored, in the ${half} of an inning`, function () {
+      const state = carried()
+      const setup = setupOf(state)
+      const team = setup.sides[side]
+      const [first, second, third, ...rest] = team.battingOrder
+      const { P: pitcher, C: catcher } = team.defense
+      team.defense.P = catcher
+      team.defense.C = pitcher
+      // One man out of the order and two in, and another to bat first.
+      const extra = [31, 32]
+      for (const id of extra)
+        setup.players[id] = {
+          ...setup.players[third],
+          id,
+          fullName: `Player ${id}`
+        }
+      team.players.push(...extra)
+      setup.tagOrder.push(...extra)
+      team.battingOrder = [second, first, ...extra, ...rest]
+      const set = applyAction(state, { type: 'lineup', kind: 'roster', setup })
+      expect(set.problems).deep.equals([])
+      const batting = set.state.liveData.boxscore.teams[side]
+      expect(batting.battingOrder[batting.battingIndex]).equals(second)
+      expect(rosterSituation(set.state).live).equals(false)
+      const pitched = applyAction(set.state, { type: 'pitch', call: 'B' }).state
+      const play = pitched.liveData.plays.currentPlay!
+      expect(play.matchup.batter.id).equals(second)
+      expect(play.playEvents.map(event => event.details.code)).deep.equals([
+        'B'
+      ])
+      expect(rosterSituation(pitched).live).equals(true)
+    })
+  }
+})
 
 describe('pending lineup roles and selected pregame turns', function () {
   it('drops a removed player’s waiting event before later pregame roster edits', function () {
