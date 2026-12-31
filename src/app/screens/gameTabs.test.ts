@@ -139,8 +139,8 @@ describe('the pills across a game', function () {
     const before = strip('recap', 'watch', 'boxScore', 'info')
     const after = strip('watch', 'boxScore', 'info')
     // Videos takes over from Recap: to its right, as a tap would have it.
-    expect(sectionIndex(before, before, 'recap')).equals(0)
-    expect(sectionIndex(before, after, 'watch')).equals(1)
+    expect(sectionIndex(before, before, 'recap')).equals(1)
+    expect(sectionIndex(before, after, 'watch')).equals(2)
     // Plays goes, and the section before it takes over: to its left.
     expect(
       sectionIndex(
@@ -148,8 +148,41 @@ describe('the pills across a game', function () {
         strip('info', 'boxScore', 'watch'),
         'info'
       )
-    ).equals(0)
-    expect(sectionIndex([], after, 'info')).equals(2)
+    ).equals(1)
+    expect(sectionIndex([], after, 'info')).equals(3)
+    expect(sectionIndex(before, after, 'plays')).equals(-1)
+    // The strip turns round: the first before, and the first after.
+    const played = strip('boxScore', 'watch', 'info')
+    const unplayed = strip('info', 'boxScore', 'watch')
+    const reopened = sectionIndex(played, unplayed, 'info', {
+      id: 'boxScore',
+      index: 1
+    })
+    expect(reopened).above(0).and.below(1)
+    // And back before the page was drawn again.
+    expect(
+      sectionIndex(unplayed, played, 'boxScore', {
+        id: 'info',
+        index: reopened
+      })
+    )
+      .above(0)
+      .and.below(reopened)
+    // The last before, which stands first after: the other goes right of it.
+    expect(
+      sectionIndex(played, unplayed, 'boxScore', { id: 'info', index: 3 })
+    ).equals(4)
+    // A tap: where its pill is.
+    expect(
+      sectionIndex(played, played, 'info', { id: 'boxScore', index: 1 })
+    ).equals(3)
+    // The same section has its own place, and so has one after a stranger.
+    expect(
+      sectionIndex(played, unplayed, 'boxScore', { id: 'boxScore', index: 1 })
+    ).equals(2)
+    expect(
+      sectionIndex(played, played, 'info', { id: 'recap', index: 1 })
+    ).equals(3)
   })
 
   it('offers Score to a scorer of an unscored game', function () {
@@ -161,7 +194,7 @@ describe('the pills across a game', function () {
   it('offers it while only the scoreboard is open', function () {
     const game = gameWith({
       canScore: true,
-      status: 'final',
+      status: 'inProgress',
       homeScore: 3,
       awayScore: 4,
       scoreboard: { open: true, mayOverride: true }
@@ -172,12 +205,61 @@ describe('the pills across a game', function () {
   it('offers it to take up a game TeamStation is scoring', function () {
     const game = gameWith({
       canScore: true,
-      status: 'final',
+      status: 'inProgress',
       homeScore: 3,
       awayScore: 4,
       scoringOwner: 'teamstation'
     })
     expect(ids(gameActions({ game }))).includes('score')
+  })
+
+  it('offers nothing on a final game, whoever looks and whatever the device can do', function () {
+    const everything = {
+      canScore: true,
+      canDj: true,
+      coachSides: ['away', 'home'] as GameDetail['coachSides'],
+      scoringOwner: 'teamstation' as const,
+      scoreboard: { open: true, mayOverride: true }
+    }
+    const device = {
+      onRecordGame,
+      onCoachGame: () => undefined,
+      onDjGame: () => undefined
+    }
+    const every = ['score', 'record', 'coach', 'dj']
+    for (const status of ['scheduled', 'inProgress'] as const)
+      expect(
+        ids(
+          gameActions({ ...device, game: gameWith({ ...everything, status }) })
+        ),
+        status
+      ).deep.equals(every)
+    // A cancelled one is as it was: whatever its scoreboard still allows.
+    expect(
+      ids(
+        gameActions({
+          ...device,
+          game: gameWith({ ...everything, status: 'cancelled' })
+        })
+      )
+    ).includes('record')
+    const final = gameWith({ ...everything, status: 'final' })
+    expect(gameActions({ ...device, game: final })).deep.equals([])
+    for (const roles of [
+      ['admin'],
+      ['coach'],
+      ['assistant'],
+      ['scorekeeper'],
+      ['songkeeper'],
+      ['videographer']
+    ] as Array<GameDetail['assignedRoles']['home']>)
+      expect(
+        gameActions({
+          ...device,
+          game: { ...final, assignedRoles: { away: [], home: roles } }
+        }),
+        roles.join()
+      ).deep.equals([])
   })
 
   it('leaves it out when there is nothing behind it', function () {
