@@ -2898,4 +2898,75 @@ describe('home and away swapped on a phone with no signal', function () {
         ]).deep.equals([1, 0])
         await at.phone.client.sessionRefused()
       })
+
+  for (const reset of [false, true])
+    it(`leaves the game as another device ${reset ? 'reset and swapped' : 'swapped'} it, with a pitch held and this phone's own swap behind it, and keeps every change, swapped back or not`, async function () {
+      const at = await offline('none', 'reset')
+      if (reset) await at.other(['C'])
+      await otherSwaps(at, reset)
+      const stored = await asStored(at)
+      await drain(at.phone)
+      const [count, why] = await waiting(at)
+      expect(count).greaterThan(2)
+      expect(why).is.a('string')
+      expect(await asStored(at)).deep.equals(stored)
+      await tryAgain(at)
+      expect(await waiting(at)).deep.equals([count, why])
+      expect(await asStored(at)).deep.equals(stored)
+
+      await otherSwaps(at)
+      const back = await asStored(at)
+      await tryAgain(at)
+      // The lineups the pitch was scored on have changed twice since.
+      expect(await waiting(at)).deep.equals([count, why])
+      expect(await asStored(at)).deep.equals(back)
+      await at.phone.client.sessionRefused()
+    })
+
+  it('sends a held placeholder and its lineup once the game another device reset is swapped back, and nothing scored before the reset', async function () {
+    const at = await offline('held', 'reset')
+    await at.other(['C'])
+    await otherSwaps(at, true)
+    const stored = await asStored(at)
+    await drain(at.phone)
+    const [count, why] = await waiting(at)
+    expect(why).equals("This game's teams changed. Open it again.")
+    expect(await asStored(at)).deep.equals(stored)
+    await otherSwaps(at)
+    await tryAgain(at)
+    const guests = at.phone.transport.posts.filter(post =>
+      post.path.endsWith('/guest-players')
+    )
+    expect(guests.map(post => post.status)).deep.equals([409, 201])
+    // The pitches and this phone's own reset are what is left.
+    const [left, next] = await waiting(at)
+    expect([left, next == null]).deep.equals([count - 2, false])
+    const game = (await asStored(at)) as {
+      game: { currentPlay: unknown }
+      plays: unknown[]
+    }
+    expect([game.game.currentPlay, game.plays]).deep.equals([null, []])
+    await at.phone.client.sessionRefused()
+  })
+
+  it('sends the pitches behind its own refused swap onto the sides another device already swapped to', async function () {
+    const at = await offline('none', 'swap')
+    await withoutRight(at, async () => {
+      await drain(at.phone)
+      expect((await waiting(at))[1]).is.a('string')
+    })
+    await otherSwaps(at)
+    await tryAgain(at)
+    expect(await waiting(at)).deep.equals([0, undefined])
+    const row = await f.h.db
+      .selectFrom('games')
+      .select(['home_team_id', 'currentPlay'])
+      .where('id', '=', at.gameId)
+      .executeTakeFirstOrThrow()
+    expect(row.home_team_id).equals(at.away)
+    expect(
+      (row.currentPlay as { count: Record<string, number> }).count
+    ).deep.include({ balls: 1, strikes: 1 })
+    await at.phone.client.sessionRefused()
+  })
 })

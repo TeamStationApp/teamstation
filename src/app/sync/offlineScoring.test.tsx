@@ -5270,6 +5270,8 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
         function testSocket(): {
           socket: GameChanges
           tell: (data: Record<string, unknown>) => Promise<void>
+          /** The socket is back, and may have missed anything. */
+          resync: () => Promise<void>
         } {
           const listeners: Array<(event: GameSocketEvent) => void> = []
           return {
@@ -5294,6 +5296,12 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
               }
               await act(async () => {
                 for (const listener of listeners) listener(event)
+              })
+            },
+            resync: async () => {
+              await act(async () => {
+                for (const listener of listeners)
+                  listener({ type: 'resync', gameId: 'g1' })
               })
             }
           }
@@ -5395,6 +5403,333 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
             ).json()) as { currentPlay: { count?: { balls: number } } | null }
             expect(kept.currentPlay?.count?.balls ?? 0).equals(reset ? 0 : 1)
           })
+
+        const heldText = (): string | undefined =>
+          document.querySelector('[data-testid="heldGameMessage"]')
+            ?.textContent ?? undefined
+        const noticeText = (): string =>
+          document
+            .querySelector('[data-testid="scoringNotice"] [aria-label]')
+            ?.getAttribute('aria-label') ?? ''
+        /** The game as the server has it before this phone's swap. */
+        const oldSides = {
+          homeTeamId: 'home',
+          awayTeamId: 'away',
+          generation: 0
+        }
+        const newSides = (reset: boolean): Record<string, unknown> => ({
+          homeTeamId: 'away',
+          awayTeamId: 'home',
+          generation: reset ? 1 : 0
+        })
+        async function drained(client: CachingClient): Promise<void> {
+          await settle(50)
+          await act(async () => {
+            client.wakeOutbox(true)
+            await client.drainOutbox()
+          })
+          await settle(100)
+        }
+        /** A choice of the held game's sheet, taken and settled. */
+        async function choose(label: string): Promise<void> {
+          await click('Unsent changes')
+          await click(label)
+          for (let i = 0; i < 100 && hasLabel(label); i++) await settle()
+          expect(hasLabel(label)).equals(false)
+          await settle(200)
+        }
+        const heldPaths = async (
+          rows: () => Promise<Array<Record<string, unknown>>>
+        ): Promise<unknown[]> => (await rows()).map(row => row.path)
+        const EVENTS = '/games/g1/events'
+        const SWAP = '/games/g1/swap-sides'
+        /** Swaps from the menu, with every timer running on, its notice's too. */
+        async function ownSwap(): Promise<void> {
+          await click('Open scoring menu')
+          await click('Swap Home and Away')
+          await settle()
+          await click(
+            hasLabel('Confirm Swap') ? 'Confirm Swap' : 'Reset and Swap'
+          )
+          await settle(100)
+        }
+        /** How long word of a swap stays, long enough to be read here. */
+        const OWN_NOTICE_MS = 1000
+        /** The server's plays; its digest counts every post, refused ones too. */
+        const playsOnServer = async (
+          net: ReturnType<typeof fieldServer>
+        ): Promise<unknown> => {
+          const answer = await net.fetch('http://x/api/v1/games/g1/events')
+          const { plays, currentPlay, generation } =
+            (await answer.json()) as Record<string, unknown>
+          return { plays, currentPlay, generation }
+        }
+
+        /**
+         * A pitch on its way, a swap of this phone's own behind it, and a
+         * pitch on the new sides behind that; the first pitch then refused
+         * by the server, but for `held` false. With `soon` word of the swap
+         * is still up, behind that of the refusal.
+         */
+        async function ownSwapBehind(
+          held = true,
+          soon = false
+        ): Promise<{
+          phone: Awaited<ReturnType<typeof preparedPhone>>
+          tell: ReturnType<typeof testSocket>['tell']
+          resync: ReturnType<typeof testSocket>['resync']
+          letGo: () => void
+        }> {
+          const phone = await preparedPhone()
+          const { client, net, rows } = phone
+          const { socket, tell, resync } = testSocket()
+          await open(client, socket, undefined, soon ? 20000 : OWN_NOTICE_MS)
+          const letGo = await pitchOut(client, net, rows)
+          await ownSwap()
+          // Word of this phone's own swap goes first: what is said after it
+          // is of another's.
+          if (!soon)
+            for (let i = 0; i < 40 && noticeText() !== ''; i++)
+              await settle(100)
+          expect(noticeText()).equals(
+            soon ? 'Home and away were swapped and the game was reset.' : ''
+          )
+          await click('Ball')
+          await settle(50)
+          expect(text()).includes('1 balls')
+          expect(await heldPaths(rows)).deep.equals([EVENTS, SWAP, EVENTS])
+          if (held) {
+            net.refusePlays = true
+            letGo()
+            await drained(client)
+            expect(await heldPaths(rows)).deep.equals([EVENTS, SWAP, EVENTS])
+            expect(heldText()).includes("Another scorer's change came first.")
+            expect(net.writes).not.includes(`POST ${SWAP}`)
+          }
+          return { phone, tell, resync, letGo }
+        }
+        /** The phone's rows, sides and count are its own still. */
+        async function expectKept(
+          rows: () => Promise<Array<Record<string, unknown>>>
+        ): Promise<void> {
+          expect(await heldPaths(rows)).deep.equals([EVENTS, SWAP, EVENTS])
+          expect(homeOf()).equals('Hawks 0 · Owls 0')
+          expect(text()).includes('1 balls')
+          expect(noticeText()).equals('')
+        }
+
+        for (const held of [false, true])
+          it(`keeps this phone's own waiting swap and the pitch after it when a notice, or a read after a reconnection, names the old sides, ${held ? 'the pitch ahead of it refused' : 'nothing refused (control)'}`, async function () {
+            const { phone, tell, resync, letGo } = await ownSwapBehind(held)
+            const { client, net, rows } = phone
+            await tell(oldSides)
+            await settle(200)
+            await expectKept(rows)
+            await resync()
+            await settle(200)
+            await expectKept(rows)
+            expect(heldText() != null).equals(held)
+            net.refusePlays = false
+            if (held) await choose(TRY_AGAIN)
+            else letGo()
+            await drained(client)
+            expect(await rows()).deep.equals([])
+            expect(net.writes.slice(-2)).deep.equals([
+              `POST ${SWAP}`,
+              `POST ${EVENTS}`
+            ])
+            expect(homeOf()).equals('Hawks 0 · Owls 0')
+          })
+
+        for (const first of ['lineup', 'new player'] as const)
+          it(`keeps this phone's own waiting swap and its pitches behind a refused ${first} when a notice names the old sides`, async function () {
+            const { client, net, rows } = await preparedPhone()
+            const { socket, tell } = testSocket()
+            await open(client, socket, undefined, OWN_NOTICE_MS)
+            net.offline = true
+            net.refuseLineups = 'This lineup was not taken'
+            if (first === 'lineup')
+              await client.saveLineups(
+                'g1',
+                {
+                  side: 'home',
+                  base: 'lineups-1',
+                  players: [],
+                  battingOrder: [],
+                  defense: {}
+                },
+                { background: true }
+              )
+            else
+              await client.createGuestPlayer(
+                'g1',
+                'home',
+                {
+                  firstName: 'Mookie',
+                  lastName: 'Betts',
+                  jersey: null,
+                  positions: [],
+                  bats: 'right',
+                  throws: 'right'
+                },
+                'home',
+                { background: true }
+              )
+            await click('Ball')
+            await settle(50)
+            await ownSwap()
+            for (let i = 0; i < 40 && noticeText() !== ''; i++)
+              await settle(100)
+            await click('Ball')
+            await settle(50)
+            net.offline = false
+            await drained(client)
+            const waiting = [
+              first === 'lineup'
+                ? '/games/g1/lineups'
+                : '/games/g1/guest-players',
+              EVENTS,
+              SWAP,
+              EVENTS
+            ]
+            expect(await heldPaths(rows)).deep.equals(waiting)
+            expect(heldText()).includes('Not sent')
+            await tell(oldSides)
+            await settle(200)
+            expect(await heldPaths(rows)).deep.equals(waiting)
+            expect(homeOf()).equals('Hawks 0 · Owls 0')
+            expect(text()).includes('1 balls')
+            expect(noticeText()).equals('')
+          })
+
+        for (const reset of [false, true])
+          it(`keeps a held game with its own swap waiting when another device really ${reset ? 'resets and swaps' : 'swaps'} it, sends nothing onto its sides, and shows the server's game when asked`, async function () {
+            const { phone, tell } = await ownSwapBehind()
+            const { client, net, rows } = phone
+            net.refusePlays = false
+            net.staleOnSwap = true
+            await otherDeviceSwaps(net, reset)
+            await tell(newSides(reset))
+            await settle(200)
+            await expectKept(rows)
+            const before = await playsOnServer(net)
+            const swaps = net.writes.filter(write => write === `POST ${SWAP}`)
+            await choose(TRY_AGAIN)
+            await drained(client)
+            await expectKept(rows)
+            // The refused pitch was built on lineups or plays since gone.
+            expect(heldText()).equals(PARKED_GAME_MESSAGE)
+            expect(
+              net.writes.filter(write => write === `POST ${SWAP}`)
+            ).deep.equals(swaps)
+            expect(await playsOnServer(net)).deep.equals(before)
+            await choose(USE_SERVER_COPY)
+            expect(await rows()).deep.equals([])
+            expect(homeOf()).equals('Hawks 0 · Owls 0')
+            expect(noticeText()).equals('')
+          })
+
+        for (const reset of [false, true])
+          it(`gives up a held game's pitch with no swap of its own waiting, and says how much, when another device ${reset ? 'resets and swaps' : 'swaps'} it`, async function () {
+            const { client, net, rows } = await preparedPhone()
+            const { socket, tell } = testSocket()
+            await open(client, socket)
+            net.offline = true
+            await click('Ball')
+            await settle(50)
+            net.offline = false
+            net.refusePlays = true
+            await drained(client)
+            expect(await states(rows)).deep.equals([[EVENTS, 'dead']])
+            await otherDeviceSwaps(net, reset)
+            await tell(newSides(reset))
+            await settle(200)
+            expect(await rows()).deep.equals([])
+            expect(noticeText()).includes('not kept')
+            expect(homeOf()).equals('Hawks 0 · Owls 0')
+          })
+
+        for (const soon of [false, true])
+          it(`shows the server's game when asked with its own swap waiting${soon ? ', made a moment ago' : ''}, announces no swap nobody made, and still notices the next one`, async function () {
+            const { phone, tell } = await ownSwapBehind(true, soon)
+            const { net, rows } = phone
+            net.refusePlays = false
+            // The game opens again some time after the rows have gone.
+            let arrive: () => void = () => undefined
+            net.lateRead = {
+              path: '/games/g1/events',
+              until: new Promise<void>(resolve => {
+                arrive = resolve
+              })
+            }
+            const said: string[] = []
+            const watch = new window.MutationObserver(() => {
+              said.push(noticeText())
+            })
+            watch.observe(document.body, {
+              subtree: true,
+              childList: true,
+              attributes: true
+            })
+            await click('Unsent changes')
+            await click(USE_SERVER_COPY)
+            await settle(200)
+            expect(await rows()).deep.equals([])
+            net.lateRead = undefined
+            arrive()
+            for (let i = 0; i < 100 && hasLabel(USE_SERVER_COPY); i++)
+              await settle()
+            await settle(200)
+            watch.disconnect()
+            expect(said.filter(words => words !== '')).deep.equals([])
+            expect(homeOf()).equals('Owls 0 · Hawks 0')
+
+            await otherDeviceSwaps(net, false)
+            await tell(newSides(false))
+            await settle(200)
+            expect(noticeText()).includes('Home and away were swapped')
+            expect(homeOf()).equals('Hawks 0 · Owls 0')
+          })
+
+        it("keeps its rows and says why when the server's copy cannot be taken, and compares its sides again", async function () {
+          const { phone, tell } = await ownSwapBehind()
+          const { client, net, rows } = phone
+          const discard = client.discardGame.bind(client)
+          client.discardGame = async () => {
+            client.discardGame = discard
+            throw new Error('The file is closed')
+          }
+          await click('Unsent changes')
+          await click(USE_SERVER_COPY)
+          await settle(100)
+          expect(text()).includes('The file is closed')
+          await click('Cancel')
+          await settle(100)
+          await expectKept(rows)
+          // Its own swap goes, and another device's after it is noticed.
+          net.refusePlays = false
+          await choose(TRY_AGAIN)
+          await drained(client)
+          expect(await rows()).deep.equals([])
+          await net.fetch('http://x/api/v1/games/g1/swap-sides', {
+            method: 'POST',
+            body: JSON.stringify({ homeTeamId: 'away', awayTeamId: 'home' })
+          })
+          await tell({ ...oldSides, generation: 1 })
+          await settle(200)
+          expect(noticeText()).includes('Home and away were swapped')
+        })
+
+        it('keeps every row, and announces nothing, when a pitch with its own swap behind it is refused because the game was reset', async function () {
+          const { phone, letGo } = await ownSwapBehind(false)
+          const { client, net, rows } = phone
+          net.staleOnSwap = true
+          await otherDeviceSwaps(net, true)
+          letGo()
+          await drained(client)
+          await expectKept(rows)
+          expect(heldText()).equals(PARKED_GAME_MESSAGE)
+        })
       })
 
       it('closes Confirm Swap at once and shows the exchanged sides, the swap queued behind the pitch, and sends them in that order once answered', async function () {
