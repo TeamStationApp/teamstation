@@ -558,10 +558,15 @@ describe('scheduler steps: reading the page', function () {
   it('reads texts, elements, buttons, boxes and labels from the page', async function () {
     const web = domPage(`
       <div role="button" aria-disabled="true">Recalculate</div>
-      <div role="button">Build schedule</div>
-      <div data-testid="preview-game">Hawks at Owls</div>
-      <div data-testid="preview-game">Bears at Comets</div>
-      <div aria-hidden="true"><div data-testid="preview-game">Otters at Bears</div></div>
+      <div role="button">Build Schedule</div>
+      <div data-testid="preview-week">
+        <div data-testid="preview-game">Hawks at Owls</div>
+        <div aria-hidden="true"><div data-testid="preview-game">Otters at Bears</div></div>
+      </div>
+      <div data-testid="preview-week"><div data-testid="preview-rows-above"></div></div>
+      <div aria-hidden="true"><div data-testid="preview-week">
+        <div data-testid="preview-game">Otters at Bears</div>
+      </div></div>
       <div aria-label="Teams">
         <div role="tab" aria-selected="false">All teams</div>
         <div role="tab" aria-selected="true">Bears</div>
@@ -573,14 +578,23 @@ describe('scheduler steps: reading the page', function () {
     expect(await holds(web, 'Claim pending')).equals(true)
     expect(await holds(web, 'Unclaimed')).equals(false)
     await element(web, '[data-testid="preview-game"]')
-    await element(web, '[data-testid="preview-week"]', true)
-    expect(await pageText(web)).includes('Bears at Comets')
+    await element(web, '[data-testid="preview-month"]', true)
+    expect(await pageText(web)).includes('Hawks at Owls')
     expect(await disabled(web, 'Recalculate')).equals(true)
-    expect(await disabled(web, 'Build schedule')).equals(false)
+    expect(await disabled(web, 'Build Schedule')).equals(false)
+    // A week draws its games once it is in view.
+    const { window } = web.dom
+    window.HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      const blank = this.querySelector('[data-testid="preview-rows-above"]')
+      if (blank !== null)
+        blank.outerHTML =
+          '<div data-testid="preview-game">Bears at Comets</div>'
+    }
     expect(await boxTexts(web)).deep.equals([
       'Hawks at Owls',
       'Bears at Comets'
     ])
+    expect(await boxTexts(domPage('<p>none</p>'))).deep.equals([])
     await pillChosen(web, 'Teams', 'Bears')
     let message = ''
     await pillChosen(web, 'Teams', 'All teams', 0).catch((error: unknown) => {
@@ -789,6 +803,18 @@ describe('scheduler steps: a Mason browser’s page', function () {
     expect(web.calls.at(-1)?.[0]).equals('waitForAnimationToEnd')
     // Its page function, run here.
     await toPageEnd(listAt(400, html => meshSession(here(fakeWeb(html!)))))
+  })
+
+  it('follows a page that grows as its end comes into sight', async function () {
+    const web = listAt(400)
+    const { window } = web.dom
+    const list = window.document.getElementById('list')!
+    let wheels = 0
+    window.Element.prototype.scrollBy = function (this: Element) {
+      this.scrollTop = wheels++ === 0 ? 200 : 400
+    }
+    await toPageEnd(web)
+    expect([wheels, list.scrollTop]).deep.equals([2, 400])
   })
 
   it('fails when the page never gets to its end', async function () {

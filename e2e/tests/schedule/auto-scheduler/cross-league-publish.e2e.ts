@@ -35,7 +35,7 @@ import {
   WORLD,
   type World
 } from '../../../rigs/schedule/runWorld'
-import { tapUncovered } from '../../../rigs/schedule/schedulerSteps'
+import { tapUncovered, toPageEnd } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * A run of Westside and Eastside published, on the `run-leagues` world: their
@@ -103,6 +103,7 @@ async function published(ctx: HarnessContext): Promise<{
   )
   await visit(s, schedulerPath(world))
   const { id, options } = await built(s)
+  await toPageEnd(s.web)
   await tapText(s.web, 'Publish this option')
   await pageHolds(s.web, `${options[0].games.length} games scheduled`, 60_000)
   return { s, world, previewId: id }

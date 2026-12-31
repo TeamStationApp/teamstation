@@ -58024,10 +58024,16 @@
       "title": "One build makes a run’s whole schedule, and its preview takes changes",
       "kind": "e2e",
       "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
         "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/scheduling/buildLog.ts",
+        "src/app/scheduling/practiceWords.ts",
+        "src/common/practiceScheduler/planned.ts",
         "src/app/components/ChoiceScene.tsx",
-        "src/server/autoScheduler/previews.ts"
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/practiceView.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -58047,7 +58053,335 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/build-together",
+      "file": "e2e/tests/schedule/auto-scheduler/build-together.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/build-together#cancel-and-stale",
+      "title": "One build makes a run’s whole schedule, and its preview takes changes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/scheduling/buildLog.ts",
+        "src/app/scheduling/practiceWords.ts",
+        "src/common/practiceScheduler/planned.ts",
+        "src/app/components/ChoiceScene.tsx",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/practiceView.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/build-together",
+      "file": "e2e/tests/schedule/auto-scheduler/build-together.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/build-together#game-over-practice",
+      "title": "One build makes a run’s whole schedule, and its preview takes changes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/scheduling/buildLog.ts",
+        "src/app/scheduling/practiceWords.ts",
+        "src/common/practiceScheduler/planned.ts",
+        "src/app/components/ChoiceScene.tsx",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/practiceView.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/build-together",
+      "file": "e2e/tests/schedule/auto-scheduler/build-together.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/build-together#games-and-practices",
+      "title": "One build makes a run’s whole schedule, and its preview takes changes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/scheduling/buildLog.ts",
+        "src/app/scheduling/practiceWords.ts",
+        "src/common/practiceScheduler/planned.ts",
+        "src/app/components/ChoiceScene.tsx",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/practiceView.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/build-together",
+      "file": "e2e/tests/schedule/auto-scheduler/build-together.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/build-together#practice-limit",
+      "title": "One build makes a run’s whole schedule, and its preview takes changes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/scheduling/buildLog.ts",
+        "src/app/scheduling/practiceWords.ts",
+        "src/common/practiceScheduler/planned.ts",
+        "src/app/components/ChoiceScene.tsx",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/practiceView.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/build-together",
+      "file": "e2e/tests/schedule/auto-scheduler/build-together.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/build-together#practices-only",
+      "title": "One build makes a run’s whole schedule, and its preview takes changes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/scheduling/buildLog.ts",
+        "src/app/scheduling/practiceWords.ts",
+        "src/common/practiceScheduler/planned.ts",
+        "src/app/components/ChoiceScene.tsx",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/practiceView.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/build-together",
+      "file": "e2e/tests/schedule/auto-scheduler/build-together.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/build-together#replace-and-work-around",
+      "title": "One build makes a run’s whole schedule, and its preview takes changes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/scheduling/buildLog.ts",
+        "src/app/scheduling/practiceWords.ts",
+        "src/common/practiceScheduler/planned.ts",
+        "src/app/components/ChoiceScene.tsx",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/practiceView.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/build-together",
+      "file": "e2e/tests/schedule/auto-scheduler/build-together.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/build-together#short-and-broken",
+      "title": "One build makes a run’s whole schedule, and its preview takes changes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/scheduling/buildLog.ts",
+        "src/app/scheduling/practiceWords.ts",
+        "src/common/practiceScheduler/planned.ts",
+        "src/app/components/ChoiceScene.tsx",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/practiceView.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/build-together",
+      "file": "e2e/tests/schedule/auto-scheduler/build-together.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/build-together#tabs-motion",
+      "title": "One build makes a run’s whole schedule, and its preview takes changes",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/screens/schedulePreviewCalendar.ts",
+        "src/app/scheduling/buildLog.ts",
+        "src/app/scheduling/practiceWords.ts",
+        "src/common/practiceScheduler/planned.ts",
+        "src/app/components/ChoiceScene.tsx",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/publish.ts",
+        "src/server/autoScheduler/practiceView.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 30,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -58062,7 +58396,7 @@
       "fixtures": [
         "auto-scheduler-division"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -60161,6 +60495,7 @@
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/EasedHolds.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/usePinnedHead.native.ts",
@@ -60225,6 +60560,7 @@
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/EasedHolds.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/usePinnedHead.native.ts",
@@ -60289,6 +60625,7 @@
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/EasedHolds.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/usePinnedHead.native.ts",
@@ -60353,6 +60690,7 @@
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/EasedHolds.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/usePinnedHead.native.ts",
@@ -60417,6 +60755,7 @@
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/EasedHolds.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/usePinnedHead.native.ts",
@@ -60481,6 +60820,7 @@
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/EasedHolds.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/usePinnedHead.native.ts",
@@ -60545,6 +60885,7 @@
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/EasedHolds.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/usePinnedHead.native.ts",
@@ -60609,6 +60950,7 @@
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/EasedHolds.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/usePinnedHead.native.ts",
@@ -60673,6 +61015,7 @@
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/EasedHolds.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/usePinnedHead.native.ts",
@@ -60737,6 +61080,72 @@
         "src/app/screens/DivisionPracticesScreen.tsx",
         "src/app/components/ScheduleBuildModal.tsx",
         "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/EasedHolds.tsx",
+        "src/app/components/InPlaceFade.tsx",
+        "src/app/components/Reveal.tsx",
+        "src/app/components/usePinnedHead.native.ts",
+        "src/app/components/CardSwap.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "run-leagues",
+        "packed-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/phone-sanity",
+      "file": "e2e/tests/schedule/auto-scheduler/phone-sanity.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/phone-sanity#reject-game",
+      "title": "Each new screen of the Auto-Scheduler opens whole in the phone apps",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/LeagueSearchScreen.tsx",
+        "src/app/screens/FieldManagerScreen.tsx",
+        "src/app/screens/SearchFieldDock.tsx",
+        "src/app/screens/GroupDivisionsScreen.tsx",
+        "src/app/screens/InterleagueGamesTable.tsx",
+        "src/app/screens/FieldRanksScreen.tsx",
+        "src/app/screens/DivisionPracticesScreen.tsx",
+        "src/app/components/ScheduleBuildModal.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/app/components/EasedHolds.tsx",
         "src/app/components/InPlaceFade.tsx",
         "src/app/components/Reveal.tsx",
         "src/app/components/usePinnedHead.native.ts",
@@ -64069,6 +64478,8 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/PracticePreviewScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/server/autoScheduler/previews.ts",
         "src/server/autoScheduler/practices.ts",
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
@@ -64115,6 +64526,8 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/PracticePreviewScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/server/autoScheduler/previews.ts",
         "src/server/autoScheduler/practices.ts",
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
@@ -64161,6 +64574,56 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/PracticePreviewScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/server/autoScheduler/previews.ts",
+        "src/server/autoScheduler/practices.ts",
+        "src/server/venues/occupancy.ts",
+        "src/server/venues/fieldWarnings.ts",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/platform/schedulerWorker.ts",
+        "src/common/practiceScheduler/buildPractices.ts",
+        "src/common/practiceScheduler/device.web.ts",
+        "native/scheduler/PracticeModel.cpp",
+        "src/common/practiceScheduler/practiceCandidates.ts",
+        "src/server/autoScheduler/practiceInput.ts"
+      ],
+      "spec": "schedule/practices/build",
+      "file": "e2e/tests/schedule/practices/build.e2e.ts"
+    },
+    {
+      "id": "schedule/practices/build#old-preview-link",
+      "title": "Build and publish division practices around games, other practices and head coaches",
+      "kind": "e2e",
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division",
+        "pilot-practices"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/server/autoScheduler/previews.ts",
         "src/server/autoScheduler/practices.ts",
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
@@ -64207,6 +64670,8 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/PracticePreviewScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/server/autoScheduler/previews.ts",
         "src/server/autoScheduler/practices.ts",
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
@@ -64253,6 +64718,8 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/PracticePreviewScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/server/autoScheduler/previews.ts",
         "src/server/autoScheduler/practices.ts",
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
@@ -64299,6 +64766,8 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/PracticePreviewScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/server/autoScheduler/previews.ts",
         "src/server/autoScheduler/practices.ts",
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",
@@ -64345,6 +64814,8 @@
       "covers": [
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/app/screens/PracticePreviewScreen.tsx",
+        "src/app/screens/SchedulePreviewScreen.tsx",
+        "src/server/autoScheduler/previews.ts",
         "src/server/autoScheduler/practices.ts",
         "src/server/venues/occupancy.ts",
         "src/server/venues/fieldWarnings.ts",

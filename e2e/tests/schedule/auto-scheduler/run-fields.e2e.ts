@@ -17,6 +17,7 @@ import {
   tapLabel,
   tapText
 } from '../../../rigs/schedule/divisionStages'
+import { toPageEnd } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * Division constraints add a field of a venue nobody has claimed (legacy F6,
@@ -86,9 +87,9 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('run-fields-after.png'))
   // Build the division's schedule, working around its two games on Field 1.
   await visit(paths.scheduler)
-  await pageHolds(web, 'Build schedule')
-  await tapText(web, 'Build schedule')
-  await pageHolds(web, 'These divisions already have 2 upcoming games')
+  await pageHolds(web, 'Build Schedule')
+  await tapText(web, 'Build Schedule')
+  await pageHolds(web, '2 upcoming games are already scheduled')
   await tapLabel(web, 'Work around them')
   const previewId = await openedPreview(web)
   await pageHolds(web, 'Publish this option')
@@ -101,8 +102,11 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   const planned = preview.options[0].games
   expect(planned.length).greaterThan(0)
   expect(planned.every(game => game.fieldId === diamond)).equals(true)
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
-  await pageHolds(web, `${planned.length} games scheduled`)
+  // The division's practices are published with them.
+  await pageHolds(web, 'Choose Send notifications')
+  await pageHolds(web, `${planned.length} games`)
   // The division's games over the API: the two it had on Field 1, and every
   // new one on Harbor Diamond.
   await ctx.checkpoint('published-on-harbor', {

@@ -45,7 +45,7 @@ const COMMAND = (scenario: string): string =>
 
 /** Builds in the modal and waits for the preview: Build to preview, in ms. */
 async function build(web: WebSession): Promise<number> {
-  await web.m.tapOn({ text: 'Build schedule' })
+  await web.m.tapOn({ text: 'Build Schedule' })
   const tapped = Date.now()
   await web.m.assertVisible({ text: BUILDING, timeout: 10_000 })
   await firstShown(web, [PREVIEW_OPEN], 180_000)
@@ -54,7 +54,7 @@ async function build(web: WebSession): Promise<number> {
 
 /** Taps Build on a page that cannot run the engine, and waits for it to say so. */
 async function buildRefused(web: WebSession, reason: string): Promise<void> {
-  await web.m.tapOn({ text: 'Build schedule' })
+  await web.m.tapOn({ text: 'Build Schedule' })
   await web.m.assertVisible({ text: NO_SOLVER, timeout: 60_000 })
   await web.m.assertVisible({ text: `.*${reason}.*` })
 }
@@ -148,7 +148,7 @@ export default defineHarness({
           await bodyText(web)
           idleMs = Math.min(idleMs, Date.now() - asked)
         }
-        await web.m.tapOn({ text: 'Build schedule' })
+        await web.m.tapOn({ text: 'Build Schedule' })
         tapped = Date.now()
         // The worker solves off the page's thread, so the page still answers
         // while the modal logs the build.
@@ -370,7 +370,7 @@ export default defineHarness({
       const firstCounts = await countsShown(web)
       // Back to the Auto-Scheduler in the same page, and build again.
       await web.m.back()
-      await web.m.assertVisible({ text: 'Build schedule', timeout: 30_000 })
+      await web.m.assertVisible({ text: 'Build Schedule', timeout: 30_000 })
       const second = await build(web)
       writeFileSync(
         ctx.artifact('web-phase-timings.log'),

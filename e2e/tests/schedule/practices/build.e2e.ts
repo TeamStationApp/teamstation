@@ -6,7 +6,6 @@ import type { ScheduleSettings } from '../../../../src/common/divisionScheduling
 import type { GameIntent } from '../../../../src/common/gameApprovals'
 import { gameCalendarDay } from '../../../../src/common/gameTime'
 import { makeId } from '../../../../src/common/ids'
-import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type { VenueDetail } from '../../../../src/common/venues'
@@ -37,6 +36,7 @@ import {
 } from '../../../rigs/schedule/autoScheduler'
 import {
   api,
+  DIVISION_TIMEZONE,
   fillLabel,
   labelCss,
   must,
@@ -53,7 +53,10 @@ import {
   buildPracticeRun,
   clearPracticeCalendar,
   openPracticeWorld,
+  playNoGames,
+  type PracticeRun,
   publishPracticeRun,
+  readPracticeRun,
   selectDivisions
 } from '../../../rigs/schedule/practiceRuns'
 import {
@@ -61,6 +64,18 @@ import {
   tapUncovered,
   toPageEnd
 } from '../../../rigs/schedule/schedulerSteps'
+
+/** A line of the preview's practice shortfalls. */
+const SHORT = '[data-testid="preview-shortfall"]'
+
+/** Waits until the page has an element. */
+async function cssShows(web: WebSession, css: string): Promise<void> {
+  await web.web.waitFor(
+    (wanted: string) => document.querySelector(wanted) !== null,
+    { timeout: 30_000 },
+    css
+  )
+}
 
 async function publishAndShortfalls(ctx: HarnessContext): Promise<void> {
   const world = await openPracticeWorld(ctx, { observeNetwork: 'bodies' })
@@ -105,11 +120,11 @@ async function verifyPublishedTeamCalendars(
       s => s.weekOf === calendarDate('2027-03-29') && s.cause === 'blackout'
     ).length
   ).greaterThan(0)
-  await pageHolds(web, 'SHORTFALLS')
+  await cssShows(web, SHORT)
   // The preview's first practice rows, each naming its place as Venue/Field.
   await web.m.takeScreenshot(ctx.artifact('practice-preview-rows-after.png'))
   await web.m.scrollUntilVisible({
-    element: { text: 'SHORTFALLS' },
+    element: { css: SHORT },
     centerElement: true
   })
   await web.m.waitForAnimationToEnd()
@@ -118,10 +133,7 @@ async function verifyPublishedTeamCalendars(
   // week and the space below.
   await toPageEnd(web)
   await ctx.checkpoint('preview-page-end', {
-    expect: [
-      { text: 'Loading practice preview', absent: true },
-      { text: 'Could not load the practice preview.', absent: true }
-    ]
+    expect: [{ text: 'The preview could not load. Try again.', absent: true }]
   })
   await web.m.takeScreenshot(ctx.artifact('preview-page-end.png'))
   const before = await api(web, 'GET', '/me/notifications')
@@ -146,8 +158,8 @@ async function verifyPublishedTeamCalendars(
       '$ POST ' + publication.path,
       'HTTP ' + publication.status,
       JSON.stringify({
-        id: publication.body.id,
-        status: publication.body.status
+        id: publication.body.preview.id,
+        status: publication.body.preview.status
       }),
       '$ GET /api/v1/me/notifications',
       JSON.stringify(after),
@@ -164,7 +176,7 @@ from group_requests where kind='game' and status='pending' and terms->'game'->>'
   )
   const stored = await sqlRows(
     ctx,
-    'select id,team_id,division_id,field_id,start_at,end_at,venue from team_events where practice_preview_id=$1 order by start_at,id',
+    'select id,team_id,division_id,field_id,start_at,end_at,venue from team_events where schedule_preview_id=$1 order by start_at,id',
     [preview.id]
   )
   expect(stored).length(preview.practices.length)
@@ -439,7 +451,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
   const since = await web.network.mark()
   const off = await buildPracticeRun(world)
   const created = await web.network.waitForResponse(
-    { url: '/practice-previews/preparations', method: 'POST' },
+    { url: '/schedule-previews/preparations', method: 'POST' },
     { since }
   )
   const overlap = off.practices.find(
@@ -452,7 +464,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
     [
       '$ POST ' + created.path,
       'HTTP ' + String(created.response.status),
-      '$ GET /api/v1/practice-previews/' + off.id,
+      '$ GET /api/v1/schedule-previews/' + off.id,
       JSON.stringify(off),
       'Other league practice ' + JSON.stringify(external[0])
     ].join('\n') + '\n'
@@ -513,7 +525,7 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
   }
   await selectDivisions(world, [ids.division, ids.playoffs])
   await visit(paths.scheduler)
-  await tapText(web, 'Build schedule')
+  await tapText(web, 'Build Schedule')
   await tapText(web, 'Work around them')
   const id = await openedPreview(web)
   const gamePreview = await api<SchedulePreview>(
@@ -617,7 +629,7 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
     await publishPracticeRun(web, preview.id)
     const result = await sqlRows(
       ctx,
-      'select id from team_events where practice_preview_id=$1',
+      'select id from team_events where schedule_preview_id=$1',
       [preview.id]
     )
     expect(result).length(1)
@@ -760,7 +772,6 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
       s => s.teamId === ids.team('Kestrels') && s.cause === 'noFieldTime'
     )
   ).equals(true)
-  await api(web, 'DELETE', '/practice-previews/' + held.id)
   await acceptMove(later)
   const second = await practiceOn(date)
   // An agreed manual move back into the practice produces the field warning.
@@ -947,9 +958,9 @@ const LIMIT_MS = 1500
 const MOST_STOPS = 60
 
 /**
- * Keeps what each practice build's worker says of its weeks: the solves of
- * each and what each time limit had. With a limit, the page's builds have it
- * in place of the server's, which a stack without `testSettings` sizes to the
+ * Keeps what each build's worker says of its practice weeks: the solves of
+ * each and what each time limit had. With a limit, the practices of the page's
+ * builds have it in place of the server's, which a stack without `testSettings` sizes to the
  * workload.
  */
 const watchWeeks = (limitMs?: number): string => `
@@ -971,10 +982,10 @@ const fetchBefore = window.fetch.bind(window)
 if (limitMs != null) window.fetch = async (input, init) => {
 const response = await fetchBefore(input, init)
 const { pathname } = new URL(String(input && input.url ? input.url : input), location.href)
-if (!/\\/practice-previews\\/preparations$/.test(pathname) || !response.ok)
+if (!/\\/schedule-previews\\/preparations$/.test(pathname) || !response.ok)
 return response
 const body = await response.json()
-body.input.solverLimitMs = limitMs
+body.practiceLimitMs = limitMs
 return new Response(JSON.stringify(body), {
 status: response.status,
 headers: response.headers
@@ -988,7 +999,7 @@ interface PilotWorld extends Session {
   open: () => Promise<void>
 }
 
-/** The league of forty teams on four fields, at its Auto-Scheduler. */
+/** The league of forty teams on four fields, playing no games, at its Auto-Scheduler. */
 async function openPilot(
   ctx: HarnessContext,
   { limitMs }: { limitMs?: number } = {}
@@ -999,11 +1010,12 @@ async function openPilot(
   })
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn('admin')
+  await playNoGames(web, ids.league)
   const open = async (): Promise<void> => {
     await web.m.openLink({
       link: `${ctx.stack.origin}/groups/league/${encodeURIComponent(ids.league)}/scheduler`
     })
-    await web.m.assertVisible({ text: 'Build practices', timeout: 30_000 })
+    await web.m.assertVisible({ text: 'Build Schedule', timeout: 30_000 })
   }
   await open()
   return { ctx, web, reports: [], ids, open }
@@ -1068,16 +1080,8 @@ async function weekShot(
   return week
 }
 
-const previewOpen = async (web: WebSession): Promise<PracticePreview> => {
-  await web.web.waitFor(
-    () => location.pathname.includes('/practice-previews/'),
-    { timeout: 240_000 }
-  )
-  const id = await web.web.evaluate(() =>
-    location.pathname.slice(location.pathname.lastIndexOf('/') + 1)
-  )
-  return await api<PracticePreview>(web, 'GET', '/practice-previews/' + id)
-}
+const previewOpen = async (web: WebSession): Promise<PracticeRun> =>
+  await readPracticeRun(web, await openedPreview(web, 240_000))
 
 /** The solves of each week, as the page's worker told them. */
 async function solvedWeeks(
@@ -1097,7 +1101,7 @@ async function weekProgress(ctx: HarnessContext): Promise<void> {
   const world = await openPilot(ctx)
   const { web } = world
   sessions.push(world)
-  await tapText(web, 'Build practices')
+  await tapText(web, 'Build Schedule')
   const first = await weekShot(
     web,
     ctx.artifact('practice-week-progress-1.png'),
@@ -1195,7 +1199,7 @@ async function limitShown(web: WebSession): Promise<Reached> {
  * preview it opens.
  */
 async function pauseAndUse(world: PilotWorld): Promise<{
-  preview: PracticePreview
+  preview: PracticeRun
   reached: Reached[]
 }> {
   const { web } = world
@@ -1209,7 +1213,7 @@ async function pauseAndUse(world: PilotWorld): Promise<{
     await motion(world, label, act, [/\d+:\d\d\s/], { settleMs })
   }
   await world.open()
-  await tapText(web, 'Build practices')
+  await tapText(web, 'Build Schedule')
   const reached: Reached[] = []
   await watched(
     'the practice question comes',
@@ -1237,7 +1241,7 @@ async function pauseAndUse(world: PilotWorld): Promise<{
   }
   await web.m.tapOn({ text: 'Use this schedule' })
   const preview = await previewOpen(web)
-  await pageHolds(web, 'SHORTFALLS')
+  await cssShows(web, SHORT)
   await web.m.scrollUntilVisible({
     element: { text: '.*stopped at the build’s time limit.*' },
     centerElement: true
@@ -1315,6 +1319,64 @@ async function limitPause(ctx: HarnessContext): Promise<void> {
   for (const session of sessions) motionClean(session)
 }
 
+/**
+ * A practice preview an older app made, through the routes it uses, opens from
+ * its link and publishes, beside the schedule previews that replaced it.
+ */
+async function oldPreviewLink(ctx: HarnessContext): Promise<void> {
+  const world = await openPracticeWorld(ctx)
+  const { web, ids, on, visit } = world
+  await selectDivisions(world, [ids.division])
+  const prepared = await api<{ id: string }>(
+    web,
+    'POST',
+    `/leagues/${ids.league}/practice-previews/preparations`,
+    { divisionIds: [ids.division], supportsRunInput: true }
+  )
+  const { fieldIds } = await api<PracticeSettings>(
+    web,
+    'GET',
+    `/divisions/${ids.division}/practice-settings`
+  )
+  // Wednesday of its first week, 4 to 5:30 PM on its field.
+  const startAt = new Date(
+    wallInstant(on('2027-03-03'), '16:00', DIVISION_TIMEZONE)
+  )
+  const practice = {
+    key: 'practice-1',
+    divisionId: ids.division,
+    teamId: ids.team('Owls'),
+    fieldId: fieldIds[0],
+    startAt: startAt.toISOString(),
+    endAt: new Date(startAt.getTime() + 90 * 60_000).toISOString()
+  }
+  await api(web, 'PUT', `/practice-previews/${prepared.id}/result`, {
+    practices: [practice],
+    shortfalls: []
+  })
+  await visit(
+    `/groups/league/${ids.league}/scheduler/practice-previews/${prepared.id}`
+  )
+  await pageHolds(web, 'Publish practices', 30_000)
+  await tapText(web, 'Publish practices')
+  await ctx.checkpoint('published', {
+    expect: [{ text: '1 practice published', timeout: 30_000 }],
+    readBack: async () => {
+      const rows = await sqlRows(
+        ctx,
+        'select team_id, field_id, start_at from team_events where practice_preview_id = $1',
+        [prepared.id]
+      )
+      expect(rows).length(1)
+      expect(rows[0]).includes({
+        team_id: practice.teamId,
+        field_id: practice.fieldId
+      })
+      expect(Date.parse(String(rows[0].start_at))).equals(startAt.getTime())
+    }
+  })
+}
+
 export default defineHarness({
   id: 'schedule/practices/build',
   title:
@@ -1337,6 +1399,8 @@ export default defineHarness({
   covers: [
     'src/app/screens/AutoSchedulerScreen.tsx',
     'src/app/screens/PracticePreviewScreen.tsx',
+    'src/app/screens/SchedulePreviewScreen.tsx',
+    'src/server/autoScheduler/previews.ts',
     'src/server/autoScheduler/practices.ts',
     'src/server/venues/occupancy.ts',
     'src/server/venues/fieldWarnings.ts',
@@ -1355,6 +1419,7 @@ export default defineHarness({
     'game-on-practice-warning': gameOnPracticeWarning,
     'same-day-flexible': sameDayFlexible,
     'week-progress': weekProgress,
-    'limit-pause': limitPause
+    'limit-pause': limitPause,
+    'old-preview-link': oldPreviewLink
   }
 })
