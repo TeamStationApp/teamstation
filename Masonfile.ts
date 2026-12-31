@@ -691,6 +691,23 @@ export function setup(m: Setup): void {
       run: coverTv
     })
   })
+  m.workflow('chat-crypto-addon', { triggers: [{ request: true }] }, w => {
+    w.stage('macos', {
+      on: [{ type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] }],
+      tools: { node: '24', xcode: '27.3', rust: '1.98.0' },
+      timeout: '30m',
+      run: async ctx => {
+        await ctx.sh('node scripts/chatCryptoBuild.mjs node', {
+          env: rustEnvironment()
+        })
+        await ctx.sh('shasum -a 256 src/common/chatCrypto/node/chat_crypto.node')
+        await ctx.artifacts.save(
+          'chat-crypto-node',
+          'src/common/chatCrypto/node/chat_crypto.node'
+        )
+      }
+    })
+  })
   m.workflow('icon-fixture', { triggers: [{ request: true }] }, w => {
     iconFixtureStages(w)
   })
