@@ -178,6 +178,7 @@ const specs = [
   'src/app/components/teamTile.test.ts',
   'src/app/navigation/routes.test.ts',
   'src/app/navigation/stackScene.test.ts',
+  'src/app/sync/outbox.test.ts',
   'src/common/gameSocket.test.ts',
   'src/server/openapi.test.ts',
   'src/test/changedLineCoverage.test.ts',
