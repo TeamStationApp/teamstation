@@ -213,7 +213,7 @@ const pillsOf = async (s: Session, row: string): Promise<string[]> =>
  */
 const SPACER = ['pinnedSpacer']
 
-const NO_MATCH = 'No games match these filters.'
+const NO_MATCH = 'No events match these filters.'
 
 /** Whether the calendar gave way to `NO_MATCH`, the leaving copy aside. */
 async function noMatch(s: Session, there: boolean): Promise<void> {
@@ -899,7 +899,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       if (s.filming === true) await scrollTo(web.m, { text: 'Build Schedule' })
       await seen(totalCss(minors))
       await early('first warning', minors, '0', async () => {
-        await warned(s, 'has no games to schedule.')
+        await warned(s, 'has no games or practices to schedule.')
       })
       await seen(totalCss(eastMinors))
       await early('second warning', eastMinors, '0', async () => {

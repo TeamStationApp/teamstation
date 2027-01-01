@@ -676,7 +676,8 @@ async function dragAndTab(ctx: HarnessContext): Promise<void> {
     throw new BlockedError(`runs on web-chromium, not ${ctx.surface}`)
   const { web, ids, admin, visit } = await openStageWeb(ctx, 'setup', {
     size: PHONE_TOUCH,
-    emulation: { touch: PHONE_TOUCH }
+    // A phone's scrollbars lie over the page; some shared browsers' take width.
+    emulation: { touch: PHONE_TOUCH, phoneLayout: true }
   })
   const paths = stagePaths(ids)
   await seedWeeks(web, ids)
