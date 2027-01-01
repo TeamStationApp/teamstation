@@ -71,9 +71,8 @@ export default defineHarness({
         { role: 'scorer-b', ...PHONE, needs: [...PHONE.needs] }
       ],
       // The coach's window, whose lineup answers the rig reads off the
-      // network (`observeNetwork`): with no such browser on the mesh, the
-      // row is Blocked before it takes a stack or either phone.
-      browser: { role: 'browser', needs: ['gpu', 'network-log'] }
+      // network (`observeNetwork`), which every Mason browser has.
+      browser: { role: 'browser', needs: ['gpu'] }
     }
   },
   services: [],

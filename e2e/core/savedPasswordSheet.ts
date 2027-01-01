@@ -19,6 +19,8 @@ const FILL = 'FillPasswordButton'
 const BUBBLE = 'Suggested'
 
 const LOOK_MS = 100
+/** How long the sheet may take to come up once the bubble has gone. */
+const SHEET_AFTER_MS = 1000
 
 const wait = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -54,6 +56,16 @@ const descendants = (node: FocusNode): FocusNode[] =>
  * leaves a closed keyboard.
  */
 export function savedPasswordSheet(nodes: FocusNode[]): Bounds | undefined {
+  return offerUp(nodes)?.close
+}
+
+/** Which of the two is up, the sheet or its bubble, and where its Close is. */
+interface Offer {
+  id: string
+  close: Bounds
+}
+
+function offerUp(nodes: FocusNode[]): Offer | undefined {
   const screen = nodes[0]?.bounds
   for (const node of nodes) {
     const bubble = node.id === BUBBLE && node.inPage !== true
@@ -64,7 +76,8 @@ export function savedPasswordSheet(nodes: FocusNode[]): Bounds | undefined {
       ({ id, bounds }) =>
         id === CLOSE && bounds != null && showing(screen, bounds)
     )
-    if (close != null) return close.bounds
+    if (close?.bounds != null)
+      return { id: bubble ? BUBBLE : SHEET, close: close.bounds }
   }
   return undefined
 }
@@ -74,12 +87,15 @@ const samePlace = (a: Bounds, b: Bounds): boolean =>
 
 /**
  * Closes the sheet when it is up, and waits until it has gone. Answers whether
- * it closed one. Close is tapped at its centre, once it is in the same place
- * in two looks: a tap at a sheet still rising could land on the button that
- * fills the saved password, and a bare id could reach another `xmark`. Each
- * wait gives up after `ms` and fails naming `field`, because a tap at a field
- * under the sheet could fill that password; one look slow to answer can take
- * all of `ms`, so one more is always taken after it. `look` reads the tree, an empty
+ * it closed one. iOS 26 can answer the bubble's Close with the sheet, so the
+ * other of the two, up once one was closed, is closed as well, each once, and
+ * the sheet is still looked for `SHEET_AFTER_MS` after the bubble has gone.
+ * Close is tapped at its centre, once it is in the same place in two looks: a
+ * tap at a sheet still rising could land on the button that fills the saved
+ * password, and a bare id could reach another `xmark`. Each wait gives up
+ * after `ms` and fails naming `field`, because a tap at a field under the
+ * sheet could fill that password; one look slow to answer can take all of
+ * `ms`, so one more is always taken after it. `look` reads the tree, an empty
  * one being a tree that could not be read, which says nothing of the sheet;
  * `seen` is a tree just read, looked at first.
  */
@@ -94,30 +110,47 @@ export async function closeSavedPasswordSheet(
     new Error(
       `${field} never took focus: iOS's saved-password sheet did not close`
     )
-  let close = savedPasswordSheet(seen ?? (await look()))
-  if (close == null) return false
+  let offer = offerUp(seen ?? (await look()))
+  if (offer == null) return false
 
-  let until = Date.now() + ms
-  for (let late = 0; ;) {
-    await wait(LOOK_MS)
-    const nodes = await look()
-    const now = savedPasswordSheet(nodes)
-    // It went away by itself.
-    if (now == null && nodes.length > 0) return false
-    if (now != null && samePlace(now, close)) break
-    if (Date.now() >= until && ++late > 1) throw stuck()
-    close = now ?? close
-  }
+  const closed: string[] = []
+  for (;;) {
+    let until = Date.now() + ms
+    for (let late = 0; ;) {
+      await wait(LOOK_MS)
+      const nodes = await look()
+      const now = offerUp(nodes)
+      // It went away by itself.
+      if (now == null && nodes.length > 0) return closed.length > 0
+      if (now?.id === offer.id && samePlace(now.close, offer.close)) break
+      if (Date.now() >= until && ++late > 1) throw stuck()
+      offer = now ?? offer
+    }
 
-  const { x, y } = centreOf(close)
-  await device.tapOn({ point: `${Math.round(x)},${Math.round(y)}` })
+    const { x, y } = centreOf(offer.close)
+    await device.tapOn({ point: `${Math.round(x)},${Math.round(y)}` })
+    closed.push(offer.id)
 
-  until = Date.now() + ms
-  for (let late = 0; ;) {
-    const nodes = await look()
-    if (nodes.length > 0 && savedPasswordSheet(nodes) == null) return true
-    if (Date.now() >= until && ++late > 1) throw stuck()
-    await wait(LOOK_MS)
+    until = Date.now() + ms
+    let goneAt: number | undefined
+    for (let late = 0; ;) {
+      const nodes = await look()
+      const now = offerUp(nodes)
+      if (now == null && nodes.length > 0) {
+        if (offer.id !== BUBBLE || closed.includes(SHEET)) return true
+        // Clear in two looks at least, so one slow look cannot end the wait.
+        if (goneAt != null && Date.now() - goneAt >= SHEET_AFTER_MS) return true
+        goneAt ??= Date.now()
+        await wait(LOOK_MS)
+        continue
+      }
+      if (now != null && !closed.includes(now.id)) {
+        offer = now
+        break
+      }
+      if (Date.now() >= until && ++late > 1) throw stuck()
+      await wait(LOOK_MS)
+    }
   }
 }
 

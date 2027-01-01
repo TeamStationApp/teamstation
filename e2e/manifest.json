@@ -70135,8 +70135,7 @@
           "browser": {
             "role": "browser",
             "needs": [
-              "gpu",
-              "network-log"
+              "gpu"
             ]
           }
         }
@@ -70190,8 +70189,7 @@
           "browser": {
             "role": "browser",
             "needs": [
-              "gpu",
-              "network-log"
+              "gpu"
             ]
           }
         }
@@ -70245,8 +70243,7 @@
           "browser": {
             "role": "browser",
             "needs": [
-              "gpu",
-              "network-log"
+              "gpu"
             ]
           }
         }
@@ -70302,8 +70299,7 @@
           "browser": {
             "role": "browser",
             "needs": [
-              "gpu",
-              "network-log"
+              "gpu"
             ]
           }
         }
@@ -70359,8 +70355,7 @@
           "browser": {
             "role": "browser",
             "needs": [
-              "gpu",
-              "network-log"
+              "gpu"
             ]
           }
         }

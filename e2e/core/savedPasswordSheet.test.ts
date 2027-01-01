@@ -165,6 +165,69 @@ describe('closeSavedPasswordSheet', function () {
     expect(taps.map(tap => tapIn(tap, BUBBLE_CLOSE_BOX))).deep.equals([true])
   })
 
+  it("closes the sheet that iOS 26 raises at the bubble's Close, and fails if the bubble then comes back", async function () {
+    for (const [last, outcome] of [
+      [flatTree([PAGE]), undefined],
+      [
+        flatTree([PAGE, savedPasswordBubbleNode()]),
+        "Password never took focus: iOS's saved-password sheet did not close"
+      ]
+    ] as const) {
+      const taps: Array<{ point?: string }> = []
+      // What is up after no tap, one and two, the sheet rising at first.
+      const screens = [
+        () => flatTree([PAGE, savedPasswordBubbleNode()]),
+        (at: number) => sheetAt(at === 0 ? 200 : 0),
+        () => last
+      ]
+      let since = 0
+      const device = {
+        tapOn: async (selector: { point?: string }) => {
+          taps.push(selector)
+          since = 0
+        }
+      }
+      const closing = closeSavedPasswordSheet(
+        device,
+        'Password',
+        async () => screens[taps.length](since++),
+        outcome == null ? LONG_MS : 150
+      )
+      if (outcome == null) expect(await closing).equals(true)
+      else expect(await failure(closing)).equals(outcome)
+      expect(taps).has.length(2)
+      expect(tapIn(taps[0], BUBBLE_CLOSE_BOX)).equals(true)
+      expect(tapIn(taps[1], CLOSE_BOX)).equals(true)
+    }
+  })
+
+  it('closes a sheet that comes up a moment after the bubble has gone', async function () {
+    const taps: Array<{ point?: string }> = []
+    // What is up after no tap, one and two: nothing at all in between.
+    const screens = [
+      () => flatTree([PAGE, savedPasswordBubbleNode()]),
+      (at: number) => (at < 3 ? flatTree([PAGE]) : sheetAt(0)),
+      () => flatTree([PAGE])
+    ]
+    let since = 0
+    const device = {
+      tapOn: async (selector: { point?: string }) => {
+        taps.push(selector)
+        since = 0
+      }
+    }
+    expect(
+      await closeSavedPasswordSheet(
+        device,
+        'Password',
+        async () => screens[taps.length](since++),
+        LONG_MS
+      )
+    ).equals(true)
+    expect(taps).has.length(2)
+    expect(tapIn(taps[1], CLOSE_BOX)).equals(true)
+  })
+
   it('taps a sheet still rising only once its Close is at rest', async function () {
     const { device, look, taps, looks } = phone(at =>
       // Close passes over the place of the button that fills the password.

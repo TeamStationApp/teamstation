@@ -58,22 +58,7 @@ function safari(options: Options): { rig: SafariRig; state: () => Seen } {
         ]
       : options.blankAfterSignOut === true
         ? []
-        : [
-            { text: 'Use a password instead' },
-            {
-              type: 'WebView',
-              children: [
-                {
-                  type: 'TextField',
-                  bounds: { x: 0, y: 0, width: 100, height: 40 }
-                },
-                {
-                  type: 'SecureTextField',
-                  bounds: { x: 0, y: 40, width: 100, height: 40 }
-                }
-              ]
-            }
-          ]
+        : [{ text: 'Use a password instead' }]
   })
   const labels = (node: any): string[] => [
     node.text ?? '',
@@ -114,21 +99,18 @@ function safari(options: Options): { rig: SafariRig; state: () => Seen } {
         signouts++
       }
     },
-    hierarchy: async () => tree(),
-    tapOnPoint: async () => {},
-    inputText: async ({ text }: { text: string }) => {
-      inputs.push(text)
-    },
-    hideKeyboard: async () => {
-      if (inputs.length === 2) {
-        email = inputs[0]
-        signed = true
-      }
-    }
+    hierarchy: async () => tree()
   }
   const rig = new SafariRig({
     stack: { origin: 'https://score.example.test' },
-    attach: async () => m
+    attach: async () => m,
+    signIn: async (role: string, device: unknown) => {
+      assert.equal(device, m)
+      const account = rig.fixture.accounts[role]
+      inputs.push(account.email, account.password)
+      email = account.email
+      signed = true
+    }
   } as unknown as E2eContext)
   rig.fixture = {
     world: 'concurrent-scoring',

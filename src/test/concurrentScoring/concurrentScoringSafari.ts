@@ -112,38 +112,9 @@ export class ConcurrentScoringSafariRig extends ConcurrentScoringRig {
       }
     }
     if (!signed) {
-      await m.tapOn({ text: '^Use a password instead$', timeout: 30000 })
-      const focus = async (secure: boolean): Promise<void> => {
-        const nodes = flatten(await m.hierarchy())
-        const web = nodes.find(node => node.type === 'WebView')
-        const field = flatten(web ?? { children: nodes }).find(
-          node => node.type === (secure ? 'SecureTextField' : 'TextField')
-        )?.bounds
-        assert(field != null, 'The password form input is visible')
-        await m.tapOnPoint(
-          tapPoint({
-            x: field.x + field.width / 2,
-            y: field.y + field.height / 2
-          })
-        )
-      }
-      await focus(false)
-      await m.inputText({ text: account.email })
-      await m.hideKeyboard()
-      await focus(true)
-      await m.inputText({ text: account.password })
-      await m.hideKeyboard()
-      const signIn = flatten(await m.hierarchy())
-        .filter(node => node.text === 'Sign in' && node.bounds != null)
-        .at(-1)?.bounds
-      // Some iOS keyboards submit the form when their Done key dismisses them.
-      if (signIn != null)
-        await m.tapOnPoint(
-          tapPoint({
-            x: signIn.x + signIn.width / 2,
-            y: signIn.y + signIn.height / 2
-          })
-        )
+      // The sign-in every phone row uses: it clears what iOS lays over the form
+      // (its keyboard's bar, a saved password) before each tap.
+      await this.ctx.signIn(role, m)
       await m.assertVisible({ text: 'Account, .*', timeout: 30000 })
     }
     await openAccount()
