@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { pageQuestionAtRest } from '../../../rigs/chat/deleteQuestion'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   CHAT_COVERS,
@@ -117,6 +118,7 @@ async function authorDeleteClearsAndPurgesPin(
     await m.assertVisible({
       text: 'This message will be removed for everyone.'
     })
+    await pageQuestionAtRest(m)
     await m.tapOn({ text: 'Delete' })
     const proof = await data<object>(
       `${api}for(let n=0;n<100;n++){const changes=await get(path+'/messages?after='+${before});const deletion=changes.find(p=>p.kind==='delete'&&p.senderUserId===${scriptLiteral(authorUserId)}&&p.targetIds?.includes(${scriptLiteral(fixture.originalId)}));const all=await get(path+'/messages?limit=100&before='+(${before}+2));const target=all.find(p=>p.id===${scriptLiteral(fixture.originalId)});const pins=await get(path+'/pins');if(deletion&&target?.clearedAt&&!pins.some(p=>p.messageId===${scriptLiteral(fixture.originalId)}))return JSON.stringify({authorizedEncryptedDeletion:true,targetCleared:true,personalPinPurged:true,deletePostId:deletion.id});await new Promise(r=>setTimeout(r,100))}throw new Error('Author deletion/personalpin purge not observed')`
@@ -249,6 +251,7 @@ async function guardedRoomDeleteAndPurge(ctx: HarnessContext): Promise<void> {
     await m.assertVisible({
       text: 'This message will be removed for everyone.'
     })
+    await pageQuestionAtRest(m)
     await m.tapOn({ text: 'Delete' })
     await m.evalBrowserScript({
       script: `for(let n=0;n<100;n++){const pins=await(await fetch(${scriptLiteral(chat.api + '/chat/conversations/' + fixture.conversationId + '/pins')},{credentials:'include'})).json();const raw=await(await fetch(${scriptLiteral(chat.api + '/chat/conversations/' + fixture.conversationId + '/messages')},{credentials:'include'})).json();if(!pins.some(x=>x.messageId===${scriptLiteral(fixture.originalId)})&&raw.find(x=>x.id===${scriptLiteral(fixture.originalId)})?.clearedAt!=null)return true;await new Promise(r=>setTimeout(r,50))}throw new Error('Normal authored deletion/pinpurge not observed')`

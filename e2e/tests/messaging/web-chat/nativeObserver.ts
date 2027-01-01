@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { dismissNotificationAskOn } from '../../../../src/test/notificationAsk'
 import type { HarnessContext } from '../../../core/spec'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
+import { pageQuestionAtRest } from '../../../rigs/chat/deleteQuestion'
 import type { ChatLinkFixture } from '../../../rigs/chat/messageLinkFixture'
 import {
   chatAppKind,
@@ -392,6 +393,7 @@ export async function deleteSeenByNativeObserver(
     await b.assertVisible({
       text: 'This message will be removed for everyone.'
     })
+    await pageQuestionAtRest(b)
     await b.tapOn({ text: 'Delete' })
     const proof = await read<object>(
       b,
