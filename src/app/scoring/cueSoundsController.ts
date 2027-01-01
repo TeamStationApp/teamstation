@@ -44,13 +44,15 @@ export function makeNativeScoringAudio(
   /**
    * Ambient, mixing with whatever else plays, unless dictation holds the
    * microphone or another of the app's players is sounding. Read every time:
-   * a video or the announcer can leave the session in playback after it.
+   * a video or the announcer can leave the session in playback after it, or
+   * switched off with its category unchanged. iOS does not say whether a
+   * session is active, so `retake` asks for it even when it reads ambient.
    */
-  const ensureSession = (native: CueSoundsModule): void => {
+  const ensureSession = (native: CueSoundsModule, retake: boolean): void => {
     const category = native.sessionCategory()
     if (category === '' || category === PLAY_AND_RECORD) return
     if (otherAudioActive()) return
-    if (category !== AMBIENT) native.useAmbientSession()
+    if (retake || category !== AMBIENT) native.useAmbientSession()
   }
   const load = (native: CueSoundsModule): void => {
     if (loaded) return
@@ -58,10 +60,12 @@ export function makeNativeScoringAudio(
       native.load(kind, int16Of(samples(kind, SAMPLE_RATE)), SAMPLE_RATE)
     loaded = true
   }
-  const ready = (native: CueSoundsModule): void => {
-    ensureSession(native)
+  /** A tap retakes the session; a cue does when iOS stopped the engine. */
+  const ready = (native: CueSoundsModule, tapped: boolean): void => {
+    const running = native.isRunning()
+    ensureSession(native, tapped || !running)
     load(native)
-    if (!native.isRunning()) native.start()
+    if (!running) native.start()
   }
   return {
     // Loading touches neither the audio session nor the engine.
@@ -69,7 +73,9 @@ export function makeNativeScoringAudio(
       attempt(load)
     },
     unlock() {
-      attempt(ready)
+      attempt(native => {
+        ready(native, true)
+      })
     },
     setEnabled(value) {
       enabled = value
@@ -86,7 +92,7 @@ export function makeNativeScoringAudio(
     cue(kind) {
       if (!enabled) return
       attempt(native => {
-        ready(native)
+        ready(native, false)
         native.play(kind, voice)
         voice = (voice + 1) % VOICES
       })

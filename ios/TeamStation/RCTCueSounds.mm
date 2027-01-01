@@ -20,6 +20,7 @@ static const double kSampleRate = 44100;
   NSArray<AVAudioPlayerNode *> *_players;
   AVAudioFormat *_format;
   NSMutableDictionary<NSString *, AVAudioPCMBuffer *> *_buffers;
+  dispatch_queue_t _queue;
 }
 
 RCT_EXPORT_MODULE(CueSounds)
@@ -32,6 +33,7 @@ RCT_EXPORT_MODULE(CueSounds)
 - (instancetype)init
 {
   if ((self = [super init])) {
+    _queue = dispatch_queue_create("app.teamstation.cue-sounds", DISPATCH_QUEUE_SERIAL);
     _engine = [AVAudioEngine new];
     _format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:kSampleRate channels:1];
     _buffers = [NSMutableDictionary new];
@@ -45,6 +47,13 @@ RCT_EXPORT_MODULE(CueSounds)
     _players = players;
   }
   return self;
+}
+
+// Its own queue: taking the session or starting the engine can block, and no
+// tap or other module waits for it. Serial, so the calls keep their order.
+- (dispatch_queue_t)methodQueue
+{
+  return _queue;
 }
 
 - (void)load:(NSString *)kind samples:(NSArray *)samples sampleRate:(double)sampleRate
@@ -117,11 +126,18 @@ RCT_EXPORT_MODULE(CueSounds)
 
 - (void)useAmbientSession
 {
-  NSError *error = nil;
   AVAudioSession *session = AVAudioSession.sharedInstance;
-  [session setCategory:AVAudioSessionCategoryAmbient
-           withOptions:AVAudioSessionCategoryOptionMixWithOthers
-                 error:&error];
+  // Dictation may have opened the microphone since JavaScript read the category.
+  if ([session.category isEqualToString:AVAudioSessionCategoryPlayAndRecord]) return;
+  NSError *error = nil;
+  // Set only when it differs: dictation can set its own category meanwhile,
+  // and a tap that only needs the session on must not take it back.
+  if (![session.category isEqualToString:AVAudioSessionCategoryAmbient] ||
+      !(session.categoryOptions & AVAudioSessionCategoryOptionMixWithOthers)) {
+    [session setCategory:AVAudioSessionCategoryAmbient
+             withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                   error:&error];
+  }
   [session setActive:YES error:&error];
   if (error != nil) {
     NSLog(@"CueSounds session: %@", error.localizedDescription);

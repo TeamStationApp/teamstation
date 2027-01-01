@@ -559,6 +559,7 @@
 - fixed: Plays scored offline no longer wait for good behind a lineup change saved with a play that lost to another scorer's, when the game cannot be read again. The scorer is told what was not recorded
 - fixed: The box score beside a game's video no longer jumps ahead and back where a lineup change or a steal made offline was sent later
 - fixed: In the Android app, the history over Undo stays open until it is closed
+- fixed: On an iPhone, the scoring sounds come back on the next tap after another player or a call switched the app's sound off
 
 ## 1.6.2 (2026-12-18)
 

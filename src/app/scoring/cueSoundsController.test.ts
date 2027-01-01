@@ -73,12 +73,12 @@ describe('field cues on a phone', function () {
     const audio = makeNativeScoringAudio(native)
     audio.unlock()
     expect(native.calls).deep.equals([
+      'isRunning',
       'sessionCategory',
       'useAmbientSession',
       'load swish',
       'load pop',
       'load bat',
-      'isRunning',
       'start'
     ])
     expect(native.loaded.pop).deep.equals({
@@ -87,7 +87,11 @@ describe('field cues on a phone', function () {
     })
     native.calls = []
     audio.unlock()
-    expect(native.calls).deep.equals(['sessionCategory', 'isRunning'])
+    expect(native.calls).deep.equals([
+      'isRunning',
+      'sessionCategory',
+      'useAmbientSession'
+    ])
   })
 
   it('loads the cues with the screen, touching neither the session nor the engine, and only once', function () {
@@ -99,9 +103,9 @@ describe('field cues on a phone', function () {
     audio.prepare()
     audio.unlock()
     expect(native.calls).deep.equals([
+      'isRunning',
       'sessionCategory',
       'useAmbientSession',
-      'isRunning',
       'start'
     ])
     const failing = new FakeCueSounds()
@@ -141,7 +145,22 @@ describe('field cues on a phone', function () {
     expect(native.calls.at(-1)).equals('stop')
   })
 
-  it('restarts an engine an interruption stopped before the next cue', function () {
+  it('takes the session again on a tap, before the engine starts, though it already reads ambient', function () {
+    const native = new FakeCueSounds()
+    const audio = makeNativeScoringAudio(native)
+    audio.unlock()
+    native.running = false
+    native.calls = []
+    audio.unlock()
+    expect(native.calls).deep.equals([
+      'isRunning',
+      'sessionCategory',
+      'useAmbientSession',
+      'start'
+    ])
+  })
+
+  it('takes the session and restarts an engine a call stopped before the next cue', function () {
     const native = new FakeCueSounds()
     const audio = makeNativeScoringAudio(native)
     audio.unlock()
@@ -149,11 +168,42 @@ describe('field cues on a phone', function () {
     native.calls = []
     audio.cue('pop')
     expect(native.calls).deep.equals([
-      'sessionCategory',
       'isRunning',
+      'sessionCategory',
+      'useAmbientSession',
       'start',
       'play pop 0'
     ])
+  })
+
+  it('makes no session call for a cue while the session reads ambient and the engine runs', function () {
+    const native = new FakeCueSounds()
+    const audio = makeNativeScoringAudio(native)
+    audio.unlock()
+    native.calls = []
+    audio.cue('pop')
+    expect(native.calls).deep.equals([
+      'isRunning',
+      'sessionCategory',
+      'play pop 0'
+    ])
+  })
+
+  it('leaves the session alone on a tap while a walk-up song sounds, during dictation and on Android', function () {
+    for (const [category, walkUpPlaying] of [
+      ['AVAudioSessionCategoryAmbient', true],
+      ['AVAudioSessionCategoryPlayback', true],
+      ['AVAudioSessionCategoryPlayAndRecord', false],
+      ['', false]
+    ] as const) {
+      const native = new FakeCueSounds()
+      native.category = category
+      const audio = makeNativeScoringAudio(native, () => walkUpPlaying)
+      audio.unlock()
+      audio.unlock()
+      expect(native.calls).not.includes('useAmbientSession')
+      expect(native.calls).includes('start')
+    }
   })
 
   it('takes the session back to ambient after a video or the announcer, unless another player is sounding', function () {
