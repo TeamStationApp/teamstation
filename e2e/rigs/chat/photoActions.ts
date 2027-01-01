@@ -23,7 +23,7 @@ const COPY = 'Copy photo'
 const DOWNLOAD = 'Download'
 const NEW_ONES = [SAVE, COPY, DOWNLOAD]
 const FAILED = '^The photos? could not be (saved|downloaded)\\. Try again\\.$'
-const UNOPENED = '^That attachment could not be opened\\.$'
+const UNOPENED = '^Could not open file\\.$'
 const REFUSED =
   '^TeamStation may not add to your photos\\. Allow it in Settings\\.$'
 
