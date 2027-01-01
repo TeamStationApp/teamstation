@@ -256,7 +256,7 @@ export function useRosterLive(options: RosterLiveOptions): RosterLive {
     setConflict(false)
     latest.current.onReload()
   }, [conflict, dirty])
-  return { conflict: conflict && dirty, start, stop, saving, clear }
+  return { conflict: conflict && dirty, heard, start, stop, saving, clear }
 }
 
 /**

@@ -3659,12 +3659,12 @@ describe('another device’s lineups under a coach’s staged change', function 
       roster('away'),
       roster('home')
     )
-    const before = copyState(game)
+    const before = JSON.stringify(game)
     const [first, ...rest] = game.liveData.boxscore.teams.home.battingOrder
     const kept = withOnly(game, 'home', id => id !== first)
     expect(kept.liveData.plays).equals(game.liveData.plays)
     expect(kept.liveData.boxscore.teams.home.battingOrder).deep.equals(rest)
-    expect(game).deep.equals(before)
+    expect(JSON.stringify(game)).equals(before)
   })
 
   const swapped = frame('swapped', { away: { order: moved(OWLS) } })

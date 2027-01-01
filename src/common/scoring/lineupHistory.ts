@@ -7,6 +7,7 @@ import {
   asObject,
   asOptional,
   asString,
+  asUndefined,
   type Cleaner
 } from 'cleaners'
 
@@ -235,7 +236,8 @@ const asSentSideLineups = asObject({
   changes: asArray(asLineupChange),
   current: asEither(asNull, asLineup),
   arranged: asOptional(asBoolean, false),
-  unshown: asOptional(asEither(asNull, asString))
+  // `asOptional` would read null as absent, and the two are told apart.
+  unshown: asEither(asUndefined, asNull, asString)
 })
 
 /** Checks one side's lineups, as `GET /games/:gameId/lineups` sends them. */
