@@ -12,7 +12,7 @@ import {
   type VideoSummary
 } from '../../../common/api'
 import type { WallAnchor } from '../../../common/wallTimeline'
-import { onSteadyClock } from '../../../test/steadyClock'
+import { onSteadyClock, steadily } from '../../../test/steadyClock'
 import { ThemeProvider } from '../../theme/ThemeContext'
 import { NativeVideoHandle } from '../nativeVideoHandle'
 import { setTracing } from '../playerTrace'
@@ -4586,6 +4586,67 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
       LANDING_LATE_SEC + 2 * JOIN_LEAD_SEC + 0.3
     )
   })
+
+  it(
+    'plays a follower on while the heard phone tile is still landing its seek, and lands it by its one join once that is over (U11a)',
+    steadily(async function () {
+      const { mc, tiles } = await grid()
+      playOn(tiles)
+      // Looks come about 0.3, 1.3 and 2.3 s after the seek.
+      const before = mc().atWallMs
+      await until(() => mc().atWallMs !== before, 1500)
+      await wait(700)
+      await act(async () => {
+        mc().goTo(T0 + 200_000)
+      })
+      expect(tiles.A.paused, 'played straight on').equals(false)
+      const held = [tiles.A.pauses, tiles.B.pauses]
+      tiles.A.seeking = true
+      tiles.B.seeking = true
+      await wait(500)
+      tiles.B.seeking = false
+      await wait(1400)
+      expect(tiles.B.pauses, 'never stopped for it').equals(held[1])
+      expect(tiles.B.currentTime).greaterThan(141)
+      tiles.A.seeking = false
+      // Out by less than the steady rule joins: only the landing join, which
+      // is still to be had, brings it in.
+      tiles.B.currentTime = tiles.A.currentTime - 60 + 0.7
+      await until(() => tiles.B.paused, 1500)
+      expect(tiles.B.paused, 'joined').equals(true)
+      expect(tiles.B.currentTime - (tiles.A.currentTime - 60)).within(
+        0.3,
+        JOIN_LEAD_SEC + 0.01
+      )
+      await until(() => !tiles.B.paused, 3000)
+      expect(tiles.B.currentTime).closeTo(tiles.A.currentTime - 60, 0.2)
+      expect(tiles.A.pauses, 'the heard one plays on').equals(held[0])
+    })
+  )
+
+  it(
+    'joins nobody at an open whose own tile is still landing its seek (U11b)',
+    steadily(async function () {
+      const { mc, tiles } = await grid()
+      playOn(tiles)
+      await ticks(1)
+      tiles.A.readyState = 2
+      await act(async () => {
+        mc().goTo(T0 + 200_000)
+      })
+      await nextLook()
+      expect(tiles.A.paused, 'held').equals(true)
+      tiles.B.currentTime = 140.7
+      tiles.A.seeking = true
+      tiles.A.readyState = 4
+      await until(() => !tiles.A.paused, 1500)
+      expect(tiles.A.paused).equals(false)
+      expect(tiles.B.paused, 'left to play').equals(false)
+      tiles.A.seeking = false
+      await until(() => tiles.B.paused, 1500)
+      expect(tiles.B.paused, 'joined once it has landed').equals(true)
+    })
+  )
 
   it('nudges a follower 0.4 s out inside the window (U13)', async function () {
     this.timeout(8000)

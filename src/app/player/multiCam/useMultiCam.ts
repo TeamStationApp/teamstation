@@ -1671,7 +1671,9 @@ export function useMultiCam(
        * (`nudgeRate`), and one joining or far out is sent just ahead and
        * started when the game reaches it (`JOIN_LEAD_SEC`).
        */
-      mode: 'exact' | 'open' | 'settle' | 'crawl' = 'exact'
+      mode: 'exact' | 'open' | 'settle' | 'crawl' = 'exact',
+      /** The tile `asked` was read from, where it was read from one. */
+      clockId?: string | null
     ): void => {
       const settle = mode !== 'exact'
       // Nothing shows this moment, and a tile's recording goes on past a
@@ -1682,6 +1684,10 @@ export function useMultiCam(
         atWallRef.current = carried
         setAtWallMs(carried)
       }
+      // That tile still landing its seek reads where it was sent, not where
+      // the game will be: no tile is landed by it, nor its one join spent.
+      const clockLanding =
+        clockId != null && elements.current.get(clockId)?.seeking === true
       for (const video of chosen) {
         const element = elements.current.get(video.id)
         if (element == null) continue
@@ -1839,6 +1845,7 @@ export function useMultiCam(
         // nothing playing for any of them to join.
         const sinceSeekMs =
           landingFrom.current == null ||
+          clockLanding ||
           (mode === 'open' &&
             (sentAcross.current.has(video.id) ||
               isLanding(element) ||
@@ -2371,7 +2378,7 @@ export function useMultiCam(
       carriers.current = new Set(
         [from, runs].flatMap(video => (video == null ? [] : [video.id]))
       )
-      alignTo(startAt, undefined, undefined, 'open')
+      alignTo(startAt, undefined, undefined, 'open', from?.id)
       sentAcross.current.clear()
       return true
     },
@@ -2821,7 +2828,7 @@ export function useMultiCam(
     // for the one that was stuck. They play on instead, and are put back on
     // it in one step when it moves again, or follow whoever takes over.
     const leaderStuck = leader != null && stuckNow.get(leader) === true
-    if (!leaderStuck) alignTo(wallMs, undefined, undefined, 'settle')
+    if (!leaderStuck) alignTo(wallMs, undefined, undefined, 'settle', leader)
   }
   useEffect(() => {
     const timer = setInterval(() => {
