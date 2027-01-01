@@ -293,9 +293,11 @@ async function watchBadge(
       const poster = document.querySelector<HTMLImageElement>(
         `${message} [data-testid="chat-video-poster"] img`
       )
-      // Its way in is watched to the end.
-      if (end === limit && poster?.complete === true && poster.naturalWidth > 0)
-        end = performance.now() + 800
+      // Its way in is watched to the end. No `?.` here: it is compiled to a
+      // helper that the page does not have.
+      const there =
+        poster != null && poster.complete && poster.naturalWidth > 0
+      if (end === limit && there) end = performance.now() + 800
       const disc = [...document.querySelectorAll(`${message} *`)].find(
         node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0.55)'
       )
