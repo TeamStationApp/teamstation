@@ -1,10 +1,13 @@
 import { HarnessError } from '../../core/result'
+import { toolPath } from '../../core/tools'
 import {
   eachGrayFrame,
+  eachOutputLine,
   frameTimes,
   type GrayFrame,
-  recordingSeconds,
+  makeRunTool,
   recordMeasured,
+  type RunTool,
   videoSize
 } from '../../core/video'
 import {
@@ -56,6 +59,34 @@ export function lineShare(frame: GrayFrame): number {
   return total === 0 ? 0 : lit / total
 }
 
+/**
+ * When a recording's last packet begins, picture or sound, in seconds: the
+ * recording was still running then. Its length is not used, as it can run
+ * past the recording's real end: Mason writes the last picture as long as the
+ * gap before it, up to a second, and ffprobe's length of such a file counts
+ * the sound's late start twice. Undefined when ffprobe lists no packet's time.
+ */
+export function lastPacketSeconds(
+  file: string,
+  run: RunTool = makeRunTool()
+): number | undefined {
+  const probe = run(toolPath('ffprobe'), [
+    ...['-v', 'error', '-show_entries', 'packet=pts_time'],
+    ...['-of', 'csv=p=0', file]
+  ])
+  if (probe.status !== 0)
+    throw new Error(`ffprobe could not read ${file}: ${probe.stderr}`)
+  let last: number | undefined
+  eachOutputLine(probe, 'stdout', line => {
+    // A packet with side data ends its line in a comma; one with no time
+    // reads N/A, and Number('') is 0.
+    const time = line.split(',')[0].trim()
+    const seconds = time === '' ? NaN : Number(time)
+    if (Number.isFinite(seconds)) last = Math.max(last ?? seconds, seconds)
+  })
+  return last
+}
+
 /** What a recording's own frames give of a `LineFilm`. */
 export type LineRead = Pick<
   LineFilm,
@@ -69,7 +100,7 @@ export async function readLine(
   screenWidth: number
 ): Promise<LineRead> {
   const ptsSeconds = frameTimes(file)
-  const endSeconds = recordingSeconds(file)
+  const endSeconds = lastPacketSeconds(file)
   const size = videoSize(file)
   const place = inFrame(card, size.width / screenWidth, size)
   const lit: number[] = []
@@ -190,7 +221,7 @@ export function lineReport(read: RecordedLine): string {
   return [
     verdict.detail,
     `absent early: ${verdict.absentEarly ?? 'unproven'}; shown in time: ${verdict.shownInTime ?? 'unproven'}${verdict.unproven == null ? '' : `; ${verdict.unproven}`}`,
-    `the recording: ${read.frames} frames, ${read.endSeconds ?? 'unknown'} s; its start took ${read.startTookMs} ms to answer, its stop ${read.stopTookMs} ms`,
+    `the recording: ${read.frames} frames, its last picture or sound at ${read.endSeconds ?? 'unknown'} s; its start took ${read.startTookMs} ms to answer, its stop ${read.stopTookMs} ms`,
     `the tap was sent ${at.tappedAtMs - at.stalledAtMs} ms after the stall and answered ${at.pitchedAtMs - at.tappedAtMs} ms later`,
     `the early screenshot: asked for ${earlyShot.askedAtMs - at.stalledAtMs} ms after the stall, took ${earlyShot.tookMs} ms, ${earlyShot.lit.toFixed(2)} lit`,
     `the screenshot at the end: asked for ${endShot.askedAtMs - at.pitchedAtMs} ms after the pitch, took ${endShot.tookMs} ms, ${endShot.lit.toFixed(2)} lit`,

@@ -400,6 +400,31 @@ describe('timing', function () {
         expect(verdict.shownInTime).equals(undefined)
         expect(verdict.unproven).includes('the recording lost it')
       })
+
+      it('is late when a frame past the limit is dark, though the recording then lost it', function () {
+        const verdict = stallDeadline(film([...dark, [14.2, 0]]), at)
+        expect(verdict.shownInTime).equals(false)
+        expect(verdict.absentEarly).equals(undefined)
+        expect(verdict.firstWith).equals(undefined)
+        expect(verdict.lastWithout).deep.equals({
+          index: 2,
+          stall: { earliest: 14_000, latest: 14_200 },
+          pitch: { earliest: 13_700, latest: 13_900 }
+        })
+        expect(verdict.detail).includes('last without the line: frame 2')
+      })
+
+      it('proves nothing more by a lost line: a dark frame up to the limit leaves both open', function () {
+        // Drawn 13,000 ms after the pitch at the earliest, and past it at the latest.
+        const verdict = stallDeadline(film([...dark, [13.5, 0]]), at)
+        expect(verdict.lastWithout?.pitch).deep.equals({
+          earliest: 13_000,
+          latest: 13_200
+        })
+        expect(verdict.absentEarly).equals(undefined)
+        expect(verdict.shownInTime).equals(undefined)
+        expect(verdict.unproven).includes('the recording lost it')
+      })
     })
 
     it('is unproven across a gap of 3 s, early or late', function () {
@@ -427,6 +452,46 @@ describe('timing', function () {
       expect(late.absentEarly).equals(true)
       expect(late.shownInTime).equals(undefined)
       expect(late.unproven).includes('shows by 13000 ms')
+    })
+
+    it('is unproven by a first frame with the line on either side of a limit', function () {
+      // The stop is answered a second late, so each frame spans 1.2 s.
+      const early = stallDeadline(
+        film(
+          [
+            [-1.5, 0],
+            [0.2, 0],
+            [8.85, 0],
+            [8.9, 0.9]
+          ],
+          { stopLateMs: 1000 }
+        ),
+        at
+      )
+      expect(early.firstWith?.stall).deep.equals({
+        earliest: 8700,
+        latest: 9900
+      })
+      expect(early.absentEarly).equals(undefined)
+      expect(early.shownInTime).equals(true)
+      const late = stallDeadline(
+        film(
+          [
+            [-1.5, 0],
+            [0.2, 0],
+            [12.95, 0],
+            [13, 0.9]
+          ],
+          { stopLateMs: 1000 }
+        ),
+        at
+      )
+      expect(late.firstWith?.pitch).deep.equals({
+        earliest: 12_500,
+        latest: 13_700
+      })
+      expect(late.absentEarly).equals(true)
+      expect(late.shownInTime).equals(undefined)
     })
 
     describe('with no frame for 2 s before the line', function () {

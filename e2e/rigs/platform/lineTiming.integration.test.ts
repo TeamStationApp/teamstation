@@ -6,7 +6,7 @@ import { expect } from 'chai'
 import jpeg from 'jpeg-js'
 import { after, before, describe, it } from 'mocha'
 
-import { encode } from '../../core/video'
+import { encode, recordingSeconds, runFfmpeg } from '../../core/video'
 import { type LineRead, readLine } from './lineTiming'
 import { LINE_BAND } from './offlineScreens'
 import { CARD_CHANGED, stallDeadline, type StallVerdict } from './timing'
@@ -110,4 +110,42 @@ describe('the offline line in a real recording', function () {
       expect(verdict.shownInTime).equals(shownInTime)
       expect(verdict.unproven).equals(undefined)
     })
+
+  /** The film of `lineS` made again with FFmpeg's `args`, and read. */
+  async function remade(
+    lineS: number,
+    args: string[]
+  ): Promise<{ file: string; read: LineRead }> {
+    await film(lineS)
+    const file = join(dir, 'remade.mp4')
+    await runFfmpeg([
+      ...['-y', '-loglevel', 'error', '-i', join(dir, `line-${lineS}.mp4`)],
+      ...args,
+      file
+    ])
+    return { file, read: await readLine(file, CARD, SCREEN_WIDTH) }
+  }
+
+  it('does not prove a late line in time by a last picture written too long', async function () {
+    // As Mason writes one that follows a second of stillness.
+    const { file, read } = await remade(16.5, [
+      ...['-bf', '0', '-bsf:v', 'setts=duration=1/TB']
+    ])
+    expect(recordingSeconds(file)).closeTo(21, 0.1)
+    expect(read.endSeconds).equals(read.ptsSeconds.at(-1))
+    const verdict = verdictOf(read)
+    expect(verdict.firstWith?.pitch.latest).greaterThan(13_000)
+    expect(verdict.absentEarly).equals(true)
+    expect(verdict.shownInTime).equals(undefined)
+  })
+
+  it('counts sound that runs on after the last picture, and not that picture written too long', async function () {
+    const { file, read } = await remade(13.4, [
+      ...['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono', '-t', '20.4'],
+      ...['-bf', '0', '-bsf:v', 'setts=duration=1/TB']
+    ])
+    expect(recordingSeconds(file)).closeTo(21, 0.1)
+    expect(read.ptsSeconds.at(-1)).closeTo(20, 0.1)
+    expect(read.endSeconds).closeTo(20.4, 0.1)
+  })
 })

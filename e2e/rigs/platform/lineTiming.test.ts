@@ -7,8 +7,10 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import { PNG } from 'pngjs'
 
 import { BlockedError, HarnessError } from '../../core/result'
-import type { GrayFrame } from '../../core/video'
+import { toolPath } from '../../core/tools'
+import type { GrayFrame, RunTool } from '../../core/video'
 import {
+  lastPacketSeconds,
   type LineRead,
   lineReport,
   lineShare,
@@ -72,6 +74,36 @@ describe('the offline line, recorded', function () {
       expect(
         lineShare({ width: 1, height: 1, data: Uint8Array.from([255]) })
       ).equals(0)
+    })
+  })
+
+  describe('lastPacketSeconds', function () {
+    const probe =
+      (stdout: string, status = 0): RunTool =>
+      (file, args) => {
+        expect(file).equals(toolPath('ffprobe'))
+        expect(args.at(-1)).equals('line.mp4')
+        return { status, stdout, stderr: 'no such file' }
+      }
+
+    it('is the last packet of either track, in whatever order', function () {
+      expect(
+        lastPacketSeconds('line.mp4', probe('0.0\n19.5\n20.4\n20.1\n'))
+      ).equals(20.4)
+    })
+
+    it('reads a packet with side data, and passes over one with no time', function () {
+      expect(
+        lastPacketSeconds('line.mp4', probe('-0.02,\n20.4,\nN/A\n\n'))
+      ).equals(20.4)
+      expect(lastPacketSeconds('line.mp4', probe('N/A\n'))).equals(undefined)
+      expect(lastPacketSeconds('line.mp4', probe(''))).equals(undefined)
+    })
+
+    it('throws for a recording ffprobe cannot read', function () {
+      expect(() => lastPacketSeconds('line.mp4', probe('', 1))).throws(
+        'ffprobe could not read line.mp4: no such file'
+      )
     })
   })
 
@@ -193,7 +225,9 @@ describe('the offline line, recorded', function () {
       expect(read.verdict.shownInTime).equals(true)
       expect(lineReport(read))
         .includes('absent early: true; shown in time: true\n')
-        .and.includes('5 frames, 20.5 s; its start took 400 ms')
+        .and.includes(
+          '5 frames, its last picture or sound at 20.5 s; its start took 400 ms'
+        )
         .and.includes('its stop 250 ms')
         .and.includes(
           'asked for 9000 ms after the stall, took 900 ms, 1.00 lit'
@@ -221,7 +255,9 @@ describe('the offline line, recorded', function () {
       expect(read.endSeconds).equals(undefined)
       expect(read.endShot.lit).equals(0)
       expect(provenLine(read).shownInTime).equals(false)
-      expect(lineReport(read)).includes('5 frames, unknown s')
+      expect(lineReport(read)).includes(
+        '5 frames, its last picture or sound at unknown s'
+      )
     })
 
     it('is a harness error when the recording cannot be read', async function () {

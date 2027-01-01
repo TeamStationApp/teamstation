@@ -223,7 +223,11 @@ export interface LineFilm {
   card: Uint8Array[]
   /** When the recording's stop was answered. */
   stoppedAtMs: number
-  /** The recording's length, which its sound can take past the last frame. */
+  /**
+   * A moment the recording was still running, which its sound can take past
+   * the last frame. Never later than its real end: the latest times would
+   * read early, and a late line could pass.
+   */
   endSeconds?: number
   /** The screenshot asked for at the end, while the recording still ran. */
   endShot: { askedAtMs: number; lit: number }
@@ -272,7 +276,7 @@ export interface StallVerdict {
 /**
  * By how much of 255, on the mean, the undo card differs from how it read
  * before the tap once the pitch is drawn. A card nothing touched stayed
- * within 1.3 in the bench's recordings; the pitch's first frame differed by
+ * within 2.0 in the bench's recordings; the pitch's first frame differed by
  * 4.6 or more. A frame it misses only makes the earliest times read earlier.
  */
 export const CARD_CHANGED = 4
@@ -355,7 +359,8 @@ const proven = (holds: boolean, broken: boolean): boolean | undefined =>
  * or is broken only where those times prove it; lost frames and a late
  * answer to the stop can only make it unproven. A line in no frame is absent
  * until the screenshot at the end when that is dark; when it is lit, the
- * recording lost the line.
+ * recording lost the line, and proves only that it came late, where its last
+ * frame was drawn past that limit.
  *
  * A recording may draw nothing for seconds before the line. The early
  * screenshot, asked for once the line may show, then stands in for the last
@@ -409,9 +414,11 @@ export function stallDeadline(
   const drawnWithout =
     first > 0
       ? frameAt(first - 1)
-      : first < 0 && !lost
-        ? shotAt(endShot.askedAtMs)
-        : undefined
+      : lost
+        ? frameAt(lit.length - 1)
+        : first < 0
+          ? shotAt(endShot.askedAtMs)
+          : undefined
   const early = shotAt(earlyShot.askedAtMs)
   const earlyCounts =
     first >= 0 &&
@@ -420,7 +427,7 @@ export function stallDeadline(
     early.stall.earliest > (drawnWithout?.stall.earliest ?? -Infinity)
   const lastWithout = earlyCounts ? early : drawnWithout
   const absentEarly = proven(
-    lastWithout != null && lastWithout.stall.earliest >= absentMs,
+    !lost && lastWithout != null && lastWithout.stall.earliest >= absentMs,
     firstWith?.stall.latest != null && firstWith.stall.latest < absentMs
   )
   const shownInTime = proven(
