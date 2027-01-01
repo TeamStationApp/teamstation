@@ -133,6 +133,7 @@ import {
 } from '../player/wallMapping'
 import { LatestPlaysButton } from '../plays/LatestPlaysButton'
 import { PlaysTab } from '../plays/PlaysTab'
+import { REREAD_FIRST_MS, REREAD_MAX_MS } from '../plays/usePlays'
 import { HeldGameNotice } from '../scoring/HeldGameNotice'
 import { usePageTailFollow } from '../scoring/tailFollow'
 import type { GameRecording } from '../stream/gameRecording'
@@ -1465,14 +1466,28 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const boxRead = useRef<string | undefined>(undefined)
   /** The read that is out, if one is. */
   const boxOut = useRef<object | undefined>(undefined)
+  /** After a read that failed: the wait for the next, and how many so far. */
+  const boxWait = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const boxFails = useRef(0)
   // One asked for another game, or by somebody else, answers nothing here.
   useEffect(
     () => () => {
-      if (boxOut.current != null) boxRead.current = undefined
+      if (boxOut.current != null || boxWait.current != null)
+        boxRead.current = undefined
       boxOut.current = undefined
+      clearTimeout(boxWait.current)
+      boxWait.current = undefined
+      boxFails.current = 0
     },
     [client, gameId, nonMemberView, props.signedIn]
   )
+  // Left and chosen again, the section reads at once what last failed.
+  useEffect(() => {
+    if (boxWait.current == null) return
+    clearTimeout(boxWait.current)
+    boxWait.current = undefined
+    boxRead.current = undefined
+  }, [tab])
   useEffect(() => {
     if (
       tab !== 'boxScore' ||
@@ -1489,18 +1504,30 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     const wanted = `${reveals} ${boxNews.current}`
     if (box != null && boxRead.current === wanted) return
     boxRead.current = wanted
+    clearTimeout(boxWait.current)
+    boxWait.current = undefined
     const read = {}
     boxOut.current = read
     client
       .boxScore(gameId)
       .then(rows => {
-        if (boxOut.current === read) setBox(rows)
+        if (boxOut.current !== read) return
+        boxFails.current = 0
+        setBox(rows)
       })
       .catch(() => {
-        if (boxOut.current === read)
-          setBox(
-            held => held ?? { batting: [], pitching: [], stats: undefined }
-          )
+        if (boxOut.current !== read) return
+        setBox(held => held ?? { batting: [], pitching: [], stats: undefined })
+        // What it shows may be out of date, and nothing more may be heard.
+        boxWait.current = setTimeout(
+          () => {
+            boxWait.current = undefined
+            boxRead.current = undefined
+            setBoxTurn(turn => turn + 1)
+          },
+          Math.min(REREAD_FIRST_MS * 2 ** boxFails.current, REREAD_MAX_MS)
+        )
+        boxFails.current++
       })
       .finally(() => {
         if (boxOut.current !== read) return
