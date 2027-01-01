@@ -247,13 +247,15 @@ export async function openFromPage(
   }
   let navigations = 0
   let navigateAt = 0
-  let refused = 'the page did not leave about:blank'
-  let last = 'the page was not read'
+  let read: Json | undefined
+  let failure: string | undefined
   while (Date.now() < end) {
     ui.deadline.throwIfAborted()
     const due = Date.now() >= navigateAt
     if (due && navigations === 2)
-      throw new Error(`The navigation to ${link} failed twice: ${refused}`)
+      throw new Error(
+        `The navigation to ${link} failed twice: ${failure ?? 'the page did not leave about:blank'}`
+      )
     let stays = false
     try {
       if (due) {
@@ -265,26 +267,25 @@ export async function openFromPage(
           `window.__coldOpenLeft=true;setTimeout(()=>{location.assign(${scriptLiteral(link)})},0);return {opening:true}`
         )
       }
-      const read = await ask(READ_DOCUMENT)
-      last = JSON.stringify(read)
+      read = await ask(READ_DOCUMENT)
       if (read.state === 'complete') {
         if (read.origin === origin) return navigations
         stays =
           (read.failed === true || read.origin === 'null') && read.left !== true
         if (read.failed === true)
-          refused =
+          failure =
             /ERR_[A-Z_]+/.exec(String(read.words))?.[0] ??
             'the browser shows its error page'
       }
     } catch (error) {
       // A script fails when its document goes: the next read is of the new one.
-      last = refused = String(error)
+      failure = String(error)
     }
     navigateAt = stays ? Math.min(navigateAt, Date.now() + againMs) : Infinity
     await new Promise(resolve => setTimeout(resolve, pauseMs))
   }
   throw new Error(
-    `The navigation to ${link} did not load within ${limitMs} ms; last: ${last}`
+    `The navigation to ${link} did not load within ${limitMs} ms; last read: ${JSON.stringify(read)}; last failure: ${failure ?? 'none'}`
   )
 }
 

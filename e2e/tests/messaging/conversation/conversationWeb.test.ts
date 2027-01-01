@@ -430,7 +430,8 @@ describe('conversationWeb: a browser page through Mason', function () {
         }
       }
       return {
-        open: async (limitMs = 5000, answer = navigate, againMs = 1) => {
+        // With no wait before it, a second navigation comes before the next read whatever the machine's load.
+        open: async (limitMs = 5000, answer = navigate, againMs = 0) => {
           navigate = answer
           return await openFromPage(ui, LINK, {
             limitMs,
@@ -562,11 +563,28 @@ describe('conversationWeb: a browser page through Mason', function () {
     it('gives up at its limit when no script is answered', async function () {
       const page = pageOf(BLANK)
       const error = await failure(
-        page.open(10, async (nth, signal) => await unanswered(signal))
+        page.open(50, async (nth, signal) => await unanswered(signal))
       )
-      expect(error.message).contains('did not load within 10 ms')
+      expect(error.message).contains('did not load within 50 ms')
       expect(error.message).contains('TimeoutError')
       expect(isAssertion(error)).equals(false)
+    })
+
+    it('names the page it last read beside the read its limit cut off', async function () {
+      const page = pageOf(
+        { ...LOADED, state: 'interactive' },
+        new Error('request aborted')
+      )
+      const { message } = await failure(page.open(300))
+      expect(message).contains('"state":"interactive"')
+      expect(message).contains('last failure: Error: request aborted')
+    })
+
+    it('says so when both navigations left the page at about:blank', async function () {
+      const page = pageOf({ ...BLANK, left: false })
+      expect((await failure(page.open())).message).equals(
+        `The navigation to ${LINK} failed twice: the page did not leave about:blank`
+      )
     })
 
     it('ends with the run’s deadline', async function () {
