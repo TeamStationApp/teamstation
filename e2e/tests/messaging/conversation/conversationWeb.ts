@@ -21,6 +21,7 @@ import { digest } from '../../../fixtures/chat2Fixture'
 import { withRestore } from '../../../rigs/app/appearance'
 import type { PageRequests } from '../../../rigs/chat/fixtureProxy'
 import type { CaptureViewport } from '../../../rigs/chat2Maestro'
+import { scriptLiteral } from '../../../rigs/pageScript'
 
 type Json = Record<string, unknown>
 
@@ -33,9 +34,18 @@ export interface WebFrame {
 }
 
 /** What the steps use of the chat UI. */
-export type WebUi = Pick<Chat2UI, 'dom' | 'steps' | 'deadline' | 'surface'>
+export type WebUi = Pick<
+  Chat2UI,
+  'coldOpen' | 'deadline' | 'dom' | 'fixture' | 'steps' | 'surface'
+>
 
 export interface WebSteps {
+  /**
+   * Opens `path` in a fresh document; `beforeLaunch` runs between the old
+   * document and the new one. It returns once the new document has loaded;
+   * after a `beforeLaunch`, the page's requests may still be under way.
+   */
+  coldOpen: Chat2UI['coldOpen']
   resize: (width: number, height: number) => Promise<void>
   captureImage: (destination: string) => Promise<Json>
   variant: (name: string, sweep: () => Promise<void>) => Promise<void>
@@ -312,6 +322,78 @@ export async function textPoint(
   return { x, y }
 }
 
+/** Where the page is: its document's origin and state, whether it is the browser's own error page, and that page's words. */
+const READ_DOCUMENT =
+  'const failed=location.protocol==="chrome-error:";return {origin:location.origin,state:document.readyState,failed,left:window.__coldOpenLeft===true,words:failed&&document.body!==null?document.body.innerText:""}'
+
+/**
+ * Has the page, which is at about:blank, open `link`, and returns once the
+ * new document has loaded. Unlike `openLink`, it does not wait for the page's
+ * requests to end. A script that fails, or has no answer within `answerMs`,
+ * ends nothing: the page is read again. A page that stays at about:blank or at
+ * any error page of the browser for `againMs` is navigated once more; one that
+ * stays so after that too, or `limitMs` spent, throws an error that is no
+ * failed check of the app. It answers how often it navigated.
+ */
+export async function openFromPage(
+  ui: Pick<Chat2UI, 'dom' | 'deadline'>,
+  link: string,
+  { limitMs = 30_000, answerMs = 5000, pauseMs = 200, againMs = 2000 } = {}
+): Promise<number> {
+  const { origin } = new URL(link)
+  const end = Date.now() + limitMs
+  const ask = async (script: string): Promise<Json> => {
+    const ms = Math.max(0, Math.min(answerMs, end - Date.now()))
+    return await ui.dom(
+      script,
+      AbortSignal.any([ui.deadline, AbortSignal.timeout(ms)])
+    )
+  }
+  let navigations = 0
+  let navigateAt = 0
+  let read: Json | undefined
+  let failure: string | undefined
+  while (Date.now() < end) {
+    ui.deadline.throwIfAborted()
+    const due = Date.now() >= navigateAt
+    if (due && navigations === 2)
+      throw new Error(
+        `The navigation to ${link} failed twice: ${failure ?? 'the page did not leave about:blank'}`
+      )
+    let stays = false
+    try {
+      if (due) {
+        navigateAt = Infinity
+        navigations++
+        // Scheduled, so the script answers before its document goes. The mark
+        // tells a page that is being left from one that stays.
+        await ask(
+          `window.__coldOpenLeft=true;setTimeout(()=>{location.assign(${scriptLiteral(link)})},0);return {opening:true}`
+        )
+      }
+      read = await ask(READ_DOCUMENT)
+      if (read.state === 'complete') {
+        // A page that loaded just before the second navigation is being left too.
+        if (read.origin === origin && read.left !== true) return navigations
+        stays =
+          (read.failed === true || read.origin === 'null') && read.left !== true
+        if (read.failed === true)
+          failure =
+            /ERR_[A-Z_]+/.exec(String(read.words))?.[0] ??
+            'the browser shows its error page'
+      }
+    } catch (error) {
+      // A script fails when its document goes: the next read is of the new one.
+      failure = String(error)
+    }
+    navigateAt = stays ? Math.min(navigateAt, Date.now() + againMs) : Infinity
+    await new Promise(resolve => setTimeout(resolve, pauseMs))
+  }
+  throw new Error(
+    `The navigation to ${link} did not load within ${limitMs} ms; last read: ${JSON.stringify(read)}; last failure: ${failure ?? 'none'}`
+  )
+}
+
 /** The browser's steps for `ui`, whose page was given `opened`; `onFrame` hears each size the page takes after it. */
 export function webSteps(
   m: MaestroDevice,
@@ -321,6 +403,8 @@ export function webSteps(
   { resizeMs = RESIZE_MS } = {}
 ): WebSteps {
   let frame = opened
+  // The class's own, taken before these steps replace it on `ui`.
+  const openAndSettle = ui.coldOpen.bind(ui)
 
   const captureFrame = async (): Promise<CaptureViewport> => {
     const read = await ui.dom(READ_FRAME)
@@ -334,6 +418,33 @@ export function webSteps(
   }
 
   return {
+    coldOpen: async (path, beforeLaunch) => {
+      if (beforeLaunch == null) {
+        await openAndSettle(path)
+        return
+      }
+      // `beforeLaunch` may have the page's first requests held. `openLink`
+      // waits 5 s for a page's requests to end, and the app shows itself
+      // offline once one has had no answer for 10 s (`REQUEST_DEADLINE_MS`):
+      // the page opens the link itself, so the check has that time. A held
+      // request does not keep the document from loading.
+      const at = new Date().toISOString()
+      await m.openLink({ link: 'about:blank' })
+      await beforeLaunch()
+      const navigations = await openFromPage(
+        ui,
+        ui.fixture.webUrl.replace(/\/$/, '') + path
+      )
+      ui.steps.push({
+        name: 'Real cold workspace lifecycle',
+        at,
+        platform: ui.surface,
+        path,
+        keysReset: false,
+        navigations
+      })
+    },
+
     resize: async (width, height) => {
       const expected = { ...frame, width, height }
       const refusal = await framePage(m, expected)
