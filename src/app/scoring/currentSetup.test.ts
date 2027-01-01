@@ -1,9 +1,9 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import { PerspectiveCamera } from 'three'
-
 import { asRosterEntry } from '../../common/api'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {
   applyAction as applyStoredAction,
   ScoringSession
@@ -170,7 +170,12 @@ describe('current scoring setup', function () {
     const live = await ScoringSession.open(
       store,
       'g1',
-      { gamePk: 'g1', teams: initial.gameData.teams, setup: setupOf(initial) },
+      {
+        gamePk: 'g1',
+        teams: initial.gameData.teams,
+        setup: setupOf(initial),
+        rules: BASEBALL_GAME_RULES
+      },
       { requireCurrentSetup: true }
     )
     expect(setupEditable(initialScoringState(live.state))).equals(false)
@@ -483,7 +488,8 @@ describe('current scoring setup', function () {
     const opened = await ScoringSession.open(store, 'g1', {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     })
     expect(missingDefense(opened.state)).deep.equals(['P'])
     const fixed = assignDefender(
@@ -528,7 +534,8 @@ describe('current scoring setup', function () {
     const reopened = await ScoringSession.open(store, 'g1', {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     })
     expect(
       reopened.state.liveData.boxscore.teams.away.battingOrder

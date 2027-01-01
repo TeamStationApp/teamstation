@@ -69,7 +69,8 @@ const PITCH_KINDS: Record<PitchAction['call'], PitchKind> = {
   S: 'swing',
   T: 'swing',
   F: 'foul',
-  L: 'foul'
+  L: 'foul',
+  U: 'called'
 }
 const HIT_OUTCOMES: Partial<Record<ResultAction['eventType'], Outcome>> = {
   single: 'Single',

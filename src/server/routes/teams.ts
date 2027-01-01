@@ -1,6 +1,5 @@
 import { Router } from 'express'
 import { type Kysely, sql } from 'kysely'
-
 import { asCreateTeamBody } from '../../common/createTeam'
 import {
   badRequest,
@@ -63,6 +62,7 @@ import {
 } from '../events/videoCollections'
 import { videoSearchDetails } from '../events/videoSearchDetails'
 import { whyEmpty } from '../events/whyEmpty'
+import { needsRulesUpdate, RULES_UPDATE_MESSAGE } from '../gameRules/gate'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
 import { gameAvailability } from '../games/rosterAvailability'
@@ -1236,6 +1236,18 @@ export function teamRoutes(
           ])
         )
           throw updateRequired('Update TeamStation to replay this game.')
+        // An app that folds every game as Baseball would replay this source
+        // under the wrong rules.
+        if (
+          'source' in answer &&
+          (await needsRulesUpdate(
+            db,
+            gameId,
+            actor,
+            Number(req.header(PROTOCOL_HEADER))
+          ))
+        )
+          throw updateRequired(RULES_UPDATE_MESSAGE)
         res.json(answer)
         return
       }

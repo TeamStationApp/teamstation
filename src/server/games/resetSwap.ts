@@ -1,5 +1,4 @@
 import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
-
 import { conflict } from '../../common/errors'
 import { makeId } from '../../common/ids'
 import { storedRecordOf } from '../../common/scoring/gumbo'
@@ -10,6 +9,7 @@ import {
 } from '../../common/scoring/playsLost'
 import type { Database, GamesTable } from '../db/database'
 import { gamePlaysDigest, lineupsBefore } from '../events/postPlays'
+import { RELEASED_LOCK } from '../gameRules/lock'
 import { forgetRecap } from '../recap/queue'
 import { notifyGameChange, notifyPlaysChanged } from '../socket/gameChanges'
 import { requestGameStats } from '../statsBuilder/request'
@@ -151,6 +151,8 @@ export async function swapOrReset(
       linescore: null,
       lineup_started_at: null,
       fence_distance_ft: null,
+      // Unlocked until the next first pitch locks the new sides' rules.
+      ...RELEASED_LOCK,
       ingest_status: 'ok',
       ingest_message: null,
       // Worked out again from the lineups the game is rewound to.

@@ -1,9 +1,9 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import { game, TEAMS } from '../../test/scoringGames'
 import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import type { ScoringAction } from './actions'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { FINAL_INDEX } from './gumbo'
 import {
   asSwapEffect,
@@ -42,7 +42,12 @@ class Store implements EventStore {
   }
 }
 
-const context = { gamePk: 'g1', teams: TEAMS, setup: setupOf(game()) }
+const context = {
+  gamePk: 'g1',
+  teams: TEAMS,
+  setup: setupOf(game()),
+  rules: BASEBALL_GAME_RULES
+}
 const roster: ScoringAction = {
   type: 'lineup',
   kind: 'roster',

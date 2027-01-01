@@ -1,15 +1,16 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import {
   after,
   ball,
+  close,
   endHalf,
   F,
   game,
   strike,
   walk
 } from '../../test/scoringGames'
+import { ipride } from '../../test/softballRules'
 import type { PitchAction, ScoringAction } from './actions'
 import { applyAction } from './apply'
 import { homeRunKind, isFair, PARK } from './park'
@@ -40,6 +41,7 @@ import {
   type GameState,
   type Position,
   POSITIONS,
+  positionsFor,
   setupOf
 } from './state'
 
@@ -709,11 +711,19 @@ describe('what scoring waits for (U12)', function () {
 describe('who can field a ball', function () {
   it('is a player on defense, or a stand-in at a position nobody plays', function () {
     const defense = copyState(game().liveData.linescore.defense)
-    expect(canField(defense, F.SS)).equals(true)
-    expect(canField(defense, 1)).equals(false)
-    expect(canField(defense, 'SS')).equals(false)
+    expect(canField(defense, F.SS, POSITIONS)).equals(true)
+    expect(canField(defense, 1, POSITIONS)).equals(false)
+    expect(canField(defense, 'SS', POSITIONS)).equals(false)
     defense.SS = null
-    expect(canField(defense, 'SS')).equals(true)
-    expect(canField(defense, F.SS)).equals(false)
+    expect(canField(defense, 'SS', POSITIONS)).equals(true)
+    expect(canField(defense, F.SS, POSITIONS)).equals(false)
+  })
+  it('is a stand-in only at a position the game fields', function () {
+    const defense = copyState(game().liveData.linescore.defense)
+    expect(defense.SF).equals(undefined)
+    expect(canField(defense, 'SF', POSITIONS)).equals(false)
+    expect(canField(defense, 'SF', positionsFor(ipride()))).equals(true)
+    defense.SF = { id: F.SS, fullName: 'Short' }
+    expect(canField(defense, 'SF', positionsFor(ipride()))).equals(false)
   })
 })

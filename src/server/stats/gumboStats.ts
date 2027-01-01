@@ -70,7 +70,9 @@ const COUNTED_NON_PA = new Set([
   'ts_at_bat_ended',
   'runner_double_play',
   'cs_double_play',
-  'error'
+  'error',
+  'illegal_pitch',
+  'ts_automatic_out'
 ])
 
 /** A plate appearance that is not an at-bat. */
@@ -219,6 +221,15 @@ function pitchingTeamForHalf(
   if (halfInning === 'top') return teams.homeTeamId
   if (halfInning === 'bottom') return teams.awayTeamId
   return null
+}
+
+/**
+ * A scoring runner's run charged to his fielding team, not a pitcher: no
+ * responsible pitcher, and marked so. A null pitcher without the mark is
+ * missing.
+ */
+function chargedToTeam(details: Record<string, unknown>): boolean {
+  return details.responsiblePitcher === null && details.chargedToTeam === true
 }
 
 function missing(atBatIndex: number, path: string): GameStatResult {
@@ -577,7 +588,10 @@ export function gameStatLines(
       }
 
       if (movement.end === 'score') {
-        if (!isRecord(details.responsiblePitcher)) {
+        const pitcher = details.responsiblePitcher
+        // A run charged to the fielding team has no pitcher, but needs a team.
+        const toTeam = chargedToTeam(details) && pitchingTeam != null
+        if (!toTeam && !isRecord(pitcher)) {
           return missing(atBatIndex, `${path}.details.responsiblePitcher`)
         }
         if (typeof details.earned !== 'boolean') {
@@ -586,13 +600,15 @@ export function gameStatLines(
         if (typeof details.rbi !== 'boolean') {
           return missing(atBatIndex, `${path}.details.rbi`)
         }
-        const rp = resolveId(
-          details.responsiblePitcher,
-          `${path}.details.responsiblePitcher`,
-          atBatIndex,
-          knownGumboIds
-        )
-        if ('incomplete' in rp) return rp.incomplete
+        if (isRecord(pitcher)) {
+          const rp = resolveId(
+            pitcher,
+            `${path}.details.responsiblePitcher`,
+            atBatIndex,
+            knownGumboIds
+          )
+          if ('incomplete' in rp) return rp.incomplete
+        }
       }
 
       // Walk owner from the batter's entry.

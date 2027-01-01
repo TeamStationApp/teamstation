@@ -225,6 +225,66 @@ game whose plays no live post wrote. Any other value is a 400.
 `POST /games/:gameId/events?answer=edits` answers a live post with what it
 wrote, in place of every play.
 
+## Game Rules
+
+A game is scored under a rule set (`GameRules`): `baseball`, which has no
+settings, or a softball one, `usaSoftball` or `ipride`, with six: `homeRunLimit`,
+`overLimit`, `twoStrikeFoul`, `startCount`, `fielders` and `missingBatter`. Three
+shapes carry them:
+
+- **Stored** (`StoredGameRules`) is what one level sets for itself, and nothing it
+  doesn't: a `set`, any of the six settings and, on a league, `betweenDivisions`.
+- **Served** (`ServedGameRules`) is what a level resolves to: the `rules`, the
+  `source` each came from (`league`, `division`, `team` or null) and a one-line
+  `summary`.
+- **For a game** (`GameRulesForGame`) is what the game folds with: the home team's
+  `rules`, each team's `homeRunLimit`, what is `pending` and the `answer` given to
+  it.
+
+**Levels.** A division follows its league, and a set or a setting of its own wins.
+A division in no league sets its own. A team follows its active division that
+starts latest, else its league; it sets rules only while it is in neither, and a
+write to any other team answers 409. With no set anywhere the rules are Baseball's.
+
+**Between two divisions.** A softball league's `betweenDivisions` says whose
+home-run limit applies when two of its divisions meet: each team its `own` (the
+default), the `home` team's, the `lower`, the `higher`, or `choose`, which leaves
+it to game start. Every other rule comes from the home team's division.
+
+**Reading.**
+
+- `GET /leagues/:id`, `/divisions/:id` and `/teams/:id` answer
+  `resolvedGameRules` to everybody who may read the group. Its administrators are
+  also sent `gameRules`, what the level stores, and `leagueGameRules`, what a
+  division's league stores. A team in a league or a division carries neither.
+- `GET /teams/:teamId/rules` answers `{ rules }` for the team's plan grid and its
+  players' positions, to its members and its schedule admins.
+- `GET /games/:gameId/rules` answers `{ locked, rules, summary }` to anybody who
+  can see the game, and `GET /games/:gameId` carries the same `rules`. The two
+  home-run limits can differ, so read them from `homeRunLimit`, not from the
+  set's own.
+- `GET /games/:gameId` also carries `swappedRules` for a caller who may score the
+  game: its rules with home and away the other way round, for an app that swaps
+  them with no connection. It is left out where neither order is a softball game.
+
+**Writing.** A level's rules are the field `gameRules` on `PUT /groups/:kind/:id`.
+It replaces all the level stores: null clears it, and leaving it out changes
+nothing. `PUT /games/:gameId/rules/choices` answers what a league leaves to game
+start, with `{ homeRuns }`; a scorekeeper of either team may, and an admin of
+either team, or of the game's division or its league. The first answer is the
+game's: a later one changes nothing and is answered with the rules the game has.
+Every rules write is taken exactly: a bad value or any other field answers 400
+naming it, and nothing is stored.
+
+**The lock.** The first thing scored in a game locks its rules, and from then on
+nothing a level sets reaches it. Taking the first pitch back, or a reset, releases
+them. A post of plays folded under other rules than the locked ones answers 409
+with `details: { stale: true, reason: 'rulesChanged', rules }`: the client reads
+the game again and folds with `rules`.
+
+**Positions.** A game with ten fielders adds `SF`, the short fielder, to the nine
+positions of a lineup's `defense`. Its Gumbo position code is `14`.
+
 ## Written recaps
 
 `GET /games/:gameId/recap` answers a finished game's written recap to anybody

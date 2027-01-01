@@ -6,7 +6,6 @@ import {
   PostgresDialect
 } from 'kysely'
 import { Pool, type PoolClient, type PoolConfig } from 'pg'
-
 import type { RatingDefinition } from '../../common/assessmentRubric'
 import type { AssessmentState } from '../../common/leagueAssessments'
 import type { Role } from '../../common/roles'
@@ -134,6 +133,8 @@ export interface LeaguesTable {
   /** Feet from home plate to the fence, for divisions that do not set their own. */
   fence_distance_ft: number | null
   spectator_access: Generated<'team' | 'league'>
+  /** The Game Rules set here (`StoredGameRules`), or null for none (167gameRules). */
+  game_rules: Json | null
   /**
    * A SafeSport Local Affiliated Organization, bound by the MAAPP. Set by the
    * league's own administrators (051guardiansAndAccounts).
@@ -183,6 +184,8 @@ export interface DivisionsTable {
   /** Feet from home plate to the fence. Null takes the league's. */
   fence_distance_ft: number | null
   spectator_access: Generated<'team' | 'division'>
+  /** The Game Rules set here (`StoredGameRules`), or null for none (167gameRules). */
+  game_rules: Json | null
   created_at: Timestamp
   updated_at: Timestamp
 }
@@ -217,6 +220,8 @@ export interface TeamsTable {
   player_name_privacy: Generated<string | null>
   /** Its own Playing Time Rules, or null to follow its division's. */
   playing_time_rules: Json | null
+  /** The Game Rules set here, read only while it is in no league and no division, or null for none (167gameRules). */
+  game_rules: Json | null
   id: string
   league_id: Generated<string | null>
   locality: Json | null
@@ -397,6 +402,17 @@ export interface GamesTable {
   pregame: Json | null
   /** Feet from home plate to the fence. Null takes the division's. */
   fence_distance_ft: number | null
+  /** The answer given at game start (`HomeRunAnswer`), or null: kept through a reset (167gameRules). */
+  home_run_rule: string | null
+  /**
+   * The `GameRulesForGame` the game folds with since it first stored anything
+   * scored, or null while it has stored nothing scored.
+   */
+  locked_rules: Json | null
+  locked_at: Timestamp | null
+  /** Each side's division when the rules were locked: history, not references. */
+  home_division_id: string | null
+  away_division_id: string | null
   /** When the starting lineup was taken as the teams' defaults. */
   lineup_started_at: Timestamp | null
   /** A sha256 of both sides' lineups after the last live post. */

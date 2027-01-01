@@ -1,10 +1,10 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { recordOf } from './gumbo'
 import { addPlayer, freshGame, newSetup } from './lineup'
 import {
@@ -65,7 +65,12 @@ function setup(): GameSetup {
   made.sides.away.battingOrder = made.sides.away.battingOrder.slice(0, 9)
   return made
 }
-const context = { gamePk: 'g1', teams: TEAMS, setup: setup() }
+const context = {
+  gamePk: 'g1',
+  teams: TEAMS,
+  setup: setup(),
+  rules: BASEBALL_GAME_RULES
+}
 
 /**
  * A server in memory, as the session sees one: it keeps the stored forms a
@@ -407,7 +412,8 @@ describe('lineup history (U9)', function () {
       { plays: [imported], currentPlay: null },
       {
         gamePk: 'g1',
-        teams: TEAMS
+        teams: TEAMS,
+        rules: BASEBALL_GAME_RULES
       }
     )
     expect(read.begun).equals(true)
@@ -428,7 +434,7 @@ describe('lineup history (U9)', function () {
     expect(
       readLineups(
         { plays: [], currentPlay: null },
-        { gamePk: 'g1', teams: TEAMS }
+        { gamePk: 'g1', teams: TEAMS, rules: BASEBALL_GAME_RULES }
       ).begun
     ).equals(false)
   })
@@ -598,7 +604,13 @@ describe('a side left unseen', function () {
   })
 
   it('replays a shown roster only for a side still on the unseen order', function () {
-    const start = freshGame('g1', TEAMS, setup())
+    const start = freshGame(
+      'g1',
+      TEAMS,
+      setup(),
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     const blind = rosterOrder()
     const held = applyAction(start, blind)
     expect(held.problems).deep.equals([])

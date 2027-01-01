@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../src/common/gameRules/forGame'
 import { storedRecordOf } from '../../src/common/scoring/gumbo'
 import { freshGame } from '../../src/common/scoring/lineup'
 import {
@@ -80,12 +81,27 @@ describe('scripted games', function () {
   it('has no reliever once the bench is empty', function () {
     const sides = sidesWith(9)
     const context = contextOf('gam_bench', sides)
-    const state = freshGame('gam_bench', context.teams, context.setup)
+    const state = freshGame(
+      'gam_bench',
+      context.teams,
+      context.setup,
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     expect(reliefAction(state, sides)).equals(undefined)
     const fuller = sidesWith(10)
     const next = contextOf('gam_bench', fuller)
     expect(
-      reliefAction(freshGame('gam_bench', next.teams, next.setup), fuller)
+      reliefAction(
+        freshGame(
+          'gam_bench',
+          next.teams,
+          next.setup,
+          undefined,
+          BASEBALL_GAME_RULES
+        ),
+        fuller
+      )
     ).deep.include({
       type: 'lineup',
       player: 2009,
@@ -97,7 +113,13 @@ describe('scripted games', function () {
   it('catches a fly with whoever is in center, or nobody', function () {
     const sides = sidesWith(12)
     const context = contextOf('gam_catch', sides)
-    const state = freshGame('gam_catch', context.teams, context.setup)
+    const state = freshGame(
+      'gam_catch',
+      context.teams,
+      context.setup,
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     const fly = batterActions(state, () => 0.9)
     expect(fly).deep.include({
       type: 'result',

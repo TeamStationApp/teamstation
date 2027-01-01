@@ -1,8 +1,10 @@
 import type { GameDetail, RosterEntry } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { ScoringSession } from '../../common/scoring/session'
 import { startingSetup, teamsOf } from '../../common/scoring/startingSetup'
-import { type GameSetup, POSITIONS } from '../../common/scoring/state'
+import type { GameSetup } from '../../common/scoring/state'
 import { DevelopmentScoringSource, memoryStore } from '../scoring/scoringSource'
+import { POSITIONS } from '../../common/scoring/state'
 
 /**
  * Where a practice game is kept: in memory, for as long as its screen is
@@ -23,7 +25,8 @@ export class PracticeScoringSource extends DevelopmentScoringSource {
         gamePk: game.id,
         teams: teamsOf(game),
         setup: practiceSetup(startingSetup(game, away, home)),
-        fenceDistanceFt: game.fenceDistanceFt
+        fenceDistanceFt: game.fenceDistanceFt,
+        rules: BASEBALL_GAME_RULES
       },
       { requireCurrentSetup: true }
     )

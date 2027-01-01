@@ -1,20 +1,21 @@
 import { readFileSync } from 'node:fs'
-
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import {
   actionFromTagSlots,
   promptContext,
   toolSchema
 } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {
   rosterPrompt,
   rosterToolSchema
 } from '../../common/scoring/rosterCommands'
+import { SELF_PITCH, SELF_PITCH_ID } from '../../common/scoring/state'
 import { Interpretation } from '../../server/dictation/interpreter'
 import { gameFixture } from '../../test/gameFixture'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { atRest, initialScoringState, scoringReducer } from './scoringMachine'
 import { playerRef } from './scoringSelectors'
 
@@ -23,9 +24,23 @@ import { playerRef } from './scoringSelectors'
  * or by hand `mocha -r sucrase/register --timeout 180000` with
  * TS_DICTATION_CONFIG naming a config that holds the key.
  */
+interface Example {
+  said: string
+  runner: boolean
+  /** A softball team pitches to itself: nobody is credited at P. */
+  selfPitch?: boolean
+  /** Every throw drawn, where the case is about them. */
+  throws?: string[]
+  /** Runner, fielder (his position where nobody plays it) and credit. */
+  credits: Array<[number, number | string, string]>
+  outs: number
+}
+
+const IPRIDE = softballGame({ homeRunLimit: 1 })
+
 describe('dictated defensive routes through the real interpreter', function () {
   this.timeout(180000)
-  for (const example of [
+  const examples: Example[] = [
     {
       said: '6-4-3 double play',
       runner: true,
@@ -47,9 +62,56 @@ describe('dictated defensive routes through the real interpreter', function () {
         [1, 10, 'f_putout']
       ],
       outs: 1
+    },
+    {
+      said: 'One six three double play',
+      runner: true,
+      selfPitch: true,
+      credits: [
+        [5, 14, 'f_putout'],
+        [1, 14, 'f_assist'],
+        [1, 12, 'f_putout']
+      ],
+      outs: 2
+    },
+    {
+      said: 'Grounds out to the pitcher',
+      runner: false,
+      selfPitch: true,
+      credits: [[1, 12, 'f_putout']],
+      outs: 1
+    },
+    {
+      said: 'Grounder to the first baseman, flips to the pitcher covering first for the out',
+      runner: false,
+      selfPitch: true,
+      credits: [
+        [1, 12, 'f_assist'],
+        [1, 'P', 'f_putout']
+      ],
+      outs: 1
+    },
+    {
+      said: 'Pops out to the pitcher',
+      runner: false,
+      selfPitch: true,
+      credits: [[1, 'P', 'f_putout']],
+      outs: 1
+    },
+    {
+      said: 'Grounder to the pitcher, error on the pitcher',
+      runner: false,
+      selfPitch: true,
+      credits: [
+        [1, 'P', 'f_fielded_ball'],
+        [1, 'P', 'f_fielding_error']
+      ],
+      outs: 0
     }
-  ])
-    it(example.said, async function () {
+  ]
+  for (const example of examples) {
+    const rules = example.selfPitch === true ? IPRIDE : BASEBALL_GAME_RULES
+    it(`${example.said}${example.selfPitch === true ? ', off a team that pitches to itself' : ''}`, async function () {
       const config = JSON.parse(
         readFileSync(
           process.env.TS_DICTATION_CONFIG ?? 'serverConfig.json',
@@ -61,6 +123,11 @@ describe('dictated defensive routes through the real interpreter', function () {
           'Configure dictation.anthropic before running interpreter integration tests'
         )
       const before = initialScoringState(scoringSession(gameFixture), true)
+      if (example.selfPitch === true) {
+        before.session.gameData.rules = IPRIDE
+        before.session.liveData.boxscore.teams.home.defense.P = SELF_PITCH_ID
+        before.session.liveData.linescore.defense.P = SELF_PITCH
+      }
       if (example.runner)
         before.session.liveData.linescore.offense.first = playerRef(
           before.session,
@@ -89,7 +156,7 @@ describe('dictated defensive routes through the real interpreter', function () {
           actionFromTagSlots(action, before.session.meta.tagOrder)
         )
       })
-      expect(state.dictationQuestion).equals(undefined)
+      expect(state.dictationQuestion, JSON.stringify(turn)).equals(undefined)
       const throws: string[] = []
       for (let i = 0; i < 60 && !atRest(state); i++) {
         const p = state.presentation
@@ -118,17 +185,19 @@ describe('dictated defensive routes through the real interpreter', function () {
           })
         }
       }
-      expect(throws).deep.equals(example.throws)
+      if (example.throws != null) expect(throws).deep.equals(example.throws)
       expect(state.session.liveData.linescore.outs).equals(example.outs)
-      const play = state.session.liveData.plays.allPlays.at(-1)!
+      const { allPlays, currentPlay } = state.session.liveData.plays
+      const play = allPlays.at(-1) ?? currentPlay!
       expect(
         play.runners.flatMap(r =>
           (r.credits ?? []).map(c => [
             r.details.runner.id,
-            c.player?.id,
+            c.player?.id ?? c.position,
             c.credit
           ])
-        )
+        ),
+        JSON.stringify(turn)
       ).deep.equals(example.credits)
       console.log(
         JSON.stringify({
@@ -142,4 +211,5 @@ describe('dictated defensive routes through the real interpreter', function () {
         scoringReducer(state, { type: 'UNDO' }).session.liveData.linescore.outs
       ).equals(0)
     })
+  }
 })

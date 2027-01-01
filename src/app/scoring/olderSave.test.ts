@@ -1,9 +1,9 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import { asGameDetail, asRosterEntry, type RosterEntry } from '../../common/api'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { FOLD_VERSION, type ScoringAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {
   type EventStore,
   type SaveChange,
@@ -53,7 +53,8 @@ const home = roster(201)
 const context = {
   gamePk: game.id,
   teams: teamsOf(game),
-  setup: startingSetup(game, away, home)
+  setup: startingSetup(game, away, home),
+  rules: BASEBALL_GAME_RULES
 }
 
 const ball: ScoringAction = { type: 'pitch', call: 'B' }

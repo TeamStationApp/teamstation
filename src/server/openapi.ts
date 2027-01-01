@@ -5,7 +5,12 @@ import {
   MAX_API_KEY_NAME,
   MAX_API_KEYS
 } from '../common/apiKeys'
-import { MINIMUM_APP_PROTOCOL } from '../common/gameSocket'
+import { BETWEEN_DIVISIONS, HOME_RUN_ANSWERS } from '../common/gameRules/stored'
+import { RULE_SETS, SETTING_KEYS } from '../common/gameRules/types'
+import {
+  MINIMUM_APP_PROTOCOL,
+  MINIMUM_GAME_RULES_PROTOCOL
+} from '../common/gameSocket'
 import {
   HIT_TRAJECTORIES,
   MOVEMENT_REASONS,
@@ -25,7 +30,7 @@ import { MAX_LEGACY_CLIENT_HASHES } from '../common/passwordProtocol'
 import {
   JERSEY_MAX_LENGTH,
   PLAYER_NAME_MAX_LENGTH,
-  PLAYER_POSITIONS
+  STORED_PLAYER_POSITIONS
 } from '../common/playerSettings'
 import { PITCH_HEIGHTS, PITCH_SIDES } from '../common/scoring/pitchLocation'
 import { PITCH_TYPE_CODES } from '../common/scoring/pitchType'
@@ -1692,6 +1697,84 @@ const fenceDistanceBody = {
   properties: { fenceDistanceFt }
 }
 
+/** Softball's six settings, as every shape of Game Rules holds them. */
+const softballSettings = {
+  homeRunLimit: {
+    type: ['integer', 'null'],
+    minimum: 0,
+    description: 'Over-the-fence home runs a team may hit; null is no limit.'
+  },
+  overLimit: {
+    type: 'string',
+    enum: ['out', 'endsInning'],
+    description: 'What a home run over the limit is.'
+  },
+  twoStrikeFoul: {
+    type: 'string',
+    enum: ['out', 'oneFree'],
+    description:
+      'A foul with two strikes: an out, or an out after one free foul.'
+  },
+  startCount: {
+    type: 'string',
+    enum: ['1-1', '0-0'],
+    description: 'Balls and strikes as each batter starts.'
+  },
+  fielders: {
+    type: 'integer',
+    enum: [9, 10],
+    description: 'Fielders a side, and batters in a full lineup.'
+  },
+  missingBatter: {
+    type: 'string',
+    enum: ['out', 'skipped'],
+    description:
+      '`out` lets a batting order hold empty spots, each an out when it comes up (`ts_automatic_out`); under `skipped` an order with one is refused.'
+  }
+}
+
+/** The rules something is played under. */
+const gameRulesSchema = {
+  description:
+    'A rule set: `baseball`, which has no settings, or a softball one with all six.',
+  oneOf: [
+    {
+      type: 'object',
+      required: ['set'],
+      properties: { set: { type: 'string', enum: ['baseball'] } }
+    },
+    {
+      type: 'object',
+      required: ['set', ...SETTING_KEYS],
+      properties: {
+        set: {
+          type: 'string',
+          enum: RULE_SETS.filter(set => set !== 'baseball')
+        },
+        ...softballSettings
+      }
+    }
+  ]
+}
+
+/** What one level stores of its Game Rules. */
+const storedGameRulesSchema = {
+  type: 'object',
+  description:
+    'A level\u2019s own Game Rules, holding only what it sets: a `set`, any of the six softball settings (`homeRunLimit: null` lifts an inherited limit) and, on a league, `betweenDivisions`: whose home-run limit applies in a softball game between two of its divisions, which counts only while the league\u2019s own set is a softball one. A write takes it exactly: a bad value or any other field is refused with 400 naming it, and nothing is stored.',
+  properties: {
+    set: { type: 'string', enum: [...RULE_SETS] },
+    ...softballSettings,
+    betweenDivisions: { type: 'string', enum: [...BETWEEN_DIVISIONS] }
+  }
+}
+
+/** The level a rule comes from. */
+const ruleSourceSchema = {
+  type: ['string', 'null'],
+  enum: ['league', 'division', 'team', null]
+}
+
 /** Anything with an id and a name, which is how the tree is drawn. */
 const namedThing = {
   type: 'object',
@@ -1821,8 +1904,11 @@ const gumboEventType = {
     'on base by hand), `ts_batter_out` (a batter out on a play MLB has no ' +
     'code for), `ts_batting_order` (a change of batting order), ' +
     '`ts_courtesy_runner` (a pinch runner who takes a runner’s base and ' +
-    'leaves the batting order as it is) and `ts_at_bat_ended` (an at-bat ' +
-    'the half was ended in with only pitches in it, no plate appearance). ' +
+    'leaves the batting order as it is), `ts_at_bat_ended` (an at-bat ' +
+    'the half was ended in with only pitches in it, no plate appearance), ' +
+    "and softball's: `ts_hr_over_limit` (a home run past the game's " +
+    "limit, the batter's out), `illegal_pitch` (softball's balk), " +
+    'and `ts_automatic_out` (an empty spot in the batting order coming up). ' +
     'A post ' +
     'may still send `catcher_interference`, `placed_runner` or ' +
     '`manual_placement`; they are stored as `catcher_interf`, ' +
@@ -1838,7 +1924,13 @@ const gumboPosition = {
   type: 'object',
   required: ['code', 'name', 'type', 'abbreviation'],
   properties: {
-    code: { type: 'string', enum: sorted(POSITION_CODES) },
+    code: {
+      type: 'string',
+      enum: sorted(POSITION_CODES),
+      description:
+        "MLB's position codes, and TeamStation's for softball's tenth " +
+        'fielder: `14`, the short fielder (`SF`).'
+    },
     name: { type: 'string' },
     type: { type: 'string' },
     abbreviation: { type: 'string' }
@@ -2362,8 +2454,17 @@ const gumboSchemas = {
             type: ['object', 'null'],
             description:
               'The pitcher charged with him, `{id}`, on every scoring runner ' +
-              "and on a walked batter's own entry.",
+              "and on a walked batter's own entry; null on a run marked " +
+              '`chargedToTeam`.',
             properties: { id: { type: ['integer', 'null'] } }
+          },
+          chargedToTeam: {
+            type: 'boolean',
+            description:
+              'Optional. True on a scoring runner whose run is charged to ' +
+              'the fielding team rather than a pitcher: his ' +
+              "`responsiblePitcher` is null, and the run is on no pitcher's " +
+              'line.'
           },
           isScoringEvent: { type: 'boolean' },
           rbi: { type: 'boolean' },
@@ -2424,7 +2525,8 @@ const gumboSchemas = {
             enum: sorted(PITCH_CODES),
             description:
               "MLB's pitch codes (`api/v1/pitchCodes`). TeamStation writes " +
-              '`B`, `C`, `S`, `F`, `T`, `L` and `H` from the call, and for the ' +
+              '`B`, `C`, `S`, `F`, `T`, `L`, `H` and its own `U` (the batter ' +
+              'hit by his own ball, a strike) from the call, and for the ' +
               'ball in play `E` when it scored a run, else `X` when it made an ' +
               'out, else `D`. A dropped third strike is an `S`.'
           },
@@ -3034,6 +3136,70 @@ export function openApiDocument(version: string): OpenApiDocument {
               type: 'array',
               items: { $ref: '#/components/schemas/PitchingRow' }
             }
+          }
+        },
+        GameRules: gameRulesSchema,
+        StoredGameRules: storedGameRulesSchema,
+        ServedGameRules: {
+          type: 'object',
+          required: ['summary', 'rules', 'source'],
+          description:
+            'The rules a league, division or team resolves to: its league\u2019s, with what a division sets itself over them. A team in a division or a league follows theirs. Baseball when no level names a set.',
+          properties: {
+            summary: { type: 'string', description: 'The rules in one line' },
+            rules: { $ref: '#/components/schemas/GameRules' },
+            source: {
+              type: 'object',
+              required: ['set'],
+              description:
+                'The level the set and, for softball, each setting came from; null where no level sets it.',
+              properties: Object.fromEntries(
+                ['set', ...SETTING_KEYS].map(key => [key, ruleSourceSchema])
+              )
+            }
+          }
+        },
+        GameRulesForGame: {
+          type: 'object',
+          required: ['rules', 'homeRunLimit', 'pending', 'answer'],
+          description:
+            "The rules one game is played under: the home team's division's, with each team's own home-run limit. Where a softball game's teams play for two divisions of one league, the league's `betweenDivisions` says whose limit applies.",
+          properties: {
+            rules: { $ref: '#/components/schemas/GameRules' },
+            homeRunLimit: {
+              type: 'object',
+              required: ['home', 'away'],
+              description: 'Each team\u2019s limit; null is none.',
+              properties: {
+                home: { type: ['integer', 'null'] },
+                away: { type: ['integer', 'null'] }
+              }
+            },
+            pending: {
+              type: 'array',
+              description:
+                'Holds `homeRuns` while the league leaves the limit to game start and nobody has answered.',
+              items: { type: 'string', enum: ['homeRuns'] }
+            },
+            answer: {
+              type: ['string', 'null'],
+              enum: [...HOME_RUN_ANSWERS, null],
+              description:
+                'The answer given at game start; null in a game that asks nothing.'
+            }
+          }
+        },
+        GameRulesAnswer: {
+          type: 'object',
+          required: ['locked', 'rules', 'summary'],
+          properties: {
+            locked: {
+              type: 'boolean',
+              description:
+                'True once the game has stored anything scored: its rules no longer follow its divisions or league.'
+            },
+            rules: { $ref: '#/components/schemas/GameRulesForGame' },
+            summary: { type: 'string', description: 'The rules in one line' }
           }
         },
         ApiError: {
@@ -6127,6 +6293,13 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`replayable` is whether anything TeamStation scored is stored ' +
             'for the game — a play carrying its `teamStation` record, or a ' +
             'recorded at-bat in progress — so it can be replayed. ' +
+            '`rules` is the `GameRulesForGame` the game folds with: its ' +
+            'locked rules once it has stored anything scored, else what it ' +
+            'resolves to now (`GET /games/{gameId}/rules`). ' +
+            '`swappedRules` is the same with home and away the other way ' +
+            'round, for an app that swaps them with no connection: served ' +
+            'only to a caller who may score the game, and left out where ' +
+            'neither order is a softball game. ' +
             '`umpires` is null when league umpire management is off or no positions are required; otherwise it contains positions with stable slot, typeId, typeName, ordinal, required and person (a { userId, name, avatarUrl } or null; a tile\u2019s colour is a hash of `userId` alone), and `leagueId`, the game\u2019s league, only for a caller accepted into it (who may open its umpires\u2019 league cards), with `openable: true` on each person who still holds the league\u2019s umpire role (whose card that caller can open). Names are abbreviated.',
           security: [{}, { bearer: [] }],
           parameters: [gameIdParam],
@@ -6489,6 +6662,25 @@ export function openApiDocument(version: string): OpenApiDocument {
             'fixes its fence at the `fenceDistanceFt` it gives, else the one ' +
             'the game resolves to then, so a later division or league change ' +
             'never resizes its plays. ' +
+            "The post that first stores anything scored (the first pitch's " +
+            '`currentPlay`, a stored play) locks the game\u2019s rules: the ' +
+            '`rules` it carries, else what the game resolves to then. A post ' +
+            'that leaves the game storing nothing scored (the first pitch ' +
+            'taken back) releases them, as a reset does. A later post whose ' +
+            '`rules` fold otherwise than the locked ones (the settings, the ' +
+            'two home-run limits, a pending choice) is ' +
+            "refused with 409 and `details: { stale: true, reason: 'rulesChanged', " +
+            'rules }`, `rules` being the locked rules, and writes nothing; one ' +
+            'that differs only in the name of its softball set, or carries ' +
+            'no `rules`, is accepted. A person\u2019s ' +
+            'post whose x-teamstation-protocol is 9 or above, though, ' +
+            'carries the rules it was folded with, so one that carries none ' +
+            'was folded as Baseball: to a game whose rules do not fold like ' +
+            'Baseball (its locked rules, else what it resolves to) it is ' +
+            'refused the same way, `rules` being those, and writes and locks ' +
+            'nothing. API keys and machine actors post as before. ' +
+            'A person\u2019s request whose x-teamstation-protocol is below 9, for a game whose rules do not fold like Baseball (its locked rules, else what it resolves to), receives 503 with reason updateRequired; API keys and machine actors are exempt.' +
+            ' ' +
             'The stats builder counts batting and pitching lines from these ' +
             'plays. Every counted play needs `about.inning`, ' +
             '`about.halfInning`, `matchup.pitcher`, `count.outs` and ' +
@@ -6497,7 +6689,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`details.runner` naming the batter). Every runner entry with a ' +
             '`movement` needs `details.runner`, `details.eventType`, and ' +
             '`movement.end` (or null when `movement.isOut` is true). A ' +
-            'scoring entry also needs `details.responsiblePitcher`, ' +
+            'scoring entry also needs `details.responsiblePitcher` (null, ' +
+            'with `details.chargedToTeam` true, for a run charged to the ' +
+            'fielding team), ' +
             '`details.earned` and `details.rbi`. A player object may omit ' +
             '`id` (an unmapped opponent); a present `id` must name a ' +
             'TeamStation user. When the last play carries ' +
@@ -6602,6 +6796,20 @@ export function openApiDocument(version: string): OpenApiDocument {
                         "a game's first plays fixes its fence at this one. " +
                         'Anything but whole feet from 1 to 600 is ignored, ' +
                         "and the game's resolved fence is fixed instead."
+                    },
+                    rules: {
+                      $ref: '#/components/schemas/GameRulesForGame',
+                      description:
+                        'The rules the plays were folded with, as the server ' +
+                        'served them for the game. The post that first stores ' +
+                        'anything scored locks them; a later post whose rules ' +
+                        'fold otherwise is refused 409 with `details.reason` ' +
+                        "'rulesChanged' and `details.rules`, the locked rules. " +
+                        'Rules that do not read are ignored, as a post without them. ' +
+                        'A person\u2019s app at protocol 9 or above sends them ' +
+                        'with every post: its post without them is refused ' +
+                        'the same way on a game whose rules do not fold like ' +
+                        'Baseball.'
                     },
                     scoringMutation: scoringMutationSchema,
                     scoringHistory: {
@@ -6725,7 +6933,8 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'The stored plays in `atBatIndex` order. With `play`, what the next live post of the game follows on from, and that play alone, however long the game is. ' +
             scoringCompatibility +
-            ' Every replay read (this one, and a box-score read with view=playback) requires x-teamstation-protocol 7 or newer; an older or missing version receives 503 with reason replayOutdated, before the game is read. API keys and machine actors are exempt from that protocol-version check.',
+            ' Every replay read (this one, and a box-score read with view=playback) requires x-teamstation-protocol 7 or newer; an older or missing version receives 503 with reason replayOutdated, before the game is read. API keys and machine actors are exempt from that protocol-version check. ' +
+            'A person\u2019s request whose x-teamstation-protocol is below 9, for a game whose rules do not fold like Baseball (its locked rules, else what it resolves to), receives 503 with reason updateRequired; API keys and machine actors are exempt.',
           security: [{ bearer: [] }],
           parameters: [
             gameIdParam,
@@ -6735,8 +6944,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'header',
               required: false,
               schema: { type: 'integer' },
-              description:
-                'Version 7 or newer for every replay read (events, and box-score with view=playback); older or missing versions receive 503 replayOutdated before the game is read. API keys and machine actors are exempt.'
+              description: `Version 7 or newer for every replay read (events, and box-score with view=playback); older or missing versions receive 503 replayOutdated before the game is read; ${MINIMUM_GAME_RULES_PROTOCOL} or newer for a game whose rules do not fold like Baseball. API keys and machine actors are exempt.`
             },
             {
               name: 'play',
@@ -7074,7 +7282,10 @@ export function openApiDocument(version: string): OpenApiDocument {
                     },
                     positions: {
                       type: 'array',
-                      items: { type: 'string', enum: [...PLAYER_POSITIONS] }
+                      items: {
+                        type: 'string',
+                        enum: [...STORED_PLAYER_POSITIONS]
+                      }
                     },
                     bats: {
                       type: 'string',
@@ -7266,6 +7477,15 @@ export function openApiDocument(version: string): OpenApiDocument {
                         'Each position held, P, C, 1B, 2B, SS, 3B, LF, CF ' +
                         'or RF, and the index into `players` of who plays it',
                       additionalProperties: { type: 'integer', minimum: 0 }
+                    },
+                    selfPitch: {
+                      type: 'boolean',
+                      description:
+                        'Whether the team pitches to itself, with nobody at ' +
+                        'P in `defense`: 400 beside a player at P, and under ' +
+                        "Baseball's rules. False ends it. Left out, a team " +
+                        'that pitches to itself goes on doing so unless ' +
+                        '`defense` names somebody at P.'
                     },
                     nextBatter: {
                       type: 'integer',
@@ -9171,7 +9391,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                       type: 'array',
                       items: {
                         type: 'string',
-                        enum: [...PLAYER_POSITIONS]
+                        enum: [...STORED_PLAYER_POSITIONS]
                       }
                     },
                     bats: {
@@ -11088,7 +11308,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                       type: 'array',
                       items: {
                         type: 'string',
-                        enum: [...PLAYER_POSITIONS]
+                        enum: [...STORED_PLAYER_POSITIONS]
                       },
                       description:
                         'Replaces every position; stored once each, in this order.'

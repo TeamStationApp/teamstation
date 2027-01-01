@@ -1,12 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-
 import { expect } from 'chai'
 import express from 'express'
 import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
-
 import { readTvStatistics, statisticsAt } from '../../app/tv/replayStatistics'
 import { TeamStationClient } from '../../common/api'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
@@ -397,7 +395,7 @@ describe('unified box-score HTTP resource', function () {
       { type: 'pitch', call: 'B' },
       { type: 'pitch', call: 'C' }
     ])
-    expect(GAME_SOCKET_PROTOCOL).equals(8)
+    expect(GAME_SOCKET_PROTOCOL).equals(9)
     for (const protocol of [undefined, 3, 5, 6]) {
       await refused(await read('events', protocol))
       await refused(await read('playback', protocol))

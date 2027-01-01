@@ -1,5 +1,6 @@
 import { memoryStore } from '../app/scoring/scoringSource'
 import { asGameDetail, asRosterEntry, type RosterEntry } from '../common/api'
+import { BASEBALL_GAME_RULES } from '../common/gameRules/forGame'
 import type { ScoringAction } from '../common/scoring/actions'
 import { freshGame, newSetup } from '../common/scoring/rules'
 import { ScoringSession } from '../common/scoring/session'
@@ -68,7 +69,13 @@ export function priorRunnerFixture(scenario: PriorRunnerScenario): {
     away: priorRunnerRoster('away'),
     home: priorRunnerRoster('home')
   })
-  const opening = freshGame(priorRunnerGame.id, teams, setup)
+  const opening = freshGame(
+    priorRunnerGame.id,
+    teams,
+    setup,
+    undefined,
+    BASEBALL_GAME_RULES
+  )
   for (const player of Object.values(opening.gameData.players))
     player.local = true
   const store = memoryStore()

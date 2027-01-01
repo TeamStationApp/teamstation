@@ -7,7 +7,6 @@ import {
   View
 } from 'react-native'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
-
 import { useHoldVisible } from '../components/Modal'
 import { Reveal } from '../components/Reveal'
 import { CrossFade } from '../components/Swapped'
@@ -21,14 +20,10 @@ import { byJersey } from './rosterOrder'
 import { scoringPlayerCardStyle } from './ScoringPlayerCard'
 import { ScoringButton, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
-import {
-  type Position,
-  POSITIONS,
-  type ScoringSessionState,
-  type Side
-} from './scoringTypes'
+import type { Position, ScoringSessionState, Side } from './scoringTypes'
 import { SettledItem, SettledList } from './SettledList'
 import { HeldSheet } from './useHeldSheet'
+import { POSITIONS } from './scoringTypes'
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
 
@@ -41,7 +36,8 @@ export const DEFENSIVE_POSITION_NAMES: Record<Position, string> = {
   '3B': 'third base',
   LF: 'left field',
   CF: 'center field',
-  RF: 'right field'
+  RF: 'right field',
+  SF: 'short fielder'
 }
 
 export function DefensiveRosterSheet({

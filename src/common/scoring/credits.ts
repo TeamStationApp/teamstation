@@ -4,12 +4,12 @@ import type { ErrorKind } from './actions'
 import { storedEventType } from './document'
 import { playerRef } from './lineup'
 import {
+  ALL_POSITIONS,
   type FielderRef,
   type GamePlay,
   type GameState,
   isPosition,
   type PlayerRef,
-  POSITIONS,
   type RunnerCredit
 } from './state'
 
@@ -29,7 +29,7 @@ import {
 export function positionOf(state: GameState, id: FielderRef): string {
   if (isPosition(id)) return id
   return (
-    POSITIONS.find(
+    ALL_POSITIONS.find(
       position => state.liveData.linescore.defense[position]?.id === id
     ) ?? ''
   )
