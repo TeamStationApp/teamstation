@@ -168,8 +168,9 @@ export async function videoPoster(
               ? undefined
               : watchBadge(chat.web.page, 'chat-message-' + back.id)
           await release()
-          await delay(1500)
-          badge = (await moves) ?? []
+          // A browser tells when the poster is there; a phone is given time.
+          if (moves == null) await delay(4000)
+          else badge = await moves
         })
       } finally {
         await release().catch(() => undefined)
@@ -278,24 +279,31 @@ export async function videoPoster(
   }
 }
 
-/** Where the mark of a video stands in its message, frame after frame. */
+/** Where the mark of a video stands, frame after frame, until its poster has come. */
 async function watchBadge(
   page: Page,
   id: string
 ): Promise<Array<number | undefined>> {
   return await page.evaluate(async within => {
     const seen: Array<number | undefined> = []
-    const end = performance.now() + 1400
+    const message = `[data-testid="${within}"]`
+    const limit = performance.now() + 20000
+    let end = limit
     while (performance.now() < end) {
-      const disc = [
-        ...document.querySelectorAll(`[data-testid="${within}"] *`)
-      ].find(
+      const poster = document.querySelector<HTMLImageElement>(
+        `${message} [data-testid="chat-video-poster"] img`
+      )
+      // Its way in is watched to the end.
+      if (end === limit && poster?.complete === true && poster.naturalWidth > 0)
+        end = performance.now() + 800
+      const disc = [...document.querySelectorAll(`${message} *`)].find(
         node => getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0.55)'
       )
       const box = disc == null ? null : disc.getBoundingClientRect()
       seen.push(box == null ? undefined : Math.round(box.x * 1e4 + box.y))
       await new Promise(resolve => requestAnimationFrame(resolve))
     }
+    if (end === limit) throw new Error('The poster never came')
     return seen
   }, id)
 }
