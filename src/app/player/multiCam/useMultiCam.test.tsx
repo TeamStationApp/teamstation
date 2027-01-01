@@ -5456,6 +5456,30 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     expect(tiles.A.currentTime - tiles.B.currentTime).lessThan(0.2)
   })
 
+  /** Joins' own timers, which can sleep as a browser's do in a hidden page. */
+  const joinTimers = (): { asleep: boolean; restore: () => void } => {
+    const own = globalThis.setInterval
+    const scope = globalThis as unknown as {
+      setInterval: (run: () => void, ms: number) => unknown
+    }
+    const timers = {
+      asleep: false,
+      restore: () => {
+        scope.setInterval = own
+      }
+    }
+    scope.setInterval = (run, ms) =>
+      own(
+        ms === 30
+          ? () => {
+              if (!timers.asleep) run()
+            }
+          : run,
+        ms
+      )
+    return timers
+  }
+
   for (const [loadsMs, leadSec] of [
     [1000, JOIN_LEAD_SEC],
     [20_000, JOIN_LEAD_SEC * 4]
@@ -5463,21 +5487,7 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     it(
       `joins a tile again at the next look, ${leadSec} s ahead, when its join's timer ran a minute late and it had loaded in ${loadsMs} ms (U24a)`,
       steadily(async function () {
-        // A join's timer, held as a browser holds a hidden page's.
-        let asleep = false
-        const own = globalThis.setInterval
-        const scope = globalThis as unknown as {
-          setInterval: (run: () => void, ms: number) => unknown
-        }
-        scope.setInterval = (run, ms) =>
-          own(
-            ms === 30
-              ? () => {
-                  if (!asleep) run()
-                }
-              : run,
-            ms
-          )
+        const joins = joinTimers()
         try {
           const { tiles } = await grid({}, {}, full)
           playOn(tiles)
@@ -5486,11 +5496,11 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
           playing = true
           tiles.B.currentTime = tiles.A.currentTime - 60 - 3
           playing = false
-          asleep = true
+          joins.asleep = true
           await until(() => tiles.B.paused, 1500)
           expect(sent.length, 'joined').equals(1)
           await wait(58_000)
-          asleep = false
+          joins.asleep = false
           await until(() => !tiles.B.paused, 200)
           expect(tiles.B.paused, 'started').equals(false)
           const behind = tiles.A.currentTime - 60 - tiles.B.currentTime
@@ -5500,7 +5510,62 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
           expect(sent.length, 'joined at the next look').equals(2)
           expect(sent[1] - (tiles.A.currentTime - 60)).closeTo(leadSec, 0.1)
         } finally {
-          scope.setInterval = own
+          joins.restore()
+        }
+      })
+    )
+  }
+
+  for (const asleep of [false, true]) {
+    it(
+      `times a capped join's load to the ready that lasted, when its player went short in between${asleep ? ' and the join could only hear of it' : ''} (U24b)`,
+      steadily(async function () {
+        const joins = joinTimers()
+        try {
+          let gameSec = (): number => 150
+          let roomSec = 100
+          const { tiles } = await live({
+            A: () => 1000,
+            B: () => gameSec() + roomSec - (gameSec() - 150) / 1000
+          })
+          gameSec = () => tiles.A.currentTime
+          playOn(tiles)
+          await ticks(1)
+          tiles.B.currentTime = tiles.A.currentTime - 3
+          // A lead of a second: ready there before the game comes, and short
+          // again by then.
+          roomSec = SEEKABLE_SLACK_SEC + 1
+          const sent = seeksOf(tiles.B)
+          await until(() => sent.length > 0, 1500)
+          expect(tiles.B.paused, 'joining').equals(true)
+          const held = tiles.A.pauses
+          tiles.B.readyState = 2
+          tiles.B.seeking = true
+          joins.asleep = asleep
+          await wait(300)
+          tiles.B.readyState = 4
+          tiles.B.seeking = false
+          tiles.B.emit('seeked')
+          await wait(300)
+          // A phone's handle says so just before its state follows.
+          tiles.B.emit('waiting')
+          tiles.B.readyState = 2
+          await wait(1700)
+          tiles.B.readyState = 4
+          tiles.B.emit('canplay')
+          joins.asleep = false
+          await until(() => !tiles.B.paused, 300)
+          expect(tiles.B.paused, 'started').equals(false)
+          expect(tiles.A.currentTime - tiles.B.currentTime).within(1.1, 1.6)
+          for (let look = 0; look < 4; look++) {
+            await nextLook()
+            expect(sent.length, `look ${look}`).equals(1)
+            expect(tiles.B.paused, `look ${look}`).equals(false)
+            expect(tiles.B.playbackRate, `look ${look}`).greaterThan(1)
+          }
+          expect(tiles.A.pauses, 'A plays on').equals(held)
+        } finally {
+          joins.restore()
         }
       })
     )

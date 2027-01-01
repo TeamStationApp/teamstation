@@ -330,8 +330,8 @@ function longestLead(usualSec: number): number {
   return Math.max(JOIN_LEAD_SEC * 4, usualSec)
 }
 
-/** What a player says as it gets ready where it was sent. */
-const READY_EVENTS = ['seeked', 'canplay'] as const
+/** What a player says as it gets ready where it was sent, or goes short. */
+const READY_EVENTS = ['seeked', 'canplay', 'waiting'] as const
 
 /** How long the bar stays up after the last touch of it. */
 const BAR_HIDE_MS = CARD_HIDE_MS
@@ -1475,14 +1475,19 @@ export function useMultiCam(
     noteTile(element, 'seek:join')
     seekedAt.current.set(video.id, Date.now() + lead * 1000)
     const begun = Date.now()
-    // When its player was first ready there, by its own word: a browser may
-    // run a hidden page's timers once a minute, and this join's look with
-    // them, long after the tile had loaded.
+    // Since when its player has been ready there, by its own word: a browser
+    // may run a hidden page's timers once a minute, and this join's look
+    // with them, long after the tile had loaded. Not a ready it has gone
+    // short since: its start waits for the next.
     let readyAt: number | null = null
     const noteReady = (): boolean => {
       const ready = element.seeking !== true && element.readyState >= 3
-      if (ready) readyAt ??= Date.now()
+      readyAt = ready ? (readyAt ?? Date.now()) : null
       return ready
+    }
+    // A phone's handle says `waiting` just before its state follows.
+    const hearReady = (): void => {
+      queueMicrotask(noteReady)
     }
     if (refilling.current.has(video.id)) {
       refilling.current.set(video.id, {
@@ -1608,10 +1613,10 @@ export function useMultiCam(
         if (element.buffered == null) seekedAt.current.set(video.id, Date.now())
       }, JOIN_POLL_MS)
     )
-    for (const event of READY_EVENTS) element.addEventListener(event, noteReady)
+    for (const event of READY_EVENTS) element.addEventListener(event, hearReady)
     unlisten.current.set(video.id, () => {
       for (const event of READY_EVENTS)
-        element.removeEventListener(event, noteReady)
+        element.removeEventListener(event, hearReady)
     })
   }
   /** `joinAhead`, for the alignment, which is made once per render's angles. */
