@@ -252,6 +252,8 @@ export const enUs = {
   game_reopen_totals: 'Hits, errors and other totals start again.',
   game_reopen_deletes:
     'The imported plays, %s, will be deleted. The score is kept.',
+  game_reopen_deletes_all:
+    'The imported plays will be deleted. The score is kept.',
   game_reopen_confirm: 'Confirm reopen',
   game_reopen_keep: 'Keep final',
   game_reopen_failed: 'The game could not be reopened. Retry.',

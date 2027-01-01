@@ -1172,6 +1172,18 @@ describe('reopening from the game settings in the shared game scene', () => {
       expect(reopened).deep.equals(['game_demo'])
     })
 
+  it('counts no at-bats of an import that holds none', async () => {
+    const scheduling = finished('deletePlays')
+    await open({
+      ...scheduling,
+      reopen: { ...scheduling.reopen!, atBats: 0, innings: 0 }
+    })
+    await press('Reopen game')
+    expect(text()).includes(
+      'start again. The imported plays will be deleted. The score is kept.Confirm reopen'
+    )
+  })
+
   it('sends one call for a double tap, and leaves a screen closed meanwhile alone', async () => {
     let answer = (): void => undefined
     const { asked, reopened } = await open(finished('undo'), async () => {
