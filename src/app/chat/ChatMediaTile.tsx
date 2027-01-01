@@ -167,7 +167,10 @@ export function ChatMediaTile(props: ChatMediaTileProps): React.ReactElement {
               label={lstrings.common_retry}
               kind="text"
               small
+              // As wide as the smallest tile, whose words it fits at full size.
+              shape="rounded"
               fit={0.6}
+              style={styles.retryButton}
               onPress={onRetry}
             />
           </View>
@@ -358,6 +361,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.dangerColor
   },
   retry: { alignSelf: 'stretch' },
+  retryButton: { paddingHorizontal: 0 },
   // Clear of the control at the corner.
   underRemove: { justifyContent: 'flex-end' },
   // As large as a finger, with its disc in the tile's corner.

@@ -1055,7 +1055,7 @@ export const enUs = {
   chat_play_again: 'Play again',
   chat_save_file: 'Save %s',
   chat_link_failed: 'This link could not be opened.',
-  chat_attachment_failed: 'That attachment could not be opened.',
+  chat_attachment_failed: 'Could not open file.',
   chat_send_failed: 'That did not send. Try again.',
   chat_send_blocked:
     "Message did not send. You've been blocked by the recipient.",

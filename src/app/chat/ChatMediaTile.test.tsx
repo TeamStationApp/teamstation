@@ -200,6 +200,20 @@ describe('the media tile', () => {
     )
   })
 
+  it('tells of a failure in the smallest tile with its button at full size', async () => {
+    put(window.HTMLElement.prototype, 'clientWidth', { value: 88 })
+    // The label at its own 14 points.
+    put(window.HTMLElement.prototype, 'scrollWidth', { value: 62 })
+    await render(tile({ side: 96, failed: true, onRetry: () => {} }))
+    const label = [...get('tile').querySelectorAll<HTMLElement>('*')].find(
+      node =>
+        node.childElementCount === 0 &&
+        node.textContent === lstrings.common_retry
+    )!
+    expect(getComputedStyle(label).fontSize).equals('14px')
+    expect(lstrings.chat_attachment_failed.length, 'two lines').lessThan(24)
+  })
+
   it('bares its name over a page of its own, and fills it over messages', async () => {
     const fill = (): string => getComputedStyle(line()).backgroundColor
     await render(tile({}))

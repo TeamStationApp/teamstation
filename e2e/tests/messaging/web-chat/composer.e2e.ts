@@ -158,7 +158,7 @@ async function attachmentLimitsAndDelivery(ctx: HarnessContext): Promise<void> {
     await m.evalBrowserScript({
       script: `${drop}drop([new File(['Practice notes'],'bad.txt',{type:'text/plain'})]);return true`
     })
-    await m.assertVisible({ text: 'That attachment could not be opened.' })
+    await m.assertVisible({ text: 'Could not open file.' })
     await m.tapOn({ css: '[data-testid="chat-composer"]' })
     await m.inputText({ text: marker })
     await m.assertVisible({ text: 'Send' })
