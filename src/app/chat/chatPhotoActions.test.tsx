@@ -634,6 +634,41 @@ describe('the message menu’s work with photos', () => {
       }
   })
 
+  it('is told over the composer of the chat on show, once it was left', async () => {
+    for (const viewed of [false, true])
+      for (const fails of [false, true]) {
+        notices = []
+        await shown([file('one')])
+        let end!: () => void
+        ends = async work => {
+          await new Promise<void>(resolve => {
+            end = resolve
+          })
+          if (fails) throw new Error('no room')
+          return await handsOver(work)
+        }
+        await menuOf('msg_4')
+        await choose(lstrings.chat_save_photos)
+        await unmount()
+        await shown([file('two')])
+        if (viewed) {
+          await press(labelled('two.jpg'))
+          await watch(() => undefined, 500)
+        }
+        await act(async () => {
+          end()
+          await new Promise(resolve => setTimeout(resolve, 30))
+        })
+        const words = fails ? lstrings.chat_photo_save_failed : 'Photo saved'
+        const place = get(viewed ? 'chat-media-viewer' : 'chat-done')
+        expect(place.querySelector('[role="alert"]')?.textContent).equals(words)
+        // Told once, and not by the app, whose notice covers the composer.
+        expect(text().split(words)).lengthOf(2)
+        expect(notices).deep.equals([])
+        await unmount()
+      }
+  })
+
   describe('Copy photo', () => {
     beforeEach(() => {
       fine = true

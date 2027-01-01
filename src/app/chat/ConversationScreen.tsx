@@ -109,6 +109,7 @@ import {
   typingNames
 } from './chatModel'
 import { useDrawn } from './chatMotion'
+import { tellInChat, tellsNotices } from './chatNotices'
 import type { PhotoSaving } from './chatPhotos'
 import * as platformPhotos from './chatPhotos'
 import { ChatScale } from './ChatScale'
@@ -3993,8 +3994,9 @@ export function ConversationScreen(
         ended.conversationId === conversationId
       const over = here && viewingNow.current != null
       if (over) setViewerNotice({ id: Date.now(), tone, message: words })
-      else if (!here) props.onNotice?.(words, tone)
-      else if (tone == null) setDone({ id: Date.now(), message: words })
+      else if (!here) {
+        if (!tellInChat(words, tone)) props.onNotice?.(words, tone)
+      } else if (tone == null) setDone({ id: Date.now(), message: words })
       // A failure is told by the viewer or here; a refusal's button waits here
       // for the way back.
       if (!here || tone == null || (over && ended.result !== 'refused')) return
@@ -4003,6 +4005,15 @@ export function ConversationScreen(
       setError(words)
     }
   })
+  // Another chat's photo action, or this one's from before it was left.
+  useEffect(() => {
+    if (props.active === false) return
+    return tellsNotices((message, tone) => {
+      const told = { id: Date.now(), tone, message }
+      if (viewingNow.current == null) setDone(told)
+      else setViewerNotice(told)
+    })
+  }, [props.active])
   // It covers the newest message's own actions, where its next try begins, so
   // it goes by itself. A refusal waits: its button is the way on.
   useEffect(() => {
