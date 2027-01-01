@@ -4,6 +4,7 @@ import React, { act } from 'react'
 
 import type { AnalyticsClient } from '../../common/observability/analyticsClient'
 import type { Property } from '../../common/observability/contract'
+import { secureUuid } from '../../common/secureRandom'
 import type { SponsoredRow } from '../../common/sponsors/types'
 import { mount, settle, unmount } from '../../test/gameFormDom'
 import {
@@ -125,7 +126,11 @@ describe('useSponsoredRowViews', () => {
 
   it('records each row that stays on screen, by its list key, and lets other keys be', async () => {
     await mount(
-      <AnalyticsProvider endpoint="/api/v1/analytics/events" storage={memory()}>
+      <AnalyticsProvider
+        endpoint="/api/v1/analytics/events"
+        storage={memory()}
+        id={secureUuid}
+      >
         <Probe rows={[row, other]} />
       </AnalyticsProvider>
     )
@@ -146,7 +151,11 @@ describe('useSponsoredRowViews', () => {
   })
   it('stops its timers with the screen', async () => {
     await mount(
-      <AnalyticsProvider endpoint="/api/v1/analytics/events" storage={memory()}>
+      <AnalyticsProvider
+        endpoint="/api/v1/analytics/events"
+        storage={memory()}
+        id={secureUuid}
+      >
         <Probe rows={[row]} />
       </AnalyticsProvider>
     )
@@ -162,7 +171,11 @@ describe('useSponsoredRowViews', () => {
   it('records a press of a Schedule’s row and opens it, signed out with the device', async () => {
     const opened: string[] = []
     await mount(
-      <AnalyticsProvider endpoint="/api/v1/analytics/events" storage={memory()}>
+      <AnalyticsProvider
+        endpoint="/api/v1/analytics/events"
+        storage={memory()}
+        id={secureUuid}
+      >
         <Probe rows={[]} />
         <SponsoredScheduleRow
           {...row}
@@ -187,7 +200,11 @@ describe('useSponsoredRowViews', () => {
   })
   it('records nothing for a preview’s press', async () => {
     await mount(
-      <AnalyticsProvider endpoint="/api/v1/analytics/events" storage={memory()}>
+      <AnalyticsProvider
+        endpoint="/api/v1/analytics/events"
+        storage={memory()}
+        id={secureUuid}
+      >
         <Probe rows={[]} />
         <SponsoredScheduleRow {...row} onOpen={() => undefined} />
       </AnalyticsProvider>

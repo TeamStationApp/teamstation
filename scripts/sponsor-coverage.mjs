@@ -93,7 +93,6 @@ const tsSuites = [
   // TV's analytics use without the device's storage (M7).
   'src/common/observability/contract.test.ts',
   'src/app/sponsors/viewTimers.test.ts',
-  'src/app/stream/randomUuid.test.ts',
   'src/app/stream/deviceId.test.ts',
   // Where the node places sponsor logos and reels, and its sample (M8).
   'src/common/nodeSettings.test.ts',

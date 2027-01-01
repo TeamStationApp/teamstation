@@ -31,6 +31,7 @@ import {
   type SearchResult
 } from '../../common/search/types'
 import type { SearchSocketStatus } from '../../common/searchSocket'
+import { secureUuid } from '../../common/secureRandom'
 import { Button } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { Expanding } from '../components/Expanding'
@@ -58,7 +59,6 @@ import { usePagedList } from '../hooks/usePagedList'
 import { useReadSignal } from '../hooks/useReadSignal'
 import { CANDIDATE_DEBOUNCE_MS } from '../hooks/useRosterCandidates'
 import { dismissKeyboard } from '../screens/SearchDock'
-import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { useUnsavedWarning } from '../umpires/UmpireSelector'
@@ -1181,10 +1181,17 @@ export function PoolSearch({
           disabled={busy}
           onPress={() => {
             setError('')
+            let operationId: string
+            try {
+              operationId = secureUuid()
+            } catch (e: unknown) {
+              fail(e)
+              return
+            }
             setReview(null)
             leaveField()
             setCreating({
-              operationId: randomUuid(),
+              operationId,
               ...(own != null && text !== '' && { name: typedName(text) })
             })
           }}

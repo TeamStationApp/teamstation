@@ -1,11 +1,14 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { SecureRandomUnavailable, secureUuid } from '../../common/secureRandom'
+import {
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import type { PreferenceStorage } from '../scoring/scoringPreferenceStore'
-import { DEVICE_ID_KEY, deviceIdStore, randomUuid } from './deviceId'
-
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+import { DEVICE_ID_KEY, deviceIdStore } from './deviceId'
 
 function memory(initial: Record<string, string> = {}): PreferenceStorage & {
   values: Record<string, string>
@@ -30,10 +33,10 @@ describe('this install’s device id', function () {
     let made = 0
     const id = deviceIdStore(storage, () => {
       made += 1
-      return randomUuid()
+      return secureUuid()
     })
     const [first, second] = await Promise.all([id(), id()])
-    expect(first).match(UUID)
+    expect(first).match(uuidAfter(''))
     expect(second).equals(first)
     expect(await id()).equals(first)
     expect(made).equals(1)
@@ -42,6 +45,7 @@ describe('this install’s device id', function () {
   })
 
   it('is read back after a relaunch rather than made again', async function () {
+    // The form an earlier version stored, which any UUID is.
     const kept = '00000000-0000-4000-8000-000000000001'
     const storage = memory({ [DEVICE_ID_KEY]: kept })
     const relaunched = deviceIdStore(storage, () => {
@@ -54,7 +58,7 @@ describe('this install’s device id', function () {
   it('replaces a value that is not an id, and survives storage that refuses', async function () {
     const storage = memory({ [DEVICE_ID_KEY]: 'not an id' })
     const replaced = await deviceIdStore(storage)()
-    expect(replaced).match(UUID)
+    expect(replaced).match(uuidAfter(''))
     expect(storage.values[DEVICE_ID_KEY]).equals(replaced)
     const broken: PreferenceStorage = {
       getItem: async () => {
@@ -104,20 +108,23 @@ describe('this install’s device id', function () {
     expect(storage.values[DEVICE_ID_KEY]).equals(kept)
   })
 
-  it('is a version 4 UUID from the runtime’s randomness, or Math.random without one', function () {
-    expect(randomUuid(bytes => bytes.fill(0xff))).equals(
-      'ffffffff-ffff-4fff-bfff-ffffffffffff'
-    )
-    const crypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
-    Object.defineProperty(globalThis, 'crypto', {
-      configurable: true,
-      value: undefined
+  it('fails the ask without a secure source, keeping nothing, and makes one at the next', async function () {
+    const storage = memory()
+    const id = deviceIdStore(storage)
+    await withSecureSource(refusingSource, async () => {
+      const asks = await Promise.allSettled([id(), id()])
+      for (const ask of asks) {
+        expect(ask.status).equals('rejected')
+        expect((ask as PromiseRejectedResult).reason).instanceOf(
+          SecureRandomUnavailable
+        )
+      }
     })
-    try {
-      expect(randomUuid()).match(UUID)
-    } finally {
-      if (crypto != null) Object.defineProperty(globalThis, 'crypto', crypto)
-    }
-    expect(randomUuid()).match(UUID)
+    expect(storage.values).deep.equals({})
+    const [first, second] = await Promise.all([id(), id()])
+    expect(first).match(uuidAfter(''))
+    expect(second).equals(first)
+    expect(storage.values[DEVICE_ID_KEY]).equals(first)
+    expect(storage.writes).equals(1)
   })
 })
