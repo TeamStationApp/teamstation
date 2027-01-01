@@ -848,35 +848,38 @@ describe('node access on a phone', () => {
     expect(scrolls).length(1)
   })
 
-  it('waits for what it found to have its height, and gives way to a drag', async () => {
-    const restore = preferMotion(true)
-    try {
-      await openPhone(fixture())
-      await search('Hank')
-      for (let step = 0; step < 4; step++) {
+  it(
+    'waits for what it found to have its height, and gives way to a drag',
+    steadily(async () => {
+      const restore = preferMotion(true)
+      try {
+        await openPhone(fixture())
+        await search('Hank')
+        for (let step = 0; step < 4; step++) {
+          await act(async () => {
+            scrollerProp('onContentSizeChange')(402, 3000 + step)
+          })
+          await settle(30)
+        }
+        expect(scrolls).deep.equals([])
+        await settle(100)
+        expect(scrolls).length(1)
         await act(async () => {
-          scrollerProp('onContentSizeChange')(402, 3000 + step)
+          scrollerProp('onContentSizeChange')(402, 3100)
         })
-        await settle(30)
+        await settle(100)
+        expect(scrolls).length(1)
+        await search('Babe')
+        await act(async () => {
+          scrollerProp('onScrollBeginDrag')()
+        })
+        await settle(200)
+        expect(scrolls).length(1)
+      } finally {
+        restore()
       }
-      expect(scrolls).deep.equals([])
-      await settle(100)
-      expect(scrolls).length(1)
-      await act(async () => {
-        scrollerProp('onContentSizeChange')(402, 3100)
-      })
-      await settle(100)
-      expect(scrolls).length(1)
-      await search('Babe')
-      await act(async () => {
-        scrollerProp('onScrollBeginDrag')()
-      })
-      await settle(200)
-      expect(scrolls).length(1)
-    } finally {
-      restore()
-    }
-  })
+    })
+  )
 
   it('stands aside while a setting is typed, never moving the page for a search, and comes back with what was typed', async () => {
     const f = fixture()
