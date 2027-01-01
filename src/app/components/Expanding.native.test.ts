@@ -35,17 +35,26 @@ describe('how a box at a height in pixels clips', () => {
     })
   })
 
-  for (const os of ['ios', 'android']) {
+  for (const os of ['ios', 'android'] as const) {
     it(`scrolls on ${os}, and never stands at none, so that a text in it is laid out at its own height`, () => {
       const { clipping, LEAST_HEIGHT } = loadedOn(os)
       assert.equal(clipping.overflow, 'scroll')
       assert.ok(LEAST_HEIGHT > 0 && LEAST_HEIGHT < 0.34)
     })
+
+    it(`clips on ${os} at rest too around words that may wrap, and else only as it moves`, () => {
+      const { clipsOn } = loadedOn(os)
+      assert.equal(clipsOn(os, false, true), true)
+      assert.equal(clipsOn(os, false, false), false)
+      assert.equal(clipsOn(os, true, false), true)
+    })
   }
 
-  it('hides its overflow in a browser, down to no height', () => {
-    const { clipping, LEAST_HEIGHT } = loadedOn('web')
+  it('hides its overflow in a browser as it moves, down to no height', () => {
+    const { clipping, clipsOn, LEAST_HEIGHT } = loadedOn('web')
     assert.equal(clipping.overflow, 'hidden')
     assert.equal(LEAST_HEIGHT, 0)
+    assert.equal(clipsOn('web', false, true), false)
+    assert.equal(clipsOn('web', true, true), true)
   })
 })

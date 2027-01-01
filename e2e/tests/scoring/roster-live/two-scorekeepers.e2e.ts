@@ -13,6 +13,7 @@ import {
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
 import { withReader } from '../../../rigs/readerSession'
 import { dragLineupRow } from '../../../rigs/rosterDrag'
+import { rosterPane } from '../../../rigs/rosterPane'
 import { scenarioState } from '../../../rigs/scenarioState'
 
 /* The functions puppeteer runs in the page are transpiled by sucrase, which
@@ -107,6 +108,7 @@ class Scorer {
         : `[aria-label="${label}"][role="${role}"]`
     await this.page.waitForSelector(css)
     await this.m.tapOn({ css, timeout: 15000 })
+    if (role === 'tab') await rosterPane(this.page, label)
   }
 
   /** A control that takes a tap once it is enabled, tapped. */

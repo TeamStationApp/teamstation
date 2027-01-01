@@ -16,7 +16,11 @@ import { measureBoxes } from '../../test/measureBoxes'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
 import { leaveRosters } from '../../test/rosterSheet'
 import { scoringSession } from '../../test/scoringSession'
-import { installSteadyClock, onSteadyClock } from '../../test/steadyClock'
+import {
+  installSteadyClock,
+  onSteadyClock,
+  steadily
+} from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
 import {
   createModalPresence,
@@ -802,46 +806,53 @@ describe('scoring slide-up sheets', function () {
     document
       .querySelector(`[data-roster-target="defense-${position}"]`)!
       .getAttribute('data-roster-player')
-  it('moves a fielder dragged to an empty position, swaps him with an occupied one, and clears on a tap (U32)', async function () {
-    steadyClock()
-    await mount()
-    await menu('Set Team Rosters')
-    await click('Defense')
-    const pitcher = fielder('P')
-    const catcher = fielder('C')
-    const first = fielder('1B')
-    expect(pitcher).not.equals(null)
-    expect(catcher).not.equals(null)
-    // Swap: the pitcher dropped on the catcher's spot trades places with him.
-    await drag(card('P'), 'defense-C')
-    expect(fielder('C')).equals(pitcher)
-    expect(fielder('P')).equals(catcher)
-    // Tap: first base empties and his man goes back to the roster.
-    await click('Clear 1B')
-    expect(fielder('1B')).equals(null)
-    expect(
-      document.querySelector(
-        `[data-roster-target="roster"] [data-roster-player="${first}"]`
+  /** Whether a card let go is on its way back to its place. */
+  const goesBack = (): boolean =>
+    document.querySelector('[data-testid="Roster returning card"]') != null
+  it(
+    'moves a fielder dragged to an empty position, swaps him with an occupied one, and clears on a tap (U32)',
+    steadily(async () => {
+      await mount()
+      await menu('Set Team Rosters')
+      await click('Defense')
+      const pitcher = fielder('P')
+      const catcher = fielder('C')
+      const first = fielder('1B')
+      expect(pitcher).not.equals(null)
+      expect(catcher).not.equals(null)
+      // Swap: the pitcher dropped on the catcher's spot trades places with him.
+      await drag(card('P'), 'defense-C')
+      expect(goesBack()).equals(false)
+      expect(fielder('C')).equals(pitcher)
+      expect(fielder('P')).equals(catcher)
+      // Tap: first base empties and his man goes back to the roster.
+      await click('Clear 1B')
+      expect(fielder('1B')).equals(null)
+      expect(
+        document.querySelector(
+          `[data-roster-target="roster"] [data-roster-player="${first}"]`
+        )
+      ).not.equals(null)
+      // Move: the man now pitching, dropped on empty first, leaves P empty.
+      await drag(card('P'), 'defense-1B')
+      expect(fielder('1B')).equals(catcher)
+      expect(fielder('P')).equals(null)
+      expect(document.querySelector(card('P'))!.textContent).includes(
+        'Unassigned'
       )
-    ).not.equals(null)
-    // Move: the man now pitching, dropped on empty first, leaves P empty.
-    await drag(card('P'), 'defense-1B')
-    expect(fielder('1B')).equals(catcher)
-    expect(fielder('P')).equals(null)
-    expect(document.querySelector(card('P'))!.textContent).includes(
-      'Unassigned'
-    )
-    // Dropped on his own spot nothing changes.
-    await drag(card('1B'), 'defense-1B')
-    expect(fielder('1B')).equals(catcher)
-    // A roster card dropped on an occupied spot replaces him.
-    await drag(
-      `[data-roster-target="roster"] [data-roster-player="${first}"]`,
-      'defense-C'
-    )
-    expect(fielder('C')).equals(first)
-    await leaveRosters()
-  })
+      // Dropped on his own spot nothing changes, and his card goes back.
+      await drag(card('1B'), 'defense-1B')
+      expect(goesBack()).equals(true)
+      expect(fielder('1B')).equals(catcher)
+      // A roster card dropped on an occupied spot replaces him.
+      await drag(
+        `[data-roster-target="roster"] [data-roster-player="${first}"]`,
+        'defense-C'
+      )
+      expect(fielder('C')).equals(first)
+      await leaveRosters()
+    })
+  )
   it('clears every position, the pitcher too, from the red Clear at the field’s top right (U34)', async function () {
     await mount()
     await menu('Set Team Rosters')
@@ -1156,58 +1167,67 @@ describe('scoring slide-up sheets', function () {
       expect(benched(id), String(id)).equals(true)
     await leaveRosters()
   })
-  it('locks the lineup at the first pitch: no Clear or X, a bat on the slot due, replace and swap in place (U27, U28)', async function () {
-    steadyClock()
-    await mount(session => {
-      // Player 9 sits; the leadoff man takes a ball.
-      session.liveData.boxscore.teams.away.battingOrder.pop()
-      Object.assign(
-        session,
-        applyAction(session, { type: 'pitch', call: 'B' }).state
+  it(
+    'locks the lineup at the first pitch: no Clear or X, a bat on the slot due, replace and swap in place (U27, U28)',
+    steadily(async () => {
+      await mount(session => {
+        // Player 9 sits; the leadoff man takes a ball.
+        session.liveData.boxscore.teams.away.battingOrder.pop()
+        Object.assign(
+          session,
+          applyAction(session, { type: 'pitch', call: 'B' }).state
+        )
+      })
+      await menu('Set Team Rosters')
+      await click('Lineup')
+      expect(document.querySelector('[aria-label="Clear Lineup"]')).equals(null)
+      expect(document.querySelector('[aria-label^="Remove Player"]')).equals(
+        null
       )
+      const bat = (): string | null =>
+        document
+          .querySelector('[data-testid="batIcon"]')!
+          .closest('[data-roster-target]')!
+          .getAttribute('data-roster-target')
+      expect(bat()).equals('lineup-0')
+      expect(
+        document.querySelector('[data-roster-target="roster"]')!.textContent
+      ).not.includes('Drop here to remove')
+      // The roster column takes no lineup drop.
+      await drag('[aria-label="Reorder Player 2"]', 'roster')
+      expect(goesBack()).equals(true)
+      // Nor does a slot take the man already in it.
+      await drag('[aria-label="Reorder Player 2"]', 'lineup-1')
+      expect(goesBack()).equals(true)
+      expect(lineupOrder()).deep.equals([1, 2, 3, 4, 5, 6, 7, 8])
+      // The bench player dropped on the second slot replaces him there.
+      await drag(
+        '[data-roster-target="roster"] [data-roster-player="9"]',
+        'lineup-1'
+      )
+      expect(goesBack()).equals(false)
+      expect(lineupOrder()).deep.equals([1, 9, 3, 4, 5, 6, 7, 8])
+      expect(benched(2)).equals(true)
+      expect(benched(9)).equals(false)
+      // A lineup player dropped on another slot swaps with him; the bat stays
+      // on the first slot, now Player 9's.
+      await drag('[aria-label="Reorder Player 1"]', 'lineup-1')
+      expect(lineupOrder()).deep.equals([9, 1, 3, 4, 5, 6, 7, 8])
+      expect(bat()).equals('lineup-0')
+      expect(
+        document
+          .querySelector('[data-testid="batIcon"]')!
+          .getAttribute('aria-label')
+      ).equals('Player 9 bats')
+      // A late arrival still joins at the end of the order.
+      await drag(
+        '[data-roster-target="roster"] [data-roster-player="2"]',
+        'lineup-end'
+      )
+      expect(lineupOrder()).deep.equals([9, 1, 3, 4, 5, 6, 7, 8, 2])
+      await leaveRosters()
     })
-    await menu('Set Team Rosters')
-    await click('Lineup')
-    expect(document.querySelector('[aria-label="Clear Lineup"]')).equals(null)
-    expect(document.querySelector('[aria-label^="Remove Player"]')).equals(null)
-    const bat = (): string | null =>
-      document
-        .querySelector('[data-testid="batIcon"]')!
-        .closest('[data-roster-target]')!
-        .getAttribute('data-roster-target')
-    expect(bat()).equals('lineup-0')
-    expect(
-      document.querySelector('[data-roster-target="roster"]')!.textContent
-    ).not.includes('Drop here to remove')
-    // The roster column takes no lineup drop.
-    await drag('[aria-label="Reorder Player 2"]', 'roster')
-    expect(lineupOrder()).deep.equals([1, 2, 3, 4, 5, 6, 7, 8])
-    // The bench player dropped on the second slot replaces him there.
-    await drag(
-      '[data-roster-target="roster"] [data-roster-player="9"]',
-      'lineup-1'
-    )
-    expect(lineupOrder()).deep.equals([1, 9, 3, 4, 5, 6, 7, 8])
-    expect(benched(2)).equals(true)
-    expect(benched(9)).equals(false)
-    // A lineup player dropped on another slot swaps with him; the bat stays
-    // on the first slot, now Player 9's.
-    await drag('[aria-label="Reorder Player 1"]', 'lineup-1')
-    expect(lineupOrder()).deep.equals([9, 1, 3, 4, 5, 6, 7, 8])
-    expect(bat()).equals('lineup-0')
-    expect(
-      document
-        .querySelector('[data-testid="batIcon"]')!
-        .getAttribute('aria-label')
-    ).equals('Player 9 bats')
-    // A late arrival still joins at the end of the order.
-    await drag(
-      '[data-roster-target="roster"] [data-roster-player="2"]',
-      'lineup-end'
-    )
-    expect(lineupOrder()).deep.equals([9, 1, 3, 4, 5, 6, 7, 8, 2])
-    await leaveRosters()
-  })
+  )
   it('validates override fields and player collisions, then reconciles the chosen half', async function () {
     await mount()
     await menu('Overrides')
@@ -1445,7 +1465,7 @@ describe('ending the game from the menu', function () {
     await click('Ball')
     expect(document.body.textContent).includes('0 balls')
     await click('Undo End game')
-    expect(document.querySelector('[aria-label="Game over"]')).equals(null)
+    await untilGone('Game over')
     await click('Ball')
     expect(document.body.textContent).includes('1 balls')
   })

@@ -177,11 +177,13 @@ import {
   asPublicGame,
   asPublicGroup,
   asSearchRow,
+  asTeamBrief,
   type GroupBrief,
   type GroupDetail,
   type PublicGame,
   type PublicGroup,
-  type SearchRow
+  type SearchRow,
+  type TeamBrief
 } from './publicGroups'
 import { asReplayBoxScore } from './replay/replayBoxSchema'
 import { asRole, asRoleFlag, type Role, type RoleFlag } from './roles'
@@ -6362,6 +6364,19 @@ export class TeamStationClient {
       'GET',
       `${groupPath({ kind: 'division', id })}?view=brief`,
       asGroupBrief
+    )
+  }
+
+  /**
+   * A team alone: its name and picture, whom it belongs to and the divisions it
+   * plays in, without its staff or its games, of every year. A server that does
+   * not know the view answers `group`'s whole detail, which holds the same.
+   */
+  async teamBrief(id: string): Promise<TeamBrief> {
+    return await this.request(
+      'GET',
+      `${groupPath({ kind: 'team', id })}?view=brief`,
+      asTeamBrief
     )
   }
 

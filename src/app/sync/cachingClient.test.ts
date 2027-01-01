@@ -2117,6 +2117,40 @@ describe('CachingClient', function () {
     })
   })
 
+  it('answers a team’s brief read offline from its whole one, and forgets both when it is gone', async function () {
+    const WHOLE = '/teams/tem_1'
+    const BRIEF = `${WHOLE}?view=brief`
+    const whole = { group: { id: 'tem_1' }, games: ['g'] }
+    const routes: Record<string, Answer> = { [WHOLE]: { body: whole } }
+    const net = server(routes)
+    const client = clientOf(net.fetch)
+    client.openFor('usr_1')
+    const stored = async (key: string): Promise<unknown> =>
+      await client.cached(key, raw => raw)
+    await rawRead(client, WHOLE)
+    net.offline = true
+    expect(await rawRead(client, BRIEF)).deep.equals(whole)
+    net.offline = false
+    const brief = { group: { id: 'tem_1' } }
+    routes[BRIEF] = { body: brief }
+    await rawRead(client, BRIEF)
+    expect(await stored(BRIEF)).deep.equals(brief)
+    expect(await stored(WHOLE)).deep.equals(whole)
+    for (const gone of [BRIEF, WHOLE]) {
+      routes[WHOLE] = { body: whole }
+      routes[BRIEF] = { body: brief }
+      await rawRead(client, WHOLE)
+      await rawRead(client, BRIEF)
+      routes[gone] = {
+        status: 404,
+        body: { code: 'notFound', message: 'Gone' }
+      }
+      await rawRead(client, gone).catch(() => undefined)
+      expect(await stored(WHOLE), gone).equals(undefined)
+      expect(await stored(BRIEF), gone).equals(undefined)
+    }
+  })
+
   describe('one stored copy of a division', function () {
     const WHOLE = '/divisions/sea_1'
     const BRIEF = `${WHOLE}?view=brief`
@@ -2431,8 +2465,11 @@ describe('document keys', function () {
     expect(fallbackKeyOf('roster.full.t')).equals('roster.t')
     expect(fallbackKeyOf('roster.t')).equals(undefined)
     expect(fallbackKeyOf('/divisions/d?view=brief')).equals('/divisions/d')
+    expect(fallbackKeyOf('/teams/t?view=brief')).equals('/teams/t')
     for (const key of [
       '/divisions/d',
+      '/teams/t',
+      '/teams/t/games?view=brief',
       '/leagues/l?view=brief',
       '/divisions/d/teams?view=brief'
     ])

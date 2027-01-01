@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { flushSync } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Animated, Platform } from 'react-native'
@@ -17,6 +17,7 @@ import {
 import { stubFieldInsets } from '../../test/fieldInsetsStub'
 import { preferMotion } from '../../test/gameFormDom'
 import { type HeldClock, holdClock } from '../../test/heldClock'
+import { act } from '../../test/settledAct'
 import { steadily } from '../../test/steadyClock'
 import { windowSize } from '../../test/tessTestKit'
 import { PillButton } from '../components/PillTabs'
@@ -233,7 +234,11 @@ describe('scoring UI updates', () => {
       })
       const lifted = [...host.querySelectorAll<HTMLElement>('div')]
         .map(div => div.style.transform)
-        .filter(transform => transform.startsWith('translateY('))
+        .filter(
+          transform =>
+            transform.startsWith('translateY(') &&
+            transform !== 'translateY(0px)'
+        )
       expect(lifted).deep.equals([`translateY(-${topLift(59, 'web')}px)`])
       // The deck's bottom padding, and so the deck and Done, are unmoved.
       const menu = node('Open scoring menu')

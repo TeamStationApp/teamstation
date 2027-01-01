@@ -13,6 +13,7 @@ import { Platform } from 'react-native'
 
 import { ModalHoldContext } from '../components/Modal'
 import { useModalPresence } from '../components/modalPresence'
+import { usePresence } from '../components/stateMotion'
 
 /** The sheets of one screen that are on their way out. */
 interface LeavingSheets {
@@ -117,6 +118,56 @@ export function useDismissalWait(): {
     [stop]
   )
   return { wait, dismissed }
+}
+
+/**
+ * For a modal that goes by a motion of its own, `exitMs` long, before its
+ * dismissal. The held sheets of its screen wait from the moment it is closed
+ * until its dismissal is over, as they do for each other (`HeldSheets`); on
+ * Android, which drops no modal presented meanwhile, until its motion is.
+ */
+export function useLeavingModal(
+  open: boolean,
+  exitMs: number
+): {
+  /** Whether to draw it at all. */
+  drawn: boolean
+  /** The modal's own `visible`. */
+  visible: boolean
+  /** The modal's `onDismiss`. */
+  onDismiss: () => void
+} {
+  const sheets = useContext(LeavingSheetsContext)
+  const { wait, dismissed } = useDismissalWait()
+  const visible = usePresence(open, exitMs)
+  const [up, setUp] = useState(open)
+  const gone = useRef<(() => void) | undefined>(undefined)
+  // In the commit that closes it, before a sheet asked for with it opens.
+  useLayoutEffect(() => {
+    if (open) {
+      gone.current?.()
+      gone.current = undefined
+      setUp(true)
+    } else if (up) gone.current ??= sheets.leave()
+  }, [open, up, sheets])
+  useLayoutEffect(() => {
+    if (visible || !up) return
+    const finish = (): void => {
+      setUp(false)
+      gone.current?.()
+      gone.current = undefined
+    }
+    if (Platform.OS === 'android') finish()
+    else wait(finish)
+  }, [visible, up, wait])
+  // Unmounted while it is leaving, it holds back no other.
+  useEffect(
+    () => () => {
+      gone.current?.()
+    },
+    []
+  )
+  return { drawn: open || up, visible, onDismiss: dismissed }
 }
 
 /** The held sheets drawn inside another's content. */

@@ -3,6 +3,7 @@ import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
 import type { NetworkLog } from '../../../core/networkLog'
+import { staying } from '../../staying'
 import { fakeNetwork, sessionOver } from '../fakeNetwork'
 import {
   attribute,
@@ -309,7 +310,7 @@ describe('corrections-and-more rig', function () {
           return { fontSize: '13px', fontWeight: '700' }
         return null
       },
-      { missing: new Set(['#gone']) }
+      { missing: new Set([staying('#gone')]) }
     )
     const { m } = fakeDevice()
     const { desk } = fakeDesk(page, m)

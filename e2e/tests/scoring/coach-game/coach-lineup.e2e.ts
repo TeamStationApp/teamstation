@@ -11,6 +11,7 @@ import {
 import { appFetchThroughWindow } from '../../../rigs/appFetch'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { withReader } from '../../../rigs/readerSession'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   rest,
   sampleStep,
@@ -301,6 +302,7 @@ class Web {
         : `[aria-label="${label}"][role="${role}"]`
     await this.page.waitForSelector(css)
     await this.m.tapOn({ css, timeout: 15000 })
+    if (role === 'tab') await rosterPane(this.page, label)
   }
 
   async tapEnabled(label: string): Promise<void> {

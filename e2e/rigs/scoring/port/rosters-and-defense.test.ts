@@ -291,7 +291,7 @@ describe('rosters-and-defense', function () {
     await r.rosters('Defense')
     await r.rosters()
     expect(steps.filter(([name]) => name === 'tapOnPoint')).length(5)
-    expect(page.waits.length).equals(2)
+    expect(page.waits.length).equals(3)
   })
 
   it('holds, moves and lets go of a mouse or a finger', async function () {
@@ -509,16 +509,14 @@ describe('rosters-and-defense', function () {
   })
 
   it('adds a batch of placeholders from the keyboard', async function () {
-    // The form stays open after Create: Escape closes it.
-    const { r, steps } = rostersWith(routed([true, true, true]))
+    const { r, steps } = rostersWith(routed([true, true]))
     await addPlaceholders(r, 16)
     expect(steps).deep.include(['pressKey', { key: 'end' }])
-    expect(steps).deep.include(['pressKey', { key: 'escape' }])
-    // Create closed the form itself.
-    const { r: one, steps: oneSteps } = rostersWith(routed([true, true, false]))
+    // Create closes the form: Escape would close the editor under it.
+    expect(steps).not.deep.include(['pressKey', { key: 'escape' }])
+    const { r: one, steps: oneSteps } = rostersWith(routed([true, true]))
     await addPlaceholders(one, 1)
     expect(oneSteps).deep.include(['pressKey', { key: 'home' }])
-    expect(oneSteps).not.deep.include(['pressKey', { key: 'escape' }])
   })
 
   it('signs in at a phone’s height, then sizes the page of a Mason browser to the short window', async function () {

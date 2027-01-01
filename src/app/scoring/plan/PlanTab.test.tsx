@@ -22,7 +22,7 @@ import {
   restoreMotion
 } from '../../../test/heldSheets'
 import { drawnFrom, raised, stackCards } from '../../../test/stackedCards'
-import { onSteadyClock } from '../../../test/steadyClock'
+import { onSteadyClock, steadily } from '../../../test/steadyClock'
 import {
   createModalPresence,
   ModalPresenceProvider
@@ -107,11 +107,13 @@ afterEach(async () => {
 function Harness({
   plan,
   context,
-  os
+  os,
+  locked
 }: {
   plan: GamePlan
   context: PlanContext
   os: string
+  locked?: boolean
 }): React.ReactElement {
   const [shown, setShown] = useState(plan)
   const [ids, setIds] = useState([1, 2, 3])
@@ -153,6 +155,7 @@ function Harness({
         move(id, ids.indexOf(id) + delta)
       }}
       redraws={redraws}
+      locked={locked}
       os={os}
     />
   )
@@ -167,11 +170,13 @@ async function settle(times = 3): Promise<void> {
 async function mount({
   plan = PLAN,
   context = NO_RULES,
-  os = 'web'
+  os = 'web',
+  locked
 }: {
   plan?: GamePlan
   context?: PlanContext
   os?: string
+  locked?: boolean
 } = {}): Promise<void> {
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -181,7 +186,7 @@ async function mount({
     root!.render(
       <ModalPresenceProvider presence={presence}>
         <ThemeProvider>
-          <Harness plan={plan} context={context} os={os} />
+          <Harness plan={plan} context={context} os={os} locked={locked} />
         </ThemeProvider>
       </ModalPresenceProvider>
     )
@@ -1056,6 +1061,57 @@ describe('the game plan tab', function () {
       'LF'
     ])
   })
+
+  it(
+    'sends a batter of a locked lineup back from his own row, and not from another’s',
+    steadily(async () => {
+      await mount({ locked: true })
+      const rows = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-roster-target^="plan-"]'
+        )
+      ]
+      rows.forEach((row, at) => {
+        row.getBoundingClientRect = () => box(24, 100 + at * 44, 136, 43)
+      })
+      byId('Plan sheet area')!.getBoundingClientRect = () => box(0, 0, 400, 600)
+      rows[0].setPointerCapture = () => undefined
+      rows[0].hasPointerCapture = () => false
+      const goesBack = async (end: number): Promise<boolean> => {
+        for (const [type, y] of [
+          ['pointerdown', 120],
+          ['pointermove', 160],
+          ['pointermove', end],
+          ['pointerup', end]
+        ] as const) {
+          const event = new window.MouseEvent(type, {
+            bubbles: true,
+            clientX: 60,
+            clientY: y,
+            button: 0
+          })
+          Object.defineProperties(event, {
+            pointerType: { value: 'mouse' },
+            pointerId: { value: 1 }
+          })
+          await act(async () => {
+            rows[0].dispatchEvent(event)
+            // A frame apart, as a hand moves.
+            await new Promise(resolve => setTimeout(resolve, 16))
+          })
+        }
+        return byId('Roster returning card') != null
+      }
+      expect(await goesBack(125)).equals(true)
+      expect(order).deep.equals([1, 2, 3])
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 400))
+      })
+      expect(byId('Roster returning card')).equals(null)
+      expect(await goesBack(210)).equals(false)
+      expect(order).deep.equals([2, 1, 3])
+    })
+  )
 
   it('has no toggle: a plan is on while a cell holds a position', async function () {
     await mount()

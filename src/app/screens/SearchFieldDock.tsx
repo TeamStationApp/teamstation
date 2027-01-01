@@ -28,6 +28,7 @@ export function searchFieldOnTop(): boolean {
 export function SearchFieldDock({
   bottom,
   active,
+  leaving,
   side,
   field,
   pills,
@@ -43,6 +44,11 @@ export function SearchFieldDock({
    * render the modal only once that is true, as Add Player does.
    */
   active: boolean
+  /**
+   * Given by a field in a `Modal`: the modal is on its way out, and the dock
+   * goes with it from where it stands, whatever its keyboard does.
+   */
+  leaving?: boolean
   /** The column's side margins, so the field lines up with the rows. */
   side: { left: number; right: number }
   field: React.ReactElement
@@ -57,6 +63,7 @@ export function SearchFieldDock({
       bottom={bottom}
       gap={SEARCH_FIELD_GAP}
       active={active}
+      leaving={leaving}
       style={styles.dock}
       onLayout={event => {
         onHeight(event.nativeEvent.layout.height)

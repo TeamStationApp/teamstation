@@ -35,6 +35,7 @@ export function PlaceholderPlayersSheet({
       added = true
       if (held.current) onClose()
     } catch (error) {
+      if (!held.current) return
       if (error instanceof PartialPlaceholderCreation) {
         setCount(error.remaining)
         setProblem(error.message)

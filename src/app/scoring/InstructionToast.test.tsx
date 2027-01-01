@@ -16,6 +16,8 @@ import {
 } from '../../test/easedIn'
 import { preferMotion } from '../../test/gameFormDom'
 import { steadily } from '../../test/steadyClock'
+import { ENTER_MS } from '../components/motionTokens'
+import { BASES } from '../field/fieldModel'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -66,7 +68,59 @@ describe('runner drag targets', function () {
       expect((host.firstChild as HTMLElement).style.backgroundColor).equals('')
     }
     await render(<RunnerDragTargets view={null} />)
+    await untilGone('Safe drag target')
     expect(host.textContent).equals('')
+  })
+
+  it('fades the pair out at one base and in at the next, and offers the next at once', async function () {
+    const offered = (x: number): ReturnType<typeof runnerDragView> =>
+      runnerDragView(
+        'r',
+        1,
+        x === 1 ? BASES[1] : BASES[2],
+        point => ({ x: 200 + point.x * 4, y: 400 + point.z * 4 }),
+        390,
+        700
+      )
+    const chips = (): HTMLElement[] =>
+      Array.from(
+        host.querySelectorAll<HTMLElement>('[aria-label="Safe drag target"]')
+      )
+    const settle = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+    const draw = async (view: ReturnType<typeof offered>): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <RunnerDragTargets view={view} />
+          </ThemeProvider>
+        )
+      })
+    }
+    await render(<RunnerDragTargets view={null} />)
+    const [first, second] = [offered(1), offered(2)]
+    expect([first.to, second.to]).deep.equals([1, 2])
+    await draw(first)
+    await settle(ENTER_MS + 60)
+    const was = chips()[0]
+    await draw(second)
+    // The pair of the next base is the one a reader finds first.
+    expect(chips()).has.length(2)
+    expect(chips()[0].style.left).equals(`${second.safe.x}px`)
+    expect(chips()[0].getAttribute('aria-hidden')).equals(null)
+    expect(chips()[1]).equals(was)
+    expect(was.style.left).equals(`${first.safe.x}px`)
+    expect(was.getAttribute('aria-hidden')).equals('true')
+    // Back again on the way: the first pair comes back as itself.
+    await draw(first)
+    expect(chips()[0]).equals(was)
+    expect(was.getAttribute('aria-hidden')).equals(null)
+    await settle(ENTER_MS + 60)
+    expect(chips()).deep.equals([was])
+    expect(getComputedStyle(was).opacity).equals('1')
   })
 })
 describe('scoring instruction and completion toast', function () {
@@ -417,6 +471,35 @@ describe('the prompt between its states', function () {
         before
       )
       expect(all('Set Lineup')).deep.equals([])
+    })
+  )
+
+  it(
+    'glides down and back as the log above it comes and goes, and opens where it belongs',
+    steadily(async () => {
+      begin()
+      const view = (below: number, asks = true): React.ReactElement => (
+        <InstructionToast
+          instruction={asks ? 'Drag the runner' : undefined}
+          below={below}
+        />
+      )
+      const down = (): number =>
+        Number(/translateY\((.*)px\)/.exec(box().style.transform)![1])
+      await render(view(100))
+      expect([box().style.top, down()]).deep.equals(['75px', 25])
+      await render(view(0))
+      expect(down(), 'first frame').closeTo(25, 1)
+      expectWay(await framesOf(down), 25, 0)
+      await render(view(100))
+      expectWay(await framesOf(down), 0, 25)
+      // It fades where it stands, though the log goes with it.
+      await render(view(0, false))
+      await pass(48)
+      expect(down()).equals(25)
+      await pass(400)
+      await render(view(0))
+      expect(down()).equals(0)
     })
   )
 

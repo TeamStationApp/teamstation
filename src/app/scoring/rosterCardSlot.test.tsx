@@ -7,7 +7,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { preferMotion, settle } from '../../test/gameFormDom'
 import { onPlatform } from '../../test/heldSheets'
 import { steadily } from '../../test/steadyClock'
+import { REDUCED_MS } from '../components/stateMotion'
 import {
+  ROSTER_AWAY_OPACITY,
   RosterCardSlot,
   rosterSlotCardStyle,
   rosterSlotDrag,
@@ -106,9 +108,10 @@ describe('roster card slot', function () {
         marginBottom: 0
       })
     }
+    // As brief as a cross-fade under Reduce Motion, and never in one frame.
     expect(
       layout(lifted(), { source: 'held', player: 7 }, true).duration
-    ).equals(0)
+    ).equals(REDUCED_MS)
   })
 
   it('opens one row on the division row under the pointer, its rows abutting, and none on the roster', function () {
@@ -544,6 +547,122 @@ describe('roster card slot', function () {
       collapsed: false,
       extent: 0
     })
+  })
+
+  it(
+    'eases the slot of a card let go nowhere open again, and settles a dropped one at once',
+    steadily(async () => {
+      const engine = new RosterGesture(() => undefined)
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(
+          <RosterContext.Provider value={engine}>
+            <RosterCardSlot source="a" target="lineup-0" player={1}>
+              <span>One</span>
+            </RosterCardSlot>
+          </RosterContext.Provider>
+        )
+      })
+      const slot = host.firstElementChild as HTMLElement
+      const settle = async (ms: number): Promise<void> => {
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, ms))
+        })
+      }
+      engine.sources.set('a', {
+        measure: async () => ({ x: 0, y: 0, width: 100, height: 48 }),
+        content: null
+      })
+      engine.targets.set('lineup-1', {
+        measure: async () => ({ x: 0, y: 200, width: 100, height: 48 }),
+        insertion: 'row',
+        drop: () => undefined
+      })
+      const letGo = async (y: number): Promise<number> => {
+        await act(async () => {
+          engine.begin(1, 'One', { x: 50, y: 20 }, 'a')
+          await engine.move({ x: 50, y })
+        })
+        await settle(300)
+        expect(slot.style.height).equals('0px')
+        await act(async () => {
+          await engine.release({ x: 50, y })
+        })
+        await settle(30)
+        return parseFloat(slot.style.height)
+      }
+      // A lineup row not laid out stands at a lineup row's height.
+      expect(await letGo(600)).lessThan(54)
+      await settle(300)
+      expect(slot.style.height).equals('54px')
+      expect(await letGo(150)).equals(54)
+    })
+  )
+
+  it(
+    'opens a division row let go nowhere to the height it was lifted at, and then stands it at its own',
+    steadily(async () => {
+      const restoreMotion = preferMotion(false)
+      try {
+        const engine = new RosterGesture(() => undefined)
+        const host = document.createElement('div')
+        document.body.append(host)
+        root = createRoot(host)
+        await act(async () => {
+          root!.render(
+            <RosterContext.Provider value={engine}>
+              <RosterCardSlot source="a" target="division-0" player={1}>
+                <span>One</span>
+              </RosterCardSlot>
+            </RosterContext.Provider>
+          )
+        })
+        const slot = host.firstElementChild as HTMLElement
+        const settle = async (ms: number): Promise<void> => {
+          await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, ms))
+          })
+        }
+        engine.sources.set('a', {
+          measure: async () => ({ x: 0, y: 0, width: 100, height: 48 }),
+          content: null
+        })
+        await act(async () => {
+          engine.begin(1, 'One', { x: 50, y: 20 }, 'a')
+          await engine.move({ x: 50, y: 600 })
+        })
+        await settle(300)
+        expect(slot.style.height).equals('0px')
+        await act(async () => {
+          await engine.release({ x: 50, y: 600 })
+        })
+        await settle(30)
+        // Not at once, as the room open beside another row closes meanwhile.
+        expect(parseFloat(slot.style.height)).lessThan(48)
+        await settle(300)
+        expect(slot.style.height).equals('auto')
+      } finally {
+        restoreMotion()
+      }
+    })
+  )
+
+  it('keeps a card on its way back out of sight in its slot, yet there for a touch, until it is held or lands', function () {
+    const away = rosterSlotDrag(null, 'held', 'lineup-1', true)
+    expect(away).deep.equals({
+      live: false,
+      collapsed: false,
+      extent: 0,
+      away: true
+    })
+    // iOS gives no touch to a view drawn at less than 0.01.
+    expect(ROSTER_AWAY_OPACITY).greaterThan(0.01)
+    expect(ROSTER_AWAY_OPACITY).lessThan(0.02)
+    expect(rosterSlotDrag(lifted(), 'held', 'lineup-1', true)).deep.equals(
+      rosterSlotDrag(lifted(), 'held', 'lineup-1')
+    )
   })
 
   it('draws a slot again at a lift and a drop, not at every move of the drag', async function () {

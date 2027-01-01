@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
 
+import { steadily } from '../../test/steadyClock'
 import {
   FieldNameplates,
   NAMEPLATE_TEXT_ROOM,
@@ -284,6 +285,58 @@ describe('the phone’s nameplates over the field', function () {
       ;(Platform as { OS: string }).OS = was
     }
   })
+
+  it(
+    'fades a plate without rendering again, and hides one that is leaving from assistive technology',
+    steadily(async () => {
+      let report: ((plates: NameplatePlacement[]) => void) | undefined
+      let renders = 0
+      function Harness(): React.ReactElement {
+        renders++
+        const nameplates = useFieldNameplates()
+        report = nameplates.report
+        return (
+          <FieldNameplates faces={nameplates.faces} spots={nameplates.spots} />
+        )
+      }
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      root = createRoot(host)
+      await act(async () => {
+        root?.render(<Harness />)
+      })
+      const draw = async (plates: NameplatePlacement[]): Promise<void> => {
+        await act(async () => {
+          report?.(plates)
+          await delay(30)
+        })
+      }
+      const own = (): HTMLElement[] =>
+        Array.from(
+          host.querySelectorAll<HTMLElement>('[data-testid="field-nameplate"]')
+        )
+      await draw([plate('SS')])
+      const first = own()[0]
+      await draw([
+        plate('SS', { key: 'SS~1', name: '⚾ SS', opacity: 0.25 }),
+        plate('SS', { opacity: 0.75, leaving: true })
+      ])
+      expect(own().map(node => node.textContent)).deep.equals(['⚾ SS#7'])
+      expect(getComputedStyle(own()[0]).opacity).equals('0.25')
+      expect(first.getAttribute('aria-hidden')).equals('true')
+      expect(getComputedStyle(first).opacity).equals('0.75')
+      const settled = renders
+      await draw([
+        plate('SS', { key: 'SS~1', name: '⚾ SS', opacity: 0.5 }),
+        plate('SS', { opacity: 0.5, leaving: true })
+      ])
+      expect(renders).equals(settled)
+      expect(getComputedStyle(own()[0]).opacity).equals('0.5')
+      await draw([plate('SS', { key: 'SS~1', name: '⚾ SS' })])
+      expect(getComputedStyle(own()[0]).opacity).equals('1')
+      expect(first.isConnected).equals(false)
+    })
+  )
 })
 
 async function renderPlates(plates: NameplatePlacement[]): Promise<void> {

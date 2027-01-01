@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Dimensions, Platform } from 'react-native'
 
@@ -13,6 +13,7 @@ import { HttpError } from '../../common/errors'
 import type { TagTarget } from '../../common/eventTags'
 import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
+import { act } from '../../test/settledAct'
 import { EventTagText } from '../components/EventTagText'
 import {
   BaseballScreen,
@@ -258,7 +259,7 @@ describe('event tag UI', function () {
     await mount(
       <HistoryPopup
         viewport={{ width: 402, height: 874 }}
-        bounds={{ x: 20, y: 300, width: 220, height: 60 }}
+        bounds={{ x: 20, y: 300, width: 220.5, height: 60 }}
         rows={targets}
         onSelect={target => {
           selected = target.id
@@ -269,6 +270,16 @@ describe('event tag UI', function () {
       />
     )
     expect(document.body.textContent).includes('Tap event to assign a tag.')
+    // It grows out of the middle of Undo, wherever that falls.
+    expect(
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="scoring-history-frame"] *'
+        )
+      ]
+        .map(node => node.style.transformOrigin)
+        .find(origin => origin !== '')
+    ).equals('118.25px 100% 0px')
     expect(
       [...document.querySelectorAll('[data-testid^="tag-history-"]')].map(
         node => node.getAttribute('data-testid')
@@ -549,7 +560,21 @@ describe('event tag UI', function () {
           new window.MouseEvent('mouseup', { bubbles: true, button: 0 })
         )
       })
+      // iOS drops an editor presented while the history is still up.
+      let together = false
+      const watch = new window.MutationObserver(() => {
+        together ||=
+          document.querySelector('[aria-label="New tag"]') != null &&
+          document.querySelector('[data-testid="scoring-history-viewport"]') !=
+            null
+      })
+      watch.observe(document.body, { childList: true, subtree: true })
       await click('Tag event: Ball')
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 400))
+      })
+      watch.disconnect()
+      expect(together, 'the editor waits for the history').equals(false)
       expect(document.body.textContent).includes('Ball')
       await input('  GREAT  Pitch ')
       await click('Save tag')
@@ -855,7 +880,7 @@ describe('event tag UI', function () {
         expect(getComputedStyle(slot()).height).equals(
           `${messageSlotHeight(fontScale)}px`
         )
-        const message = slot().firstElementChild as HTMLElement
+        const message = slot().querySelector('[role="alert"]')!
         expect(getComputedStyle(message).webkitLineClamp).equals(
           String(messageLines(fontScale))
         )

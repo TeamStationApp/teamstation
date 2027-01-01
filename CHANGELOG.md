@@ -35,11 +35,14 @@
 - fixed: With the keyboard up, a tap on the second line of a person in a list, such as Add People's results, chooses them, instead of only closing the keyboard
 - fixed: A line of words too long for its place, such as the one under a person's name, travels back to its start, instead of jumping there, and keeps its place while its screen slides away
 - fixed: Adding an existing player from Set Team Rosters or Coach Game says who was notified once the add reaches the server, also when the add was made offline
+- fixed: Adding an existing player no longer says for a moment that no players match before the search has been answered
+- fixed: In the Android app, Back over the open scoring menu closes the menu and nothing else, instead of leaving the game or asking whether to
 - fixed: On a tablet or computer, Coach Game's confirmations stand above its Cancel and Save Rosters buttons instead of over them
 - changed: On a player's page, the cards stand a little farther apart, the same distance as the page's side margins on a phone
 - changed: Test infrastructure: an end-to-end stack is made on one of our own VM hosts when one has room, and goes on to the next place when a host is full, away or fails to make it
 - changed: Test infrastructure: an end-to-end stack takes the server and web build an earlier stack of the same commit made, instead of making it again, and comes up some eight minutes sooner
 - changed: Test infrastructure: a single end-to-end run on a phone gets its app build and its phone before it makes its stack, so a run that finds no phone free makes no stack, and it waits up to 40 minutes for its first phone
+- added: API: `GET /teams/{id}?view=brief` answers a team alone, with what it belongs to and the divisions it plays in, without its staff and games
 - fixed: A save made after a few quiet seconds no longer fails now and then because its connection to the server had just closed
 - changed: Tests: the pictures of the app's button icons are compared on the shared Mason browsers too, each with a reference picture of its own
 - changed: Tests: the people in the display name pictures have a team or a role under their names, a league's has staff, and an event's hours are drawn in one time zone
@@ -174,6 +177,7 @@
 - fixed: Server: a worker whose port another process holds says it cannot listen and stops, instead of saying it is listening and answering nothing
 - fixed: Tests: the Valkey enqueue budget test turns its timers by hand and holds the budget to the millisecond, instead of failing on a busy test machine
 - fixed: Tests: the player and walk-up song fields carry test ids, so the end-to-end tests find each field by its id, press it where it lies and read back what was typed instead of finding it by its label
+- added: Practice Scoring, at the foot of Home: anyone signed in can pick two teams, their own or two placeholder teams, and score a whole game in the real scoring screen, by touch or by voice. Players can be edited, created and added for that game. Nothing in it is saved, and no team, roster, game or statistic changes
 - added: A game's Plays tab lists its at-bats half-inning by half-inning under a green heading for each half, closing each half with its runs, hits, errors and runners left. Each at-bat says what the batter did first, in bold, then what the runners did, with the result in a blue pill, the fielders who made the play, the outs it added in red and the score it made with the side that scored in green; lineup changes and notes have lines of their own. Tap an at-bat to open its pitches; a finished at-bat's last pitch shows no count. Members of either team can read it
 - added: A final game's page opens on Recap, a short written article about the game for members of either team, with its headline, its date and its plays told in order. It is written once the game is over, without the scorer waiting, and written again when the scorer corrects the game; until it is there the page says it is waiting for it
 - added: A sentence of a game's Recap that tells of one play on video is a link: tapping it plays that play in a video pinned under the pills while the text scrolls below, or beside the text on a phone held sideways. It plays on until just before the next scoring play, or stops shortly after the play when none follows, a press of play starts it again, and it plays on by itself after the connection drops
@@ -240,6 +244,7 @@
 - changed: Test infrastructure: browser end-to-end rows run on browsers leased from the shared Mason device mesh by what the page needs (a GPU, video decoding), never on the machine running the tests; a test that still reads the page through the old browser connection, resizes the page, or needs an emulation the mesh browsers lack is recorded as blocked, naming what it waits for
 - changed: Test infrastructure: the dictation pipeline tests, and two Overrides sheet tests that count every save the app sends and read back the stored game, run on the shared mesh browsers; a watch inside the page follows the app's saves, and a save it misses fails the test
 - added: Every Android build of TeamStation and TS Cameraman, production included, reports its crashes and app errors to Sentry, where Mason's uploaded R8 mapping turns their Java frames back into readable source
+- changed: Scoring screen: a pulled sheet follows the finger without a stutter; dragged roster cards make room for the one held, and close up when it leaves; the ☰ menu, runner choices and messages grow, close and fade in place
 - changed: Scoring screen: the Undo button fades between its states, and its words cross-fade
 - added: A league's division no longer needs a season: it can report straight to its league. League administrators add a division to a season, or remove it from one after a confirmation, in Division Settings
 - added: A division's and a team's page has an Orgs tab with the league, the season and the divisions it belongs to, each opening its page
@@ -280,6 +285,7 @@
 - added: Password managers recognize the email on the sign-in screen as the username, so a saved password is offered for the right account
 - added: The Account password form shows the account email, so a password manager saves or updates the password for that account
 - added: The iOS and Android apps share saved passwords with the TeamStation website
+- changed: Scoring field: a runner who is put back or sent back travels to his base, players and name plates fade as they come and go, and Safe and Out fade from one base to the next as a runner is dragged, instead of jumping. A new touch still answers at once
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first
 - changed: A league's Teams tab lists the most recent teams first, by their newest division's start date, or the day a team was made when no division of it has dates; it shows five, and More adds ten at a time; a team's divisions read newest first, with their dates when two have the same name
@@ -499,6 +505,7 @@
 - fixed: Tests: the league Teams card test in Safari on the iPhone sets its league up without a desktop browser it never declared, so it can run
 - fixed: Tests: phone tests bring a row clear of the tab bar and the system bars before they tap it, follow the docked search field by its look, and tell a recording that began late from a wrong screen
 - fixed: Tests: the sign-up funnel test waits for its search to be counted, and the sponsor reel test's recording carries its game's sponsor logos, as an upload does
+- fixed: A player, team or division card dragged and let go where it cannot land, or refused by a locked lineup, travels back to its place instead of vanishing from under the finger. Picked up again on the way it is held at once, and a card dropped on a valid place still lands at once
 
 ## 1.6.2 (2026-12-18)
 

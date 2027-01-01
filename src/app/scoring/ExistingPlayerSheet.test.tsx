@@ -10,6 +10,7 @@ import { pass } from '../../test/easedIn'
 import {
   candidate,
   FakeCandidateClient,
+  FakeCandidateSearch,
   page
 } from '../../test/fakeCandidateClient'
 import { heldTimers } from '../../test/fakeScreenScope'
@@ -22,6 +23,7 @@ import { measureBoxes } from '../../test/measureBoxes'
 import { takeTime } from '../../test/realTimings'
 import { eventually } from '../../test/testTime'
 import { ModalPresenceProvider } from '../components/modalPresence'
+import { SearchSocketFactoryContext } from '../hooks/searchSocketFactory'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ExistingPlayerSheet } from './ExistingPlayerSheet'
 import { ScoringCandidateCard } from './ScoringCandidateCard'
@@ -264,6 +266,8 @@ describe('ExistingPlayerSheet', function () {
       node('Clear search')!.click()
     })
     expect((node('Search players') as HTMLInputElement).value).equals('')
+    // The button fades out with the text.
+    await pass(200)
     expect(node('Clear search')).equals(null)
   })
 
@@ -440,6 +444,103 @@ describe('ExistingPlayerSheet motion', function () {
       expect(window.getComputedStyle(layerOf(row)).pointerEvents).equals('none')
     await pass(200)
     expect(node('Choose Mookie B')).equals(null)
+  })
+
+  it('never fades people the phone lists into themselves as they are searched for', async () => {
+    preferMotion(false)
+    const betts = candidate('Mookie Betts')
+    const fake = new FakeCandidateClient()
+    fake.kept.tem_falcons = [betts]
+    await mount(fake)
+    await answer(fake, [betts])
+    await pass(200)
+    const layer = layerOf(node('Choose Mookie B')!)
+    const box = layer.parentElement!
+    const settle = async (): Promise<void> => {
+      await act(async () => {
+        timers!.fire()
+      })
+    }
+    await type('Moo')
+    await settle()
+    expect(fake.last().q).equals('Moo')
+    expect([...box.children], 'as it is asked').deep.equals([layer])
+    // Others join the same list.
+    await answer(fake, [betts, candidate('Mookie Wilson')])
+    expect([...box.children], 'as it is answered').deep.equals([layer])
+    expect(layer.style.opacity).equals('1')
+    expect(node('Choose Mookie W')).not.equals(null)
+    // Somebody else's search gives way to a spinner, then to its own list.
+    await type('Springer')
+    await settle()
+    await answer(fake, [candidate('George Springer')])
+    await pass(200)
+    expect(layer.isConnected).equals(false)
+    expect(node('Choose George S')).not.equals(null)
+  })
+
+  it('keeps one list through searches that find other people, and fades their rows out before the new ones come', async () => {
+    preferMotion(false)
+    const people = [
+      candidate('Mookie Betts'),
+      candidate('Mookie Wilson'),
+      candidate('George Springer')
+    ]
+    const search = new FakeCandidateSearch(frame =>
+      people.filter(one =>
+        one.shortName.toLowerCase().startsWith(frame.text.toLowerCase())
+      )
+    )
+    const fake = new FakeCandidateClient()
+    fake.kept.tem_falcons = people
+    timers = heldTimers(500)
+    restoreRects = measureBoxes()
+    await render(
+      <SearchSocketFactoryContext.Provider value={search.factory}>
+        <ExistingPlayerSheet
+          client={fake.client}
+          teamId="tem_falcons"
+          onChoose={() => undefined}
+          onClose={() => undefined}
+        />
+      </SearchSocketFactoryContext.Provider>
+    )
+    await pass(200)
+    const list = document.querySelector('[data-testid="Candidate list"]')!
+    expect(node('Choose Mookie B')).not.equals(null)
+    await type('Geo')
+    // They stand as they were while they fade.
+    expect(node('Choose Mookie B')).not.equals(null)
+    await pass(600)
+    expect(node('Choose Mookie B')).equals(null)
+    expect(node('Choose George S')).not.equals(null)
+    await type('Moo')
+    await pass(600)
+    expect(node('Choose Mookie W')).not.equals(null)
+    expect(node('Choose George S')).equals(null)
+    expect(document.querySelector('[data-testid="Candidate list"]')).equals(
+      list
+    )
+  })
+
+  it('fades the phone’s own rows as the search changes, before the typing pauses', async () => {
+    preferMotion(false)
+    const fake = new FakeCandidateClient()
+    fake.kept.tem_falcons = [
+      candidate('Mookie Betts'),
+      candidate('Mookie Wilson'),
+      candidate('George Springer')
+    ]
+    // Asked over HTTP, half a second after the last key: held, it never is.
+    await mount(fake)
+    await pass(200)
+    expect(node('Choose Mookie B')).not.equals(null)
+    await type('Geo')
+    // They stand as they were while they fade.
+    expect(node('Choose Mookie B')).not.equals(null)
+    await pass(600)
+    expect(node('Choose Mookie B')).equals(null)
+    expect(node('Choose George S')).not.equals(null)
   })
 
   it('hides its field while a sheet over it is drawn, its slide out included', async () => {

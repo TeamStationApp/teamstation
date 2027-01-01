@@ -10,6 +10,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { fakeMicrophone } from '../../../rigs/fakeMicrophone'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { withReader } from '../../../rigs/readerSession'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   colorsCross,
   normalMotion,
@@ -283,10 +284,7 @@ export default defineHarness({
           side: 'away'
         })
         expect(answer.answer.kind).equals('actions')
-        await page.waitForSelector(
-          '[aria-label="Lineup"][role="tab"][aria-selected="true"]',
-          { timeout: 15000 }
-        )
+        await rosterPane(page, 'Lineup')
         expect((await lineup())[3]).equals('Judge')
         const lines = await page.$$eval(
           '[data-testid="Roster chat line"]',

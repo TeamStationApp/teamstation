@@ -24,7 +24,8 @@ export type CreateRosterPlayer = (
 ) => Promise<RosterEntry>
 
 /** Validate the entire sentence before creating anyone. Named players use the same
- * persistent roster operation as the form; placeholders are persisted as guests. */
+ * persistent roster operation as the form; placeholders are persisted as guests.
+ * `local`: named players too belong to this game alone, as in a practice game. */
 export async function createDictatedPlayers(
   draft: GameState,
   commands: readonly RosterCommand[],
@@ -32,7 +33,8 @@ export async function createDictatedPlayers(
   create: CreateRosterPlayer | undefined,
   current: () => boolean = () => true,
   completed = new Map<string, RosterEntry>(),
-  createGuest?: (side: Side, player: PlayerDraft) => Promise<RosterEntry>
+  createGuest?: (side: Side, player: PlayerDraft) => Promise<RosterEntry>,
+  { local = false }: { local?: boolean } = {}
 ): Promise<StagedRoster | { problem: string }> {
   const checked = rosterCommandScope(commands, situation)
   if ('problem' in checked) return checked
@@ -116,7 +118,7 @@ export async function createDictatedPlayers(
       ...(entry.compactFormat == null
         ? {}
         : { compactFormat: entry.compactFormat }),
-      local: command.placeholder === true
+      local: local || command.placeholder === true
     })
   }
   return result

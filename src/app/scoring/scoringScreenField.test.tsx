@@ -16,7 +16,8 @@ import { baseIds, freshGame, overrideOf } from '../../common/scoring/rules'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
-import { pass } from '../../test/easedIn'
+import { pass, untilGone } from '../../test/easedIn'
+import { propsOf } from '../../test/fiberProps'
 import { stubFieldInsets } from '../../test/fieldInsetsStub'
 import { mintedRosterEntry } from '../../test/mintedRosterEntry'
 import { onShow } from '../../test/onShow'
@@ -29,6 +30,7 @@ import { F } from '../../test/scoringGames'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
 import { steadily } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
+import { ENTER_MS } from '../components/stateMotion'
 import { BaseballScreen, FieldKeeper } from '../field/BaseballScreen'
 import { topLift } from '../field/fieldSafeArea'
 import type {
@@ -42,6 +44,7 @@ import webMusic from '../walkup/walkUpMusic'
 import type { WalkUpMusic } from '../walkup/walkUpMusicTypes'
 import type { UseDictationOptions } from './dictationTypes'
 import type { EventTagEditor } from './EventTagEditor'
+import { FieldMotion } from './FieldMotion'
 import { gameFixture } from './isUnscoredGame.test'
 import type { RemoteScoringUpdatesProps } from './RemoteScoringUpdates'
 import { scoringClock } from './scoringClock'
@@ -467,6 +470,7 @@ describe('scoring screen field wiring', function () {
     expect(baseIds(live.state)).deep.equals([null, 3, null])
   })
 
+  // Steady: the window for a correction must not run on as this reads it.
   it(
     'labels the bases a Caught out may tag, only while it waits for the drop',
     steadily(async function () {
@@ -573,9 +577,11 @@ describe('scoring screen field wiring', function () {
       await settle()
       expect(baseIds(live.state)).deep.equals([null, null, 4])
       expect(live.state.liveData.linescore.outs).equals(2)
-      expect(labels()).deep.equals([])
       expect(field().tagBases).equals(undefined)
       expect(props().remainingMs).equals(5000)
+      await untilGone('Tag 1st')
+      await untilGone('Tag 3rd')
+      expect(labels()).deep.equals([])
       // Undo brings the drop back.
       await step(() => {
         props().onUndo()
@@ -942,6 +948,34 @@ describe('scoring screen field wiring', function () {
         change === 'runner' ? 'Player 9. placed on 2B' : 'Set outs to 2'
       )
     })
+  it('makes its menu’s rows only while the menu is open, and draws them as it leaves', async () => {
+    const live = ScoringSession.start(
+      memoryStore(),
+      'g1',
+      scoringSession(gameFixture)
+    )
+    await mount({ open: async () => live })
+    /** What the menu's motion is handed: it grows out of its button's corner. */
+    const rows = (): React.ReactNode =>
+      propsOf<React.ComponentProps<typeof FieldMotion>>(FieldMotion).find(
+        ({ origin }) => origin?.[0] === '100%' && origin[1] === 0
+      )?.children
+    expect(rows()).equals(false)
+    await step(() => {
+      props().onMenu()
+    })
+    expect(rows()).not.equals(false)
+    const menu = (): Element | null =>
+      document.querySelector('[data-testid="scoring-menu"]')
+    expect(menu()).not.equals(null)
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('[aria-label="Dismiss scoring menu"]')!
+        .click()
+    })
+    expect(rows()).equals(false)
+    expect(menu()?.textContent).contains('Set Team Rosters')
+  })
   it('places runners through projected bases, preserves outs setup and unwinds each change with normal Undo', async () => {
     const initial = scoringSession(gameFixture)
     const live = ScoringSession.start(memoryStore(), 'g1', initial, {
@@ -2089,37 +2123,57 @@ describe('scoring screen field wiring', function () {
       ).at.least(8 - 0.01)
     })
   }
-  it('keeps the microphone’s place while it is away, so Done’s box stands still', async function () {
-    await mount()
-    await act(async () => {
-      props().onRootSize!({ width: 393, height: 852 })
-    })
-    const draw = async (away: boolean): Promise<string[]> => {
+  it(
+    'keeps the microphone’s place while it is away, so Done’s box stands still',
+    steadily(async function () {
+      await mount()
+      await act(async () => {
+        props().onRootSize!({ width: 393, height: 852 })
+      })
+      const draw = async (away: boolean): Promise<string[]> => {
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <BaseballScreen
+                {...props()}
+                dictationControl={<button aria-label="Microphone" />}
+                dictationAway={away}
+              />
+            </ThemeProvider>
+          )
+        })
+        const row = container!.querySelector('[data-testid="walk-up-row"]')!
+        return [...row.children].map(
+          child => child.getAttribute('style') ?? 'none'
+        )
+      }
+      const microphone = (): Element | null =>
+        container!.querySelector('[aria-label="Microphone"]')
+      const there = await draw(false)
+      expect(microphone()).not.equals(null)
+      const seen = (): number =>
+        Number(getComputedStyle(microphone()!.parentElement!).opacity)
+      expect(seen(), 'it opens with the screen').equals(1)
+      expect(await draw(true)).deep.equals(there)
+      // It fades where it is, and takes no tap as it goes.
+      expect(microphone()?.closest('[aria-hidden="true"]')).not.equals(null)
+      await untilGone('Microphone')
+      expect(await draw(false)).deep.equals(there)
+      expect(seen(), 'it fades in').lessThan(1)
+      await pass(ENTER_MS + 60)
+      expect(seen()).equals(1)
+      // Dictation gone from the server, it fades out before its place goes.
       await act(async () => {
         root!.render(
           <ThemeProvider>
-            <BaseballScreen
-              {...props()}
-              dictationControl={<button aria-label="Microphone" />}
-              dictationAway={away}
-            />
+            <BaseballScreen {...props()} dictationControl={undefined} />
           </ThemeProvider>
         )
       })
-      const row = container!.querySelector('[data-testid="walk-up-row"]')!
-      return [...row.children].map(
-        child => child.getAttribute('style') ?? 'none'
-      )
-    }
-    const microphone = (): Element | null =>
-      container!.querySelector('[aria-label="Microphone"]')
-    const there = await draw(false)
-    expect(microphone()).not.equals(null)
-    expect(await draw(true)).deep.equals(there)
-    expect(microphone()).equals(null)
-    expect(await draw(false)).deep.equals(there)
-    expect(microphone()).not.equals(null)
-  })
+      expect(microphone()?.closest('[aria-hidden="true"]')).not.equals(null)
+      await untilGone('Microphone')
+    })
+  )
   it('lets dimmed pitch controls catch a tap, as Ball in Play does, so nothing under the deck gets it', async function () {
     await mount()
     await act(async () => {
@@ -2299,7 +2353,12 @@ describe('scoring screen field wiring', function () {
         })
         const moved = [...container.querySelectorAll<HTMLElement>('div')]
           .map(node => node.style.transform)
-          .filter(transform => transform.startsWith('translateY('))
+          // The toast at rest stands moved by nothing.
+          .filter(
+            transform =>
+              transform.startsWith('translateY(') &&
+              transform !== 'translateY(0px)'
+          )
         expect(moved).deep.equals(
           offset === 0 ? [] : [`translateY(${offset}px)`]
         )
@@ -4263,6 +4322,29 @@ describe('a field kept under the screens that take it', function () {
     })
     expect(second.catchers).deep.equals([catcher, { ...catcher, x: 9 }])
     expect(first.catchers).length(1)
+  })
+
+  it('is not drawn again as the screen on it changes on its own', async function () {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <FieldKeeper>{screen('first', [], [])}</FieldKeeper>
+        </ThemeProvider>
+      )
+    })
+    const [drawn] = canvases(host)
+    const own = host.querySelector<
+      HTMLElement & { __reactLayoutHandler: (event: unknown) => void }
+    >('[data-testid="baseball-screen"]')
+    await act(async () => {
+      own!.__reactLayoutHandler({
+        nativeEvent: { layout: { x: 0, y: 0, width: 390, height: 844 } }
+      })
+    })
+    expect(canvases(host)[0]).equals(drawn)
   })
 
   it('dims the pitch buttons with a menu, and brings them back as it goes', async function () {

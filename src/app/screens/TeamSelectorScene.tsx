@@ -8,6 +8,7 @@ import { Button, TextField } from '../components'
 import { ListRow } from '../components/ListRow'
 import { PickerScene } from '../components/PickerScene'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { affiliationLine } from './affiliationLine'
 import { PlaceholderTeamForm, type TeamChoice } from './PlaceholderTeamForm'
 
 export interface TeamSelectorAnchor {
@@ -17,10 +18,13 @@ export interface TeamSelectorAnchor {
 
 /** The divisions and leagues a row names, else where it plays. */
 export function teamRowContext(row: SearchRow): string {
-  const names = [...new Set([...(row.divisionNames ?? []), ...row.parentNames])]
+  const line = affiliationLine([
+    ...(row.divisionNames ?? []),
+    ...row.parentNames
+  ])
   const parts =
-    names.length > 0
-      ? names
+    line !== ''
+      ? [line]
       : row.locality == null
         ? []
         : [localityLabel(row.locality)]

@@ -87,9 +87,9 @@ describe('the phone’s nameplates', function () {
   it('tells a frame that moves no one from one that does', function () {
     const still = { SS: { x: 10, y: 20, visible: true } }
     expect(
-      sameSpots(still, { SS: { x: 10.3, y: 19.8, visible: true } })
+      sameSpots(still, { SS: { x: 10.1, y: 19.9, visible: true } })
     ).equals(true)
-    expect(sameSpots(still, { SS: { x: 10.6, y: 20, visible: true } })).equals(
+    expect(sameSpots(still, { SS: { x: 10.2, y: 20, visible: true } })).equals(
       false
     )
     expect(sameSpots(still, { SS: { x: 10, y: 20, visible: false } })).equals(

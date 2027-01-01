@@ -6,6 +6,8 @@
  * where a drop lands agree.
  */
 export const ROSTER_CARD_GAP = 16
+/** How long the cards of a list take to move out of a held card's way. */
+export const ROSTER_SLOT_MS = 160
 
 /**
  * A division row (the Season screen's and Umpire requirements' Sort). Its rows

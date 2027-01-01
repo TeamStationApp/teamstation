@@ -86,6 +86,9 @@ export function useDictationHandover(
   return handed.current
 }
 
+/** What a sentence said in a practice game speaks about. */
+export const PRACTICE_TARGET = { practice: true }
+
 const NO_DICTATION = async (): Promise<Health> => ({
   status: 'ok',
   version: '',
@@ -94,6 +97,18 @@ const NO_DICTATION = async (): Promise<Health> => ({
   dictation: false,
   dictationModels: []
 })
+
+/** One key per question, by its words and its options, so the next cross-fades. */
+function askKeyOf(
+  asked:
+    | { question: string; options: ReadonlyArray<{ label: string }> }
+    | null
+    | undefined
+): string | undefined {
+  return asked == null
+    ? undefined
+    : [asked.question, ...asked.options.map(option => option.label)].join('|')
+}
 
 /**
  * Dictation on the roster screen: the round microphone for the bottom bar
@@ -116,6 +131,7 @@ export function useRosterDictation({
   question: asked,
   pending,
   redraws = 0,
+  practice = false,
   onCreatePlayer,
   onCreateGuest,
   onStage
@@ -140,6 +156,11 @@ export function useRosterDictation({
    * was said before it stages and shows nothing.
    */
   redraws?: number
+  /**
+   * A practice game, which the server does not have: the sentence names the
+   * practice target, and a player it creates belongs to this game alone.
+   */
+  practice?: boolean
   onCreatePlayer?: CreateRosterPlayer
   onCreateGuest?: (side: Side, player: PlayerDraft) => Promise<RosterEntry>
   onStage: (staged: StagedRoster) => void
@@ -282,7 +303,8 @@ export function useRosterDictation({
         onCreatePlayer,
         stillCurrent,
         completed,
-        onCreateGuest
+        onCreateGuest,
+        { local: practice }
       )
       if (!stillCurrent()) return
       if ('problem' in staged)
@@ -334,10 +356,10 @@ export function useRosterDictation({
     openSocket: options?.openSocket,
     openMicrophone: options?.openMicrophone,
     scope: 'roster',
-    target:
-      fixedSide == null
-        ? { gameId: options?.gameId ?? '' }
-        : { gameId: options?.gameId ?? '', side: fixedSide },
+    target: {
+      ...(practice ? PRACTICE_TARGET : { gameId: options?.gameId ?? '' }),
+      ...(fixedSide == null ? {} : { side: fixedSide })
+    },
     contextOf: () => rosterDictationContext(game, draft, sides),
     session: draft,
     log: options?.log ?? [],
@@ -403,7 +425,7 @@ export function useRosterDictation({
     chat: (
       <RosterChat
         turns={turns}
-        askKey={ask?.question ?? question?.question}
+        askKey={askKeyOf(ask ?? question)}
         // Closing drops the turns, which leaves the staged changes, and the
         // question as its own dismiss does; the next turn opens it again.
         onClose={() => {

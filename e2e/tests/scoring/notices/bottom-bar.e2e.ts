@@ -17,6 +17,7 @@ import {
 } from '../../../core/spec'
 import { measuredBoard } from '../../../rigs/fieldPointer'
 import { withReader } from '../../../rigs/readerSession'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   filmed,
   normalMotion,
@@ -563,6 +564,7 @@ export default defineHarness({
                 })
               }, 12000)
             }
+            await rosterPane(s.page, 'Home Team')
           }
           const move = async (
             session: WebSession,
@@ -593,6 +595,7 @@ export default defineHarness({
             )
           await edit()
           await tap(coach, 'Lineup')
+          await rosterPane(coach.page, 'Lineup')
           await move(s, 1, 4)
           await move(coach, 3, 5)
           const theirs = await order(coach)

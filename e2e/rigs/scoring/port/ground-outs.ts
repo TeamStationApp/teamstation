@@ -12,6 +12,7 @@ import {
   setTrajectory
 } from '../../fieldPointer'
 import { THREE_STATE } from '../../fieldScene.cjs'
+import { staying } from '../../staying'
 import { type Book, bookReader } from '../scorerSheets'
 import { enabled, openWebScorer, type WebScorer } from '../webScorer'
 
@@ -113,7 +114,7 @@ export async function present(
   page: Pick<Page, '$'>,
   css: string
 ): Promise<boolean> {
-  return (await page.$(css)) != null
+  return (await page.$(staying(css))) != null
 }
 
 /** The pad takes a pitch: its Ball is enabled. */

@@ -50,6 +50,7 @@ import {
   isProviderOutage,
   keepsPointThrough,
   OFFLINE_SET,
+  otherDocumentOf,
   PLACEHOLDER_TEAMS,
   PLACEHOLDERS_KEPT,
   wholeDivisionOf
@@ -1398,8 +1399,8 @@ export class CachingClient extends TeamStationClient {
       // is the phone's copy, unless a queued write still holds it.
       if (isGone(error)) {
         await this.forgetIn(opened.store, key)
-        // A division's other document goes with it.
-        const other = wholeDivisionOf(key) ?? briefDivisionOf(key)
+        // A division's or a team's other document goes with it.
+        const other = otherDocumentOf(key)
         if (other != null) await this.forgetIn(opened.store, other)
       }
       if (options?.fromServer === true) throw error

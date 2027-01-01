@@ -46,6 +46,11 @@ answers the same three of a league, with no `parents`: the Auto-Scheduler, its
 Field Manager and Rank fields name and picture a league with it, where the whole
 answer reads each of the league's divisions and teams, of every year, and every
 game of them. A phone keeps no copy of a league's brief answer.
+`GET /teams/:id?view=brief` answers the same three of a team, and its
+`participatingDivisions`: Practice Scoring's team search names and pictures the
+picked team with it, where the whole answer reads its staff and every game it
+has played. Offline, a phone answers it from the team's whole answer when it
+keeps that one alone.
 
 So the teams a division holds are `GET /teams?division=…`, not
 `/divisions/:divisionId/opponents`, and a search is `GET /teams?…`, not

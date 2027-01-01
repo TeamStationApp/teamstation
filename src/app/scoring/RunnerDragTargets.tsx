@@ -1,21 +1,49 @@
 import React from 'react'
 import { Text, View } from 'react-native'
 
+import { useKept } from '../components/Expanding'
 import { useTheme } from '../theme/ThemeContext'
+import { FIELD_SCALE, FieldMotion } from './FieldMotion'
 import type { RunnerDragView } from './runnerDrag'
-/** Where a dragged runner is dropped to call him Safe or Out. */
+
+/** One of the two targets, at the base the drag offers. */
+interface Target {
+  key: 'safe' | 'out'
+  view: RunnerDragView
+}
+
+/**
+ * Where a dragged runner is dropped to call him Safe or Out. Each base has a
+ * pair of its own: as the drag reaches the next one, the pair there fades in
+ * while the last one fades out. The drag reads its own view, never these, so
+ * a drop on a pair counts from the moment it is offered.
+ */
 export function RunnerDragTargets({
   view
 }: {
   view: RunnerDragView | null
-}): React.ReactElement | null {
+}): React.ReactElement {
   const theme = useTheme()
-  if (view == null) return null
+  const targets: Target[] =
+    view == null
+      ? []
+      : [
+          { key: 'safe', view },
+          { key: 'out', view }
+        ]
+  const kept = useKept(targets, target => `${target.key}-${target.view.to}`)
+  // The offered pair first, ahead of one that is leaving.
+  const drawn = [
+    ...kept.filter(one => one.open),
+    ...kept.filter(one => !one.open)
+  ]
   return (
     <View pointerEvents="none" style={{ position: 'absolute', inset: 0 }}>
-      {(['safe', 'out'] as const).map(key => (
-        <View
-          key={key}
+      {drawn.map(({ key: id, item: { key, view }, open }) => (
+        <FieldMotion
+          key={id}
+          open={open}
+          from={FIELD_SCALE}
           accessibilityState={{
             disabled: key === 'safe' && view.safeDisabled != null
           }}
@@ -51,7 +79,7 @@ export function RunnerDragTargets({
           >
             {key === 'safe' ? 'Safe' : 'Out'}
           </Text>
-        </View>
+        </FieldMotion>
       ))}
     </View>
   )

@@ -2,7 +2,13 @@ import { create } from '@react-three/test-renderer'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import React, { act } from 'react'
-import { type Mesh, type MeshBasicMaterial, Vector3 } from 'three'
+import {
+  type Mesh,
+  type MeshBasicMaterial,
+  type MeshStandardMaterial,
+  Texture,
+  Vector3
+} from 'three'
 
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
@@ -594,6 +600,38 @@ describe('rendered bunt timeline', () => {
 })
 
 describe('ball warmup', function () {
+  it('draws a fading player’s plain and cloth looks with the ball, and leaves with it', async function () {
+    const cloth = new Texture()
+    const looks = (): MeshStandardMaterial[] =>
+      renderer.scene
+        .findAll(node => String(node.props.name).startsWith('player-warmup'))
+        .map(node => (node.instance as Mesh).material as MeshStandardMaterial)
+    const renderer = await create(<BallWarmup cloth={cloth} />)
+    try {
+      expect(
+        looks().map(({ type, map, transparent, opacity }) => ({
+          type,
+          map,
+          transparent,
+          opacity
+        }))
+      ).deep.equals(
+        [null, cloth].map(map => ({
+          type: 'MeshStandardMaterial',
+          map,
+          transparent: true,
+          opacity: 0
+        }))
+      )
+      await act(async () => {
+        await renderer.advanceFrames(3, 0.016)
+      })
+      expect(looks()).length(0)
+    } finally {
+      await renderer.unmount()
+    }
+  })
+
   it("draws the pitched ball's shape and shader, see-through, on the field's first frames, then leaves and says so once", async function () {
     let drawn = 0
     const renderer = await create(

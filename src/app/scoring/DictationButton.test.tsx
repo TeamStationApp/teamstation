@@ -26,7 +26,9 @@ import {
   ModalPresenceProvider
 } from '../components/modalPresence'
 import { ThemeProvider } from '../theme/ThemeContext'
+import * as webButton from './DictationButton'
 import { useDictationControls } from './DictationButton'
+import * as nativeButton from './DictationButton.native'
 import type { DictationButtonProps } from './dictationTypes'
 import { gameFixture } from './isUnscoredGame.test'
 import { initialScoringState, scoringReducer } from './scoringMachine'
@@ -1220,11 +1222,23 @@ describe('the dictation control', function () {
     expect(log.textContent).equals(
       'Line drive double.Chase L. line drive double to leftAnn B. scores'
     )
+    const drawn: number[] = []
+    const watch = new window.MutationObserver(() => {
+      drawn.push(Number((log.lastElementChild as HTMLElement).style.opacity))
+    })
+    watch.observe(log, { subtree: true, childList: true, attributes: true })
     // A refusal is a message line.
     await h.render({
       problem: { code: 'illegal', message: 'There is no runner on second' }
     })
     expect(text('Dictation message')).equals('There is no runner on second')
+    // It grew in, sliding the lines above it up rather than jumping them.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 400))
+    })
+    watch.disconnect()
+    expect(Math.min(...drawn)).lessThan(1)
+    expect(drawn.at(-1)).equals(1)
     // Fixed at four lines tall (the clipping itself is a browser check).
     expect(log.style.height).equals('84px')
     // A dozen entries at most are kept.
@@ -1813,5 +1827,11 @@ describe('the dictation socket address', function () {
       'ws://127.0.0.1:9100/api/v1/dictation'
     )
     expect(dictationUrl('/api/v1')).equals('ws://localhost/api/v1/dictation')
+  })
+})
+
+describe('the dictation button on a phone', function () {
+  it('exports all that the browser one does', function () {
+    expect(nativeButton).to.have.all.keys(Object.keys(webButton))
   })
 })

@@ -225,8 +225,9 @@ with the fixture app's id passed for its kind:
 states, action targets and the font-glyph page for replay controls, chevrons
 and Text-child scaling cases; `platform/button-icons/glyph-gallery-scaled`
 (`manual`) measures the font-glyph page at the default system font scale, waits
-while a person sets the device's actual scale to at least 1.8x, and compares the
-painted sizes, including a 1.5x cap and scaling opt-out, and checks centering and
+while a person sets the device's text size to its largest outside the
+accessibility sizes (1.3x on Android, 1.35x on an iPhone), and compares the
+painted sizes, including the scaling opt-out, and checks centering and
 clipping. Restore the device setting afterward. The principal fixture's controls
 are `platform/button-icons/actions-app` (`button-icons-fixture-ios` and
 `button-icons-fixture-android`), and the web page with its screen gallery is

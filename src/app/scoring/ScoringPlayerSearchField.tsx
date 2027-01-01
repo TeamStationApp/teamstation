@@ -1,7 +1,8 @@
 import React from 'react'
-import { Pressable, TextInput, View } from 'react-native'
+import { TextInput, View } from 'react-native'
 
 import { ButtonIcon } from '../components/ButtonIcon'
+import { CLEAR_GAP, ClearButton } from '../components/ClearButton'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 
 /**
@@ -32,7 +33,7 @@ export function ScoringPlayerSearchField({
         paddingRight: 4,
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 8,
+        gap: CLEAR_GAP,
         borderRadius: 24,
         borderWidth: 1,
         borderColor: surface.inputBorder,
@@ -68,23 +69,13 @@ export function ScoringPlayerSearchField({
           fontSize: 16
         }}
       />
-      {value !== '' && !disabled && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Clear search"
-          onPress={() => {
-            onChangeText('')
-          }}
-          style={{
-            width: 44,
-            height: 44,
-            alignItems: 'center',
-            justifyContent: 'center'
-          }}
-        >
-          <ButtonIcon name="close" size={1.125} color={surface.secondaryText} />
-        </Pressable>
-      )}
+      <ClearButton
+        shown={value !== '' && !disabled}
+        color={surface.secondaryText}
+        onPress={() => {
+          onChangeText('')
+        }}
+      />
     </View>
   )
 }

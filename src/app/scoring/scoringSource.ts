@@ -688,7 +688,12 @@ export class ServerScoringSource implements ScoringSource {
  */
 export function memoryStore(
   games = new Map<string, StoredGame>(),
-  names = new Map<string, Map<number, string>>()
+  names = new Map<string, Map<number, string>>(),
+  /**
+   * Whether a save answers the whole game, every play named: work that grows
+   * with the game, for a caller that reads none of it.
+   */
+  answers = true
 ): EventStore & {
   games: Map<string, StoredGame>
   names: Map<string, Map<number, string>>
@@ -730,7 +735,7 @@ export function memoryStore(
             : change.currentPlay
       }
       games.set(gameId, next)
-      return named(gameId, next)
+      return answers ? named(gameId, next) : {}
     }
   }
 }

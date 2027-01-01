@@ -8,7 +8,6 @@ import React, {
 } from 'react'
 import {
   KeyboardAvoidingView,
-  PanResponder,
   Platform,
   Pressable,
   SafeAreaView as WebSafeAreaView,
@@ -20,9 +19,16 @@ import {
   View,
   type ViewStyle
 } from 'react-native'
+import {
+  GestureDetector,
+  GestureHandlerRootView,
+  type PanGestureConfig,
+  usePanGesture
+} from 'react-native-gesture-handler'
 import Animated, {
   interpolateColor,
   ReduceMotion,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withTiming
@@ -33,6 +39,7 @@ import {
   SafeAreaProvider,
   SafeAreaView
 } from 'react-native-safe-area-context'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import { ButtonIcon } from '../components/ButtonIcon'
 import { Modal, useHoldVisible, useModalShown } from '../components/Modal'
@@ -309,6 +316,7 @@ const SWIPE_CLOSE_PX = 120
 const SWIPE_CLOSE_SPEED = 0.8
 /** Whether a pull that ended here closes the sheet. */
 export function swipeCloses(dy: number, vy: number): boolean {
+  'worklet'
   return dy > SWIPE_CLOSE_PX || (dy > 20 && vy > SWIPE_CLOSE_SPEED)
 }
 // eslint-disable-next-line @typescript-eslint/no-deprecated -- Web implementation uses CSS env() and avoids measuring a sliding portal. Native uses safe-area-context.
@@ -322,6 +330,50 @@ const PULL_BACK = {
   duration: 220,
   easing: EASE_OUT,
   reduceMotion: ReduceMotion.Never
+}
+
+/**
+ * The handle and title of a sheet that can be pulled down: the sheet follows
+ * the finger, on the UI thread, and never above its place. Let go early it
+ * eases back; past `swipeCloses`' limits it closes from where it was left.
+ */
+function PullHandle({
+  pulled,
+  onPulled,
+  children
+}: {
+  pulled: SharedValue<number>
+  /** Pulled far enough to close it. */
+  onPulled: () => void
+  children: React.ReactElement
+}): React.ReactElement {
+  const reduced = useMotionPreference(true)
+  // Kept between renders: gesture handler sets a gesture up again whenever
+  // its options change.
+  const options = useMemo<PanGestureConfig>(
+    () => ({
+      activeOffsetY: 4,
+      onUpdate: event => {
+        'worklet'
+        pulled.value = Math.max(0, event.translationY)
+      },
+      onDeactivate: event => {
+        'worklet'
+        if (
+          !event.canceled &&
+          swipeCloses(event.translationY, event.velocityY / 1000)
+        )
+          scheduleOnRN(onPulled)
+        else pulled.value = reduced ? 0 : withTiming(0, PULL_BACK)
+      }
+    }),
+    [pulled, onPulled, reduced]
+  )
+  return (
+    <GestureDetector gesture={usePanGesture(options)}>
+      {children}
+    </GestureDetector>
+  )
 }
 
 export function ScoringSheet(
@@ -472,40 +524,26 @@ function SheetContent({
   const pulledDown = useAnimatedStyle(() => ({
     transform: [{ translateY: pulled.value }]
   }))
-  const putBack = useCallback(() => {
-    pulled.value = reducedNow.current ? 0 : withTiming(0, PULL_BACK)
+  // It slides down from where the finger left it (`dismissed`, below); still
+  // open once its owner has answered, it goes back up.
+  const handlePulled = useCallback(() => {
+    close.current()
+    setTimeout(() => {
+      if (shown.current)
+        pulled.value = reducedNow.current ? 0 : withTiming(0, PULL_BACK)
+    }, 0)
   }, [pulled])
-  const pull = useMemo(
-    () =>
-      PanResponder.create({
-        onStartShouldSetPanResponder: () => true,
-        onMoveShouldSetPanResponder: (_event, move) =>
-          move.dy > 4 && Math.abs(move.dy) > Math.abs(move.dx),
-        // Once pulling, the pull keeps the gesture.
-        onPanResponderTerminationRequest: () => false,
-        onPanResponderMove: (_event, move) => {
-          pulled.value = Math.max(0, move.dy)
-        },
-        onPanResponderRelease: (_event, move) => {
-          if (!swipeCloses(move.dy, move.vy)) {
-            putBack()
-            return
-          }
-          // It slides down from where the finger left it (`gone`, below);
-          // still open once its owner has answered, it goes back up.
-          close.current()
-          setTimeout(() => {
-            if (shown.current) putBack()
-          }, 0)
-        },
-        onPanResponderTerminate: putBack
-      }),
-    [pulled, putBack]
-  )
-  // The next sheet drawn here opens at its full height.
+  // The next sheet drawn here opens at its full height. One not shown yet has
+  // no dismissal to wait for: held, it is first drawn not visible.
   const { wait, dismissed } = useDismissalWait()
+  const opened = useRef(false)
   useEffect(() => {
-    if (visible) return
+    if (visible) {
+      opened.current = true
+      return
+    }
+    if (!opened.current) return
+    opened.current = false
     wait(() => {
       pulled.value = 0
     })
@@ -523,6 +561,18 @@ function SheetContent({
       {title}
     </Text>
   )
+  const pullable = (header: React.ReactElement): React.ReactElement =>
+    swipeToDismiss ? (
+      <PullHandle pulled={pulled} onPulled={handlePulled}>
+        {header}
+      </PullHandle>
+    ) : (
+      header
+    )
+  // A modal is a window of its own on Android, outside the app's gesture
+  // root: without one here the handle's pan never runs there.
+  const Root = swipeToDismiss ? GestureHandlerRootView : React.Fragment
+  const rootProps = swipeToDismiss ? { style: { flex: 1 } } : {}
   return (
     <Modal
       visible={visible}
@@ -540,239 +590,256 @@ function SheetContent({
         <StatusBar barStyle="light-content" />
       )}
       {!hidden && (
-        <SafeAreaProvider
-          initialMetrics={
-            initialWindowMetrics ?? {
-              frame: { x: 0, y: 0, width: 0, height: 0 },
-              insets: { top: 0, bottom: 0, left: 0, right: 0 }
+        <Root {...rootProps}>
+          <SafeAreaProvider
+            initialMetrics={
+              initialWindowMetrics ?? {
+                frame: { x: 0, y: 0, width: 0, height: 0 },
+                insets: { top: 0, bottom: 0, left: 0, right: 0 }
+              }
             }
-          }
-        >
-          <SafeAreaInsetsContext.Consumer>
-            {insets => (
-              <KeyboardAvoidingView
-                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-                keyboardVerticalOffset={keyboardVerticalOffset}
-                style={
-                  Platform.OS === 'web'
-                    ? { height: '100dvh', width: '100%' }
-                    : { flex: 1 }
-                }
-              >
-                <SheetArea
-                  edges={
-                    fullScreen || tall || placement !== 'bottom'
-                      ? bottomDocked
-                        ? ['top', 'left', 'right']
-                        : ['top', 'bottom', 'left', 'right']
-                      : ['left', 'right']
+          >
+            <SafeAreaInsetsContext.Consumer>
+              {insets => (
+                <KeyboardAvoidingView
+                  // Leaving, it takes no press; a modal does that itself in a
+                  // browser, where `auto` here would undo it.
+                  pointerEvents={visible ? undefined : 'none'}
+                  behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                  keyboardVerticalOffset={keyboardVerticalOffset}
+                  style={
+                    Platform.OS === 'web'
+                      ? { height: '100dvh', width: '100%' }
+                      : { flex: 1 }
                   }
-                  style={{
-                    flex: 1,
-                    // The panel owns the bottom inset so its fill reaches the screen edge.
-                    paddingBottom: bottomDocked ? 0 : undefined,
-                    justifyContent:
-                      placement === 'center'
-                        ? 'center'
-                        : placement === 'top'
-                          ? 'flex-start'
-                          : 'flex-end',
-                    backgroundColor: fullScreen
-                      ? theme.backgroundColor
-                      : undefined
-                  }}
                 >
-                  {!fullScreen && (
-                    <Pressable
-                      accessibilityLabel="Dismiss sheet"
-                      onPress={() => {
-                        if (visible) (onBackdropPress ?? closes)()
-                      }}
-                      style={{
-                        position: 'absolute',
-                        inset: 0,
-                        backgroundColor: theme.overlayBackgroundColor
-                      }}
-                    />
-                  )}
-                  <Animated.View
-                    testID="Scoring sheet"
-                    accessibilityViewIsModal
-                    style={[
-                      {
-                        ...(maxWidth == null
-                          ? {}
-                          : { width: '100%', maxWidth, alignSelf: 'center' }),
-                        maxHeight: fullScreen || tall ? undefined : maxHeight,
-                        flex: fullScreen || tall ? 1 : undefined,
-                        height,
-                        marginHorizontal:
-                          placement === 'center' ? 12 : undefined,
-                        marginVertical: placement === 'center' ? 24 : undefined,
-                        marginTop: tall ? 8 : undefined,
-                        backgroundColor: scoring
-                          ? theme.scoringSurface.background
-                          : theme.backgroundColor,
-                        borderWidth: scoring && !fullScreen ? 1 : 0,
-                        borderBottomWidth: bottomDocked ? 0 : undefined,
-                        borderColor: scoring
-                          ? theme.scoringSurface.border
-                          : undefined,
-                        borderTopLeftRadius: fullScreen
-                          ? 0
-                          : theme.rem(theme.radiusLargeRem),
-                        borderTopRightRadius: fullScreen
-                          ? 0
-                          : theme.rem(theme.radiusLargeRem),
-                        borderBottomLeftRadius:
-                          placement === 'center'
-                            ? theme.rem(theme.radiusLargeRem)
-                            : 0,
-                        borderBottomRightRadius:
-                          placement === 'center'
-                            ? theme.rem(theme.radiusLargeRem)
-                            : 0,
-                        padding: compact ? 12 : 16,
-                        // The notice strip is drawn over the sheet's bottom:
-                        // the sheet pads its content clear of it, so the bar
-                        // never covers the sheet's own actions.
-                        paddingBottom:
-                          bottomDocked && Platform.OS === 'web'
-                            ? `calc(${(headerless ? 0 : 16) + band}px + env(safe-area-inset-bottom, 0px))`
-                            : (headerless ? 0 : 16) +
-                              band +
-                              (bottomDocked ? (insets?.bottom ?? 0) : 0),
-                        gap: compact ? 8 : 12
-                      },
-                      pulledDown
-                    ]}
+                  <SheetArea
+                    edges={
+                      fullScreen || tall || placement !== 'bottom'
+                        ? bottomDocked
+                          ? ['top', 'left', 'right']
+                          : ['top', 'bottom', 'left', 'right']
+                        : ['left', 'right']
+                    }
+                    style={{
+                      flex: 1,
+                      // The panel owns the bottom inset so its fill reaches the screen edge.
+                      paddingBottom: bottomDocked ? 0 : undefined,
+                      justifyContent:
+                        placement === 'center'
+                          ? 'center'
+                          : placement === 'top'
+                            ? 'flex-start'
+                            : 'flex-end',
+                      backgroundColor: fullScreen
+                        ? theme.backgroundColor
+                        : undefined
+                    }}
                   >
-                    {!headerless && (
-                      <View
-                        {...(swipeToDismiss ? pull.panHandlers : {})}
-                        style={{ gap: compact ? 8 : 12 }}
-                      >
-                        {swipeToDismiss && (
+                    {!fullScreen && (
+                      <Pressable
+                        accessibilityLabel="Dismiss sheet"
+                        onPress={() => {
+                          if (visible) (onBackdropPress ?? closes)()
+                        }}
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          backgroundColor: theme.overlayBackgroundColor
+                        }}
+                      />
+                    )}
+                    <Animated.View
+                      testID="Scoring sheet"
+                      accessibilityViewIsModal
+                      style={[
+                        {
+                          ...(maxWidth == null
+                            ? {}
+                            : { width: '100%', maxWidth, alignSelf: 'center' }),
+                          maxHeight: fullScreen || tall ? undefined : maxHeight,
+                          flex: fullScreen || tall ? 1 : undefined,
+                          height,
+                          marginHorizontal:
+                            placement === 'center' ? 12 : undefined,
+                          marginVertical:
+                            placement === 'center' ? 24 : undefined,
+                          marginTop: tall ? 8 : undefined,
+                          backgroundColor: scoring
+                            ? theme.scoringSurface.background
+                            : theme.backgroundColor,
+                          borderWidth: scoring && !fullScreen ? 1 : 0,
+                          borderBottomWidth: bottomDocked ? 0 : undefined,
+                          borderColor: scoring
+                            ? theme.scoringSurface.border
+                            : undefined,
+                          borderTopLeftRadius: fullScreen
+                            ? 0
+                            : theme.rem(theme.radiusLargeRem),
+                          borderTopRightRadius: fullScreen
+                            ? 0
+                            : theme.rem(theme.radiusLargeRem),
+                          borderBottomLeftRadius:
+                            placement === 'center'
+                              ? theme.rem(theme.radiusLargeRem)
+                              : 0,
+                          borderBottomRightRadius:
+                            placement === 'center'
+                              ? theme.rem(theme.radiusLargeRem)
+                              : 0,
+                          padding: compact ? 12 : 16,
+                          // The notice strip is drawn over the sheet's bottom:
+                          // the sheet pads its content clear of it, so the bar
+                          // never covers the sheet's own actions.
+                          paddingBottom:
+                            bottomDocked && Platform.OS === 'web'
+                              ? `calc(${(headerless ? 0 : 16) + band}px + env(safe-area-inset-bottom, 0px))`
+                              : (headerless ? 0 : 16) +
+                                band +
+                                (bottomDocked ? (insets?.bottom ?? 0) : 0),
+                          gap: compact ? 8 : 12
+                        },
+                        pulledDown
+                      ]}
+                    >
+                      {!headerless &&
+                        pullable(
                           <View
-                            accessibilityLabel="Pull down to close"
                             style={{
-                              alignSelf: 'center',
-                              width: 40,
-                              height: 5,
-                              borderRadius: 3,
-                              marginTop: -6,
-                              backgroundColor: theme.secondaryTextColor
+                              gap: compact ? 8 : 12,
+                              // The handle sits in the panel's padding. The whole
+                              // header moves up, not the handle alone: a pull is
+                              // taken only within the header.
+                              marginTop: swipeToDismiss ? -6 : undefined
                             }}
-                          />
-                        )}
-                        <View
-                          style={{
-                            flexDirection: 'row',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 12
-                          }}
-                        >
-                          {titleKey == null ? (
-                            heading
-                          ) : (
-                            <View style={{ flex: 1, minWidth: 0 }}>
-                              <Swapped swapKey={titleKey}>{heading}</Swapped>
-                            </View>
-                          )}
-                          {done ? null : textCancel ? (
-                            <Pressable
-                              accessibilityRole="button"
-                              accessibilityLabel="Cancel"
-                              onPress={onClose}
+                          >
+                            {swipeToDismiss && (
+                              <View
+                                accessibilityLabel="Pull down to close"
+                                style={{
+                                  alignSelf: 'center',
+                                  width: 40,
+                                  height: 5,
+                                  borderRadius: 3,
+                                  backgroundColor: theme.secondaryTextColor
+                                }}
+                              />
+                            )}
+                            <View
                               style={{
-                                minHeight: compact ? 32 : 44,
-                                paddingHorizontal: 10,
-                                justifyContent: 'center'
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 12
                               }}
                             >
-                              <Text
-                                style={{
-                                  fontFamily: theme.semiBoldTextFont,
-                                  color: theme.dangerColor
-                                }}
-                              >
-                                Cancel
-                              </Text>
-                            </Pressable>
-                          ) : (
-                            <ScoringButton label="Cancel" onPress={onClose} />
-                          )}
-                        </View>
-                      </View>
-                    )}
-                    <View
-                      style={{
-                        flexShrink: 1,
-                        minHeight: 0,
-                        flex:
-                          fullScreen || tall || height != null ? 1 : undefined
-                      }}
-                    >
-                      <Content
-                        testID="Scoring sheet content"
-                        ref={scroll ? contentScroll : undefined}
-                        style={[
-                          {
-                            flex:
-                              fullScreen || tall || height != null
-                                ? 1
-                                : undefined,
-                            minHeight: 0,
-                            paddingBottom:
-                              !scroll && footer != null
-                                ? footerHeight + 12
-                                : undefined
-                          },
-                          barRoom && Platform.OS === 'web' && BAR_ROOM
-                        ]}
-                        onLayout={event => {
-                          setContentHeight(event.nativeEvent.layout.height)
-                        }}
-                        keyboardShouldPersistTaps="handled"
-                        contentContainerStyle={{
-                          gap: 0,
-                          paddingBottom: footer == null ? 0 : footerHeight + 12
+                              {titleKey == null ? (
+                                heading
+                              ) : (
+                                <View style={{ flex: 1, minWidth: 0 }}>
+                                  <Swapped swapKey={titleKey}>
+                                    {heading}
+                                  </Swapped>
+                                </View>
+                              )}
+                              {done ? null : textCancel ? (
+                                <Pressable
+                                  accessibilityRole="button"
+                                  accessibilityLabel="Cancel"
+                                  onPress={onClose}
+                                  style={{
+                                    minHeight: compact ? 32 : 44,
+                                    paddingHorizontal: 10,
+                                    justifyContent: 'center'
+                                  }}
+                                >
+                                  <Text
+                                    style={{
+                                      fontFamily: theme.semiBoldTextFont,
+                                      color: theme.dangerColor
+                                    }}
+                                  >
+                                    Cancel
+                                  </Text>
+                                </Pressable>
+                              ) : (
+                                <ScoringButton
+                                  label="Cancel"
+                                  onPress={onClose}
+                                />
+                              )}
+                            </View>
+                          </View>
+                        )}
+                      <View
+                        style={{
+                          flexShrink: 1,
+                          minHeight: 0,
+                          flex:
+                            fullScreen || tall || height != null ? 1 : undefined
                         }}
                       >
-                        <ScoringSheetHeight.Provider value={contentHeight}>
-                          <ScoringNoticeBand.Provider value={band}>
-                            {children}
-                          </ScoringNoticeBand.Provider>
-                        </ScoringSheetHeight.Provider>
-                      </Content>
-                      {footer != null && (
-                        <View
-                          testID="Scoring sheet footer"
+                        <Content
+                          testID="Scoring sheet content"
+                          ref={scroll ? contentScroll : undefined}
+                          style={[
+                            {
+                              flex:
+                                fullScreen || tall || height != null
+                                  ? 1
+                                  : undefined,
+                              minHeight: 0,
+                              paddingBottom:
+                                !scroll && footer != null
+                                  ? footerHeight + 12
+                                  : undefined
+                            },
+                            barRoom && Platform.OS === 'web' && BAR_ROOM
+                          ]}
                           onLayout={event => {
-                            setFooterHeight(event.nativeEvent.layout.height)
+                            setContentHeight(event.nativeEvent.layout.height)
                           }}
-                          style={{
-                            position: 'absolute',
-                            bottom: 0,
-                            left: 0,
-                            right: 0,
-                            paddingTop: 12,
-                            backgroundColor: theme.scoringSurface.background
+                          keyboardShouldPersistTaps="handled"
+                          contentContainerStyle={{
+                            gap: 0,
+                            paddingBottom:
+                              footer == null ? 0 : footerHeight + 12
                           }}
                         >
-                          {footer}
-                        </View>
-                      )}
-                    </View>
-                    {done && <ScoringButton label="Done" onPress={onClose} />}
-                  </Animated.View>
-                </SheetArea>
-              </KeyboardAvoidingView>
-            )}
-          </SafeAreaInsetsContext.Consumer>
-          {notice}
-        </SafeAreaProvider>
+                          <ScoringSheetHeight.Provider value={contentHeight}>
+                            <ScoringNoticeBand.Provider value={band}>
+                              {children}
+                            </ScoringNoticeBand.Provider>
+                          </ScoringSheetHeight.Provider>
+                        </Content>
+                        {footer != null && (
+                          <View
+                            testID="Scoring sheet footer"
+                            onLayout={event => {
+                              setFooterHeight(event.nativeEvent.layout.height)
+                            }}
+                            style={{
+                              position: 'absolute',
+                              bottom: 0,
+                              left: 0,
+                              right: 0,
+                              paddingTop: 12,
+                              backgroundColor: theme.scoringSurface.background
+                            }}
+                          >
+                            {footer}
+                          </View>
+                        )}
+                      </View>
+                      {done && <ScoringButton label="Done" onPress={onClose} />}
+                    </Animated.View>
+                  </SheetArea>
+                </KeyboardAvoidingView>
+              )}
+            </SafeAreaInsetsContext.Consumer>
+            {notice}
+          </SafeAreaProvider>
+        </Root>
       )}
     </Modal>
   )

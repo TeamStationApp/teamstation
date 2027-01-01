@@ -82,6 +82,12 @@ export interface NameplatePlacement {
   width: number
   height: number
   visible: boolean
+  /** Names this plate apart from another of the same player; his id if unset. */
+  key?: string
+  /** How much of the plate shows as it comes or goes; whole if unset. */
+  opacity?: number
+  /** Fading out, and no longer the player's plate. */
+  leaving?: boolean
 }
 /** World-space point the nameplate hangs from, in the same place the old sprite sat. */
 export function labelAnchor(

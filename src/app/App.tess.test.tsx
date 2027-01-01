@@ -470,6 +470,31 @@ describe("Tess in the app's shell", () => {
     })
   })
 
+  it('adds a step for a link to a practice game, which opens its setup', async () => {
+    TeamStationClient.prototype.tess = async () => ({
+      available: true,
+      messages: [answer('[Practice game](/practice-scoring/game)')],
+      contextTokens: 0
+    })
+    await open(1280)
+    await openTess()
+    await press('Account, Babe Ruth')
+    await settle(90)
+    expect(currentRoute().name).equals('account')
+    const index = window.history.state?.tsRouteIndex as number
+    expect(index).greaterThan(0)
+    await tap(link('Practice game'))
+    await settle(60)
+    expect(currentRoute().name).equals('practiceSetup')
+    expect(window.history.state?.tsRouteIndex).equals(index + 1)
+    await act(async () => {
+      window.history.back()
+    })
+    await settleUntil(() => currentRoute().name === 'account')
+    expect(currentRoute().name).equals('account')
+    expect(window.history.state?.tsRouteIndex).equals(index)
+  })
+
   describe('leaving an open chat by a link', () => {
     /**
      * An open chat with a reader that keeps its position when asked: each

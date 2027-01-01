@@ -19,21 +19,22 @@ import {
 } from '../runners/runnerField'
 
 /**
- * The iPhone app's scoring menus at the largest text size, where their rows
- * are too tall to fit and the lists scroll. A swipe chooses nothing: not one
- * that scrolls the list, and not one more once the list is at its end, where
- * iOS starts no scroll and the finger stays on one row all the way. A tap on
- * a row still chooses it, and so does one press dragged from the button,
- * straight to a row or held at a list's foot until the last row comes up: the
- * submenu's, the outcomes' own and More's.
+ * The iPhone app's scoring menus at the largest standard text size. Their
+ * lists fit there, so none scrolls: iOS starts no scroll, and a finger that
+ * swipes stays on one row all the way. Such a swipe chooses nothing and leaves
+ * the menu up, at the top and the foot of the submenu's list and at the foot
+ * of the outcomes' own and More's. A tap on a row still chooses it.
  */
 
-const LARGEST = 'accessibilityExtraExtraExtraLarge'
+/** The largest outside the accessibility sizes, which the app does not support. */
+const LARGEST = 'extraExtraExtraLarge'
 const TEXT_SIZE = { commands: ['setTextSize', 'resetTextSize'] }
 const FIRST = '6-4-3'
 const LAST = 'Caught out'
 /** The submenu's own label; its row in the outcomes is Double Play. */
 const SUBMENU = 'Double play'
+/** How far a swipe goes, in points: too far for a tap, and within one row. */
+const SWIPE = 30
 
 /** The place of what the screen labels `label` exactly, if it is there. */
 async function placeOf(
@@ -71,26 +72,6 @@ async function swipe(
   await sleep(1200)
 }
 
-/** Swipes the list `panel` holds until `row` moves no more. */
-async function toEnd(
-  field: ScoringField,
-  panel: Bounds,
-  row: string,
-  end: 'top' | 'foot'
-): Promise<void> {
-  const { x, y } = centre(panel)
-  const by = end === 'foot' ? -200 : 200
-  let last = (await mustPlace(field, row)).y
-  for (let i = 0; i < 14; i++) {
-    // From row to row: this one may not choose either.
-    await swipe(field, x, y - by / 2, by, 500)
-    const now = (await mustPlace(field, row)).y
-    if (now === last) return
-    last = now
-  }
-  throw new Error(`${row} never came to rest`)
-}
-
 /** What was scored: the Undo strip's words, less the seed's. */
 async function scored(field: ScoringField): Promise<string[]> {
   return await field.labels(/^Undo (?!Last play$)/)
@@ -105,24 +86,11 @@ async function openOutcomes(field: ScoringField): Promise<Bounds> {
 
 /** The Double Play submenu, opened by taps from a fresh at-bat. */
 async function openSubmenu(field: ScoringField): Promise<Bounds> {
-  const outcomes = await openOutcomes(field)
-  const { x, y } = centre(outcomes)
-  const foot = outcomes.y + outcomes.height
-  // Its row, the last, is taller than the panel at this size: enough of it
-  // to press will do.
-  for (let i = 0; i < 14; i++) {
-    if ((await mustPlace(field, 'Double Play')).y < foot - 120) break
-    await swipe(field, x, y + 100, -200, 500)
-  }
-  // Lit, the row wraps its words anew and can slip from under the finger.
-  for (let i = 0; i < 4; i++) {
-    const row = await mustPlace(field, 'Double Play')
-    await field.app.point(x, (Math.max(row.y, outcomes.y) + foot) / 2)
-    await sleep(1500)
-    const panel = await placeOf(field, SUBMENU)
-    if (panel != null) return panel
-  }
-  throw new Error('Double Play did not open its submenu')
+  await openOutcomes(field)
+  const { x, y } = centre(await mustPlace(field, 'Double Play'))
+  await field.app.point(x, y)
+  await sleep(1500)
+  return await mustPlace(field, SUBMENU)
 }
 
 /** Takes back whatever was scored and starts again from the at-bat. */
@@ -140,85 +108,52 @@ async function startOver(field: ScoringField): Promise<void> {
 }
 
 interface Swiped {
-  from: string
-  by: number
-  duration: number
-  /** How far the row moved under the finger. */
-  scrolled: number
+  name: string
+  /** Whether the finger went down and up on the one row. */
+  onRow: boolean
+  /** How far below its panel the row ends: none, where the list fits. */
+  below: number
   scored: string[]
   /** Whether the menu it was made in is still up. */
   open: boolean
 }
 
-async function swipeAtEnds(ctx: HarnessContext): Promise<void> {
+async function swipeInMenus(ctx: HarnessContext): Promise<void> {
   const field = await openScoringField(ctx, [...WALK, ...WALK, ...WALK])
   const { m } = field
   const swipes: Swiped[] = []
-  const chosen: Record<string, string[]> = {}
+  let tapped: string[] = []
   const save = (): void => {
     writeFileSync(
       ctx.artifact('swipes.json'),
-      JSON.stringify({ swipes, chosen }, null, 1)
+      JSON.stringify({ swipes, tapped }, null, 1)
     )
   }
-  /** Swipes on `row`, in a menu that is up, and notes what came of it. */
+  /**
+   * Swipes along `row` of `menu`, which is up, and notes what came of it: up
+   * from its foot, or down from its top.
+   */
   const swipeOn = async (
     name: string,
     row: string,
     menu: string,
-    from: number,
-    by: number,
-    duration: number
-  ): Promise<Swiped> => {
-    const before = await mustPlace(field, row)
-    await recordScreen(m, ctx.runDir, name, async () => {
-      await swipe(field, centre(before).x, from, by, duration)
-    })
-    const after = await placeOf(field, row)
-    const swiped: Swiped = {
-      from: row,
-      by,
-      duration,
-      scrolled: (after?.y ?? NaN) - before.y,
-      scored: await scored(field),
-      open: await field.showing(menu)
-    }
-    swipes.push(swiped)
-    save()
-    return swiped
-  }
-
-  /** One press through `points`, and what it chose. */
-  const press = async (
-    name: string,
-    points: Array<{ x: number; y: number }>,
+    way: 'up' | 'down',
     duration: number
   ): Promise<void> => {
+    const panel = await mustPlace(field, menu)
+    const { x, y, width, height } = await mustPlace(field, row)
+    const [from, by] = way === 'up' ? [y + height - 6, -SWIPE] : [y + 6, SWIPE]
     await recordScreen(m, ctx.runDir, name, async () => {
-      await m.dragPath({
-        points: points.map(pointOf),
-        holdDuration: 100,
-        duration
-      })
+      await swipe(field, x + width / 2, from, by, duration)
     })
-    await sleep(2500)
-    chosen[name] = await scored(field)
+    swipes.push({
+      name,
+      onRow: height >= SWIPE + 12,
+      below: Math.max(0, y + height - (panel.y + panel.height)),
+      scored: await scored(field),
+      open: await field.showing(menu)
+    })
     save()
-    await startOver(field)
-  }
-  /** To and fro near a foot: the time is shared out by distance. */
-  const heldAt = (x: number, y: number): Array<{ x: number; y: number }> =>
-    Array.from({ length: 26 }, (_, i) => ({
-      x: x + (i % 2 === 0 ? -50 : 50),
-      y
-    }))
-  /** Up off a button into the menu that opens over it. */
-  const upFrom = (button: Bounds): Array<{ x: number; y: number }> => {
-    const { x } = centre(button)
-    return [
-      { x, y: button.y + 30 },
-      { x, y: button.y - 30 }
-    ]
   }
 
   try {
@@ -234,136 +169,58 @@ async function swipeAtEnds(ctx: HarnessContext): Promise<void> {
     writeFileSync(ctx.artifact('text-size.json'), JSON.stringify(set, null, 1))
     await field.reopen()
 
-    // Mid-list the swipe scrolls it.
-    let panel = await openSubmenu(field)
-    const foot = panel.y + panel.height
-    await swipeOn('mid-list', FIRST, SUBMENU, centre(panel).y, -60, 300)
-
-    // At its foot, 60 to 150 points more, all on the last row.
-    for (const [by, duration] of [
-      [-60, 300],
-      [-150, 300],
-      [-150, 700]
-    ]) {
-      await toEnd(field, panel, LAST, 'foot')
-      const name = `foot${by}-${duration}`
-      const { open } = await swipeOn(
-        name,
-        LAST,
-        SUBMENU,
-        foot - 30,
-        by,
-        duration
-      )
-      if (!open) {
-        await startOver(field)
-        panel = await openSubmenu(field)
-      }
+    for (const [name, row, way, duration] of [
+      ['foot-300', LAST, 'up', 300],
+      ['foot-700', LAST, 'up', 700],
+      ['top-300', FIRST, 'down', 300]
+    ] as const) {
+      await openSubmenu(field)
+      await swipeOn(name, row, SUBMENU, way, duration)
+      await startOver(field)
     }
-    await toEnd(field, panel, FIRST, 'top')
-    await swipeOn('top', FIRST, SUBMENU, panel.y + 30, 100, 300)
-    await m.takeScreenshot({ path: ctx.artifact('after-swipes.png') })
 
-    // A tap still chooses, at the list's end.
-    await startOver(field)
-    panel = await openSubmenu(field)
-    await toEnd(field, panel, LAST, 'foot')
-    await field.app.point(centre(panel).x, foot - 60)
+    // A tap still chooses.
+    await openSubmenu(field)
+    const { x, y } = centre(await mustPlace(field, LAST))
+    await field.app.point(x, y)
     await sleep(2500)
-    chosen.tap = await scored(field)
+    tapped = await scored(field)
     save()
     await startOver(field)
 
-    // One press from the button: a drag lists Double Play at the top.
-    const button = await mustPlace(field, 'Swing in Play')
-    const x = centre(panel).x
-    const bx = centre(button).x
-    const over = panel.y + 90
-    const into = [
-      ...upFrom(button),
-      { x: bx, y: over },
-      { x: bx - 3, y: over + 1 },
-      { x, y: over + 1 }
-    ]
-    await press('one-press', [...into, { x: x - 12, y: over + 1 }], 4000)
-    await press('held-press', [...into, ...heldAt(x, foot - 15)], 9000)
-
     // The outcomes and More are lists of the same rows.
-    const outcomes = await openOutcomes(field)
-    // Double Play's row fills the panel here: any swipe starts and ends on it.
-    for (let i = 0; i < 6; i++)
-      await swipe(field, bx, centre(outcomes).y + 100, -200, 300)
+    await openOutcomes(field)
     await swipeOn(
       'outcomes-foot',
       'Double Play',
       'Swing in Play outcomes',
-      outcomes.y + outcomes.height - 30,
-      -100,
+      'up',
       300
     )
     const opened = await field.showing(SUBMENU)
     await startOver(field)
     await field.tap('More')
     await sleep(1200)
-    const more = await mustPlace(field, 'More scoring actions')
-    const moreButton = await mustPlace(field, 'More')
     // More's last row, with no strikes on the batter.
-    const lowest = "Catcher's Interference"
-    await toEnd(field, more, lowest, 'foot')
     await swipeOn(
       'more-foot',
-      lowest,
+      "Catcher's Interference",
       'More scoring actions',
-      more.y + more.height - 30,
-      -100,
+      'up',
       300
     )
-
-    // Held at the foot of each menu's own list. A drag lists the outcomes the
-    // other way up, so Batter Out comes up last: only then is there a submenu
-    // beside it, to be held at its own foot in turn.
-    await startOver(field)
-    const low = outcomes.y + outcomes.height - 15
-    await press(
-      'held-outcomes',
-      [
-        ...upFrom(button),
-        ...heldAt(centre(outcomes).x, low),
-        ...heldAt(x, low)
-      ],
-      16000
-    )
-    await press(
-      'held-more',
-      [
-        ...upFrom(moreButton),
-        ...heldAt(centre(more).x, more.y + more.height - 15)
-      ],
-      9000
-    )
+    await m.takeScreenshot({ path: ctx.artifact('after-swipes.png') })
 
     await ctx.checkpoint('chosen-by-tap-alone', {
       readBack: async () => {
-        const [mid, ...ends] = swipes
-        expect(mid.scrolled, 'mid-list the list moves').lessThan(-20)
-        for (const { from, by, scrolled } of ends)
-          // Double Play's row changes height while it is lit.
-          if (from !== 'Double Play')
-            expect(scrolled, `${from} at its end, by ${by}`).equals(0)
-        for (const swiped of swipes) {
-          const { from, by, duration } = swiped
-          const what = `${from}, ${by} points in ${duration} ms`
-          expect(swiped.scored, what).deep.equals([])
-          expect(swiped.open, `${what}: the menu stays up`).equals(true)
+        for (const { name, onRow, below, scored, open } of swipes) {
+          expect(onRow, `${name}: the finger stays on its row`).equals(true)
+          expect(below, `${name}: the list fits its panel`).lessThan(2)
+          expect(scored, name).deep.equals([])
+          expect(open, `${name}: the menu stays up`).equals(true)
         }
         expect(opened, 'the swipe on Double Play opened it').equals(false)
-        expect(chosen).deep.equals({
-          tap: ['Undo Double Play: caught out'],
-          'one-press': ['Undo Double Play 6-4-3'],
-          'held-press': ['Undo Double Play: caught out'],
-          'held-outcomes': ['Undo Batter Interference'],
-          'held-more': ["Undo Catcher's Interference"]
-        })
+        expect(tapped).deep.equals(['Undo Double Play: caught out'])
       }
     })
   } catch (error) {
@@ -386,13 +243,9 @@ async function swipeAtEnds(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'scoring/native-drag-menus/swipe-at-end',
   title:
-    'At the largest text size a swipe in a scoring menu chooses nothing, at the end of its list too',
+    'At the largest standard text size a swipe along a row of a scoring menu chooses nothing',
   kind: 'e2e',
-  covers: [
-    'src/app/scoring/DropMenuView.tsx',
-    'src/app/scoring/dropMenu.ts',
-    'src/app/scoring/menuEdgeScroll.ts'
-  ],
+  covers: ['src/app/scoring/DropMenuView.tsx', 'src/app/scoring/dropMenu.ts'],
   stack: 'isolated',
   fixtures: ['coach-game'],
   exclusive: false,
@@ -409,10 +262,10 @@ export default defineHarness({
   apps: ['teamstation-ios'],
   secrets: [],
   costUsd: 0,
-  minutes: 17,
+  minutes: 10,
   guards: [],
   faults: [],
   manual: false,
   sendsNoMail: true,
-  scenarios: { 'largest-text': swipeAtEnds }
+  scenarios: { 'largest-text': swipeInMenus }
 })

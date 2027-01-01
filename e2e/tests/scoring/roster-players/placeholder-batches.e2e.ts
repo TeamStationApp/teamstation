@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
 import { appFetchThroughWindow } from '../../../rigs/appFetch'
+import { rosterPane } from '../../../rigs/rosterPane'
 import {
   filmed,
   normalMotion,
@@ -82,6 +83,7 @@ const benchCount = async (r: Rosters): Promise<number> =>
 async function add(r: Rosters, count: 1 | 16): Promise<void> {
   await addPlaceholders(r, count)
   await r.tap('Lineup')
+  await rosterPane(r.page, 'Lineup')
 }
 
 export default defineHarness({
@@ -138,7 +140,7 @@ export default defineHarness({
         expect(await benchCount(r)).equals(17)
       })
       await r.tap('Home Team')
-      // The away team's rows stay drawn but hidden: none shows for the home team.
+      // The away team's rows go with its pane.
       await r.gone('[aria-label="Add OWLS A to Lineup"]', 5000)
       await add(r, 1)
       await r.check('home-guest', async () => {

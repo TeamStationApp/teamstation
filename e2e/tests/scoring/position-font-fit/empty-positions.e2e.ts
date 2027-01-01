@@ -16,7 +16,7 @@ import {
 /**
  * The scoring field with all nine positions empty (`empty-defense`: neither
  * team has a player) fits every position's label, at the phone's normal
- * text size and at its largest: P, C, 1B … RF, each "Assign …" or bare,
+ * text size and at its largest standard one: P, C, 1B … RF, each "Assign …" or bare,
  * all on screen, in the app on iPhone and Android and in Safari.
  */
 
@@ -79,8 +79,11 @@ async function capture(
   )
 }
 
-/** The Dynamic Type size the largest-text row sets on an iPhone. */
-const LARGEST_IOS = 'accessibilityExtraExtraExtraLarge'
+/**
+ * The Dynamic Type size the largest-text row sets on an iPhone: the largest
+ * outside the accessibility sizes, which the app does not support.
+ */
+const LARGEST_IOS = 'extraExtraExtraLarge'
 
 const TEXT_SIZE = { commands: ['setTextSize', 'resetTextSize'] }
 
@@ -97,7 +100,7 @@ function textSizeData(answer: unknown): Record<string, unknown> {
 }
 
 /**
- * The field at the iPhone's largest text size. On a physical iPhone Mason's
+ * The field at the iPhone's largest standard text size. On a physical iPhone Mason's
  * `setTextSize` relaunches the app under test with
  * `-UIPreferredContentSizeCategoryName`, so it is given the app's id, runs
  * after the scorer's fresh launch and sign-in (a later fresh launch would

@@ -413,6 +413,8 @@ export function DefensiveField({
                   }
                   onDropPlayer={player => {
                     onPlace(player, position)
+                    // Put down on his own position, he goes back to it.
+                    return defense[position] !== player
                   }}
                 >
                   {card}

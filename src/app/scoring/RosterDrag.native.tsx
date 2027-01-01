@@ -1,4 +1,11 @@
-import React, { useContext, useEffect, useId, useRef, useState } from 'react'
+import React, {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
 import {
   type GestureResponderEvent,
   Text,
@@ -15,6 +22,7 @@ import {
   RosterGoingContext,
   RosterGripContext,
   type RosterHover,
+  RosterLiftedContext,
   useRosterGesture,
   useRosterHover
 } from './RosterDragContext'
@@ -60,7 +68,11 @@ export function rosterResponder(
     owned = false
     contact = false
     const { active } = engine
-    if (active != null && active.id === current().playerId) engine.cancel()
+    if (
+      active != null &&
+      (active.source === source || active.id === current().playerId)
+    )
+      engine.cancel()
   }
   const move = (e: GestureResponderEvent): void => {
     hold.move(point(e))
@@ -190,6 +202,10 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   const engine = useRosterGesture()
   const source = useId()
   const lifted = useRosterLifted(source)
+  const tellLifted = useContext(RosterLiftedContext)
+  useLayoutEffect(() => {
+    tellLifted?.(lifted)
+  }, [lifted, tellLifted])
   const clip = useContext(RosterClipContext)
   const theme = useTheme()
   const ref = useRef<React.ComponentRef<typeof View>>(null)
@@ -211,12 +227,13 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     engine.sources.set(source, {
       measure: async () => await measureRosterView(ref.current),
       clip,
-      content: props.children
+      content: props.children,
+      target: props.targetId
     })
     return () => {
       engine.sources.delete(source)
     }
-  }, [engine, source, clip, props.playerId, props.children])
+  }, [engine, source, clip, props.playerId, props.children, props.targetId])
   const swappedOut = useSwappedOut()
   const going = useContext(RosterGoingContext) || swappedOut
   const token = going ? undefined : props.targetId
@@ -233,7 +250,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       drop: (id, edge) => {
         // Gone with the drop, not drawn on for a moment where the row moves to.
         setHover(false)
-        latest.current.onDropPlayer?.(id, edge)
+        return latest.current.onDropPlayer?.(id, edge)
       }
     }
     engine.targets.set(token, target)
@@ -281,7 +298,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       }}
       // Division rows abut: a lifted one has no gap to take back.
       style={rosterItemLayout(
-        lifted && !isDivisionRow(props.targetId),
+        lifted && tellLifted == null && !isDivisionRow(props.targetId),
         props.disabled === true
       )}
     >

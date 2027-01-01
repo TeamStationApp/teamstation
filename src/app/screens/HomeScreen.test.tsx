@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
@@ -25,12 +25,14 @@ import { copyOf } from '../../test/fadingCopy'
 import { playedFromStart } from '../../test/liveJoin'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { steadily } from '../../test/steadyClock'
 import { eventually } from '../../test/testTime'
 import { App } from '../App'
 import { Reveal } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
 import { columnSpace } from '../components/Screen'
 import { EXIT_MS } from '../components/stateMotion'
+import { GROWN_MS } from '../components/useScreenful'
 import { parseRoute, routePath } from '../navigation/routes'
 import { currentRoute, showRoute } from '../navigation/useAddressBar'
 import { LIVE_DELAY_SEC } from '../player/liveDelay'
@@ -323,6 +325,8 @@ interface Setup {
   drafts?: (leagueId: string) => Promise<unknown[]>
   /** Given, Home can open a started assessment and draft. */
   runs?: boolean
+  /** Given, Home offers Practice Scoring. */
+  handlePracticeScoring?: () => void
 }
 
 interface Calls {
@@ -511,6 +515,7 @@ async function mount(setup: Setup = {}): Promise<Calls> {
                   }
                 : undefined
             }
+            onOpenPracticeScoring={setup.handlePracticeScoring}
           />
         </ThemeProvider>
       </NoticesProvider>
@@ -731,6 +736,71 @@ describe('the home screen', function () {
       teams: async () => [team('tem_rookies', 'Demo Rookies')]
     })
     expect(getComputedStyle(cardsRow()!).marginBottom).equals('0px')
+  })
+
+  it('ends with the Practice Scoring row, below leagues, creation cards or nothing at all, and opens it', async function () {
+    let opened = 0
+    const handlePracticeScoring = (): void => {
+      opened++
+    }
+    const last = (): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].at(-1)!
+    const remount = async (setup: Setup): Promise<void> => {
+      await act(async () => {
+        root?.unmount()
+      })
+      document.body.innerHTML = ''
+      await mount({ ...setup, handlePracticeScoring })
+    }
+    /** The creation cards' own margin, which the column's gap adds to. */
+    const cardsMargin = (): string =>
+      getComputedStyle(
+        [...document.querySelectorAll<HTMLElement>('div')].find(
+          node =>
+            getComputedStyle(node).flexWrap === 'wrap' &&
+            (node.textContent ?? '').includes('Create ')
+        )!
+      ).marginBottom
+
+    // With a league, a division and a team there is no card to create one.
+    await remount({
+      groups: async () => [league('lea_demo', 'Demo League')],
+      divisions: async () => [division('div_demo', 'Demo Division')],
+      teams: async () => [team('tem_rookies', 'Demo Rookies')]
+    })
+    expect(text()).includes('Demo League')
+    expect(last().textContent).includes('Practice Scoring')
+    expect(last().textContent).includes('Practice using the scoring interface')
+    // On a phone the line under the name wraps, where a team's is cut short.
+    const wraps = (words: string): boolean =>
+      getComputedStyle(
+        [...last().querySelectorAll<HTMLElement>('*')].find(
+          node => node.childElementCount === 0 && node.textContent === words
+        )!
+      ).whiteSpace !== 'nowrap'
+    expect(wraps('Practice Scoring')).equals(false)
+    expect(wraps('Practice using the scoring interface')).equals(true)
+    // It has no section header of its own, and its drawing no name.
+    expect(text()).not.includes('PRACTICE')
+    expect(last().querySelector('svg')?.getAttribute('aria-hidden')).equals(
+      'true'
+    )
+    await press(last())
+    expect(opened).equals(1)
+
+    // Under the cards for the two kinds still missing.
+    await remount({ teams: async () => [team('tem_rookies', 'Demo Rookies')] })
+    expect(text()).includes('Create League')
+    expect(last().textContent).includes('Practice Scoring')
+    expect(cardsMargin()).equals('20px')
+
+    // Under the hero, for somebody with no teams.
+    await remount({})
+    expect(text()).includes('Create Team')
+    expect(last().textContent).includes('Practice Scoring')
+    expect(cardsMargin()).equals('20px')
+    await press(last())
+    expect(opened).equals(2)
   })
 
   it('keeps Home Add and Create available through recent-game refresh failure and recovery', async function () {
@@ -2312,5 +2382,184 @@ describe('the home screen with no signal', function () {
     } finally {
       await phone.done()
     }
+  })
+})
+
+describe('Practice Scoring: Home’s lists and cards in motion', function () {
+  this.timeout(20000)
+  confirmedChatAgeHooks()
+  beforeEach(function () {
+    clock = liveClock()
+  })
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    clock = undefined
+    document.body.replaceChildren()
+    window.localStorage.removeItem('home.listExpanded')
+  })
+
+  /** One of Home’s sections, as its `Reveal` was last given it. */
+  const section = (id: string): Record<string, any> | undefined =>
+    mountedOf(Reveal).find(one => one.props.testID === `home-${id}`)?.props
+  const manyTeams = (count: number): TeamSummary[] =>
+    Array.from({ length: count }, (_, index) =>
+      team(`tem_${index}`, `Club ${index}.`)
+    )
+  const settle = async (): Promise<void> => {
+    await act(async () => {
+      await delay(GROWN_MS + 80)
+    })
+  }
+
+  for (const count of [7, 300])
+    it(
+      `opens and closes the rows past the fifth from one button, with ${count} teams`,
+      steadily(async () => {
+        await mount({ teams: async () => manyTeams(count) })
+        const last = `Club ${count - 1}.`
+        expect(text()).not.includes('Club 5.')
+        const toggle = labelled('More teams')
+        await press(toggle)
+        expect(text()).includes('Club 5.')
+        // A screenful comes first, however long the list is.
+        expect(text().includes(last)).equals(count < 10)
+        await settle()
+        expect(text()).includes(last)
+        // The same button, so a keyboard's focus stays on it.
+        expect(labelled('Less teams')).equals(toggle)
+        await press(toggle)
+        expect(labelled('More teams')).equals(toggle)
+        await settle()
+        expect(text()).not.includes('Club 5.')
+        expect(text()).includes('Club 4.')
+      })
+    )
+
+  it(
+    'keeps an open list in the server’s order as a row joins or leaves',
+    steadily(async () => {
+      let teams = manyTeams(7)
+      await mount({ teams: async () => teams })
+      await press(labelled('More teams'))
+      await settle()
+      const check = async (next: TeamSummary[]): Promise<void> => {
+        teams = next
+        await clock!.tick()
+        await settle()
+        const names = next.map(one => one.name)
+        expect(
+          [...document.querySelectorAll('[role="button"]')]
+            .map(node => node.getAttribute('aria-label') ?? '')
+            .filter(label => /^(Club|Newcomers|Toppers)/.test(label))
+            .map(label => label.split(', ')[0])
+        ).deep.equals(names)
+      }
+      await check([...teams, team('tem_new', 'Newcomers')])
+      await check(teams.filter(one => one.id !== 'tem_6'))
+      await check([team('tem_top', 'Toppers'), ...teams])
+    })
+  )
+
+  it('opens each section as it gets something to show, and shuts it as it empties', async function () {
+    let there = false
+    const when = <T,>(value: T[]): T[] => (there ? value : [])
+    const setup: Setup = {
+      players: async () => when([guarded(7, 'Mookie Betts')]),
+      groups: async () => when([league('lea_demo', 'Demo League')]),
+      teams: async () => [team('tem_rookies', 'Demo Rookies')],
+      divisions: async () => when([division('div_spring', 'Demo Spring')]),
+      recent: async () => (there ? recentGame() : null),
+      live: async () =>
+        when([liveGame('vid_1', 'gam_1', 'Alta Hawks', 'Bay Stars')])
+    }
+    await mount(setup)
+    const arrivals = [
+      'live',
+      'recent',
+      'players',
+      'umpire',
+      'divisions',
+      'leagues'
+    ]
+    const open = (): string[] =>
+      arrivals.filter(id => section(id)?.shown === true)
+    expect(open()).deep.equals([])
+    expect(section('teams')!.shown).equals(true)
+    expect(section('create')!.shown).equals(true)
+
+    there = true
+    setup.onOpenUmpireSchedule = () => undefined
+    await redraw()
+    await clock!.tick()
+    expect(open()).deep.equals(arrivals)
+    expect(section('teams')!.shown).equals(true)
+    // Every kind is there now: the creation cards go.
+    expect(section('create')!.shown).equals(false)
+
+    there = false
+    setup.onOpenUmpireSchedule = undefined
+    await redraw()
+    await clock!.tick()
+    expect(open()).deep.equals([])
+    expect(section('create')!.shown).equals(true)
+  })
+
+  it(
+    'brings a second live game’s card in under the first, and takes it away',
+    steadily(async () => {
+      const first = liveGame('vid_1', 'gam_1', 'Alta Hawks', 'Bay Stars')
+      const second = liveGame('vid_2', 'gam_2', 'Demo Owls', 'Demo Terns')
+      let live = [first]
+      await mount({ live: async () => live })
+      await pageFaded()
+      const card = (): Record<string, any> | undefined =>
+        mountedOf(Reveal).find(one => one.key === 'vid_2')?.props
+      expect(card()).equals(undefined)
+      live = [first, second]
+      await clock!.tick()
+      expect(card()!.appear).equals(true)
+      expect(text()).includes('Demo Owls @ Demo Terns')
+      live = [first]
+      await clock!.tick()
+      await settle()
+      expect(card()).equals(undefined)
+      expect(text()).includes('Watch live')
+    })
+  )
+
+  it(
+    'takes away only the creation card of a kind that is there now',
+    steadily(async () => {
+      let divisions: DivisionSummary[] = []
+      await mount({
+        teams: async () => [team('tem_rookies', 'Demo Rookies')],
+        divisions: async () => divisions
+      })
+      expect(text()).includes(CARD_WORDS['Create Division'])
+      const kept = largeCard('Create League')
+      divisions = [division('div_spring', 'Demo Spring')]
+      await clock!.tick()
+      await settle()
+      expect(text()).not.includes(CARD_WORDS['Create Division'])
+      expect(largeCard('Create League')).equals(kept)
+    })
+  )
+
+  it('gives the hero its room from each section only while that section is open', async function () {
+    let there = false
+    await mount({
+      players: async () => (there ? [guarded(7, 'Mookie Betts')] : []),
+      recent: async () => null
+    })
+    expect(cardsMargin()).equals('0px')
+    there = true
+    await clock!.tick()
+    expect(cardsMargin()).equals('20px')
+    there = false
+    await clock!.tick()
+    expect(cardsMargin()).equals('0px')
   })
 })

@@ -1599,8 +1599,9 @@ describe('the scoring screen on the game socket', function () {
     await act(async () => {
       field().onGestureActive?.(false)
     })
-    await untilGone('Finish at-bat')
+    await settle()
     expect(session().actions).deep.equals(peer.actions)
+    await untilGone('Finish at-bat')
   })
 
   it('resumes peer following after Undo cancels an uncommitted runner out', async () => {

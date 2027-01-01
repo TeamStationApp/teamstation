@@ -17,7 +17,8 @@ import type {
   GroupBrief,
   GroupDetail,
   PublicGame,
-  PublicGroup
+  PublicGroup,
+  TeamBrief
 } from '../../common/publicGroups'
 import { publicStaffName } from '../../common/publicStaffName'
 import {
@@ -536,6 +537,87 @@ export async function groupBrief(
   }
 }
 
+/**
+ * A team alone, as `groupBrief`, with the divisions it plays in. Neither its
+ * staff nor its games are read, so its queries do not grow with its games.
+ */
+export async function teamBrief(
+  db: Kysely<Database>,
+  teamId: string,
+  space: SpaceSettings,
+  actor?: Actor
+): Promise<TeamBrief> {
+  const ref = { kind: 'team' as const, id: await followMerges(db, teamId) }
+  const group = await publicGroup(db, ref, space)
+  const { parents, participating } = await teamGroups(db, ref.id)
+  return {
+    group,
+    parents: await publicGroups(db, parents, space),
+    participatingDivisions: await publicGroups(db, participating, space),
+    canSeePeople: actor != null && (await seesPeopleOf(db, actor, ref))
+  }
+}
+
+/** The groups a team belongs to, and the divisions it plays in. */
+async function teamGroups(
+  db: Kysely<Database>,
+  teamId: string
+): Promise<{ parents: GroupRef[]; participating: GroupRef[] }> {
+  const team = await db
+    .selectFrom('teams')
+    .select(['league_id'])
+    .where('id', '=', teamId)
+    .executeTakeFirstOrThrow()
+  const owned = await db
+    .selectFrom('division_team_parents')
+    .select('division_id')
+    .where('team_id', '=', teamId)
+    .execute()
+  const played = await db
+    .selectFrom('division_teams')
+    .select('division_id')
+    .where('team_id', '=', teamId)
+    .where('active', '=', true)
+    .execute()
+  const division = (row: { division_id: string }): GroupRef => ({
+    kind: 'division',
+    id: row.division_id
+  })
+  return {
+    parents: [
+      ...(team.league_id == null
+        ? []
+        : [{ kind: 'league' as const, id: team.league_id }]),
+      ...owned.map(division)
+    ],
+    participating: played.map(division)
+  }
+}
+
+/** `refs` as public groups: by kind, the latest divisions first, then by name. */
+async function publicGroups(
+  db: Kysely<Database>,
+  refs: GroupRef[],
+  space: SpaceSettings
+): Promise<PublicGroup[]> {
+  const groups = await Promise.all(
+    refs.map(async ref => await publicGroup(db, ref, space))
+  )
+  return groups.sort((a, b) => {
+    if (a.kind !== b.kind) return KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
+    const range =
+      a.kind === 'division'
+        ? (b.startsOn ?? '').localeCompare(a.startsOn ?? '')
+        : 0
+    if (range !== 0) return range
+    const end =
+      a.kind === 'division' ? (b.endsOn ?? '').localeCompare(a.endsOn ?? '') : 0
+    if (end !== 0) return end
+    const name = compareNames(a.name, b.name)
+    return name !== 0 ? name : a.id.localeCompare(b.id)
+  })
+}
+
 export async function groupDetail(
   db: Kysely<Database>,
   ref: GroupRef,
@@ -554,26 +636,9 @@ export async function groupDetail(
   let divisionTeams: GroupDetail['divisionTeams'] = []
   let teamsCreated: GroupDetail['teamsCreated'] = []
   if (ref.kind === 'team') {
-    const team = await db
-      .selectFrom('teams')
-      .select(['league_id'])
-      .where('id', '=', ref.id)
-      .executeTakeFirstOrThrow()
-    if (team.league_id != null)
-      parentRefs.push({ kind: 'league', id: team.league_id })
-    for (const row of await db
-      .selectFrom('division_team_parents')
-      .select('division_id')
-      .where('team_id', '=', ref.id)
-      .execute())
-      parentRefs.push({ kind: 'division', id: row.division_id })
-    for (const row of await db
-      .selectFrom('division_teams')
-      .select('division_id')
-      .where('team_id', '=', ref.id)
-      .where('active', '=', true)
-      .execute())
-      participationRefs.push({ kind: 'division', id: row.division_id })
+    const refs = await teamGroups(db, ref.id)
+    parentRefs.push(...refs.parents)
+    participationRefs.push(...refs.participating)
   } else if (ref.kind === 'division') {
     const division = await db
       .selectFrom('divisions')
@@ -746,25 +811,7 @@ export async function groupDetail(
     }
   }
   const load = async (refs: GroupRef[]): Promise<PublicGroup[]> =>
-    (
-      await Promise.all(
-        refs.map(async ref => await publicGroup(db, ref, space))
-      )
-    ).sort((a, b) => {
-      if (a.kind !== b.kind) return KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
-      const range =
-        a.kind === 'division'
-          ? (b.startsOn ?? '').localeCompare(a.startsOn ?? '')
-          : 0
-      if (range !== 0) return range
-      const end =
-        a.kind === 'division'
-          ? (b.endsOn ?? '').localeCompare(a.endsOn ?? '')
-          : 0
-      if (end !== 0) return end
-      const name = compareNames(a.name, b.name)
-      return name !== 0 ? name : a.id.localeCompare(b.id)
-    })
+    await publicGroups(db, refs, space)
   const visible =
     actor == null ? null : await visibleScopes(db, actor.userId, actor.isAdmin)
   const privacy = await loadPlayerNamePrivacy(db, ref)

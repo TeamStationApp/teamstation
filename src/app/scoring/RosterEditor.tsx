@@ -60,6 +60,7 @@ import type { Unrostered } from '../../common/unroster'
 import { userIdOfGumbo } from '../../common/userId'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { FadeLayers, KeptLayer } from '../components/FadeLayers'
+import { useHoldVisible } from '../components/Modal'
 import { SIZE_EASE } from '../components/presenceMotion'
 import { Reveal, type ToLose } from '../components/Reveal'
 import { CrossFade, Swapped } from '../components/Swapped'
@@ -269,6 +270,7 @@ export function RosterEditor({
   dictation,
   dictate,
   dictationAvailable = false,
+  practice = false,
   lineupScanner,
   initialDraft,
   defaultSide,
@@ -329,6 +331,11 @@ export function RosterEditor({
    * microphone's glyph only when it does.
    */
   dictationAvailable?: boolean
+  /**
+   * A practice game: everybody in it, the players added here too, belongs
+   * to this game alone, so each is edited in this sheet, name and hands too.
+   */
+  practice?: boolean
   /**
    * The camera Share Lineup's scan step uses, and whether it can scan: the
    * platform's own by default (none on the web).
@@ -481,6 +488,8 @@ export function RosterEditor({
   const measuredHeight = useContext(ScoringSheetHeight)
   const availableHeight =
     measuredHeight != null && measuredHeight > 0 ? measuredHeight : height
+  // Leaving with its sheet, it says nothing more of its draft.
+  const visible = useHoldVisible()
   const [draft, setDraft] = useState(() =>
     copyState(initialDraft?.draft ?? state.session)
   )
@@ -549,6 +558,14 @@ export function RosterEditor({
     setImportNote({ draft, ...held })
   }, [draft])
   const [created, setCreated] = useState<Record<string, RosterEntry[]>>({})
+  /** Lists a player added here; practice reads them from the game itself. */
+  const listCreated = (teamId: string, entry: RosterEntry): void => {
+    if (practice) return
+    setCreated(held => ({
+      ...held,
+      [teamId]: [...(held[teamId] ?? []), entry]
+    }))
+  }
   // The game-only player whose sheet is open, with the draft it opened on
   // and, if that was his public label, that label: the sheet keeps what
   // it opened on, though his name may be read in full or hidden since.
@@ -760,6 +777,7 @@ export function RosterEditor({
     }
   }
   useEffect(() => {
+    if (!visible) return
     onDraftChange?.({
       draft,
       side,
@@ -776,6 +794,7 @@ export function RosterEditor({
     nextBatter,
     runners,
     scrollOffsets,
+    visible,
     onDraftChange,
     openedOver
   ])
@@ -839,11 +858,7 @@ export function RosterEditor({
         const { gumboId } = entry
         setPooled(held => new Map(held).set(gumboId, candidate.bats))
       }
-      if (!pool)
-        setCreated(held => ({
-          ...held,
-          [teamId]: [...(held[teamId] ?? []), entry]
-        }))
+      if (!pool) listCreated(teamId, entry)
       // Asked for before a Cancel: a row on the roster, and not on the draft.
       if (under !== drafts.current) return 'added'
       // Onto the draft as it stands now, not as it was before the request:
@@ -859,7 +874,7 @@ export function RosterEditor({
       }
       edit(next => {
         if (pool) addPlayerDraft(next, side, player, entry.gumboId!)
-        else addRosteredPlayer(next, side, entry, player)
+        else addRosteredPlayer(next, side, entry, player, { local: practice })
       })
       return 'added'
     }
@@ -1030,8 +1045,8 @@ export function RosterEditor({
   // In the commit itself: a game read meanwhile would otherwise find the
   // editor clean and redraw it over the scorer's change.
   useLayoutEffect(() => {
-    onDirtyChange?.(dirty)
-  }, [dirty, onDirtyChange])
+    if (visible) onDirtyChange?.(dirty)
+  }, [visible, dirty, onDirtyChange])
   const holding =
     dirty ||
     adding ||
@@ -1041,14 +1056,15 @@ export function RosterEditor({
     editingLocal != null ||
     helping
   useLayoutEffect(() => {
-    onHeldChange?.(holding)
-  }, [holding, onHeldChange])
+    if (visible) onHeldChange?.(holding)
+  }, [visible, holding, onHeldChange])
   const sizes = rosterFooterSizes(dense, defense)
   // A dictated sentence is staged whole: the draft, its runners and next
   // batter, and the tab, and for a scorekeeper the team, that show it.
   const spoken = useRosterDictation({
     onCreateGuest,
     options: dictate,
+    practice,
     game: state.session,
     draft,
     fixedSide,
@@ -1066,10 +1082,7 @@ export function RosterEditor({
             const under = drafts.current.redraws
             const entry = await onCreatePlayer(teamId, player)
             if (under !== drafts.current.redraws) return entry
-            setCreated(held => ({
-              ...held,
-              [teamId]: [...(held[teamId] ?? []), entry]
-            }))
+            listCreated(teamId, entry)
             return entry
           },
     onStage: staged => {
@@ -1408,7 +1421,7 @@ export function RosterEditor({
           zIndex: planning && closePlanPicker != null ? 2 : undefined
         }}
       >
-        <KeptLayer shown={mode === 'editRoster'}>
+        <KeptLayer shown={mode === 'editRoster'} testID="Roster pane">
           <FadeLayers layerKey={side} style={{ flex: 1 }}>
             <EditRosterList
               key={side}
@@ -1493,6 +1506,7 @@ export function RosterEditor({
               ? null
               : `${side}:${mode}:${planning && !planShown ? 'none' : ''}`
           }
+          layerTestID="Roster pane"
           style={{ flex: 1 }}
         >
           {boxScore ? (
@@ -1638,14 +1652,13 @@ export function RosterEditor({
               const under = drafts.current
               const entry = await onCreatePlayer(teamId, player)
               if (under.redraws !== drafts.current.redraws) return
-              setCreated(held => ({
-                ...held,
-                [teamId]: [...(held[teamId] ?? []), entry]
-              }))
+              listCreated(teamId, entry)
               // Cancelled since: on the roster, and not on the draft.
               if (under !== drafts.current) return
               edit(next => {
-                addRosteredPlayer(next, side, entry, player)
+                addRosteredPlayer(next, side, entry, player, {
+                  local: practice
+                })
               })
             }}
           />
@@ -1656,11 +1669,12 @@ export function RosterEditor({
           <PlayerEntrySheet
             key={`edit:${side}:${editingLocal.id}`}
             ownIdentity={
-              pooled.has(editingLocal.id) ||
-              guests.some(
-                guest =>
-                  guest.pool === true && guest.gumboId === editingLocal.id
-              )
+              !practice &&
+              (pooled.has(editingLocal.id) ||
+                guests.some(
+                  guest =>
+                    guest.pool === true && guest.gumboId === editingLocal.id
+                ))
             }
             ownBats={
               pooled.get(editingLocal.id) ??

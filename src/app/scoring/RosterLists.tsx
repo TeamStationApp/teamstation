@@ -1,10 +1,17 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
+import React, { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { Pressable, Text, type TextStyle, View } from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
 
 import type { GameState } from '../../common/scoring/state'
 import { FadeLayers, Fades } from '../components/FadeLayers'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { CrossFade } from '../components/Swapped'
+import { useMotionPreference } from '../components/useMotionPreference'
 import { useTheme } from '../theme/ThemeContext'
 import { BatIcon } from './BatIcon'
 import { CardGrid, useSameIds } from './CardGrid'
@@ -13,8 +20,15 @@ import {
   DefensiveField,
   FIELD_HEIGHT
 } from './DefensiveField'
+import { rosterSlotMs } from './RosterCardSlot'
 import { RosterDrag, RosterGrip, RosterScrollArea } from './RosterDrag'
-import { RosterDragGroup, RosterGoingContext } from './RosterDragContext'
+import {
+  RosterContext,
+  RosterDragGroup,
+  RosterGoingContext,
+  RosterLiftedContext,
+  useListMoves
+} from './RosterDragContext'
 import { ROSTER_CARD_GAP, ROSTER_COLUMN_GAP } from './rosterLayout'
 import { RosterName } from './RosterName'
 import { byJersey } from './rosterOrder'
@@ -22,6 +36,7 @@ import { RosterRemoveButton } from './RosterRemoveButton'
 import { scoringPlayerCardStyle } from './ScoringPlayerCard'
 import type { Position } from './scoringTypes'
 import { SettledList } from './SettledList'
+import { MOVE } from './useSettledCards'
 
 type Names = GameState['gameData']['players']
 type Team = GameState['liveData']['boxscore']['teams']['home']
@@ -67,6 +82,7 @@ export function LeavingCards({
   children: (id: number) => React.ReactNode
 }): React.ReactElement {
   const { entries, gone } = useLeaving(useSameIds(ids), String, atOnce)
+  useListMoves(ids.join(), MOVE.duration, atOnce)
   return (
     <>
       {entries.map(({ key, item, shown, fresh }) => (
@@ -75,23 +91,58 @@ export function LeavingCards({
             shown={shown}
             appear={fresh}
             gapAfter={gap}
-            // The gap as a view, not as padding: a card lifted by a drag takes
-            // a gap back (its own negative margin), which padding would not
-            // give, and its place would close to two gaps, not one.
+            // The gap as a view, not as padding: a card lifted by a drag closes
+            // its gap with its slot, which padding would not give, and its
+            // place would close to two gaps, not one.
             style={{ paddingBottom: 0 }}
             onGone={() => {
               gone(key)
             }}
           >
-            {shown ? (
-              <>
-                {children(item)}
-                <View style={{ height: gap }} />
-              </>
-            ) : null}
+            {shown ? <SpacedCard gap={gap}>{children(item)}</SpacedCard> : null}
           </Reveal>
         </RosterGoingContext.Provider>
       ))}
+    </>
+  )
+}
+
+/**
+ * A card over its column's gap, which closes and opens with the slot of the
+ * card (`RosterCardSlot`): at once only where a dropped card took a new place.
+ * A list with no drag, as the pick of the next batter, only holds the gap.
+ */
+function SpacedCard({
+  gap,
+  children
+}: {
+  gap: number
+  children: React.ReactNode
+}): React.ReactElement {
+  const engine = useContext(RosterContext)
+  const reduced = useMotionPreference()
+  const [lifted, setLifted] = useState(false)
+  const wasLifted = useRef(false)
+  const height = useSharedValue(gap)
+  useLayoutEffect(() => {
+    const to = lifted ? 0 : gap
+    const moves =
+      wasLifted.current !== lifted && (lifted || engine?.restores === true)
+    wasLifted.current = lifted
+    height.value = moves
+      ? withTiming(to, {
+          duration: rosterSlotMs(reduced),
+          reduceMotion: ReduceMotion.Never
+        })
+      : to
+  }, [height, engine, gap, lifted, reduced])
+  const room = useAnimatedStyle(() => ({ height: height.value }))
+  return (
+    <>
+      <RosterLiftedContext.Provider value={setLifted}>
+        {children}
+      </RosterLiftedContext.Provider>
+      <Animated.View style={room} />
     </>
   )
 }
@@ -292,6 +343,8 @@ export function RosterLists({
                   ? undefined
                   : id => {
                       moves.remove(id, true)
+                      // One of the bench is only put back.
+                      return team.battingOrder.includes(id)
                     }
               }
             >
@@ -423,12 +476,16 @@ function BattingOrder({
                   targetId={`lineup-${index}`}
                   insertion={locked ? undefined : 'row'}
                   onDropPlayer={(player, edge) => {
-                    if (locked) moves.replace(player, index)
-                    else
-                      moves.place(player, index + (edge === 'after' ? 1 : 0), {
-                        boundary: true,
-                        dropped: true
-                      })
+                    if (locked) {
+                      moves.replace(player, index)
+                      // Dropped on his own slot, he goes back to it.
+                      return order[index] !== player
+                    }
+                    moves.place(player, index + (edge === 'after' ? 1 : 0), {
+                      boundary: true,
+                      dropped: true
+                    })
+                    return true
                   }}
                   onReorder={delta => {
                     moves.place(id, index + delta)

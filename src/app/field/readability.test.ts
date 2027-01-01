@@ -56,6 +56,11 @@ describe('responsive field readability', function () {
     })
     try {
       await renderer.advanceFrames(1, 1 / 60)
+      // Until the catcher and his plate have finished changing on screen.
+      const settle = async (): Promise<void> => {
+        for (let frame = 0; frame < 40; frame++)
+          await renderer.advanceFrames(1, 1 / 60)
+      }
       const card = (): NameplatePlacement =>
         plates.find(p => p.position === 'C')!
       expect(card().y).closeTo(height - props.frame.bottom, 0.01)
@@ -64,7 +69,8 @@ describe('responsive field readability', function () {
         ...catcher,
         jersey: '',
         hasBall: true,
-        position: { x: 10, z: -12 }
+        position: { x: 10, z: -12 },
+        target: { x: 10, z: -12 }
       }
       await renderer.update(
         React.createElement(FieldScene, {
@@ -72,7 +78,7 @@ describe('responsive field readability', function () {
           players: players.map(p => (p === catcher ? changed : p))
         })
       )
-      await renderer.advanceFrames(1, 1 / 60)
+      await settle()
       expect(card().y).equals(original.y)
       expect(card().x).greaterThan(original.x)
       expect(card().height).lessThan(original.height)
@@ -80,7 +86,7 @@ describe('responsive field readability', function () {
       await renderer.update(
         React.createElement(FieldScene, { ...props, frame: undefined })
       )
-      await renderer.advanceFrames(1, 1 / 60)
+      await settle()
       expect(card()).deep.equals(
         projectPlayerLabel(catcher, camera!, width, height)
       )

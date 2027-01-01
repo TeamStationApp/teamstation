@@ -80,4 +80,33 @@ describe('the browser’s nameplates', function () {
     expect(node('SS').textContent).equals('Name SS')
     expect(node('SS').style.visibility).equals('hidden')
   })
+  it('draws a plate that is fading out apart from its player’s own', function () {
+    const host = document.createElement('div')
+    syncFieldNameplates(host, [plate('SS', { position: 'SS' })])
+    const first = host.firstElementChild as HTMLElement
+    const both = [
+      plate('SS', {
+        key: 'SS~1',
+        position: 'SS',
+        name: '⚾ SS',
+        opacity: 0.25
+      }),
+      plate('SS', { position: 'SS', opacity: 0.75, leaving: true })
+    ]
+    syncFieldNameplates(host, both)
+    // Only his own plate is found by his id or his position.
+    const own = host.querySelectorAll<HTMLElement>('[data-nameplate="SS"]')
+    expect(own).has.length(1)
+    expect(own[0].style.opacity).equals('0.25')
+    expect(host.querySelectorAll('[data-position="SS"]')).has.length(1)
+    expect(host.children).has.length(2)
+    expect(first.style.opacity).equals('0.75')
+    expect(first.getAttribute('aria-hidden')).equals('true')
+    // It comes back as his.
+    syncFieldNameplates(host, [plate('SS')])
+    expect(Array.from(host.children)).deep.equals([first])
+    expect(first.getAttribute('aria-hidden')).equals(null)
+    expect(first.getAttribute('data-nameplate')).equals('SS')
+    expect(first.style.opacity).equals('')
+  })
 })

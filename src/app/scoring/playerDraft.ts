@@ -96,6 +96,8 @@ export function rosterPlayerBody(draft: PlayerDraft): NewRosterPlayer {
  * Puts a player who already exists on the team into this game. `userId` is
  * the server's identity, so the person can be merged later. The typed name
  * stays on the session; the roster entry is what the edit-roster list reads.
+ * `local`: he belongs to this game alone, as everybody in a practice game
+ * does, and is edited here.
  */
 export function addRosteredPlayer(
   session: ScoringSessionState,
@@ -104,7 +106,8 @@ export function addRosteredPlayer(
     RosterEntry,
     'gumboId' | 'shortName' | 'nameFormat' | 'compactName' | 'compactFormat'
   >,
-  draft: PlayerDraft
+  draft: PlayerDraft,
+  { local = false }: { local?: boolean } = {}
 ): number {
   const error = playerDraftError(draft)
   if (error != null) throw new Error(error)
@@ -131,7 +134,7 @@ export function addRosteredPlayer(
     positions: PLAYER_POSITIONS.filter(position =>
       draft.positions.includes(position)
     ),
-    local: false
+    local
   }
   const existing = session.gameData.players[id]
   if (existing == null) session.gameData.players[id] = player
