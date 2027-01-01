@@ -1,3 +1,4 @@
+import { webcrypto } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +9,7 @@ import { expect } from 'chai'
 import {
   asRosterEntry,
   REQUEST_DEADLINE_MS,
+  type RosterEntry,
   type SaveLineupsBody,
   TeamStationClient
 } from '../../common/api'
@@ -30,10 +32,12 @@ import {
 } from '../../common/scoring/session'
 import { copyState, setupOf } from '../../common/scoring/state'
 import { playForWire } from '../../common/scoring/wireRecord'
+import { SecureRandomUnavailable } from '../../common/secureRandom'
 import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { prepareOffline } from '../../test/offlineSetTesting'
 import { scoringSession } from '../../test/scoringSession'
+import { refusingSource, withSecureSource } from '../../test/secureSource'
 import { candidateNames } from '../scoring/candidateNames'
 import { shortPlayerNames } from '../scoring/currentSetup'
 import { guestRenames, sendGuestRenames } from '../scoring/guestRenames'
@@ -1176,6 +1180,204 @@ describe('the phone outbox', function () {
     await p.client.drainOutbox()
     const now = p.posts()[p.posts().length - 1].body as SaveLineupsBody
     expect(now.players[0].gumboId).equals(made.get('Yadier'))
+  })
+
+  describe('the ids the phone makes', () => {
+    /** A phone with a team's roster stored, `online` or not. */
+    async function onRoster(signal: { online: boolean }): Promise<{
+      p: ReturnType<typeof phone>
+      add: (name: string) => Promise<RosterEntry>
+      /** The app closed and opened again, on the file it left. */
+      again: () => ReturnType<typeof phone>
+    }> {
+      let next = 900
+      const handler = server({ '/teams/tem_home/roster': [] }, sent =>
+        signal.online
+          ? {
+              status: 201,
+              body: serverEntry(
+                next++,
+                (sent.body as NewRosterPlayer).firstName
+              )
+            }
+          : 'offline'
+      )
+      const p = phone(handler)
+      await p.client.roster('tem_home')
+      return {
+        p,
+        add: async name =>
+          await p.client.createRosterPlayer('tem_home', newPlayer(name)),
+        again: () => phone(handler)
+      }
+    }
+    const refusal = async (run: Promise<unknown>): Promise<unknown> =>
+      await run.then(
+        () => 'nothing was refused',
+        (error: unknown) => error
+      )
+
+    it('come from the secure source alone, in the shape and range they had', async () => {
+      const { p, add } = await onRoster({ online: false })
+      const ids = new Set<number>()
+      await withSecureSource(
+        piece => webcrypto.getRandomValues(piece),
+        async () => {
+          for (let i = 0; i < 40; i++)
+            ids.add((await add(`Player ${i}`)).gumboId!)
+        }
+      )
+      expect(ids.size).equals(40)
+      for (const id of ids)
+        expect(Number.isSafeInteger(id) && id > 0, String(id)).equals(true)
+      // Far over the ids the server counts up from one.
+      expect(Math.max(...ids)).greaterThan(2 ** 48)
+      const keys = p.rows().map(row => String(row.idempotency_key))
+      expect(new Set(keys).size).equals(40)
+      for (const key of keys) expect(key).matches(/^[0-9a-f]{32}$/)
+    })
+
+    it('are at most 53 bits, and never zero', async () => {
+      const { add } = await onRoster({ online: false })
+      const madeOf = async (byte: number): Promise<number | null> =>
+        await withSecureSource(
+          // The player's id alone is seven bytes long.
+          piece =>
+            piece.length === 7
+              ? piece.fill(byte)
+              : webcrypto.getRandomValues(piece),
+          async () => (await add('Mookie')).gumboId
+        )
+      expect(await madeOf(0xff)).equals(Number.MAX_SAFE_INTEGER)
+      expect(await madeOf(0)).equals(1)
+    })
+
+    it('refuse the add when there is no secure source, whether or not there is a signal: nothing is sent, queued or listed', async () => {
+      for (const online of [false, true])
+        for (const fill of [undefined, refusingSource]) {
+          const { p, add } = await onRoster({ online })
+          expect(
+            await withSecureSource(
+              fill,
+              async () => await refusal(add('Mookie'))
+            )
+          ).instanceOf(SecureRandomUnavailable)
+          expect(p.posts()).deep.equals([])
+          expect(p.rows()).deep.equals([])
+          expect(await p.client.roster('tem_home')).deep.equals([])
+        }
+    })
+
+    it('refuse a write whose source fails halfway, and leave those queued before it to go first', async () => {
+      const signal = { online: false }
+      const { p, add } = await onRoster(signal)
+      await add('Mookie')
+      const asked = p.posts().length
+      let draws = 0
+      expect(
+        await withSecureSource(
+          piece =>
+            ++draws === 1
+              ? webcrypto.getRandomValues(piece)
+              : refusingSource(piece),
+          async () => await refusal(add('Freddie'))
+        )
+      ).instanceOf(SecureRandomUnavailable)
+      expect(draws).equals(2)
+      expect(p.posts()).length(asked)
+      expect(p.rows()).length(1)
+      signal.online = true
+      p.clock.now += 60_000
+      await p.client.drainOutbox()
+      expect(p.rows()).deep.equals([])
+      expect((p.posts().at(-1)!.body as NewRosterPlayer).firstName).equals(
+        'Mookie'
+      )
+    })
+
+    it('are not needed to open the queue or to send what waits', async () => {
+      const signal = { online: false }
+      const { add, again } = await onRoster(signal)
+      const { userId } = await add('Mookie')
+      signal.online = true
+      await withSecureSource(undefined, async () => {
+        const p = again()
+        expect((await p.client.roster('tem_home'))[0]?.userId).equals(userId)
+        await p.client.drainOutbox()
+        expect(p.rows()).deep.equals([])
+        expect(p.posts()).length(1)
+      })
+    })
+
+    /** A game's plays, two lineups and more plays, waiting for a signal. */
+    async function waitingGame(signal: {
+      online: boolean
+    }): Promise<ReturnType<typeof phone>> {
+      const p = phone(
+        server(
+          {
+            '/games/g1/events': eventsDoc('g1', 'D0'),
+            '/games/g1/lineups': lineupsDoc('D0')
+          },
+          sent => {
+            if (!signal.online) return 'offline'
+            return {
+              body: sent.path.endsWith('/lineups')
+                ? lineupsDoc('D0')
+                : eventsDoc('g1', 'D0', [play(0), play(1)])
+            }
+          }
+        )
+      )
+      await p.client.gameEvents('g1')
+      await p.client.gameLineups('g1')
+      const save = async (made: GumboPlay): Promise<unknown> =>
+        await p.client.saveGameEvents('g1', { plays: [made], remove: [] })
+      await save(play(1))
+      await p.client.saveLineups('g1', lineupSave('D0'))
+      await p.client.saveLineups('g1', lineupSave('D0', [8]))
+      await save(play(2))
+      await p.client.drainOutbox()
+      p.sent.splice(0)
+      return p
+    }
+
+    it('stop a game that needs one as a send lands, and say so: the send goes once, and again only when asked, under its key', async () => {
+      const signal = { online: false }
+      const p = await waitingGame(signal)
+      const keys = p.rows().map(row => row.idempotency_key)
+      expect(keys).length(4)
+      signal.online = true
+      const drain = async (): Promise<void> => {
+        p.clock.now += 120_000
+        p.client.wakeOutbox(true)
+        await p.client.drainOutbox()
+      }
+      await withSecureSource(undefined, async () => {
+        for (let i = 0; i < 3; i++) await drain()
+      })
+      expect(p.posts().map(call => call.key)).deep.equals([keys[0]])
+      expect(p.rows().map(row => row.state)).deep.equals([
+        'dead',
+        'pending',
+        'pending',
+        'pending'
+      ])
+      expect((await p.client.outboxSummary()).games.g1).deep.equals({
+        state: 'dead',
+        message: new SecureRandomUnavailable(null).message,
+        cause: 'noSource'
+      })
+      // The app opened again with a source, and the game tried again.
+      await p.client.retryGame('g1')
+      await drain()
+      const [first, again, ...rest] = p.posts()
+      expect([again.key, again.body]).deep.equals([first.key, first.body])
+      expect(rest.map(call => call.key)).deep.equals(keys.slice(1))
+      expect(p.rows()).deep.equals([])
+      for (const key of [lineupsKey('g1'), eventsKey('g1')])
+        expect(p.document(key)!.pending, key).equals(0)
+    })
   })
 
   it('never parks one phone’s own posts after an online lineup change, and still parks on another writer’s', async function () {
@@ -3255,14 +3457,25 @@ describe('the phone outbox', function () {
       p.sql("UPDATE outbox SET body = json_remove(body, '$.scoringBase')")
       p.sent.splice(0)
       online = true
-      p.client.wakeOutbox(true)
+      // With no source for the key nothing goes, and the game says so.
+      await withSecureSource(undefined, async () => {
+        p.client.wakeOutbox(true)
+        await p.client.drainOutbox()
+      })
+      expect(sentEvents(p)).deep.equals([])
+      expect(p.rows()[0]).deep.include({
+        state: 'dead',
+        idempotency_key: oldKey
+      })
+      await p.client.retryGame('g1')
       await p.client.drainOutbox()
       const first = sentEvents(p)[0]
       expect(first.key).not.equals(oldKey)
       expect(p.rows()[0].idempotency_key).equals(first.key)
       p.client.wakeOutbox(true)
       await p.client.drainOutbox()
-      expect(rebuilt).equals(1)
+      // Once with no source for its key, let go, and once when asked again.
+      expect(rebuilt).equals(2)
       expect(sentEvents(p)).length(2)
       expect(sentEvents(p)[1].key).equals(first.key)
       expect(sentEvents(p)[1].body).deep.equals(first.body)
@@ -5015,6 +5228,199 @@ describe('the phone outbox', function () {
       ).equals(555)
     })
 
+    describe('naming players the phone made only by the server’s ids', function () {
+      const ROSTERED = 555
+      const GUEST = 556
+
+      /** A phone that read the game and its roster, and has lost its signal. */
+      async function away(
+        refuse?: (sent: Sent) => Answer | undefined
+      ): Promise<{
+        p: ReturnType<typeof phone>
+        /** The signal back, and the queue sent as far as it goes. */
+        reconnect: () => Promise<void>
+      }> {
+        let online = false
+        const p = phone(
+          server(
+            {
+              '/games/g1': gameDoc,
+              '/games/g1/events': eventsDoc('g1', 'D0'),
+              '/games/g1/lineups': lineupsDoc('D0'),
+              '/teams/home/roster': homeRoster,
+              '/teams/home/roster?includeFullNames=true': homeRoster
+            },
+            sent => {
+              if (!online) return 'offline'
+              const refused = refuse?.(sent)
+              if (refused != null) return refused
+              if (sent.path === '/teams/home/roster-players')
+                return { status: 201, body: serverEntry(ROSTERED, 'Mookie') }
+              if (sent.path === '/games/g1/guest-players')
+                return { status: 201, body: serverEntry(GUEST, 'Babe') }
+              if (sent.path.startsWith('/games/g1/guest-players/'))
+                return { body: serverEntry(GUEST, 'George') }
+              if (sent.path === '/games/g1/unroster')
+                return { body: { away: [], home: [ROSTERED] } }
+              if (sent.path === '/games/g1/lineups')
+                return { body: lineupsDoc('D1') }
+              return { body: eventsDoc('g1', 'D1') }
+            }
+          )
+        )
+        await p.client.game('g1')
+        await p.client.gameEvents('g1')
+        await p.client.gameLineups('g1')
+        await p.client.roster('home')
+        await p.client.roster('home', { includeFullNames: true })
+        return {
+          p,
+          reconnect: async () => {
+            // The tries made with no signal end before it comes back.
+            await p.client.drainOutbox()
+            online = true
+            p.clock.now += 60_000
+            p.client.wakeOutbox(true)
+            for (let round = 0; round < 6; round++) {
+              await p.client.drainOutbox()
+              p.clock.now += 60_000
+            }
+          }
+        }
+      }
+
+      it('sends no request after the creates that holds an id the phone gave, in its body or its path (U1)', async function () {
+        const { p, reconnect } = await away()
+        const rostered = await p.client.createRosterPlayer(
+          'home',
+          newPlayer('Mookie'),
+          { background: true }
+        )
+        const guest = await p.client.createGuestPlayer(
+          'g1',
+          'home',
+          newPlayer('Babe'),
+          'home',
+          { background: true }
+        )
+        const ids = [rostered.gumboId!, guest.gumboId!]
+        await p.client.saveLineups('g1', lineupSave('D0', ids), {
+          background: true
+        })
+        await p.client.saveGameEvents('g1', {
+          plays: ids.map((id, index) => play(index + 1, id)),
+          remove: []
+        })
+        await p.client.setRostered(
+          'g1',
+          { side: 'home', userId: rostered.userId, rostered: false },
+          { background: true }
+        )
+        await p.client.drainOutbox()
+        const before = p.sent.length
+        await reconnect()
+        expect(p.rows()).deep.equals([])
+        const sent = p.sent.slice(before).filter(call => call.method !== 'GET')
+        const writes = sent.map(call => call.path)
+        for (const path of [
+          '/teams/home/roster-players',
+          '/games/g1/guest-players',
+          '/games/g1/lineups',
+          '/games/g1/events',
+          '/games/g1/unroster'
+        ])
+          expect(writes).includes(path)
+        for (const call of sent) {
+          const said = `${decodeURIComponent(call.path)} ${JSON.stringify(call.body)}`
+          for (const { gumboId, userId } of [rostered, guest]) {
+            expect(said).not.includes(String(gumboId))
+            expect(said).not.includes(userId)
+          }
+        }
+        const lineup = sent.find(call => call.path === '/games/g1/lineups')!
+        expect(
+          (lineup.body as SaveLineupsBody).players.map(each => each.gumboId)
+        ).deep.equals([ROSTERED, GUEST])
+        const off = sent.find(call => call.path === '/games/g1/unroster')!
+        expect(off.body).deep.include({ userId: userIdOfGumbo(ROSTERED) })
+      })
+
+      it('sends a game-only player’s corrected name to the server’s id for him, made while he waited and once he had landed (U2)', async function () {
+        const { p, reconnect } = await away()
+        const guest = await p.client.createGuestPlayer(
+          'g1',
+          'home',
+          newPlayer('Babe'),
+          'home',
+          { background: true }
+        )
+        const rename = async (firstName: string): Promise<void> => {
+          await p.client.renameGuestPlayer(
+            'g1',
+            guest.userId,
+            { firstName, lastName: 'Ruth' },
+            guest.gumboId
+          )
+        }
+        await rename('George')
+        expect(p.rows()).has.length(2)
+        await reconnect()
+        expect(p.rows()).deep.equals([])
+        // The screen still knows him by the phone's id.
+        await rename('Herman')
+        for (let round = 0; round < 3; round++) await p.client.drainOutbox()
+        expect(p.rows()).deep.equals([])
+        const renames = p.sent.filter(
+          call =>
+            call.path.startsWith('/games/g1/guest-players/') && call.key != null
+        )
+        const landed = `/games/g1/guest-players/${userIdOfGumbo(GUEST)}`
+        const names = renames.map(call => [
+          call.path,
+          (call.body as { firstName: string }).firstName
+        ])
+        // Those made with no signal never left the phone.
+        expect(names.slice(-2)).deep.equals([
+          [landed, 'George'],
+          [landed, 'Herman']
+        ])
+      })
+
+      it('keeps a corrected name waiting behind the create it names while the server cannot take that', async function () {
+        let down = true
+        const { p, reconnect } = await away(sent =>
+          down && sent.path === '/games/g1/guest-players'
+            ? refusal(503, 'unavailable', 'Restarting')
+            : undefined
+        )
+        const guest = await p.client.createGuestPlayer(
+          'g1',
+          'home',
+          newPlayer('Babe'),
+          'home',
+          { background: true }
+        )
+        await p.client.renameGuestPlayer(
+          'g1',
+          guest.userId,
+          { firstName: 'George', lastName: 'Ruth' },
+          guest.gumboId
+        )
+        const from = p.sent.length
+        await reconnect()
+        expect(p.rows()).has.length(2)
+        down = false
+        await reconnect()
+        expect(p.rows()).deep.equals([])
+        expect(
+          p.sent
+            .slice(from)
+            .filter(call => call.method === 'PUT')
+            .map(call => call.path)
+        ).deep.equals([`/games/g1/guest-players/${userIdOfGumbo(GUEST)}`])
+      })
+    })
+
     it('adds somebody who exists with the name the search gave, and lands him after the store is opened again', async function () {
       const p = phone(
         server(
@@ -5398,87 +5804,105 @@ describe('the phone outbox', function () {
       ])
     })
 
-    it('gives a placeholder the queued lineup save and live post that name somebody whose add waits on approval, and sends them after it', async function () {
-      let online = false
-      const p = phone(async sent => {
-        if (sent.method === 'GET') {
-          const reads: Record<string, unknown> = {
-            '/games/g1': gameDoc,
-            '/games/g1/events': eventsDoc('g1', 'D0'),
-            '/games/g1/lineups': lineupsDoc('D0'),
-            '/teams/home/roster': homeRoster,
-            '/teams/home/roster?includeFullNames=true': homeRoster
+    for (const source of [true, false])
+      it(`gives a placeholder the queued lineup save and live post that name somebody whose add waits on approval, and sends them after it${source ? '' : ', once the phone has a secure source for him'}`, async function () {
+        let online = false
+        const p = phone(async sent => {
+          if (sent.method === 'GET') {
+            const reads: Record<string, unknown> = {
+              '/games/g1': gameDoc,
+              '/games/g1/events': eventsDoc('g1', 'D0'),
+              '/games/g1/lineups': lineupsDoc('D0'),
+              '/teams/home/roster': homeRoster,
+              '/teams/home/roster?includeFullNames=true': homeRoster
+            }
+            return sent.path in reads
+              ? { body: reads[sent.path], revision: '5' }
+              : refusal(404, 'notFound', 'Not found')
           }
-          return sent.path in reads
-            ? { body: reads[sent.path], revision: '5' }
-            : refusal(404, 'notFound', 'Not found')
+          if (!online) return 'offline'
+          if (sent.path === '/teams/home/roster-players')
+            return { status: 202, body: { pending: { requestId: 'req_1' } } }
+          if (sent.path === '/games/g1/guest-players')
+            return { status: 201, body: serverEntry(556, 'Placeholder') }
+          if (sent.path === '/games/g1/lineups')
+            return { body: lineupsDoc('D1') }
+          return { body: eventsDoc('g1', 'D1') }
+        })
+        await p.client.game('g1')
+        await p.client.gameEvents('g1')
+        await p.client.gameLineups('g1')
+        await p.client.roster('home')
+        await p.client.roster('home', { includeFullNames: true })
+        const notices: OutboxNotice[] = []
+        p.client.subscribeOutboxNotices(notice => notices.push(notice))
+        const userId = userIdOfGumbo(777)
+        const answer = await p.client.addExistingRosterPlayer(
+          'home',
+          { userId, jersey: '12', positions: [] },
+          { background: true, deviceNames: { [userId]: 'Mookie B' } }
+        )
+        const localId = (answer as { entry: { gumboId: number } }).entry.gumboId
+        // He is put in the lineup and bats, both still on the phone.
+        const save = lineupSave('D0', [localId])
+        save.players[0].fullName = 'Mookie Betts'
+        await p.client.saveLineups('g1', save, { background: true })
+        await p.client.saveGameEvents('g1', {
+          plays: [play(1, localId)],
+          remove: []
+        })
+        await p.client.drainOutbox()
+        online = true
+        p.clock.now += 60_000
+        if (!source) {
+          await withSecureSource(undefined, async () => {
+            p.client.wakeOutbox(true)
+            for (let round = 0; round < 4; round++) await p.client.drainOutbox()
+          })
+          // The team's add stops, and the game that names him behind it.
+          const why = {
+            message: new SecureRandomUnavailable(null).message,
+            cause: 'noSource'
+          }
+          const { games, teams } = await p.client.outboxSummary()
+          expect(teams).deep.equals({ home: { state: 'dead', ...why } })
+          expect(games).deep.equals({ g1: { state: 'parked', ...why } })
+          expect(p.rows()).length(3)
+          await p.client.retryTeam('home')
         }
-        if (!online) return 'offline'
-        if (sent.path === '/teams/home/roster-players')
-          return { status: 202, body: { pending: { requestId: 'req_1' } } }
-        if (sent.path === '/games/g1/guest-players')
-          return { status: 201, body: serverEntry(556, 'Placeholder') }
-        if (sent.path === '/games/g1/lineups') return { body: lineupsDoc('D1') }
-        return { body: eventsDoc('g1', 'D1') }
+        p.client.wakeOutbox(true)
+        for (let round = 0; round < 4; round++) await p.client.drainOutbox()
+        // Everything scored went, after the placeholder was made.
+        expect(p.rows()).deep.equals([])
+        const sent = p.sent.filter(
+          call =>
+            call.method === 'POST' && call.path !== '/teams/home/roster-players'
+        )
+        expect(sent.map(call => call.path)).deep.equals([
+          '/games/g1/guest-players',
+          '/games/g1/lineups',
+          '/games/g1/events'
+        ])
+        expect(sent[0].body).deep.include({
+          side: 'home',
+          firstName: 'HAWKS',
+          lastName: 'A'
+        })
+        const lineup = sent[1].body as SaveLineupsBody
+        expect(lineup.players[0]).deep.include({
+          gumboId: 556,
+          fullName: 'HAWKS A'
+        })
+        expect(
+          (sent[2].body as { plays: GumboPlay[] }).plays[0].matchup?.batter?.id
+        ).equals(556)
+        for (const call of sent)
+          expect(JSON.stringify(call.body)).not.match(/Mookie|Betts/)
+        expect((await p.client.outboxSummary()).games).deep.equals({})
+        expect(notices.filter(notice => !notice.reconcileScoring)).deep.equals([
+          { gameId: 'g1', message: STAND_IN_MESSAGE, reread: true }
+        ])
       })
-      await p.client.game('g1')
-      await p.client.gameEvents('g1')
-      await p.client.gameLineups('g1')
-      await p.client.roster('home')
-      await p.client.roster('home', { includeFullNames: true })
-      const notices: OutboxNotice[] = []
-      p.client.subscribeOutboxNotices(notice => notices.push(notice))
-      const userId = userIdOfGumbo(777)
-      const answer = await p.client.addExistingRosterPlayer(
-        'home',
-        { userId, jersey: '12', positions: [] },
-        { background: true, deviceNames: { [userId]: 'Mookie B' } }
-      )
-      const localId = (answer as { entry: { gumboId: number } }).entry.gumboId
-      // He is put in the lineup and bats, both still on the phone.
-      const save = lineupSave('D0', [localId])
-      save.players[0].fullName = 'Mookie Betts'
-      await p.client.saveLineups('g1', save, { background: true })
-      await p.client.saveGameEvents('g1', {
-        plays: [play(1, localId)],
-        remove: []
-      })
-      await p.client.drainOutbox()
-      online = true
-      p.clock.now += 60_000
-      p.client.wakeOutbox(true)
-      for (let round = 0; round < 4; round++) await p.client.drainOutbox()
-      // Everything scored went, after the placeholder was made.
-      expect(p.rows()).deep.equals([])
-      const sent = p.sent.filter(
-        call =>
-          call.method === 'POST' && call.path !== '/teams/home/roster-players'
-      )
-      expect(sent.map(call => call.path)).deep.equals([
-        '/games/g1/guest-players',
-        '/games/g1/lineups',
-        '/games/g1/events'
-      ])
-      expect(sent[0].body).deep.include({
-        side: 'home',
-        firstName: 'HAWKS',
-        lastName: 'A'
-      })
-      const lineup = sent[1].body as SaveLineupsBody
-      expect(lineup.players[0]).deep.include({
-        gumboId: 556,
-        fullName: 'HAWKS A'
-      })
-      expect(
-        (sent[2].body as { plays: GumboPlay[] }).plays[0].matchup?.batter?.id
-      ).equals(556)
-      for (const call of sent)
-        expect(JSON.stringify(call.body)).not.match(/Mookie|Betts/)
-      expect((await p.client.outboxSummary()).games).deep.equals({})
-      expect(notices.filter(notice => !notice.reconcileScoring)).deep.equals([
-        { gameId: 'g1', message: STAND_IN_MESSAGE, reread: true }
-      ])
-    })
 
     it('gives a placeholder the kept log naming somebody whose add waits on approval, on a save that does not name him, and rebuilds from it with the server’s ids', async function () {
       let online = false
@@ -8488,6 +8912,38 @@ describe('the phone outbox', function () {
       ])
     })
 
+    it('sends the saves that went together once with no secure source to land them, and together again under their key when asked', async function () {
+      const s = scoringServer()
+      const p = phone(s.handler)
+      await p.client.gameLineups('g1')
+      const [k1, k2] = await offline(p, s, 2)
+      await p.client.saveLineups('g1', lineupSave('D0'))
+      await pitch(p, 3)
+      const [, , k3, k4] = keysOf(p)
+      const sent = p.posts().length
+      await withSecureSource(undefined, async () => {
+        for (let i = 0; i < 3; i++) {
+          p.clock.now += 120_000
+          await reconnect(p, s)
+        }
+      })
+      const merged = `m-${k1}-${k2}`
+      expect(keysSent(p, sent)).deep.equals([merged])
+      expect(p.rows().map(row => row.state)).deep.equals([
+        'dead',
+        'pending',
+        'pending',
+        'pending'
+      ])
+      await p.client.retryGame('g1')
+      await reconnect(p, s)
+      expect(keysSent(p, sent)).deep.equals([merged, merged, k3, k4])
+      expect(p.posts()[sent + 1].body).deep.equals(p.posts()[sent].body)
+      expect(p.rows()).deep.equals([])
+      expect(s.game('g1').mutation).deep.equals(mutationOf(3))
+      expect([...s.game('g1').plays.keys()]).deep.equals([0, 1, 2, 3])
+    })
+
     it('lands the first save the server already holds, then sends the rest together on it', async function () {
       const s = scoringServer()
       const p = phone(s.handler)
@@ -9089,6 +9545,164 @@ describe('the phone outbox', function () {
       expect(p.rows()).deep.equals([])
       expect(held.scoringMutation).deep.equals(session.observedScoringMutation)
     })
+
+    /**
+     * A real session's lineup save, refused as stale: a coach's lineup came
+     * first. The phone's own swap is queued behind it. `direct`: the save
+     * was out at once, and answered only once the swap was queued.
+     */
+    async function staleBehindSwap(direct: boolean): Promise<{
+      p: ReturnType<typeof phone>
+      saved: () => Promise<unknown>
+      swapped: () => boolean
+      drain: () => Promise<void>
+      letGo: () => Promise<void>
+    }> {
+      const teams = {
+        away: { id: gameFixture.awayTeamId, name: gameFixture.awayTeamName },
+        home: { id: gameFixture.homeTeamId, name: gameFixture.homeTeamName }
+      }
+      let online = direct
+      let digest = 'D0'
+      let swapped = false
+      let answer!: () => void
+      const gate = new Promise<void>(resolve => {
+        answer = resolve
+      })
+      const events = (): Record<string, unknown> => ({
+        plays: [],
+        currentPlay: null,
+        playsDigest: 'plays-0',
+        lineupsDigest: digest,
+        generation: 1,
+        scoringMutation: null
+      })
+      const p = phone(async sent => {
+        if (sent.method === 'GET') {
+          if (sent.path === '/games/g1')
+            return { body: { ...gameFixture, generation: 1 } }
+          if (sent.path === '/games/g1/events') return { body: events() }
+          if (sent.path === '/games/g1/lineups')
+            return {
+              body: {
+                away: side('away'),
+                home: side('home'),
+                digest,
+                generation: 1
+              }
+            }
+          return refusal(404, 'notFound', 'Not found')
+        }
+        if (!online) return 'offline'
+        if (sent.path === '/games/g1/swap-sides') {
+          swapped = true
+          return {
+            body: {
+              homeTeamId: gameFixture.awayTeamId,
+              awayTeamId: gameFixture.homeTeamId,
+              generation: 2,
+              reset: { atBats: 0, innings: 0 }
+            }
+          }
+        }
+        if (direct) await gate
+        digest = 'D1'
+        return (sent.body as SaveChange).lineupsBase === digest
+          ? { body: events() }
+          : refusal(409, 'conflict', 'Somebody else changed the lineups', {
+              stale: true
+            })
+      })
+      await p.client.game('g1')
+      await p.client.gameLineups('g1')
+      await p.client.gameEvents('g1')
+      let saved: Promise<unknown> | undefined
+      const session = await ScoringSession.open(
+        {
+          load: async id => await p.client.gameEvents(id),
+          save: async (id, change) => {
+            const saving = p.client.saveGameEvents(id, change)
+            saved = saving.then(
+              () => 'answered by the phone',
+              (error: unknown) => error
+            )
+            return await saving
+          }
+        },
+        'g1',
+        { gamePk: 'g1', teams, setup: setupOf(scoringSession(gameFixture)) },
+        { setTimer: () => null, clearTimer: () => undefined }
+      )
+      expect(
+        session.apply({
+          type: 'lineup',
+          kind: 'roster',
+          setup: setupOf(session.state),
+          confirmed: ['away', 'home']
+        }).problems
+      ).deep.equals([])
+      const flushed = session.flush()
+      if (direct) await until(() => p.posts().length === 1)
+      else await flushed
+      await p.client.queueSwap('g1', 'reset')
+      expect(p.rows()).length(2)
+      const drain = async (): Promise<void> => {
+        p.clock.now += 120_000
+        p.client.wakeOutbox(true)
+        await p.client.drainOutbox()
+      }
+      return {
+        p,
+        saved: async () => await saved,
+        swapped: () => swapped,
+        drain,
+        letGo: async () => {
+          online = true
+          answer()
+          await flushed
+        }
+      }
+    }
+
+    for (const direct of [false, true])
+      it(`stops a save ${direct ? 'sent at once' : 'the drain sent'} whose lineup cannot be rebuilt with no secure source, says so, and keeps the swap behind it: both land when asked again`, async function () {
+        const { p, saved, swapped, drain, letGo } =
+          await staleBehindSwap(direct)
+        const before = p.posts().length
+        const [save, swap] = p.rows()
+        await withSecureSource(undefined, async () => {
+          await letGo()
+          for (let i = 0; i < 3; i++) await drain()
+        })
+        // One send of the save, and none of the swap.
+        const sends = p.posts().slice(direct ? 0 : before)
+        expect(sends.map(call => call.key)).deep.equals([save.idempotency_key])
+        expect(swapped()).equals(false)
+        expect(await saved()).equals('answered by the phone')
+        expect(
+          p
+            .rows()
+            .map(row => [row.id, row.state, row.idempotency_key, row.body])
+        ).deep.equals([
+          [save.id, 'dead', save.idempotency_key, save.body],
+          [swap.id, 'pending', swap.idempotency_key, swap.body]
+        ])
+        expect((await p.client.outboxSummary()).games.g1).deep.equals({
+          state: 'dead',
+          message: new SecureRandomUnavailable(null).message,
+          cause: 'noSource'
+        })
+        // With a source: refused again, rebuilt on the coach's lineup, sent
+        // under a key of its own, and the swap after it.
+        await p.client.retryGame('g1')
+        await drain()
+        expect(p.rows()).deep.equals([])
+        expect(swapped()).equals(true)
+        const [, again, rebuilt] = p.posts().slice(direct ? 0 : before)
+        expect(again.key).equals(save.idempotency_key)
+        expect(rebuilt.key).not.equals(save.idempotency_key)
+        expect((rebuilt.body as SaveChange).lineupsBase).equals('D1')
+      })
 
     it('tells the scoring the head of a run carried was rejected', async function () {
       const s = scoringServer()

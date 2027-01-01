@@ -105,11 +105,14 @@ interface Practice {
 
 /** The scoring screen over a new practice game. */
 async function practise({
+  app = APP,
   away = PLACEHOLDER_AWAY,
   dictation = false,
   found = [],
   within = scoring => scoring
 }: {
+  /** The app's own client, which practice is opened from. */
+  app?: ConstructorParameters<typeof PracticeClient>[0]
   away?: PracticeTeam
   dictation?: boolean
   found?: RosterCandidate[]
@@ -119,7 +122,7 @@ async function practise({
   const asked: string[] = []
   let exits = 0
   let session: ScoringSession | undefined
-  const client = new PracticeClient(APP, away, PLACEHOLDER_HOME, {
+  const client = new PracticeClient(app, away, PLACEHOLDER_HOME, {
     fetch: async (request, init) => {
       const { pathname } = new URL(request as string)
       asked.push(`${init?.method ?? 'GET'} ${pathname}`)
@@ -383,6 +386,80 @@ describe('Practice Scoring on the scoring screen', function () {
     }
     expect(drawn(ids[0])).equals('Player Number0 #60')
     expect(drawn(ids[4])).equals('Player Number4 #64')
+  })
+
+  it('moves, edits and takes out whoever was added to a team, and sends nothing of them', async function () {
+    const sent: string[] = []
+    const app = testCachingClient({
+      baseUrl: APP.baseUrl,
+      fetch: async request => {
+        sent.push(request as string)
+        return new Response('{}', { status: 404 })
+      }
+    })
+    const { state, asked } = await practise({ app, away: REAL })
+    const agent = FREE_AGENTS[0].shortName
+    const roster = async (tab: string): Promise<void> => {
+      await menu('Set Team Rosters')
+      await click('Away Team')
+      await click(tab)
+    }
+    const order = (): string[] =>
+      state().liveData.boxscore.teams.away.battingOrder.map(
+        id => state().gameData.players[id].fullName
+      )
+    await roster('Roster')
+    await click('Create Player')
+    await input('First Name', 'Ichiro')
+    await input('Last Name', 'Suzuki')
+    await input('Jersey Number', '51')
+    await click('Create Player')
+    await click('Add Existing Player')
+    await wait(400)
+    await press(starting(`Choose ${agent}`), agent)
+    await click('Add to Roster')
+
+    // Each opens at once, before the rosters are saved.
+    expect(text()).not.includes(lstrings.scoring_roster_edit_unavailable)
+    await press(starting(`${agent}, `), agent)
+    expect(node('Save Player')).not.equals(null)
+    await click('Cancel')
+    await press(starting('Ichiro Suzuki, '), 'Ichiro Suzuki')
+    await input('Jersey Number', '15')
+    await click('Save Player')
+    await click('Lineup')
+    await click('Add Ichiro Suzuki to Lineup')
+    await click(`Add ${agent} to Lineup`)
+    await click('Save Rosters')
+    expect(order()).deep.equals(['Ichiro Suzuki', agent])
+    expect(playerNamed(state(), 'Ichiro Suzuki')?.jersey).equals('15')
+
+    await roster('Lineup')
+    for (const key of ['Enter', 'ArrowUp', 'Enter'])
+      await step(() => {
+        node(`Reorder ${agent}`)!.dispatchEvent(
+          new window.KeyboardEvent('keydown', { key, bubbles: true })
+        )
+      })
+    await click('Save Rosters')
+    expect(order()).deep.equals([agent, 'Ichiro Suzuki'])
+
+    await roster('Lineup')
+    await click('Remove Ichiro Suzuki')
+    await click('Save Rosters')
+    expect(order()).deep.equals([agent])
+
+    // The search of a real team, and whether the server takes dictation.
+    expect(['GET /api/v1/health', 'GET /api/v1/users']).to.include.members(
+      asked
+    )
+    expect(sent).deep.equals([])
+    const { count, chains, teams } = await app.outboxSummary()
+    expect({ count, chains, teams }).deep.equals({
+      count: 0,
+      chains: {},
+      teams: {}
+    })
   })
 
   it('leaves at once with no plays, and asks once for each run of plays', async function () {

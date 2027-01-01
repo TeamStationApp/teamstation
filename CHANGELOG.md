@@ -6,6 +6,8 @@
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
+- changed: Coach Game says what is unsent, changed elsewhere or offline over the team's name, and what failed in a notice, so the roster no longer moves down
+- changed: the team's name fades in as Coach Game opens, and stays while the game is read again
 - changed: Add People eases what changes as you use it: the accounts found, those chosen, the messages, the roles Admin turns on and the buttons under them
 - changed: While scoring, the prompt over the field fades in and out, and eases to its new words and size
 - changed: While scoring, Done eases between dim and lit; on the phones so do the pitch, More and Ball in Play buttons
@@ -22,7 +24,14 @@
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost
 - fixed: On an Android phone with a hardware keyboard, tapping the field you are already typing in has the page follow the cursor again, as it did before the page was touched
 - fixed: On an Android phone with a hardware keyboard, moving quickly from one button to the next keeps the last one in sight, instead of letting the page scroll past it
+- fixed: Coach Game's notice that a player was added waits while a sheet covers it
+- fixed: tapping a player just created on a game's rosters opens their settings, instead of saying the profile is not available
+- fixed: correcting the name of a game-only player made without a signal is saved
+- fixed: Coach Game's plan counts a player just created on a game's rosters as the same player in the team's other games that day
+- fixed: a notice on the scoring screen is no longer shrunk too small to read on Android, and follows the phone's text size
+- fixed: on an iPhone, Coach Game's notice that a player was added no longer touches the line over the buttons
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
+- fixed: The ids the app makes for new players, waiting changes and city searches come from the system's secure random source
 - fixed: In the Android app, the names on the field's nameplates draw whole, instead of losing the bottom of letters such as g and y
 - fixed: Tests: the people search test passes in any year, instead of failing once 2026 is over
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit

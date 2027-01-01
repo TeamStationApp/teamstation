@@ -34,6 +34,11 @@ import {
   type StoredGame
 } from '../../common/scoring/session'
 import { swappedDocuments } from '../../common/scoring/swapDocuments'
+import {
+  secureRandomBytes,
+  SecureRandomUnavailable
+} from '../../common/secureRandom'
+import { NO_SECURE_SOURCE_MESSAGE } from '../../common/secureRandomSource'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   type CacheTransaction,
@@ -487,9 +492,10 @@ export interface HeldChain {
   /**
    * `player`: parked behind a player it names whose create the server
    * refused, or the phone gave up; `message` is why. A park with no cause is
-   * a stale lineup.
+   * a stale lineup. `noSource`: stopped by this phone, which had no secure
+   * source for an id; the server refused nothing.
    */
-  cause?: 'player'
+  cause?: 'player' | 'noSource'
 }
 
 /** What the shell shows of the queue. */
@@ -1808,9 +1814,12 @@ export class Outbox {
       const held: HeldChain = {
         state: row.state as HeldChain['state'],
         message: row.message,
-        ...(row.state === 'parked' && row.dependsOn.some(blocks)
-          ? { cause: 'player' as const }
-          : {})
+        // First: a game parked behind a stopped team's add has its words too.
+        ...(row.message === NO_SECURE_SOURCE_MESSAGE
+          ? { cause: 'noSource' as const }
+          : row.state === 'parked' && row.dependsOn.some(blocks)
+            ? { cause: 'player' as const }
+            : {})
       }
       const [kind, id] = [row.chain.slice(0, 5), row.chain.slice(5)]
       if (kind === 'game:') summary.games[id] = held
@@ -1841,6 +1850,11 @@ export class Outbox {
     })
   }
 
+  /** The file has opened with players this phone made: its listeners hear. */
+  playersOpened(): void {
+    this.notify()
+  }
+
   private notify(): void {
     if (this.listeners.size === 0) return
     this.summary().then(
@@ -1852,7 +1866,7 @@ export class Outbox {
   }
 
   private makeId(): string {
-    return [...randomBytes(16)]
+    return [...secureRandomBytes(16)]
       .map(byte => byte.toString(16).padStart(2, '0'))
       .join('')
   }
@@ -1916,7 +1930,7 @@ export class Outbox {
           idempotencyKey: key,
           chain,
           method,
-          path: call.path,
+          path: await this.sentPath(tx, call),
           body: JSON.stringify(body),
           names: namesOf(call),
           lineupRecovery:
@@ -1960,7 +1974,7 @@ export class Outbox {
           settle
         }
       })
-    } catch {
+    } catch (error: unknown) {
       if (reserving != null) {
         this.direct.delete(reserving.rowId)
         this.ahead.delete(reserving.rowId)
@@ -1968,6 +1982,9 @@ export class Outbox {
         this.directSends.delete(chain)
         reserving.settle()
       }
+      // With no id to give it, the write would go ahead of those queued
+      // before it, under no key: whoever made it is told instead.
+      if (error instanceof SecureRandomUnavailable) throw error
       // A file that cannot be read queues nothing: the call is sent as is.
       return await this.options.send(
         method,
@@ -2050,7 +2067,7 @@ export class Outbox {
     try {
       sent = this.options.send(
         method,
-        call.path,
+        row.path,
         sentBody(call, body),
         key,
         request.signal
@@ -2219,7 +2236,9 @@ export class Outbox {
         this.failed(outcome, chain)
       return this.queued(ahead.answer, error)
     }
-    await this.settle(store, row, call, body, outcome)
+    await this.settle(store, row, call, body, outcome).catch(
+      async (caught: unknown) => await this.stopped(store, row, caught)
+    )
     this.notify()
     this.wake(true)
     if (outcome.kind === 'park') return ahead.answer
@@ -3034,6 +3053,21 @@ export class Outbox {
     // A lineup save names a base, empty or not; a live post may name none.
     if (digest == null) return field === 'base' ? { ...rest, base: '' } : rest
     return { ...rest, [field]: digest }
+  }
+
+  /**
+   * The path `call` is sent to: a game-only player's rename names him in it,
+   * by the server's id once his create has landed.
+   */
+  private async sentPath(
+    tx: CacheTransaction,
+    call: QueuedCall
+  ): Promise<string> {
+    if (call.kind !== 'guestRename') return call.path
+    const userId = withServerIds(call.userId, await this.landedIds(tx))
+    return userId === call.userId
+      ? call.path
+      : `/games/${encodeURIComponent(call.gameId)}/guest-players/${encodeURIComponent(String(userId))}`
   }
 
   /**
@@ -3892,6 +3926,8 @@ export class Outbox {
     /** The key a run is sent under. */
     key?: string
     call?: QueuedCall
+    /** Where it goes (`sentPath`). */
+    path?: string
     body?: unknown
     changed: boolean
     leaseEnds?: number
@@ -4094,7 +4130,13 @@ export class Outbox {
     })
     this.drainSend = { chain: row.chain, done, end }
     if (run.length === 1)
-      return { row, call, body: onTheWire(call, JSON.parse(text)), changed }
+      return {
+        row,
+        call,
+        path: await this.sentPath(tx, call),
+        body: onTheWire(call, JSON.parse(text)),
+        changed
+      }
     const together = mergeRun(run)
     return {
       row,
@@ -4197,6 +4239,8 @@ export class Outbox {
           .catch(() => undefined)
         return
       }
+      const stopped = async (error: unknown): Promise<boolean> =>
+        await this.stopped(store, row, error, run)
       // A save of plays an older build folded goes as this build folds it
       // where its game kept a log, and as it was queued only where that
       // build folded the game as this one does.
@@ -4204,7 +4248,9 @@ export class Outbox {
         call.kind === 'events' &&
         ((row.foldVersion ?? 0) < FOLD_VERSION || missingScoringBase(row))
       ) {
-        const go = await this.judgeOlder(store, row, call, verdicts)
+        const go = await this.judgeOlder(store, row, call, verdicts).catch(
+          stopped
+        )
         this.notify()
         if (!go) return
         continue
@@ -4214,7 +4260,7 @@ export class Outbox {
       try {
         const sent = this.options.send(
           methodOf(call),
-          row.path,
+          picked.path ?? row.path,
           sentBody(call, picked.body),
           key,
           request.signal
@@ -4240,10 +4286,11 @@ export class Outbox {
           .catch(() => undefined)
         continue
       }
-      const go =
+      const go = await (
         run.length > 1
-          ? await this.settleRun(store, run, key, call, picked.body, outcome)
-          : await this.settle(store, row, call, picked.body, outcome)
+          ? this.settleRun(store, run, key, call, picked.body, outcome)
+          : this.settle(store, row, call, picked.body, outcome)
+      ).catch(stopped)
       // Answered under its key, the row's own send says what the server did.
       if (outcome.kind !== 'retry') {
         this.released.delete(key)
@@ -4569,6 +4616,28 @@ export class Outbox {
     })
   }
 
+  /**
+   * What a send comes to may need a new id. With no secure source for it
+   * the chain stops at `row` as one refused does, and says why, instead of
+   * the same send going out each time its lease ends. Every row of `run`,
+   * sent together, keeps its key and body: tried again, the server answers
+   * it as it did. Any other `error` is thrown on.
+   */
+  private async stopped(
+    store: DocumentStore,
+    row: OutboxRow,
+    error: unknown,
+    run: OutboxRow[] = [row]
+  ): Promise<boolean> {
+    if (!(error instanceof SecureRandomUnavailable)) throw error
+    await store.atomically(async tx => {
+      for (const sent of run)
+        await tx.update(sent.id, { state: 'pending', leaseUntil: null })
+      await tx.update(row.id, { state: 'dead', message: error.message })
+    })
+    return true
+  }
+
   /** Records what a send came to. Whether the drain goes on. */
   private async settle(
     store: DocumentStore,
@@ -4636,6 +4705,8 @@ export class Outbox {
         try {
           if (await this.recoverLineup(store, row, call, sent)) return true
         } catch (error) {
+          // No source for the rebuilt save's key: not a lineup to park over.
+          if (error instanceof SecureRandomUnavailable) throw error
           const failed = outcomeOf(error, call)
           if (failed.kind === 'retry' || failed.kind === 'auth')
             return await this.settle(store, row, call, sent, failed)
@@ -4825,25 +4896,9 @@ export class Outbox {
   }
 }
 
-/**
- * Random bytes: the platform's, or on Hermes without a crypto polyfill,
- * `Math.random`'s. A key only has to differ from this phone's others.
- */
-function randomBytes(length: number): Uint8Array {
-  const bytes = new Uint8Array(length)
-  const crypto = (
-    globalThis as {
-      crypto?: { getRandomValues?: (array: Uint8Array) => Uint8Array }
-    }
-  ).crypto
-  if (crypto?.getRandomValues != null) return crypto.getRandomValues(bytes)
-  for (let i = 0; i < length; i++) bytes[i] = Math.floor(Math.random() * 256)
-  return bytes
-}
-
 /** A positive safe integer, as a gumbo id is. */
 function randomGumboId(): number {
-  const bytes = randomBytes(7)
+  const bytes = secureRandomBytes(7)
   // 53 bits: the high byte keeps five.
   let value = bytes[0] & 0x1f
   for (let i = 1; i < 7; i++) value = value * 256 + bytes[i]
