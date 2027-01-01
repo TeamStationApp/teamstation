@@ -5185,6 +5185,7 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
         landing = setTimeout(() => {
           tile.readyState = 4
           tile.seeking = false
+          tile.emit('seeked')
         }, ms)
       }
     })
@@ -5403,6 +5404,56 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     expect(sent.length, 'sent once').equals(2)
     expect(tiles.A.currentTime - tiles.B.currentTime).lessThan(0.2)
   })
+
+  for (const [loadsMs, leadSec] of [
+    [1000, JOIN_LEAD_SEC],
+    [20_000, JOIN_LEAD_SEC * 4]
+  ]) {
+    it(
+      `joins a tile again at the next look, ${leadSec} s ahead, when its join's timer ran a minute late and it had loaded in ${loadsMs} ms (U24a)`,
+      steadily(async function () {
+        // A join's timer, held as a browser holds a hidden page's.
+        let asleep = false
+        const own = globalThis.setInterval
+        const scope = globalThis as unknown as {
+          setInterval: (run: () => void, ms: number) => unknown
+        }
+        scope.setInterval = (run, ms) =>
+          own(
+            ms === 30
+              ? () => {
+                  if (!asleep) run()
+                }
+              : run,
+            ms
+          )
+        try {
+          const { tiles } = await grid({}, {}, full)
+          playOn(tiles)
+          await ticks(1)
+          const sent = seekTakes(tiles.B, loadsMs)
+          playing = true
+          tiles.B.currentTime = tiles.A.currentTime - 60 - 3
+          playing = false
+          asleep = true
+          await until(() => tiles.B.paused, 1500)
+          expect(sent.length, 'joined').equals(1)
+          await wait(58_000)
+          asleep = false
+          await until(() => !tiles.B.paused, 200)
+          expect(tiles.B.paused, 'started').equals(false)
+          const behind = tiles.A.currentTime - 60 - tiles.B.currentTime
+          expect(behind).greaterThan(50)
+          expect(sent.length).equals(1)
+          await until(() => sent.length > 1, 1500)
+          expect(sent.length, 'joined at the next look').equals(2)
+          expect(sent[1] - (tiles.A.currentTime - 60)).closeTo(leadSec, 0.1)
+        } finally {
+          scope.setInterval = own
+        }
+      })
+    )
+  }
 
   it('puts a tile still joining back on the moment as slow motion begins (U25)', async function () {
     this.timeout(12_000)

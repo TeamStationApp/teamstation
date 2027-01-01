@@ -322,6 +322,17 @@ function runningNow(element: TileHandle): boolean {
  */
 const START_LEAD_MS = 150
 
+/**
+ * The longest lead a join the game passed is sent ahead again by, for a tile
+ * usually sent `usualSec` ahead.
+ */
+function longestLead(usualSec: number): number {
+  return Math.max(JOIN_LEAD_SEC * 4, usualSec)
+}
+
+/** What a player says as it gets ready where it was sent. */
+const READY_EVENTS = ['seeked', 'canplay'] as const
+
 /** How long the bar stays up after the last touch of it. */
 const BAR_HIDE_MS = CARD_HIDE_MS
 
@@ -919,11 +930,15 @@ export function useMultiCam(
   }
   /** Tiles held on a picture just ahead of the moment, until it arrives. */
   const joining = useRef(new Map<string, ReturnType<typeof setInterval>>())
+  /** Ends the listening for a joining tile's player to be ready. */
+  const unlisten = useRef(new Map<string, () => void>())
   const stopJoining = (id?: string): void => {
     for (const [key, timer] of joining.current) {
       if (id != null && key !== id) continue
       clearInterval(timer)
       joining.current.delete(key)
+      unlisten.current.get(key)?.()
+      unlisten.current.delete(key)
     }
   }
   useEffect(
@@ -1458,6 +1473,15 @@ export function useMultiCam(
     noteTile(element, 'seek:join')
     seekedAt.current.set(video.id, Date.now() + lead * 1000)
     const begun = Date.now()
+    // When its player was first ready there, by its own word: a browser may
+    // run a hidden page's timers once a minute, and this join's look with
+    // them, long after the tile had loaded.
+    let readyAt: number | null = null
+    const noteReady = (): boolean => {
+      const ready = element.seeking !== true && element.readyState >= 3
+      if (ready) readyAt ??= Date.now()
+      return ready
+    }
     if (refilling.current.has(video.id)) {
       refilling.current.set(video.id, {
         emptyAt: begun,
@@ -1469,7 +1493,10 @@ export function useMultiCam(
       stopJoining(video.id)
       refilling.current.delete(video.id)
       if (passedSec > NUDGE_MAX_SEC) {
-        slowJoins.current.set(video.id, (Date.now() - begun) / 1000)
+        slowJoins.current.set(
+          video.id,
+          ((readyAt ?? Date.now()) - begun) / 1000
+        )
       } else slowJoins.current.delete(video.id)
       seekedAt.current.set(video.id, Date.now())
       const go =
@@ -1491,7 +1518,7 @@ export function useMultiCam(
         // fast as the game, never reached, and the watchdog leaves a joining
         // tile to its join: it ran that far ahead for good.
         if (!element.paused) holdPaused(element, 'join_wait')
-        const playerReady = element.seeking !== true && element.readyState >= 3
+        const playerReady = noteReady()
         // A tile that ran dry has its refill timed from its player's ready
         // here, while it waits for the game.
         const full = refillDone(video.id, playerReady, Date.now())
@@ -1551,7 +1578,7 @@ export function useMultiCam(
         // what it was cut to: each try is a seek to wait for.
         const further = Math.min(
           Math.max(lead * 2, leadSec),
-          Math.max(JOIN_LEAD_SEC * 4, joinLead(video.id, element))
+          longestLead(joinLead(video.id, element))
         )
         const nowSec = secondsAt(video, now)
         const room =
@@ -1579,6 +1606,11 @@ export function useMultiCam(
         if (element.buffered == null) seekedAt.current.set(video.id, Date.now())
       }, JOIN_POLL_MS)
     )
+    for (const event of READY_EVENTS) element.addEventListener(event, noteReady)
+    unlisten.current.set(video.id, () => {
+      for (const event of READY_EVENTS)
+        element.removeEventListener(event, noteReady)
+    })
   }
   /** `joinAhead`, for the alignment, which is made once per render's angles. */
   const joinAheadRef = useRef(joinAhead)
@@ -1922,9 +1954,14 @@ export function useMultiCam(
           : null
         // Its last join started it this far behind, and its footage gives
         // the next no longer a lead: brought back by speed instead.
-        // One worth joining again is sent ahead by as long as that took.
+        // One worth joining again is sent ahead by as long as that took, up
+        // to the longest a passed join is.
         const tookSec = slowJoins.current.get(video.id)
-        const leadSec = Math.max(joinLead(video.id, element), tookSec ?? 0)
+        const usualSec = joinLead(video.id, element)
+        const leadSec = Math.min(
+          Math.max(usualSec, tookSec ?? 0),
+          longestLead(usualSec)
+        )
         const step =
           rule === 'join' &&
           target != null &&
