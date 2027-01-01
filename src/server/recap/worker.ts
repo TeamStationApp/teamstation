@@ -46,7 +46,10 @@ interface RecapJob {
   scope: StoredScope
 }
 
-/** Null for a game that is no longer final, or holds no play to tell of. */
+/**
+ * Null for a game that is no longer final, holds a forfeit, or holds no play
+ * to tell of.
+ */
 async function readJob(
   db: Kysely<Database>,
   gameId: string
@@ -59,6 +62,7 @@ async function readJob(
           .select('id')
           .where('id', '=', gameId)
           .where('status', '=', 'final')
+          .where('official_result', 'is', null)
           .executeTakeFirst()
         const material = game == null ? null : await recapMaterial(trx, gameId)
         if (material == null) return null

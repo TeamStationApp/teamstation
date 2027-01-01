@@ -1,13 +1,13 @@
 import { fieldersOf } from '../../common/gameRules/play'
 import { rulesOf } from '../../common/scoring/gameRules'
-import { isPosition } from '../../common/scoring/state'
+import { type GamePlayer, isPosition } from '../../common/scoring/state'
 import { createStartingPlayers } from '../field/batterModel'
 import { BASES, createPlayers, type FieldPlayer } from '../field/fieldModel'
 import { shortPlayerNames } from './currentSetup'
 import { baseIds, fieldingSide } from './scoringSelectors'
 import {
   type FielderRef,
-  POSITIONS,
+  positionsFor,
   type ScoringSessionState
 } from './scoringTypes'
 
@@ -19,12 +19,13 @@ export function fieldPlayersFor(session: ScoringSessionState): FieldPlayer[] {
   const labels = shortPlayerNames(Object.values(session.gameData.players))
   const label = (id: number): string => labels.get(id) ?? ''
   const players: FieldPlayer[] = []
-  for (const position of POSITIONS) {
+  // A position with no field template is not drawn.
+  for (const position of positionsFor(rules)) {
     const ref = line.defense[position]
     if (ref == null) continue
     const template = templates.find(player => player.id === position)
     if (template == null) continue
-    const player = session.gameData.players[ref.id]
+    const player = session.gameData.players[ref.id] as GamePlayer | undefined
     players.push({
       ...template,
       id: `defense-${ref.id}`,
@@ -32,8 +33,12 @@ export function fieldPlayersFor(session: ScoringSessionState): FieldPlayer[] {
       name: label(ref.id),
       displayName: label(ref.id),
       uniformSide:
-        player.teamId === session.gameData.teams.home.id ? 'home' : 'away',
-      jersey: player.jersey
+        player == null
+          ? fieldingSide(session)
+          : player.teamId === session.gameData.teams.home.id
+            ? 'home'
+            : 'away',
+      jersey: player?.jersey ?? ''
     })
   }
   const occupied = baseIds(session)

@@ -293,11 +293,37 @@ with `empty: true` and no player. When it comes up it is a play of its own,
 batting team's `autoOuts`. Under other rules a save or a post that leaves a spot
 empty is refused. A team's default lineup never holds one.
 
+## Forfeits and official results
+
+`POST /games/:gameId/forfeit` makes a game final with an official result:
+`{ forfeitingTeamId }` for one team, `{ both: true }` for a double forfeit. The
+other team wins 7–0 in softball and 9–0 in baseball; a double forfeit is 0–0 and a
+loss for both teams. `DELETE` on the same path takes it back. Both answer
+`{ status, officialResult }`. The game's plays and played score stay.
+
+`GET` on the same path answers `{ teamIds, both, undo, result, score }`: the teams
+the caller may forfeit now, whether they may enter a double forfeit or undo the one
+held, the official result held, and what a forfeit would record. Anybody signed in
+may read it; it is empty for somebody who may do nothing.
+
+- **Who may call:** an admin of either team's division, or of its league, for either
+  team or both. That is the division the game is filed in and the one each team plays
+  it in; when a team may have moved to another division since the game, only the filed
+  one counts. In a game with no division, a team's schedule admin, for that team
+  only. A site admin may always. A game the caller can neither see nor forfeit is
+  404 to `POST` and `DELETE`.
+- **Which score:** `GET /games/:gameId` keeps the played runs in `homeScore` and
+  `awayScore`, with `officialResult` beside them. A list of games serves the
+  official score in those two fields, with `officialResult` beside it, and
+  standings and records count the official one. GraphQL's games serve the official
+  score however they are reached.
+- `officialResult` is null for every game with none.
+
 ## Written recaps
 
 `GET /games/:gameId/recap` answers a finished game's written recap to anybody
 who may see the game, and 403 `membersOnly` to anybody else. `status` is
-`absent` (not final, or no play to tell of), `pending`, `failed` or `ready`;
+`absent` (not final, a forfeit, or no play to tell of), `pending`, `failed` or `ready`;
 `document` is null unless it is `ready`. `clips` maps a play's number to
 `{ videoId, start, end }`, in seconds, for the plays that are on video.
 

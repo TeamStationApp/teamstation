@@ -149,6 +149,7 @@ const asAnsweredChoice = asObject({
 
 export const asPlayerRef = asObject({ id: asSessionId, fullName: asString })
 export type PlayerRef = ReturnType<typeof asPlayerRef>
+
 /**
  * The stand-in for a team that pitches to itself: a reserved scoring id no
  * real player has (saved setups take ids above 0). Only a game whose rules do

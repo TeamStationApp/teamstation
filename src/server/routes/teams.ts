@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { type Kysely, sql } from 'kysely'
+
 import { asCreateTeamBody } from '../../common/createTeam'
 import {
   badRequest,
@@ -11,6 +12,7 @@ import {
 } from '../../common/errors'
 import type { PlayerRsvpCounts } from '../../common/eventInfo'
 import { PROTOCOL_HEADER, replaysCurrent } from '../../common/gameSocket'
+import { allowsForfeit } from '../../common/officialResult'
 import { scoreboardOpen } from '../../common/scoreboard'
 import {
   readsKeptBases,
@@ -65,6 +67,7 @@ import { whyEmpty } from '../events/whyEmpty'
 import { needsRulesUpdate, RULES_UPDATE_MESSAGE } from '../gameRules/gate'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
+import { officialResultOf } from '../games/officialResult'
 import { gameAvailability } from '../games/rosterAvailability'
 import { hasRecapPlaysSql, hasScoringEventsSql } from '../games/scoringActivity'
 import { isWithdrawnKey, publicUserId } from '../games/withdrawn'
@@ -126,6 +129,7 @@ import {
   schedulePage,
   valuesAsked
 } from './divisions'
+import { forfeitAllowed } from './forfeit'
 import { publicGamesRoute } from './publicGames'
 
 /** The kinds of team `GET /teams?kind=` lists. */
@@ -796,8 +800,11 @@ export function teamRoutes(
               ) ?? null),
         status: game.status,
         hasRecap: game.status === 'final' && game.hasRecapPlays,
+        // The played scores: a final game's official result, which the
+        // lists serve as its scores, is beside them.
         homeScore: game.home_score,
         awayScore: game.away_score,
+        officialResult: officialResultOf(game),
         ingestStatus: game.ingest_status,
         ingestMessage: nonMemberView ? null : game.ingest_message,
         scoringOwner: nonMemberView ? null : game.scoringOwner,
@@ -825,6 +832,13 @@ export function teamRoutes(
           roles != null &&
           (canKeepSongs(roles, game.home_team_id) ||
             canKeepSongs(roles, game.away_team_id)),
+        // The game page's gear, for somebody who may forfeit the game or undo
+        // its forfeit and may change nothing else in it: an admin of the
+        // visitors' division may not be a member here.
+        canForfeit:
+          actor != null &&
+          editors != null &&
+          allowsForfeit(await forfeitAllowed(db, actor, game, editors)),
         coachSides:
           nonMemberView || roles == null
             ? []

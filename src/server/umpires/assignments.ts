@@ -536,6 +536,13 @@ export async function leaderboard(
     .innerJoin('games as g', 'g.id', 'a.game_id')
     .innerJoin('divisions as s', 's.id', 'g.division_id')
     .select(['a.user_id', 'a.credit_team_id', 'g.status'])
+    // A forfeit entered ahead of its game's start is completed only once
+    // that start passes, as standings count it (`playedSql`).
+    .select(
+      sql<boolean>`(g.official_result is null or g.start_at is null or g.start_at <= now())`.as(
+        'played'
+      )
+    )
     .where('s.league_id', '=', leagueId)
     .where('g.status', 'in', ['scheduled', 'inProgress', 'final'])
     .where('g.withdrawn_at', 'is', null)
@@ -563,7 +570,7 @@ export async function leaderboard(
       scheduled: 0
     }
     held.scheduled++
-    if (row.status === 'final') held.completed++
+    if (row.status === 'final' && row.played) held.completed++
     counts.set(p.userId, held)
   }
   // A page is named as the roster names its people, and holds them all.

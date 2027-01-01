@@ -12,6 +12,7 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
+import {} from '../../common/scoring/gumbo'
 import { playsLost } from '../../common/scoring/playsLost'
 import {
   applyAction,
@@ -1304,7 +1305,7 @@ describe('swapping from the scoring menu', function () {
     for (const [effect, message] of [
       [
         'scoredElsewhere',
-        'This game was scored outside TeamStation, so home and away cannot be swapped here.'
+        "This game's result was not scored play by play in TeamStation, so home and away cannot be swapped here."
       ],
       ['withdrawn', 'This canceled game cannot be changed.']
     ] as const) {

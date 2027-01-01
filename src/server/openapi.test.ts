@@ -38,8 +38,10 @@ import { eventInfoRoutes } from './routes/eventInfo'
 import { eventListRoutes } from './routes/eventList'
 import { eventRoutes } from './routes/events'
 import { followRoutes } from './routes/follows'
+import { forfeitRoutes } from './routes/forfeit'
 import { gameApprovalRoutes } from './routes/gameApprovals'
 import { gamePlanRoutes } from './routes/gamePlans'
+import { gameRulesRoutes } from './routes/gameRules'
 import { graphqlRoutes } from './routes/graphql'
 import { groupRoutes } from './routes/groups'
 import { guardianRoutes } from './routes/guardians'
@@ -358,6 +360,8 @@ describe('the API document', function () {
       ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
       ...routesOf(divisionRoutes(db, media)),
       ...routesOf(seasonRoutes(db, media)),
+      ...routesOf(gameRulesRoutes(db)),
+      ...routesOf(forfeitRoutes(db)),
       ...routesOf(eventInfoRoutes(db, media)),
       ...routesOf(eventListRoutes(db, media)),
       ...routesOf(teamRoutes(db, media)),
@@ -443,6 +447,8 @@ describe('the API document', function () {
       ...routesOf(graphqlRoutes({ db, origin: () => 'http://127.0.0.1' })),
       ...routesOf(divisionRoutes(db, media)),
       ...routesOf(seasonRoutes(db, media)),
+      ...routesOf(gameRulesRoutes(db)),
+      ...routesOf(forfeitRoutes(db)),
       ...routesOf(eventInfoRoutes(db, media)),
       ...routesOf(eventListRoutes(db, media)),
       ...routesOf(teamRoutes(db, media)),
@@ -1320,6 +1326,28 @@ describe('the API document', function () {
       '/games/{gameId}/lineups'
     ].post.requestBody.content['application/json'].schema
     expect(save.properties.battingOrder.items.minimum).equals(EMPTY_SPOT)
+  })
+
+  it('documents a forfeit, its official result, and a team’s own rules', function () {
+    const document = openApiDocument('0.0.0')
+    const paths = document.paths as Record<string, any>
+    for (const method of ['post', 'delete']) {
+      const operation = paths['/games/{gameId}/forfeit'][method]
+      expect(
+        operation.responses[200].content['application/json'].schema,
+        method
+      ).deep.equals({ $ref: '#/components/schemas/ForfeitAnswer' })
+      expect(operation.description).includes('Who may call')
+      expect(operation.responses).has.property('409')
+    }
+    expect(paths['/games/{gameId}'].get.description).includes(
+      '`officialResult`'
+    )
+    expect(
+      paths['/teams/{teamId}/rules'].get.responses[200].content[
+        'application/json'
+      ].schema
+    ).deep.equals({ $ref: '#/components/schemas/TeamRulesAnswer' })
   })
 
   it('names every position a lineup’s defense can hold, softball’s short fielder among them', function () {

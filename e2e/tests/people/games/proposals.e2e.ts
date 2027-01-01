@@ -101,7 +101,7 @@ async function divisionGuestApproval(ctx: HarnessContext): Promise<void> {
       host.m
     )
     await host.press('Dismiss date warning')
-    await host.lacks('This date is outside the division')
+    await host.textGone('This date is outside the division')
     // The date row's label carries the date it shows.
     await host.present('[role="button"][aria-label="Date: 2029-07-01"]')
     await ctx.checkpoint(

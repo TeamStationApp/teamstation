@@ -13,6 +13,8 @@ import {
 import {
   fill,
   find,
+  goingOut,
+  layOutAll,
   mount,
   press,
   settle,
@@ -423,6 +425,8 @@ describe('create game in the shared game scene', () => {
     await fill('Venue address (optional)', '1 Demo Way')
     await fill('Notes (optional)', 'Field 2\nMeet by gate')
     await press('Practice')
+    expect(goingOut('Swap home and away'), 'the game form fades').equals(true)
+    await settle()
     expect(
       document.querySelector('[role="heading"], [aria-level]')?.textContent
     ).equals('Create Practice')
@@ -602,7 +606,10 @@ describe('create game in the shared game scene', () => {
     await open(f, { kind: 'division', id: division.id })
     await fill('Date', '2029-07-01')
     expect(text()).includes('outside the division’s reference')
+    await layOutAll()
     await press('Dismiss date warning')
+    expect(goingOut('outside the division’s reference')).equals(true)
+    await settle(600)
     expect(text()).not.includes('outside the division’s reference')
     expect(
       document.querySelector('[data-testid="event-schedule-date"]')!.textContent

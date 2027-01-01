@@ -1,9 +1,12 @@
-import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useLayoutEffect, useRef, useState } from 'react'
+import { Pressable, Text, View, type ViewStyle } from 'react-native'
 
-import { scheduleDate } from '../screens/format'
+import type { OfficialResult } from '../../common/officialResult'
+import { officialStatus, scheduleDate } from '../screens/format'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Badge, type BadgeTone } from './Badge'
+import { InPlaceFade } from './InPlaceFade'
+import { Reveal } from './Reveal'
 import { SideCamera } from './SideCamera'
 
 /** Wide enough for the widest month and two-digit day, with iOS's wider digits. */
@@ -43,7 +46,63 @@ export interface ScheduleRowProps {
    * to say which score is whose. LIVE still takes its place while scored.
    */
   result?: { label: string; tone: BadgeTone }
+  /**
+   * A final game's forfeit or double forfeit, badged as one (`FORFEIT 7–0`)
+   * where no `result` says it from a side: its scores alone read as a game
+   * played, a double forfeit's 0–0 as a tie.
+   */
+  officialResult?: OfficialResult | null
   onPress?: () => void
+}
+
+interface BadgeShown {
+  label?: string
+  tone: BadgeTone
+}
+
+/**
+ * A row's badge, which fades and grows as it comes, goes or changes. Few on a
+ * list ever do, so one is a plain badge until then. Its motion is mounted on
+ * the badge as it stood and given the new one before that is painted.
+ */
+function RowBadge({
+  label,
+  tone,
+  boxStyle
+}: BadgeShown & { boxStyle: ViewStyle }): React.ReactElement | null {
+  const [first] = useState<BadgeShown>({ label, tone })
+  const [moves, setMoves] = useState(false)
+  const changed =
+    label !== first.label || (label != null && tone !== first.tone)
+  useLayoutEffect(() => {
+    if (changed) setMoves(true)
+  }, [changed])
+  const now: BadgeShown = moves ? { label, tone } : first
+  // Going, the badge is drawn as it last was.
+  const drawn = useRef({ label: '', tone })
+  if (now.label != null) drawn.current = { label: now.label, tone: now.tone }
+  const badge = <Badge label={drawn.current.label} tone={drawn.current.tone} />
+  if (!moves && !changed)
+    return label == null ? null : (
+      <View style={boxStyle} testID="schedule-badge">
+        {badge}
+      </View>
+    )
+  return (
+    <Reveal
+      eases
+      shown={now.label != null}
+      boxStyle={boxStyle}
+      testID="schedule-badge"
+    >
+      <InPlaceFade
+        id={`${drawn.current.tone} ${drawn.current.label}`}
+        anchor="end"
+      >
+        {badge}
+      </InPlaceFade>
+    </Reveal>
+  )
 }
 
 /**
@@ -65,6 +124,7 @@ export function ScheduleRow(props: ScheduleRowProps): React.ReactElement {
     homeScore,
     videoCount,
     result,
+    officialResult,
     onPress,
     pendingApproval = false,
     cancellationReason,
@@ -77,6 +137,7 @@ export function ScheduleRow(props: ScheduleRowProps): React.ReactElement {
   const live = props.isGameLive === true
   const scored = awayScore != null && homeScore != null && !inProgress
   const cancelled = status === 'cancelled'
+  const official = status === 'final' ? (officialResult ?? null) : null
   const badgeLabel = pendingApproval
     ? 'Pending approval'
     : cancelled
@@ -85,9 +146,11 @@ export function ScheduleRow(props: ScheduleRowProps): React.ReactElement {
         ? 'LIVE'
         : result != null
           ? result.label
-          : scored
-            ? `${awayScore}\u2013${homeScore}`
-            : undefined
+          : official != null
+            ? officialStatus(official)
+            : scored
+              ? `${awayScore}\u2013${homeScore}`
+              : undefined
   const badgeTone: BadgeTone =
     pendingApproval || cancelled
       ? 'neutral'
@@ -164,7 +227,7 @@ export function ScheduleRow(props: ScheduleRowProps): React.ReactElement {
         {props.isUmpire === true && !cancelled && (
           <Badge label="UMP" tone="umpire" />
         )}
-        {badgeLabel != null && <Badge label={badgeLabel} tone={badgeTone} />}
+        <RowBadge label={badgeLabel} tone={badgeTone} boxStyle={styles.badge} />
       </View>
       {second != null && (
         <Text style={styles.team} numberOfLines={1}>
@@ -267,6 +330,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center',
     gap: theme.rem(theme.spaceSmRem)
   },
+  badge: { alignSelf: 'flex-start' },
   firstName: {
     flex: 1,
     minWidth: 0

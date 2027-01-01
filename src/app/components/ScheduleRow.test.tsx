@@ -71,6 +71,65 @@ describe('ScheduleRow', function () {
       container.querySelector('[role="button"]')?.getAttribute('aria-label')
     ).includes('Pending approval')
   })
+  it('cross-fades its badge when both teams forfeit while it shows', async function () {
+    const container = await render(row())
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          {row({
+            homeScore: 0,
+            awayScore: 0,
+            officialResult: {
+              kind: 'doubleForfeit',
+              forfeitingTeamId: null,
+              homeScore: 0,
+              awayScore: 0
+            }
+          })}
+        </ThemeProvider>
+      )
+    })
+    const badges = Array.from(
+      container.querySelectorAll('[data-testid="settings-pill-badge"]')
+    )
+    const going = badges.filter(
+      each => each.closest('[aria-hidden="true"]') != null
+    )
+    expect(going.map(each => each.textContent)).deep.equals(['4–0'])
+    expect(
+      badges.filter(each => !going.includes(each)).map(each => each.textContent)
+    ).deep.equals(['DBL FORFEIT'])
+  })
+  it('draws a badge that never changed as a plain one, and fades in one that comes later', async function () {
+    const container = await render(row())
+    const badge = (): Element =>
+      container.querySelector('[data-testid="schedule-badge"]')!
+    expect(badge().children).has.length(1)
+    expect(badge().firstElementChild!.getAttribute('data-testid')).equals(
+      'settings-pill-badge'
+    )
+    await act(async () => {
+      root!.unmount()
+    })
+    const later = await render(
+      row({ status: 'scheduled', awayScore: null, homeScore: null })
+    )
+    expect(later.querySelector('[data-testid="schedule-badge"]')).equals(null)
+    await act(async () => {
+      root!.render(<ThemeProvider>{row()}</ThemeProvider>)
+    })
+    expect(
+      later.querySelector('[data-testid="settings-pill-badge"]')!.textContent
+    ).equals('4–0')
+  })
+  it('draws no badge for a game with nothing to say', async function () {
+    const container = await render(
+      row({ status: 'scheduled', awayScore: null, homeScore: null })
+    )
+    expect(
+      container.querySelector('[data-testid="settings-pill-badge"]')
+    ).equals(null)
+  })
   it('shows the month, the day, and the weekday and time, with no picture', async function () {
     const container = await render(row())
     const dated = scheduleDate(START)
@@ -90,6 +149,66 @@ describe('ScheduleRow', function () {
     ).not.includes(dated.weekday)
     expect(text(container)).includes('4–0')
     expect(container.querySelector('[aria-label="Video"]')).not.equals(null)
+  })
+
+  it('badges a final forfeit as one, not as a played score, and a double forfeit not as a tie', async function () {
+    const forfeit = await render(
+      row({
+        awayScore: 0,
+        homeScore: 7,
+        officialResult: {
+          kind: 'forfeit',
+          forfeitingTeamId: 'tem_away',
+          homeScore: 7,
+          awayScore: 0
+        }
+      })
+    )
+    expect(text(forfeit)).includes('FORFEIT 7\u20130')
+    expect(text(forfeit)).not.includes('0\u20137')
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    const double = await render(
+      row({
+        awayScore: 0,
+        homeScore: 0,
+        officialResult: {
+          kind: 'doubleForfeit',
+          forfeitingTeamId: null,
+          homeScore: 0,
+          awayScore: 0
+        }
+      })
+    )
+    expect(text(double)).includes('DBL FORFEIT')
+    expect(text(double)).not.includes('0\u20130')
+  })
+
+  it('keeps a side’s result before the official badge, and no badge for a game no longer final', async function () {
+    const official = {
+      kind: 'forfeit' as const,
+      forfeitingTeamId: 'tem_away',
+      homeScore: 7,
+      awayScore: 0
+    }
+    const sided = await render(
+      row({
+        officialResult: official,
+        result: { label: 'W 7\u20130 \u00b7 Forfeit', tone: 'win' }
+      })
+    )
+    expect(text(sided)).includes('W 7\u20130 \u00b7 Forfeit')
+    expect(text(sided)).not.includes('FORFEIT 7')
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    const live = await render(
+      row({ status: 'inProgress', officialResult: official })
+    )
+    expect(text(live)).not.includes('FORFEIT')
   })
 
   it('says LIVE instead of the score while the game is being scored', async function () {

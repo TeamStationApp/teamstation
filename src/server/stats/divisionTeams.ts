@@ -7,6 +7,12 @@ import type {
 import { crossDivisionScope } from '../access'
 import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
+import {
+  OFFICIAL_COLUMNS,
+  officialResultOf,
+  officialScoreSql,
+  playedSql
+} from '../games/officialResult'
 import { visibleScheduleGame } from '../schedule/visibleGames'
 
 type Participant = DivisionTeam & {
@@ -198,7 +204,11 @@ export async function schedulingTeamsOf(
  * The division's games standings count: final, with both scores, oldest
  * first, its own and the crossovers that count in it, each of those with the
  * side that plays in this division: the home team where the game is filed, the
- * away team in the other.
+ * away team in the other. A final game's scores are its official ones when it
+ * holds an official result, so a forfeit with no plays is a result too; its
+ * `officialResult` says how it counts, from its game's start: one entered ahead
+ * of the start is not played until then. A game is an exhibition when it is
+ * flagged so.
  */
 export async function divisionResults(
   db: Kysely<Database>,
@@ -207,18 +217,18 @@ export async function divisionResults(
   const games = await db
     .selectFrom('games')
     .select([
-      'id',
-      'home_team_id as homeTeamId',
-      'away_team_id as awayTeamId',
-      'start_at as startAt',
-      'status',
-      'home_score as homeScore',
-      'away_score as awayScore',
-      'exhibition',
-      'division_id as filedIn',
-      'cross_division_id as crossDivisionId',
-      'counts_in_both as countsInBoth'
+      'games.id',
+      'games.home_team_id as homeTeamId',
+      'games.away_team_id as awayTeamId',
+      'games.start_at as startAt',
+      'games.division_id as filedIn',
+      'games.cross_division_id as crossDivisionId',
+      'games.counts_in_both as countsInBoth',
+      ...OFFICIAL_COLUMNS
     ])
+    .select(officialScoreSql('home').as('homeScore'))
+    .select(officialScoreSql('away').as('awayScore'))
+    .select('games.exhibition')
     .where(eb =>
       eb.or([
         eb('division_id', '=', divisionId),
@@ -228,19 +238,27 @@ export async function divisionResults(
         ])
       ])
     )
-    .where('status', '=', 'final')
-    .where('home_score', 'is not', null)
-    .where('away_score', 'is not', null)
-    .orderBy('start_at')
-    .orderBy('id')
+    .where('games.status', '=', 'final')
+    .where(officialScoreSql('home'), 'is not', null)
+    .where(officialScoreSql('away'), 'is not', null)
+    .where(playedSql)
+    .orderBy('games.start_at')
+    .orderBy('games.id')
     .execute()
-  return games.map(({ filedIn, crossDivisionId, countsInBoth, ...game }) => ({
-    ...game,
+  return games.map(game => ({
+    id: game.id,
+    homeTeamId: game.homeTeamId,
+    awayTeamId: game.awayTeamId,
     startAt: game.startAt.toISOString(),
+    status: game.status,
+    homeScore: game.homeScore,
+    awayScore: game.awayScore,
+    exhibition: game.exhibition,
+    officialResult: officialResultOf(game),
     side:
-      crossDivisionId == null || !countsInBoth
+      game.crossDivisionId == null || !game.countsInBoth
         ? null
-        : filedIn === divisionId
+        : game.filedIn === divisionId
           ? 'home'
           : 'away'
   }))

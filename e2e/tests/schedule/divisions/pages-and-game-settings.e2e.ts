@@ -1219,7 +1219,11 @@ export default defineHarness({
       const gameId = String(published.game_id)
       await visit(ctx, admin, `/games/${gameId}?tab=watch`)
       await contains(admin, 'No videos')
-      await admin.m.assertNotVisible({ text: 'Event settings' })
+      // The host's admin manages neither team: the gear is there for Forfeit alone.
+      await tap(admin, 'Event settings')
+      await contains(admin, 'Both teams')
+      await absent(admin, 'Swap home and away')
+      await absent(admin, 'Save')
       const counts = await worldCounts(s)
       const unauthorizedPlacement = await apiAs(
         ctx,

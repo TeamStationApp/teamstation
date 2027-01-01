@@ -33,16 +33,19 @@ export const GAME_OVER_TYPE = 'final_score'
 /**
  * Whether the game holds a play a recap can tell of: any but a lineup change
  * and the "Game over" row, which is all that a score entered alone stores.
- * Of the `games` row in scope, read from the `eventType` column.
+ * Of the `games` row in scope, read from the `eventType` column. A game with
+ * an official result (a forfeit) has none while it stands: the plays may tell
+ * of the other team winning.
  */
-export const hasRecapPlaysSql = sql<boolean>`exists(
+export const hasRecapPlaysSql = sql<boolean>`(
+    games.official_result is null and exists(
     select 1 from events where events."gameId" = games.id
       and coalesce(events."eventType", '') not in (${sql.join(
         [...SUBSTITUTION_TYPES, GAME_OVER_TYPE].map(type => sql.lit(type))
       )})
-  )`
+    ))`
 
-/** `hasRecapPlaysSql`, of a play already read. */
+/** Whether a play already read is one `hasRecapPlaysSql` counts. */
 export function isRecapPlay(gumbo: unknown): boolean {
   const type = (gumbo as { result?: { eventType?: string } } | null)?.result
     ?.eventType

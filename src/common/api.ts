@@ -138,6 +138,14 @@ import {
   type RelationshipRequestInput
 } from './notifications'
 import { type AnalyticsSink, observeApi } from './observability/apiEvents'
+import {
+  asForfeitAnswer,
+  asGameForfeit,
+  asOfficialResult,
+  type ForfeitAnswer,
+  type ForfeitBody,
+  type GameForfeit
+} from './officialResult'
 import { asOnboarding, type Onboarding } from './onboarding'
 import { calibratePasswordCosts } from './passwordCalibration'
 import {
@@ -1193,6 +1201,12 @@ export const asGameSummary = withEventMetadata(
     status: asString,
     homeScore: asNullable(asNumber),
     awayScore: asNullable(asNumber),
+    /**
+     * A final game's official result, a forfeit or a double forfeit. In a
+     * list its official scores are already the scores above; a game's own
+     * detail carries the played ones there. Older servers send none.
+     */
+    officialResult: asOptional(asOfficialResult, null),
     ingestStatus: asString,
     videoCount: asNumber,
     /** The longest video of the game, for the length on a thumbnail. */
@@ -1372,6 +1386,12 @@ const asGameDetailFields = withEventMetadata(
     homeScore: asNullable(asNumber),
     awayScore: asNullable(asNumber),
     /**
+     * A final game's official result, a forfeit or a double forfeit. In a
+     * list its official scores are already the scores above; a game's own
+     * detail carries the played ones there. Older servers send none.
+     */
+    officialResult: asOptional(asOfficialResult, null),
+    /**
      * Whether the game has a written recap to open (`gameRecap`): it is final
      * and holds a play to tell of. An older server sends none.
      */
@@ -1416,6 +1436,12 @@ const asGameDetailFields = withEventMetadata(
      * server, and false.
      */
     canDj: asOptional(asBoolean, false),
+    /**
+     * Whether this viewer may forfeit the game for a team, or undo its
+     * forfeit; `gameForfeit` says which. Absent from an older server, and
+     * false.
+     */
+    canForfeit: asOptional(asBoolean, false),
     /** Assigned roles, including division/league inheritance, without implied privileges. UI only. */
     assignedRoles: asOptional(
       asObject({ away: asArray(asRole), home: asArray(asRole) }),
@@ -2433,6 +2459,12 @@ export const asDivisionGame = withEventMetadata(
     status: asString,
     homeScore: asNullable(asNumber),
     awayScore: asNullable(asNumber),
+    /**
+     * A final game's official result, a forfeit or a double forfeit. In a
+     * list its official scores are already the scores above; a game's own
+     * detail carries the played ones there. Older servers send none.
+     */
+    officialResult: asOptional(asOfficialResult, null),
     ingestStatus: asString,
     videoCount: asNumber,
     /** The longest video of the game, for the length on a thumbnail. */
@@ -8063,6 +8095,34 @@ export class TeamStationClient {
       `/games/${encodeURIComponent(gameId)}/rules/choices`,
       asGameRulesAnswer,
       { homeRuns }
+    )
+  }
+
+  /** What this caller may do about a game's forfeit now, and what one would record. */
+  async gameForfeit(gameId: string): Promise<GameForfeit> {
+    return await this.request(
+      'GET',
+      `/games/${encodeURIComponent(gameId)}/forfeit`,
+      asGameForfeit
+    )
+  }
+
+  /** Makes a game final as a forfeit by one team or both (`gameForfeit` says who may). */
+  async forfeitGame(gameId: string, body: ForfeitBody): Promise<ForfeitAnswer> {
+    return await this.request(
+      'POST',
+      `/games/${encodeURIComponent(gameId)}/forfeit`,
+      asForfeitAnswer,
+      body
+    )
+  }
+
+  /** Takes a game's forfeit back. */
+  async undoForfeit(gameId: string): Promise<ForfeitAnswer> {
+    return await this.request(
+      'DELETE',
+      `/games/${encodeURIComponent(gameId)}/forfeit`,
+      asForfeitAnswer
     )
   }
 

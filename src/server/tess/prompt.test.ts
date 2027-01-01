@@ -269,12 +269,28 @@ describe("Tess's system prompt", function () {
       'PUT /groups/{kind}/{id}'
     ])
       expect(index, route).includes(`\n${route}: `)
+    // She reaches every route a key reaches, forfeits too, each behind the
+    // person's Confirm.
+    expect(index).includes('/forfeit: ')
+    expect(rules).includes('`officialResult`')
     // Every set and setting there is, by name.
     for (const key of [...RULE_SETS, ...SETTING_KEYS])
       expect(rules).includes(`\`${key}\``)
     for (const answer of BETWEEN_DIVISIONS)
       expect(rules).match(new RegExp(`betweenDivisions.*\\b${answer}\\b`))
     expect(rules).includes('`empty: true`')
+  })
+
+  it('has her say what a forfeit and taking it back do before she proposes one', function () {
+    const rules = instructions().split('## Game rules')[1].split('\n## ')[0]
+    const said = rules.slice(rules.indexOf('Before you propose one of these'))
+    expect(said).includes('tell the person what it does')
+    expect(said).includes(
+      '`POST /games/{gameId}/forfeit` makes the game final with an official result, the score that standings count'
+    )
+    expect(said).includes(
+      '`DELETE /games/{gameId}/forfeit` takes the forfeit back: the game returns to its played score'
+    )
   })
 
   it('indexes the asking admin’s own Umpire Management Notifications, read and changed', function () {

@@ -351,6 +351,16 @@ describe("Tess's deny list", function () {
     expect(refused('PUT', '/games/gam_1/field')).equals(false)
   })
 
+  it('may read a game’s rules and answer what the league leaves to game start, as an API key may', function () {
+    expect(refused('GET', '/games/gam_1/rules')).equals(false)
+    expect(refused('PUT', '/games/gam_1/rules/choices')).equals(false)
+  })
+
+  it('may propose a forfeit and taking it back, as an API key may', function () {
+    expect(refused('POST', '/games/gam_1/forfeit')).equals(false)
+    expect(refused('DELETE', '/games/gam_1/forfeit')).equals(false)
+  })
+
   it('denies or explicitly allows every mounted route for the person alone', function () {
     const gated = personRoutes()
     // The routes this guards today, so a scan that finds nothing fails.

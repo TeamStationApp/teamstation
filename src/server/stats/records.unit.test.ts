@@ -29,7 +29,7 @@ describe('teams’ records', () => {
             expect(away).includes(
               'or (cross_division_id = $3 and counts_in_both)'
             )
-            expect(query.sql).includes('and exhibition = false')
+            expect(query.sql).includes('and not games.exhibition')
             expect(query.parameters).deep.equals(['east', 'east', 'east'])
           }
         ]

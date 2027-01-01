@@ -211,6 +211,7 @@ type ScheduleGame = Pick<
   | 'eventKind'
   | 'eventType'
   | 'title'
+  | 'officialResult'
 > &
   Partial<Pick<DivisionGame, 'isLive'>>
 
@@ -1567,6 +1568,7 @@ const DivisionGameCard = memo(function DivisionGameCard(props: {
         status={game.status}
         awayScore={game.awayScore}
         homeScore={game.homeScore}
+        officialResult={game.officialResult}
         isLive={game.isLive}
         videoCount={game.videoCount}
         pendingApproval={game.pendingApproval}

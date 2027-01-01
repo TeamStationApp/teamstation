@@ -2,6 +2,7 @@ import { type Kysely, sql } from 'kysely'
 
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { playedStatus } from '../games/officialResult'
 import { forgetRecap } from '../recap/queue'
 import { notifyPlaysChanged } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
@@ -102,7 +103,7 @@ export async function convertImportedGames(
           'id',
           'home_team_id',
           'away_team_id',
-          'status',
+          playedStatus,
           'scoringOwner'
         ])
         .where('id', '=', gameId)
