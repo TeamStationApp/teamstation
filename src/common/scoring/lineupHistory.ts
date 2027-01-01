@@ -17,18 +17,24 @@ import {
 } from '../gumboPlay'
 import { asGumboId } from '../userId'
 import type { ScoringAction } from './actions'
+import type { GameRulesForGame } from './gameRules'
 import { recordOf, replayPlays, storedRecordOf } from './gumbo'
 import { addPlayer, begun } from './lineup'
 import {
+  ALL_POSITIONS,
+  asDefenseOf,
   copyState,
   type GamePlayer,
   type GameSetup,
   type GameState,
   type GameTeam,
+  isEmptySpot,
+  isSelfPitch,
   type Lineups,
   lineupsOf,
   type Position,
-  POSITIONS,
+  positionsIn,
+  SELF_PITCH,
   setupOf,
   type Side
 } from './state'
@@ -47,12 +53,14 @@ export interface LineupPerson {
   /** The short name the scoring screen shows; never a full name. */
   name: string
   jersey: string
+  /** An empty spot in a batting order, which names nobody. */
+  empty?: true
 }
 
 export interface Lineup {
   /** The batting order: slot 0 leads off. */
   batters: LineupPerson[]
-  defense: Record<Position, LineupPerson | null>
+  defense: Partial<Record<Position, LineupPerson | null>>
 }
 
 export type SubstitutionType = (typeof SUBSTITUTION_TYPES)[number]
@@ -103,6 +111,8 @@ export interface LineupContext {
    */
   setup?: GameSetup
   fenceDistanceFt?: number
+  /** The rules the game is played under. */
+  rules: GameRulesForGame
 }
 
 /** A pinch runner who keeps the batting order, as the play records him. */
@@ -160,7 +170,7 @@ function benchOf(state: GameState): Record<Side, LineupPerson[]> {
   const people = (side: Side): LineupPerson[] => {
     const team = state.liveData.boxscore.teams[side]
     const playing = new Set<number>(team.battingOrder)
-    for (const position of POSITIONS) {
+    for (const position of ALL_POSITIONS) {
       const id = team.defense[position]
       if (id != null) playing.add(id)
     }
@@ -184,14 +194,18 @@ const asLineupPerson: Cleaner<LineupPerson> = asObject({
   jersey: asString
 })
 
+/** A place in a lineup's order: a person, or an empty spot. */
+const asLineupBatter: Cleaner<LineupPerson> = raw => {
+  const person = asLineupPerson(raw)
+  return (raw as { empty?: unknown }).empty === true
+    ? { ...person, empty: true }
+    : person
+}
+
 /** Checks a lineup: a team's default, or one the server sent. */
 export const asLineup: Cleaner<Lineup> = asObject({
-  batters: asArray(asLineupPerson),
-  defense: asObject(
-    Object.fromEntries(
-      POSITIONS.map(position => [position, asEither(asNull, asLineupPerson)])
-    ) as Record<Position, Cleaner<LineupPerson | null>>
-  )
+  batters: asArray(asLineupBatter),
+  defense: asDefenseOf(asEither(asNull, asLineupPerson))
 })
 
 const asLineupChange: Cleaner<LineupChange> = asObject({
@@ -240,7 +254,7 @@ export type StoredLineupPerson = Omit<LineupPerson, 'name'> & { name?: string }
 /** A lineup as a team's default stores it. */
 export interface StoredLineup {
   batters: StoredLineupPerson[]
-  defense: Record<Position, StoredLineupPerson | null>
+  defense: Partial<Record<Position, StoredLineupPerson | null>>
 }
 
 /** A team's default lineup as `teams.default_lineup` stores it. */
@@ -262,14 +276,7 @@ export const asStoredDefaultLineup: Cleaner<StoredDefaultLineup> = asObject({
     asNull,
     asObject({
       batters: asArray(asStoredLineupPerson),
-      defense: asObject(
-        Object.fromEntries(
-          POSITIONS.map(position => [
-            position,
-            asEither(asNull, asStoredLineupPerson)
-          ])
-        ) as Record<Position, Cleaner<StoredLineupPerson | null>>
-      )
+      defense: asDefenseOf(asEither(asNull, asStoredLineupPerson))
     })
   ),
   fromGameId: asEither(asNull, asString),
@@ -281,6 +288,27 @@ export const NO_DEFAULT_LINEUP: DefaultLineup = {
   fromGameId: null,
   setAt: null
 }
+
+/** An empty spot in a lineup's order, which names nobody. */
+const EMPTY_BATTER: LineupPerson = {
+  gumboId: null,
+  name: '',
+  jersey: '',
+  empty: true
+}
+
+/** A team pitching to itself, as a lineup's P names it. */
+export const SELF_PITCHER: LineupPerson = {
+  gumboId: null,
+  name: SELF_PITCH.fullName,
+  jersey: ''
+}
+
+/** Who bats first in a lineup, past any empty spots. */
+export const firstBatterOf = (
+  lineup: Pick<Lineup, 'batters'> | null | undefined
+): LineupPerson | undefined =>
+  lineup?.batters.find(person => person.empty !== true)
 
 /** One side of the engine's lineups, naming each person as the game knows him. */
 export function lineupOf(
@@ -298,19 +326,23 @@ export function lineupOf(
   }
   const own = lineups[side]
   return {
-    batters: own.battingOrder.map(person),
+    batters: own.battingOrder.map(id =>
+      isEmptySpot(id) ? { ...EMPTY_BATTER } : person(id)
+    ),
     defense: Object.fromEntries(
-      POSITIONS.map(position => {
+      positionsIn(own.defense).map(position => {
         const id = own.defense[position]
-        return [position, id == null ? null : person(id)]
+        if (id == null) return [position, null]
+        return [position, isSelfPitch(id) ? { ...SELF_PITCHER } : person(id)]
       })
-    ) as Record<Position, LineupPerson | null>
+    )
   }
 }
 
 /** A person as two lineups compare him: his user id, or a placeholder's name. */
-function personKey(person: LineupPerson | null): string {
+function personKey(person: LineupPerson | null | undefined): string {
   if (person == null) return ''
+  if (person.empty === true) return 'empty'
   return person.gumboId != null
     ? `user:${person.gumboId}`
     : `name:${person.name}`
@@ -326,7 +358,7 @@ export function sameArrangement(a: Lineup, b: Lineup): boolean {
     a.batters.every(
       (person, slot) => personKey(person) === personKey(b.batters[slot])
     ) &&
-    POSITIONS.every(
+    ALL_POSITIONS.every(
       position =>
         personKey(a.defense[position]) === personKey(b.defense[position])
     )
@@ -388,6 +420,7 @@ function placeholderMarks(actions: readonly ScoringAction[]): {
         action.kind === 'position' ||
         action.kind === 'addPlayer' ||
         action.kind === 'substitute' ||
+        action.kind === 'vacate' ||
         action.kind === 'pinchRunner')
     ) {
       sides.delete(action.side)
@@ -575,15 +608,26 @@ export function reconcileShownLineup(
     }
     const order: number[] = []
     for (const id of snap.battingOrder) {
+      if (isEmptySpot(id)) {
+        order.push(id)
+        continue
+      }
       const next = idOf(id)
       if (next != null && !order.includes(next)) order.push(next)
     }
+    const positions = positionsIn(snap.defense)
     const defense = Object.fromEntries(
-      POSITIONS.map(position => [position, null])
-    ) as Record<Position, number | null>
+      positions.map(position => [position, null])
+    ) as Partial<Record<Position, number | null>>
     const fielding = new Set<number>()
-    for (const position of POSITIONS) {
-      const id = idOf(snap.defense[position])
+    for (const position of positions) {
+      const held = snap.defense[position] ?? null
+      if (isSelfPitch(held)) {
+        // No person of the roster: the team pitches as the scorer saw it.
+        defense[position] = held
+        continue
+      }
+      const id = idOf(held)
       if (id != null && !fielding.has(id)) {
         defense[position] = id
         fielding.add(id)
@@ -591,14 +635,15 @@ export function reconcileShownLineup(
     }
     const roster = [...sides[side].players]
     for (const id of [
-      ...order,
-      ...POSITIONS.map(position => defense[position])
+      ...order.filter(spot => !isEmptySpot(spot)),
+      ...positions.map(position => defense[position])
     ])
-      if (id != null && !roster.includes(id)) roster.push(id)
+      if (id != null && !isSelfPitch(id) && !roster.includes(id))
+        roster.push(id)
     sides[side] = {
       ...copyState(sides[side]),
       players: roster,
-      battingOrder: order,
+      battingOrder: order.every(isEmptySpot) ? [] : order,
       battingIndex: 0,
       defense
     }
@@ -650,7 +695,8 @@ export function readLineups(
       gamePk: context.gamePk,
       teams: context.teams,
       setup: context.setup ?? firstRecord.setupBefore,
-      fenceDistanceFt: context.fenceDistanceFt
+      fenceDistanceFt: context.fenceDistanceFt,
+      rules: context.rules
     })
     if (replayed.problems.length > 0) problem = replayed.problems[0].message
   } catch (error) {

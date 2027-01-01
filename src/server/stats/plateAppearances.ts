@@ -6,8 +6,7 @@ import {
   gameStatLines,
   HIT_TYPES,
   SAC_BUNTS,
-  SAC_FLIES,
-  STRIKEOUTS
+  SAC_FLIES
 } from './gumboStats'
 
 /**
@@ -300,7 +299,7 @@ export function rowsOf(
           triples: eventType === 'triple' ? 1 : 0,
           hr: eventType === 'home_run' ? 1 : 0,
           bb: eventType === 'walk' || eventType === 'intent_walk' ? 1 : 0,
-          k: STRIKEOUTS.has(eventType) ? 1 : 0,
+          k: charged.isK ? 1 : 0,
           hbp: eventType === 'hit_by_pitch' ? 1 : 0,
           ci: eventType === 'catcher_interf' ? 1 : 0,
           sf: SAC_FLIES.has(eventType) ? 1 : 0,

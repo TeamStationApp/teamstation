@@ -3,21 +3,29 @@ import { readFileSync } from 'node:fs'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   type DictatedAction as ScoringAction,
   namesFieldersById,
+  promptContext,
   type ScoringAction as EngineAction,
   toolSchema
 } from '../../common/scoring/actions'
 import { depthOf } from '../../common/scoring/dictatedDepth'
+import { playerRef } from '../../common/scoring/lineup'
 import { writtenTag } from '../../common/scoring/playerTags'
 import {
   type PlayerSaid,
+  rosterPrompt,
   rosterToolSchema,
   type SaidRosterCommand
 } from '../../common/scoring/rosterCommands'
+import type { GameState } from '../../common/scoring/state'
 import { placePhrases } from '../../test/dictationPlacePhrases'
 import { choiceRelayPhrases } from '../../test/fieldersChoicePhrases'
+import { gameFixture } from '../../test/gameFixture'
+import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { Interpretation, type Turn } from './interpreter'
 
 /**
@@ -36,8 +44,10 @@ import { Interpretation, type Turn } from './interpreter'
  * Without it the file skips.
  */
 const keys = anthropic()
-const scoringTools = toolSchema().filter(tool => tool.name !== 'lineup')
-const rosterTools = rosterToolSchema()
+const scoringTools = toolSchema(BASEBALL_GAME_RULES).filter(
+  tool => tool.name !== 'lineup'
+)
+const rosterTools = rosterToolSchema(BASEBALL_GAME_RULES)
 
 const who = (id: number, name: string, jersey: string): string =>
   `${name} #${jersey} ${writtenTag(id)}`
@@ -2040,5 +2050,231 @@ const BLAKE = 2
           dumped
         ).equals(false)
       })
+  }
+)
+
+/**
+ * An iPride game with a home-run limit of 1 as the app sends it: its own tools
+ * (`toolSchema` of its rules, no steal), its rules in the context
+ * (`promptContext`'s rules lines) and its count starting 1-1, one free foul
+ * with two strikes and a foul after it an out.
+ */
+const IPRIDE = softballGame({ homeRunLimit: 1 })
+
+function iprideGame(input: {
+  strikes?: number
+  runnerOnFirst?: boolean
+}): GameState {
+  const state = scoringSession(gameFixture)
+  state.gameData.rules = IPRIDE
+  const line = state.liveData.linescore
+  line.balls = 1
+  line.strikes = input.strikes ?? 1
+  if (input.runnerOnFirst === true) line.offense.first = playerRef(state, 5)
+  return state
+}
+
+async function sayIpride(state: GameState, said: string): Promise<Turn> {
+  const endpoint = keys
+  if (endpoint == null) throw new Error('no key')
+  const ask = async (): Promise<Turn> =>
+    await new Interpretation(
+      {
+        apiKey: endpoint.apiKey,
+        model: 'claude-haiku-5-5',
+        api: 'messages',
+        baseUrl: endpoint.baseUrl,
+        tools: toolSchema(IPRIDE).filter(tool => tool.name !== 'lineup'),
+        rosterTools: rosterToolSchema(IPRIDE),
+        rules: IPRIDE
+      },
+      `${promptContext(state)}\nROSTERS\n${rosterPrompt(state, ['away', 'home'])}`,
+      said
+    ).start()
+  const first = await ask()
+  return scoreable(first) ? first : await ask()
+}
+
+;(live ? describe : describe.skip)(
+  'dictation prompt cases: an iPride Division C game, Haiku 5.5',
+  function () {
+    this.timeout(180_000)
+
+    it('scores "Foul ball, he\'s out." with two strikes as the foul, not a caught foul or a ball in play', async function () {
+      const turn = await sayIpride(
+        iprideGame({ strikes: 2 }),
+        "Foul ball, he's out."
+      )
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      expect(
+        actions.some(action => action.type === 'pitch' && action.call === 'F'),
+        dumped
+      ).equals(true)
+      expect(
+        actions.some(
+          action =>
+            action.type === 'ballInPlay' ||
+            (action.type === 'result' && action.foulCaught === true)
+        ),
+        dumped
+      ).equals(false)
+    })
+
+    it('scores "Courtesy foul." with two strikes as one foul and nothing more', async function () {
+      const turn = await sayIpride(iprideGame({ strikes: 2 }), 'Courtesy foul.')
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      expect(
+        actions.map(action =>
+          action.type === 'pitch' ? `pitch ${action.call}` : action.type
+        ),
+        dumped
+      ).deep.equals(['pitch F'])
+    })
+
+    it('credits "Flies out to the short fielder." to the short fielder, with no direction made up', async function () {
+      const state = iprideGame({})
+      const SHORT_FIELDER = 19
+      state.meta.tagOrder.push(SHORT_FIELDER)
+      const left = state.liveData.linescore.defense.LF!
+      state.gameData.players[SHORT_FIELDER] = {
+        ...state.gameData.players[left.id],
+        id: SHORT_FIELDER,
+        fullName: 'Mookie Betts',
+        jersey: '50'
+      }
+      state.liveData.linescore.defense.SF = playerRef(state, SHORT_FIELDER)
+      const turn = await sayIpride(state, 'Flies out to the short fielder.')
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      const ball = actions.find(action => action.type === 'ballInPlay')
+      expect(ball?.type === 'ballInPlay' && ball.fielder, dumped).equals(
+        state.meta.tagOrder.indexOf(SHORT_FIELDER)
+      )
+      expect(
+        actions.some(
+          action =>
+            action.type === 'result' &&
+            action.eventType === 'field_out' &&
+            action.outBy === 'catch'
+        ),
+        dumped
+      ).equals(true)
+    })
+
+    it('scores "Illegal pitch." as the illegal pitch, not a balk', async function () {
+      const turn = await sayIpride(
+        iprideGame({ runnerOnFirst: true }),
+        'Illegal pitch.'
+      )
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      expect(
+        actions.some(
+          action =>
+            action.type === 'batteryEvent' && action.kind === 'illegal_pitch'
+        ),
+        dumped
+      ).equals(true)
+      expect(
+        actions.some(
+          action => action.type === 'batteryEvent' && action.kind === 'balk'
+        ),
+        dumped
+      ).equals(false)
+    })
+
+    it('answers "He steals second." with "Stealing is off in this game." and scores no steal', async function () {
+      const turn = await sayIpride(
+        iprideGame({ runnerOnFirst: true }),
+        'He steals second.'
+      )
+      const dumped = JSON.stringify(turn)
+      const actions = turn.kind === 'actions' ? turn.actions : []
+      // Nothing moves him, a steal or a plain move, whichever the model called.
+      expect(actions, dumped).deep.equals([])
+      // A steal the model did call comes back dropped with the game's words.
+      if (turn.kind === 'actions' && turn.dropped.length > 0)
+        expect(
+          turn.dropped.map(item => item.message),
+          dumped
+        ).includes('Stealing is off in this game.')
+    })
+
+    it('scores the runner out for leaving early when he was trying to steal', async function () {
+      const turn = await sayIpride(
+        iprideGame({ runnerOnFirst: true }),
+        "The runner on first left early trying to steal, he's out."
+      )
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      expect(
+        actions.some(
+          action =>
+            action.type === 'runnerMovement' &&
+            action.out === true &&
+            action.reason === 'Left Base Early'
+        ),
+        dumped
+      ).equals(true)
+    })
+
+    it('gives "Foul out to the catcher." to the catcher, not a foul the batter is out on', async function () {
+      const state = iprideGame({ strikes: 2 })
+      const turn = await sayIpride(state, 'Foul out to the catcher.')
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      const ball = actions.find(action => action.type === 'ballInPlay')
+      expect(ball?.type === 'ballInPlay' && ball.fielder, dumped).equals(
+        state.meta.tagOrder.indexOf(state.liveData.linescore.defense.C!.id)
+      )
+      expect(
+        actions.some(
+          action => action.type === 'result' && action.eventType === 'field_out'
+        ),
+        dumped
+      ).equals(true)
+    })
+
+    it('sends one foul for a foul he is out on, whatever is said of the runner after it', async function () {
+      const turn = await sayIpride(
+        iprideGame({ strikes: 2, runnerOnFirst: true }),
+        "Foul ball, he's out. Runner stays at first."
+      )
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      expect(
+        actions.filter(
+          action => action.type === 'pitch' && action.call === 'F'
+        ),
+        dumped
+      ).has.length(1)
+      expect(
+        actions.some(
+          action => action.type === 'ballInPlay' || action.type === 'result'
+        ),
+        dumped
+      ).equals(false)
+    })
+
+    it('scores the ground out after a foul, not the foul as the out', async function () {
+      const turn = await sayIpride(
+        iprideGame({}),
+        'Foul ball, then he grounds out to short.'
+      )
+      const dumped = JSON.stringify(turn)
+      const { actions } = decided(turn)
+      expect(
+        actions.some(action => action.type === 'pitch' && action.call === 'F'),
+        dumped
+      ).equals(true)
+      expect(
+        actions.some(
+          action => action.type === 'result' && action.eventType === 'field_out'
+        ),
+        dumped
+      ).equals(true)
+    })
   }
 )

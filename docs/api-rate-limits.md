@@ -202,6 +202,7 @@ The following table groups the published API contract by path and method. A cell
 | `/games/{gameId}/division` | GET, PUT | — | — |
 | `/games/{gameId}/events` | — | GET, POST, PATCH | — |
 | `/games/{gameId}/field` | PUT | — | — |
+| `/games/{gameId}/forfeit` | GET, POST, DELETE | — | — |
 | `/games/{gameId}/guest-players` | POST | — | — |
 | `/games/{gameId}/guest-players/{userId}` | PUT | — | — |
 | `/games/{gameId}/guests/external` | POST | — | — |
@@ -220,6 +221,8 @@ The following table groups the published API contract by path and method. A cell
 | `/games/{gameId}/plans/{teamId}` | — | PUT | — |
 | `/games/{gameId}/plans/{teamId}/innings/{inning}` | — | GET | — |
 | `/games/{gameId}/recap` | — | GET | — |
+| `/games/{gameId}/rules` | GET | — | — |
+| `/games/{gameId}/rules/choices` | PUT | — | — |
 | `/games/{gameId}/scheduling` | GET | — | — |
 | `/games/{gameId}/scoreboard-overlay` | GET | — | — |
 | `/games/{gameId}/scoreboard-timeline` | — | GET | — |
@@ -440,6 +443,7 @@ The following table groups the published API contract by path and method. A cell
 | `/teams/{teamId}/players/{userId}/walk-up-song` | PUT, DELETE | — | — |
 | `/teams/{teamId}/roster` | — | GET | — |
 | `/teams/{teamId}/roster-players` | — | POST | — |
+| `/teams/{teamId}/rules` | GET | — | — |
 | `/teams/{teamId}/schedule` | — | GET | — |
 | `/teams/{teamId}/staff` | GET | — | — |
 | `/teams/{teamId}/stats` | — | GET | — |
@@ -463,4 +467,4 @@ The following table groups the published API contract by path and method. A cell
 | `/videos/{videoId}/highlights` | — | GET | — |
 | `/videos/{videoId}/wall-timeline` | GET | — | — |
 
-The published document contains 414 method/path operations on 339 paths. The messaging reach and proxy reads resolve affiliations and share the aggregate tier. Saving umpire division priority can process 500 divisions and rebuild the requirements response, so it uses the expensive tier. Copying a season's divisions makes a division and its schedule settings for each division it copies, and sorting a season's divisions rewrites the same league division order, so both use the expensive tier too. The two raw sponsor uploads, a league's sponsor media and the node's sample video of up to 120 MB, store and probe their files, so they use the expensive tier too. The node's sample video upload also has a per-account limiter of its own in its route: 20 uploads in 15 minutes for each server process, which counts on its own, past which it answers 429 `rateLimited` before the body is read. An allowed upload carries no rate headers. These classifications come from the handlers. The source scan also found ordinary GETs for player names, playback, stills and HLS files, and an aggregate GET for the API document itself. OAuth interaction and provider requests use the ordinary budget in addition to their dedicated limits. The scoreboard dashboard supports both an ordinary HTTP read and an aggregate WebSocket upgrade.
+The published document contains 420 method/path operations on 343 paths. The messaging reach and proxy reads resolve affiliations and share the aggregate tier. Saving umpire division priority can process 500 divisions and rebuild the requirements response, so it uses the expensive tier. Copying a season's divisions makes a division and its schedule settings for each division it copies, and sorting a season's divisions rewrites the same league division order, so both use the expensive tier too. The two raw sponsor uploads, a league's sponsor media and the node's sample video of up to 120 MB, store and probe their files, so they use the expensive tier too. The node's sample video upload also has a per-account limiter of its own in its route: 20 uploads in 15 minutes for each server process, which counts on its own, past which it answers 429 `rateLimited` before the body is read. An allowed upload carries no rate headers. These classifications come from the handlers. The source scan also found ordinary GETs for player names, playback, stills and HLS files, and an aggregate GET for the API document itself. OAuth interaction and provider requests use the ordinary budget in addition to their dedicated limits. The scoreboard dashboard supports both an ordinary HTTP read and an aggregate WebSocket upgrade.

@@ -6,6 +6,7 @@ import {
   type RunnerReason,
   type ScoringAction
 } from '../../common/scoring/actions'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { revealedSides } from '../../common/scoring/lineupHistory'
 import {
   callsAfterThirdOut,
@@ -24,7 +25,7 @@ import {
   runnerReasons as gameRunnerReasons
 } from '../../common/scoring/rules'
 import { type Applied, applyAction } from '../../common/scoring/session'
-import { setupOf } from '../../common/scoring/state'
+import { positionsFor, setupOf } from '../../common/scoring/state'
 import { BASES, type GroundPoint } from '../field/fieldModel'
 import { advanceReel, holdForLaterBeat } from './dictatedReel'
 import {
@@ -361,7 +362,7 @@ export function settleRunners(
   }
   state.pendingPlay = null
   state.correctionWindow = null
-  state.phase = decision === 'awaitingBatter' ? 'awaitingBatter' : 'ready'
+  state.phase = game.awaitingBatter != null ? 'awaitingBatter' : 'ready'
   // The runners (including a dictated reel) have finished; show the next at-bat.
   state.celebration = null
 }
@@ -619,11 +620,12 @@ export function finishOut(state: ScoringState, defender: FielderRef): void {
 export function runnerReasons(state: ScoringState): readonly string[] {
   if (state.moreDraft != null) return [state.moreDraft.action]
   const action = state.runnerAction
-  if (action == null) return gameRunnerReasons({ from: 0, to: 0 })
-  return gameRunnerReasons({
-    ...action,
-    caughtBall: returningAfterCatch(state, action)
-  })
+  const rules = rulesOf(state.session)
+  if (action == null) return gameRunnerReasons({ from: 0, to: 0 }, rules)
+  return gameRunnerReasons(
+    { ...action, caughtBall: returningAfterCatch(state, action) },
+    rules
+  )
 }
 
 /**
@@ -709,7 +711,14 @@ function validDefender(
   state: ScoringState,
   id: FielderRef | undefined
 ): id is FielderRef {
-  return id != null && canField(state.session.liveData.linescore.defense, id)
+  return (
+    id != null &&
+    canField(
+      state.session.liveData.linescore.defense,
+      id,
+      positionsFor(rulesOf(state.session).rules)
+    )
+  )
 }
 
 /**

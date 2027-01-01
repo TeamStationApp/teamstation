@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { before, describe, it } from 'mocha'
 
 import { asGumboPlay, type GumboPlay } from '../../common/gumboPlay'
+import { EMPTY_SPOT, SELF_PITCH_ID } from '../../common/scoring/state'
 import {
   asManual,
   lopsidedGame,
@@ -13,8 +14,13 @@ import {
 import {
   AWAY_PLAYERS,
   finalGame,
-  HOME_PLAYERS
+  HOME_PLAYERS,
+  MemoryStore,
+  rallyActions,
+  replaySetup,
+  scored
 } from '../../test/replayGameFixture'
+import { softballGame } from '../../test/softballRules'
 import { isRecapPlay } from '../games/scoringActivity'
 import type { RecapPlay } from './input'
 
@@ -24,6 +30,13 @@ const surnamesIn = (value: unknown): string[] => {
   const words = JSON.stringify(value)
   return SURNAMES.filter(last => new RegExp(`\\b${last}\\b`, 'i').test(words))
 }
+
+/** iPride's rules, over Baseball's fielders and count so its plays fit. */
+const SOFTBALL = softballGame({
+  fielders: 9,
+  startCount: '0-0',
+  homeRunLimit: null
+})
 
 describe('recap input', function () {
   let walkOff: GumboPlay[]
@@ -340,5 +353,85 @@ describe('recap input', function () {
       score: { away: 0, home: 0 }
     })
     expect(surnamesIn(told)).deep.equals([])
+  })
+  it('says a short fielder, and a batter hit by a ball of their own', function () {
+    const play = {
+      about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+      result: { eventType: 'field_out', awayScore: 0, homeScore: 0 },
+      matchup: {},
+      runners: [],
+      playEvents: [{ isPitch: true, details: { call: { code: 'U' } } }],
+      credits: [
+        {
+          eventType: 'field_out',
+          creditUserId: 9105,
+          credit: { name: 'Anthony Volpe', role: 'fielder', position: 'SF' }
+        }
+      ]
+    } as unknown as GumboPlay
+    const [told] = recapInputOf([play]).plays
+    expect(told.pitches).equals('hit by own batted ball')
+    expect(told.credits).deep.equals(['Out: Anthony V (SF)'])
+  })
+
+  it('gives no pitcher for a team that pitched to itself', async function () {
+    const setup = replaySetup(undefined, SOFTBALL.rules)
+    setup.sides.home.defense.P = SELF_PITCH_ID
+    const { plays } = await scored(
+      rallyActions(),
+      setup,
+      new MemoryStore(),
+      SOFTBALL
+    )
+    const input = recapInputOf(plays)
+    const strikeouts = input.plays.filter(play => play.event === 'strikeout')
+    expect(strikeouts.length).equals(3)
+    for (const play of strikeouts)
+      expect(play.credits).deep.equals(['Strikeout'])
+    for (const play of input.plays) {
+      expect(play).not.have.property('pitcher')
+      expect(play).have.property('batter')
+    }
+    expect(JSON.stringify(input.plays)).not.match(/a pitcher|\bTeam\b/)
+  })
+
+  it('moves the runners on a wild pitch nobody threw, and names no pitcher', async function () {
+    const setup = replaySetup(undefined, SOFTBALL.rules)
+    setup.sides.home.defense.P = SELF_PITCH_ID
+    const { plays } = await scored(
+      [
+        ...rallyActions().slice(0, 5),
+        rallyActions()[0],
+        {
+          type: 'batteryEvent',
+          kind: 'wild_pitch',
+          advances: [{ runner: AWAY_PLAYERS[0].gumboId, to: '2B' }]
+        },
+        ...rallyActions().slice(-5, -1)
+      ],
+      setup,
+      new MemoryStore(),
+      SOFTBALL
+    )
+    const during = recapInputOf(plays).plays.flatMap(play => play.during ?? [])
+    expect(during).deep.equals([
+      { event: 'wild_pitch', text: 'Juan S to 2nd.' }
+    ])
+  })
+
+  it('gives no batter for an empty spot’s automatic out', async function () {
+    const setup = replaySetup(undefined, SOFTBALL.rules)
+    setup.sides.away.battingOrder[3] = EMPTY_SPOT
+    const { plays } = await scored(
+      [...rallyActions().slice(0, 15), ...rallyActions().slice(0, 5)],
+      setup,
+      new MemoryStore(),
+      SOFTBALL
+    )
+    const told = recapInputOf(plays).plays
+    const out = playIn(told, play => play.event === 'ts_automatic_out')
+    expect(out).not.have.property('batter')
+    expect(out).not.have.property('runners')
+    expect(playIn(told, play => play.event === 'walk')).have.property('pitcher')
   })
 })

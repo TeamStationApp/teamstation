@@ -2,8 +2,10 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { after, ball, TEAMS, walk } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
 import { userIdOfGumbo } from '../userId'
 import type { JsonSchema } from './actions'
+import { BASEBALL_GAME_RULES, type GameRulesForGame } from './gameRules'
 import { freshGame, newSetup, type RosterPlayer } from './lineup'
 import {
   applyRosterCommands,
@@ -25,7 +27,7 @@ import {
   rosterToolSchema,
   type StagedRoster
 } from './rosterCommands'
-import type { GameState } from './state'
+import { EMPTY_SPOT, type GameState, POSITIONS } from './state'
 
 /**
  * Ten a side, the tenth on the bench. The visitors are ids 1-10 and bat 1-9;
@@ -58,7 +60,13 @@ const HOME = [
 const id = (name: string): number =>
   AWAY.includes(name) ? AWAY.indexOf(name) + 1 : HOME.indexOf(name) + 11
 
-function pregame(): GameState {
+/** Ten fielders: the nine and a short fielder. */
+const TEN = softballGame({
+  startCount: '0-0',
+  missingBatter: 'skipped'
+})
+
+function pregame(rules: GameRulesForGame = BASEBALL_GAME_RULES): GameState {
   const roster = (names: string[], first: number): RosterPlayer[] =>
     names.map((shortName, i) => ({
       userId: userIdOfGumbo(first + i),
@@ -66,13 +74,18 @@ function pregame(): GameState {
       shortName,
       jersey: String(i + 2)
     }))
-  const setup = newSetup(TEAMS, {
-    away: roster(AWAY, 1),
-    home: roster(HOME, 11)
-  })
+  const setup = newSetup(
+    TEAMS,
+    {
+      away: roster(AWAY, 1),
+      home: roster(HOME, 11)
+    },
+    false,
+    rules.rules
+  )
   for (const side of ['away', 'home'] as const)
     setup.sides[side].battingOrder = setup.sides[side].battingOrder.slice(0, 9)
-  return freshGame('g1', TEAMS, setup)
+  return freshGame('g1', TEAMS, setup, undefined, rules)
 }
 /** After the first pitch: Judge up, nobody on. */
 const live = (): GameState => after(pregame(), ball)
@@ -290,6 +303,32 @@ describe('roster commands: lineups, defenses and players (U1)', function () {
     expect(result.lines).deep.equals(['Lindor to SS', 'Freeman off the field'])
   })
 
+  it('places a player at SF only in a game that fields one', function () {
+    const places: RosterCommand = {
+      type: 'setPositions',
+      side: 'away',
+      places: [
+        { player: id('Soto'), position: 'SS' },
+        { player: id('Betts'), position: 'SF' }
+      ]
+    }
+    const baseball = pregame()
+    const before = structuredClone(baseball.liveData.boxscore.teams.away)
+    expect(refused(baseball, [places])).equals(
+      'SF is not a position in this game'
+    )
+    expect(baseball.liveData.boxscore.teams.away).deep.equals(before)
+    expect(Object.keys(before.defense).sort()).deep.equals(
+      [...POSITIONS].sort()
+    )
+
+    const result = staged(pregame(TEN), [places])
+    const defense = result.draft.liveData.boxscore.teams.away.defense
+    expect(defense.SF).equals(id('Betts'))
+    expect(defense.SS).equals(id('Soto'))
+    expect(result.lines).include('Betts to SF')
+  })
+
   it('adds a player to the roster, with a jersey and without', function () {
     const state = pregame()
     const numbered = staged(state, [
@@ -336,6 +375,103 @@ describe('roster commands: lineups, defenses and players (U1)', function () {
         { type: 'addPlayer', side: 'away', name: 'Ohtani', jersey: 'X' }
       ])
     ).equals('Use digits for the jersey number.')
+  })
+})
+
+describe('roster commands: an order with empty spots', function () {
+  const short = (...spots: string[]): GameState => {
+    const state = pregame()
+    state.liveData.boxscore.teams.away.battingOrder = spots.map(name =>
+      name === '' ? EMPTY_SPOT : id(name)
+    )
+    return state
+  }
+  const spoken = (state: GameState, command: RosterCommand): string[] =>
+    staged(state, [
+      command
+    ]).draft.liveData.boxscore.teams.away.battingOrder.map(player =>
+      player === EMPTY_SPOT ? '' : state.gameData.players[player].fullName
+    )
+  const lineup = (...names: string[]): RosterCommand => ({
+    type: 'setLineup',
+    side: 'away',
+    order: names.map(id)
+  })
+  const put = (name: string, slot: number | 'end'): RosterCommand => ({
+    type: 'placeInLineup',
+    side: 'away',
+    places: [{ player: id(name), slot }]
+  })
+
+  it('keeps them where they stand as the batters are read out, and fills them with more', function () {
+    const state = short('Judge', '', 'Soto', '')
+    expect(spoken(state, lineup('Soto', 'Judge'))).deep.equals([
+      'Soto',
+      '',
+      'Judge',
+      ''
+    ])
+    expect(spoken(state, lineup('Soto', 'Judge', 'Betts'))).deep.equals([
+      'Soto',
+      'Judge',
+      'Betts',
+      ''
+    ])
+    expect(
+      spoken(state, lineup('Soto', 'Judge', 'Betts', 'Lindor'))
+    ).deep.equals(['Soto', 'Judge', 'Betts', 'Lindor'])
+  })
+
+  it('gives a newcomer the spot said, or the first one at the end', function () {
+    const state = short('Judge', '', 'Soto', '')
+    expect(spoken(state, put('Betts', 4))).deep.equals([
+      'Judge',
+      '',
+      'Soto',
+      'Betts'
+    ])
+    expect(spoken(state, put('Betts', 'end'))).deep.equals([
+      'Judge',
+      'Betts',
+      'Soto',
+      ''
+    ])
+    // Between two batters he takes up the next empty spot, or the last one
+    // before him: he bats where he was put, and the order keeps its places.
+    expect(spoken(state, put('Betts', 1))).deep.equals([
+      'Betts',
+      'Judge',
+      'Soto',
+      ''
+    ])
+    expect(spoken(short('Judge', '', 'Soto'), put('Betts', 3))).deep.equals([
+      'Judge',
+      'Soto',
+      'Betts'
+    ])
+    // Two said at once each bat at the number said.
+    expect(
+      spoken(short('Judge', '', 'Soto', 'Trout', 'Ohtani'), {
+        type: 'placeInLineup',
+        side: 'away',
+        places: [
+          { player: id('Ohtani'), slot: 3 },
+          { player: id('Betts'), slot: 5 }
+        ]
+      })
+    ).deep.equals(['Judge', 'Soto', 'Ohtani', 'Trout', 'Betts'])
+    expect(spoken(short('Judge', 'Soto'), put('Betts', 2))).deep.equals([
+      'Judge',
+      'Betts',
+      'Soto'
+    ])
+    // A batter already in the order moves, and every empty spot stays.
+    expect(spoken(state, put('Judge', 'end'))).deep.equals([
+      '',
+      'Soto',
+      '',
+      'Judge'
+    ])
   })
 })
 
@@ -599,7 +735,7 @@ function example(schema: JsonSchema, key?: string): unknown {
 
 describe('the roster tools (U2)', function () {
   it('names every command, and each tool takes the command as said without its type', function () {
-    const tools = rosterToolSchema()
+    const tools = rosterToolSchema(BASEBALL_GAME_RULES)
     expect(tools.map(tool => tool.name)).deep.equals([...ROSTER_COMMAND_TYPES])
     for (const tool of tools) {
       expect(tool.input_schema).deep.include({
@@ -623,6 +759,14 @@ describe('the roster tools (U2)', function () {
     expect(
       Object.keys(setLineup.input_schema.properties!.order.items!.properties!)
     ).deep.equals(['jersey', 'name'])
+  })
+
+  it('offers the positions the game fields', function () {
+    const offered = (rules: GameRulesForGame): unknown =>
+      rosterToolSchema(rules).find(tool => tool.name === 'setPositions')!
+        .input_schema.properties!.places.items!.properties!.position.enum
+    expect(offered(BASEBALL_GAME_RULES)).deep.equals(POSITIONS)
+    expect(offered(TEN)).deep.equals([...POSITIONS, 'SF'])
   })
 
   it('cleans a command as said: a number or a name for each player, and the team only when named', function () {

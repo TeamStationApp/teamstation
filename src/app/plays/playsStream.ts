@@ -75,6 +75,8 @@ export interface PlayLine {
   key: string
   atBatIndex: number
   batter: { gumboId: number | null; name: string }
+  /** An empty spot's automatic out: nobody batted. */
+  noBatter?: true
   /**
    * The at-bat's result as the blue pill names it: `Groundout`,
    * `Grounded Into DP`. Null for the at-bat in progress and for a change.
@@ -432,7 +434,8 @@ const BATTER_DID: Record<string, string> = {
   catcher_interf: "reaches on catcher's interference",
   batter_interference: 'is out on batter interference',
   ts_batter_out: 'is out',
-  ts_manual_placement: 'is placed on base'
+  ts_manual_placement: 'is placed on base',
+  ts_hr_over_limit: 'homers over the limit and is out'
 }
 
 /** Whether a result is the batter's: a plate appearance he completed. */
@@ -807,6 +810,11 @@ function runnerLead(
 function headlineOf(play: PlayDocument): { sentence: string; lead?: string } {
   const batter = batterOf(play)
   const eventType = eventTypeOf(play)
+  // Nobody batted.
+  if (eventType === 'ts_automatic_out') {
+    const sentence = 'Empty spot — automatic out.'
+    return { sentence, lead: sentence }
+  }
   const stories = runnerStories(play)
   const own = stories.find(story => story.batter)
   const skip = new Set<RunnerStory>()
@@ -887,11 +895,13 @@ function isLoneCatcherPutout(credits: RunnerCredit[]): boolean {
  * Who fielded the play's outs and who threw to whom, and who erred; the
  * pitcher on a strikeout. Null when neither fielder nor pitcher took part.
  * A strikeout's batter put out by the catcher alone, as a feed credits it,
- * names the pitcher instead.
+ * names the pitcher instead. A home run over the limit is the engine's out,
+ * not a fielder's, so the putout it is credited with names nobody.
  */
 function detailOf(play: PlayDocument): string | null {
   const eventType = eventTypeOf(play)
   const strikeout = STRIKEOUTS.has(eventType)
+  const overLimit = eventType === 'ts_hr_over_limit'
   const chains: string[][] = []
   const errors: string[] = []
   let credited = false
@@ -904,10 +914,12 @@ function detailOf(play: PlayDocument): string | null {
     const credits: RunnerCredit[] = Array.isArray(move.credits)
       ? move.credits.filter((c): c is RunnerCredit => isObject(c))
       : []
-    const strikeoutPutout =
-      strikeout && isBatterMove(move, batterKey) && isLoneCatcherPutout(credits)
-    if (strikeoutPutout) credited = true
-    const chain = strikeoutPutout
+    const batterMove = isBatterMove(move, batterKey)
+    const unfielded =
+      (strikeout && batterMove && isLoneCatcherPutout(credits)) ||
+      (overLimit && batterMove)
+    if (unfielded) credited = true
+    const chain = unfielded
       ? []
       : credits
           .filter(c => c.credit === 'f_assist' || c.credit === 'f_putout')
@@ -957,6 +969,9 @@ function lineOf(
     batter: batterOf(play),
     outcome: outcomeOf(play),
     ...headlineOf(play),
+    ...(eventTypeOf(play) === 'ts_automatic_out'
+      ? { noBatter: true as const }
+      : {}),
     detail: detailOf(play),
     outs,
     newOuts: outs != null && outs > outsBefore ? outs : null,

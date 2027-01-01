@@ -18,7 +18,12 @@ import type { RunnerChain } from './runnerChain'
 import type { ContactKind, Outcome } from './scoringContract'
 import type { PresentationSequence } from './scoringPresentation'
 
-export { POSITIONS } from '../../common/scoring/state'
+export {
+  ALL_POSITIONS,
+  isPosition,
+  POSITIONS,
+  positionsFor
+} from '../../common/scoring/state'
 export type {
   BatSide,
   FielderRef,
@@ -101,6 +106,7 @@ export interface PendingPlay {
     | 'Walk'
     | 'Strikeout'
     | 'Balk'
+    | 'Illegal Pitch'
     | 'Batter Out — Other'
     | 'Dropped Third Strike'
     | 'Manual placement'
@@ -479,6 +485,12 @@ export type ScoringEvent =
        * Undo leaves, which is what the session saves, holds the read's form.
        */
       keepHistory?: boolean
+      /**
+       * The read's game has other rules than the screen's. Undo starts
+       * again here even when the history is kept: every game its steps
+       * would restore holds the old rules.
+       */
+      rulesMoved?: boolean
     }
   | { type: 'SWITCH_SIDE'; side: BatSide }
   /**

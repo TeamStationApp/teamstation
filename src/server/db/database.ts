@@ -134,6 +134,8 @@ export interface LeaguesTable {
   /** Feet from home plate to the fence, for divisions that do not set their own. */
   fence_distance_ft: number | null
   spectator_access: Generated<'team' | 'league'>
+  /** The Game Rules set here (`StoredGameRules`), or null for none (167gameRules). */
+  game_rules: Json | null
   /**
    * A SafeSport Local Affiliated Organization, bound by the MAAPP. Set by the
    * league's own administrators (051guardiansAndAccounts).
@@ -183,6 +185,8 @@ export interface DivisionsTable {
   /** Feet from home plate to the fence. Null takes the league's. */
   fence_distance_ft: number | null
   spectator_access: Generated<'team' | 'division'>
+  /** The Game Rules set here (`StoredGameRules`), or null for none (167gameRules). */
+  game_rules: Json | null
   created_at: Timestamp
   updated_at: Timestamp
 }
@@ -217,6 +221,8 @@ export interface TeamsTable {
   player_name_privacy: Generated<string | null>
   /** Its own Playing Time Rules, or null to follow its division's. */
   playing_time_rules: Json | null
+  /** The Game Rules set here, read only while it is in no league and no division, or null for none (167gameRules). */
+  game_rules: Json | null
   id: string
   league_id: Generated<string | null>
   locality: Json | null
@@ -397,6 +403,32 @@ export interface GamesTable {
   pregame: Json | null
   /** Feet from home plate to the fence. Null takes the division's. */
   fence_distance_ft: number | null
+  /** The answer given at game start (`HomeRunAnswer`), or null: kept through a reset (167gameRules). */
+  home_run_rule: string | null
+  /**
+   * The `GameRulesForGame` the game folds with since it first stored anything
+   * scored, or null while it has stored nothing scored.
+   */
+  locked_rules: Json | null
+  locked_at: Timestamp | null
+  /** Each side's division when the rules were locked: history, not references. */
+  home_division_id: string | null
+  away_division_id: string | null
+  /**
+   * The game's official result, a forfeit or a double forfeit, held only
+   * while it is final (169officialResults), with the team that forfeited
+   * (none for a double forfeit) and the official scores it counts for.
+   */
+  official_result: Generated<'forfeit' | 'doubleForfeit' | null>
+  forfeiting_team_id: Generated<string | null>
+  official_home_score: Generated<number | null>
+  official_away_score: Generated<number | null>
+  /**
+   * The status the game's plays give it under its result, which undoing the
+   * forfeit restores; held only beside a result. Server-internal: no API
+   * shape serves it.
+   */
+  status_before_forfeit: Generated<'scheduled' | 'inProgress' | 'final' | null>
   /** When the starting lineup was taken as the teams' defaults. */
   lineup_started_at: Timestamp | null
   /** A sha256 of both sides' lineups after the last live post. */
@@ -1030,6 +1062,21 @@ export interface GamePlayerStatsTable {
   pitch_r: Generated<number>
   pitch_er: Generated<number>
   extra: Json | null
+  computed_at: Timestamp
+}
+
+/**
+ * A team's own line in a game, beside its players' (`game_player_stats`):
+ * the runs charged to the fielding team rather than a pitcher, and in
+ * `extra` the automatic outs its batting side took. Written by the stats
+ * builder in the same build as the players' rows, and as derived.
+ */
+export interface GameTeamStatsTable {
+  game_id: string
+  team_id: string
+  pitch_r: Generated<number>
+  pitch_er: Generated<number>
+  extra: Json
   computed_at: Timestamp
 }
 
@@ -2157,6 +2204,7 @@ export interface Database extends DraftTables {
   schedule_previews: SchedulePreviewsTable
   game_player_stats: GamePlayerStatsTable
   game_stats_state: GameStatsStateTable
+  game_team_stats: GameTeamStatsTable
   invite_redemptions: InviteRedemptionsTable
   invites: InvitesTable
   league_members: LeagueMembersTable

@@ -1,11 +1,27 @@
-import type { RunnerReason, ScoringAction, Trajectory } from './actions'
+import {
+  fieldersOf,
+  freeFoulOf,
+  startCountOf,
+  STRIKES_FOR_OUT
+} from '../gameRules/play'
+import { type GameRules, isSoftball } from '../gameRules/types'
+import type {
+  PitchCall,
+  RunnerReason,
+  ScoringAction,
+  Trajectory
+} from './actions'
+import { SETUP_CODES } from './gameLength'
+import { type GameRulesForGame, rulesOf } from './gameRules'
 import {
   addPlayer,
   applyRoster,
   baseIds,
   battersOf,
   battingSide,
+  begun,
   canSwitchBatter,
+  emptySpotWaits,
   fieldingSide,
   freshGame,
   newSetup,
@@ -28,7 +44,8 @@ import {
   type PlayEvent,
   type Position,
   type Resolution,
-  type ResolutionOutcome
+  type ResolutionOutcome,
+  type Side
 } from './state'
 
 /**
@@ -43,6 +60,7 @@ export {
   battersOf,
   battingSide,
   canSwitchBatter,
+  emptySpotWaits,
   fieldingSide,
   freshGame,
   homeRunKind,
@@ -110,11 +128,70 @@ export function currentSetupError(
     state.liveData.boxscore.teams[battingSide(state)].battingOrder.length
   if (count === 0) return 'No players in lineup'
   if (
-    count < 9 &&
+    count < fieldersOf(rulesOf(state).rules) &&
     acceptedLineup !== undefined &&
     acceptedLineup !== battingLineupKey(state)
   )
     return 'Accept the current batting lineup before scoring.'
+  return ruleChoicesError(state)
+}
+
+/**
+ * The refusal while a choice the league leaves to game start is open: a home
+ * run limit decides the game's rules, which lock at the first thing scored.
+ */
+export function ruleChoicesError(state: GameState): string | undefined {
+  if (rulesOf(state).pending.length > 0 && !begun(state))
+    return 'Select game rule choices before scoring'
+}
+
+/** The over-the-fence home runs `side` may hit in this game; null is no limit. */
+export function homeRunLimitOf(state: GameState, side: Side): number | null {
+  return rulesOf(state).homeRunLimit[side]
+}
+
+/**
+ * The game's plays so far: every filed one, and the current one while it is
+ * open. A play just filed is in the list already, so it is not read twice.
+ */
+function playsSoFar(state: GameState): GamePlay[] {
+  const { allPlays, currentPlay } = state.liveData.plays
+  return currentPlay == null || currentPlay.about.isComplete
+    ? allPlays
+    : [...allPlays, currentPlay]
+}
+
+/** The team at bat in a play. */
+const battedIn = (play: GamePlay): Side =>
+  play.about.halfInning === 'top' ? 'away' : 'home'
+
+/**
+ * The kind of a home run `side` hit that was said to be neither: over the
+ * fence when `side` has a limit, and in the park when it has none.
+ */
+export function unsaidHomeRunKind(state: GameState, side: Side): HomeRunKind {
+  return homeRunLimitOf(state, side) == null ? 'in-park' : 'out-of-park'
+}
+
+/**
+ * The home runs over the fence `side` has hit, from the game's plays, a home
+ * run with no kind read by `unsaidHomeRunKind`. A home run returned to a
+ * triple, or past the limit (`ts_hr_over_limit`), is no home run.
+ */
+export function homeRunsOverFence(state: GameState, side: Side): number {
+  const unsaid = unsaidHomeRunKind(state, side)
+  return playsSoFar(state).filter(
+    play =>
+      battedIn(play) === side &&
+      play.result.eventType === 'home_run' &&
+      (play.source.teamstation.homeRunKind ?? unsaid) === 'out-of-park'
+  ).length
+}
+
+/** `side` has a home-run limit and has hit that many over the fence. */
+export function atHomeRunLimit(state: GameState, side: Side): boolean {
+  const limit = homeRunLimitOf(state, side)
+  return limit != null && homeRunsOverFence(state, side) >= limit
 }
 
 /** Why this roster could not be taken now, or undefined when it could. */
@@ -174,19 +251,49 @@ export const CAUGHT_BALL_RETURN_OUT_REASONS = [
 
 /**
  * The reasons a scorer chooses from for a runner who moved between pitches,
- * or, with `caughtBall`, for one put out back at his base on a caught ball.
+ * or, with `caughtBall`, for one put out back at his base on a caught ball,
+ * in a game played under `rules`: without the plays the rules turn off
+ * (`ruledOut`), and with Left Base Early for an out where the rules make it
+ * one. A list the rules leave as it is, as baseball's, is the list itself.
  */
-export function runnerReasons(move: {
-  decision?: 'safe' | 'out'
-  from: number
-  to: number
-  caughtBall?: boolean
-}): readonly string[] {
-  if (move.decision === 'safe') return ADVANCE_SAFE_REASONS
-  if (move.from !== move.to) return ADVANCE_OUT_REASONS
+export function runnerReasons(
+  move: {
+    decision?: 'safe' | 'out'
+    from: number
+    to: number
+    caughtBall?: boolean
+  },
+  rules: GameRulesForGame
+): readonly string[] {
+  if (move.decision === 'safe')
+    return reasonsUnder(ADVANCE_SAFE_REASONS, rules.rules, false)
+  if (move.from !== move.to)
+    return reasonsUnder(ADVANCE_OUT_REASONS, rules.rules, true)
   return move.caughtBall === true
     ? CAUGHT_BALL_RETURN_OUT_REASONS
-    : STATIONARY_OUT_REASONS
+    : reasonsUnder(STATIONARY_OUT_REASONS, rules.rules, true)
+}
+
+/**
+ * `reasons` without the plays `rules` turn off, and for an out with Left
+ * Base Early before Other where the rules make it an out. `reasons` itself
+ * when nothing changes.
+ */
+export function reasonsUnder<T extends string>(
+  reasons: readonly T[],
+  rules: GameRules,
+  out: boolean
+): readonly string[] {
+  const off: readonly string[] = ruledOut(rules)
+  const kept: string[] = reasons.filter(reason => !off.includes(reason))
+  if (out && isSoftball(rules)) {
+    const other = kept.indexOf('Other')
+    kept.splice(other < 0 ? kept.length : other, 0, 'Left Base Early')
+  }
+  return kept.length === reasons.length &&
+    kept.every((reason, i) => reason === reasons[i])
+    ? reasons
+    : kept
 }
 
 /** The engine's reason for a runner out the scorer chose from a menu. */
@@ -213,13 +320,14 @@ export const GROUND_OUTS: readonly string[] = ['Ground Out', 'Out at First']
 
 /**
  * Whether `id` can field a ball: a player on defense, or a stand-in at a
- * position nobody plays.
+ * position of the game (`positions`) nobody plays.
  */
 export function canField(
   defense: Readonly<Partial<Record<Position, { id: number } | null>>>,
-  id: FielderRef
+  id: FielderRef,
+  positions: readonly Position[]
 ): boolean {
-  if (isPosition(id)) return defense[id] == null
+  if (isPosition(id)) return positions.includes(id) && defense[id] == null
   return Object.values(defense).some(player => player?.id === id)
 }
 
@@ -343,6 +451,7 @@ export type MoreAction =
   | 'Wild Pitch'
   | 'Passed Ball'
   | 'Balk'
+  | 'Illegal Pitch'
   | 'Put Batter on Base'
   | 'Batter Out — Other'
   | 'Place a Runner (Tiebreaker)'
@@ -351,12 +460,68 @@ export type MoreAction =
   | "Catcher's Interference"
   | 'Dropped Third Strike'
 
+/** Why the More menu does not offer a play the game's rules turn off. */
+export const RULED_OUT = "Not used under this game's rules"
+
+/** A baseball play a game's rules can turn off, by the name the menus use. */
+export type RuledOutPlay =
+  | 'Steal'
+  | 'Caught Stealing'
+  | 'Defensive Indifference'
+  | 'Picked Off'
+  | 'Safe from Pickoff'
+  | 'Wild Pitch'
+  | 'Passed Ball'
+  | 'Balk'
+  | 'Dropped Third Strike'
+
 /**
- * Why one of the "more" actions cannot happen now, as far as the game goes, or
- * undefined when it can. The screen adds its own reasons — a play still being
- * drawn, a gesture in progress — before it asks this.
+ * The baseball plays `rules` turn off, by the names the More menu and the
+ * runner reasons use; none for baseball. The More menu, the runner reasons,
+ * dictation's tools and its prompt all read this one list.
+ */
+export function ruledOut(rules: GameRules): RuledOutPlay[] {
+  return isSoftball(rules)
+    ? [
+        'Steal',
+        'Caught Stealing',
+        'Defensive Indifference',
+        'Picked Off',
+        'Safe from Pickoff',
+        'Wild Pitch',
+        'Passed Ball',
+        'Balk',
+        'Dropped Third Strike'
+      ]
+    : []
+}
+
+/**
+ * Why the More menu does not offer one of its actions now, or undefined when
+ * it does: `RULED_OUT` for a play the game's rules turn off (the illegal
+ * pitch where they call it a balk), otherwise `playEligibility`. A menu rule:
+ * the engine still applies such a play when it is posted.
  */
 export function moreEligibility(
+  state: GameState,
+  action: MoreAction
+): string | undefined {
+  const rules = rulesOf(state).rules
+  if (
+    (ruledOut(rules) as string[]).includes(action) ||
+    (action === 'Illegal Pitch' && !isSoftball(rules))
+  )
+    return RULED_OUT
+  return playEligibility(state, action)
+}
+
+/**
+ * Why one of the "more" actions cannot happen now, as far as the game goes, or
+ * undefined when it can, under any rules. The screen adds its own reasons — a
+ * play still being drawn, a gesture in progress — before it asks this. An
+ * illegal pitch needs only a batter at the plate.
+ */
+export function playEligibility(
   state: GameState,
   action: MoreAction
 ): string | undefined {
@@ -370,7 +535,7 @@ export function moreEligibility(
     return 'Choose the next batter first'
   if (
     action === 'Dropped Third Strike' &&
-    (state.liveData.linescore.strikes !== 2 ||
+    (state.liveData.linescore.strikes !== STRIKES_FOR_OUT - 1 ||
       (baseIds(state)[0] != null && state.liveData.linescore.outs < 2))
   )
     return 'Requires two strikes and first empty or two outs'
@@ -386,32 +551,44 @@ export function moreEligibility(
     return 'No runners on base'
 }
 
-/** Setup actions do not start baseball play; a pitch or actual play does. */
+/**
+ * Why no runner may be placed now, or undefined when one may: Baseball at the
+ * start of an inning, softball at the start of either half. Setup actions do
+ * not start play; a pitch or actual play does.
+ */
 export function tiebreakerSetupError(state: GameState): string | undefined {
   const line = state.liveData.linescore
   if (state.final) return 'The game is over'
   if (state.pending != null) return 'Finish the current play first'
-  if (!line.isTopInning) return 'Available only at the start of a top inning'
+  const { rules } = rulesOf(state)
+  const softball = isSoftball(rules)
+  if (!softball && !line.isTopInning)
+    return 'Available only at the start of a top inning'
   const { currentPlay, allPlays } = state.liveData.plays
+  const start = startCountOf(rules)
   if (
-    line.balls !== 0 ||
-    line.strikes !== 0 ||
+    line.balls !== start.balls ||
+    line.strikes !== start.strikes ||
     allPlays.some(
       play =>
+        play.result.eventType !== 'ts_automatic_out' &&
         play.about.inning === line.currentInning &&
-        play.about.halfInning === 'top'
+        play.about.halfInning === (line.isTopInning ? 'top' : 'bottom')
     ) ||
     (currentPlay != null &&
       (currentPlay.result.eventType !== '' ||
         currentPlay.playEvents.some(
           event =>
             event.isSubstitution !== true &&
-            !['placed_runner', 'runner_placed', 'ts_batting_order'].includes(
-              event.details.code
-            )
+            // Baseball's inning has started once a pinch runner is in.
+            (!SETUP_CODES.has(event.details.code) ||
+              (!softball && event.details.code === 'ts_courtesy_runner')) &&
+            event.details.code !== 'runner_placed'
         )))
   )
-    return 'Available only before the inning starts'
+    return softball
+      ? 'Available only before the half inning starts'
+      : 'Available only before the inning starts'
   if (currentPlay == null) return 'Choose the next batter first'
 }
 
@@ -732,4 +909,39 @@ export function callsAfterThirdOut(
     if (outs + pendingPutouts(calls.slice(0, index)) >= 3) late.add(call.runner)
   }
   return late
+}
+
+/** What one pitch does to the count, read by `countAfterPitch`. */
+export interface PitchCount {
+  add: 'ball' | 'strike' | null
+  detail?: 'foulOut' | 'ownBall'
+  /** The pitch uses one of the batter's courtesy fouls. */
+  courtesyFoulUsed?: true
+}
+
+/**
+ * What a pitch adds to the count under the game's rules: a ball, a strike,
+ * or nothing, and what strikes the batter out on it. Below two strikes every
+ * call but a ball is a strike. With two strikes a foul tip, a called or a
+ * swinging strike is strike three, and so is a foul bunt. Any other foul
+ * stays in baseball; in softball it strikes the batter out, after one free
+ * foul where the rules give one. A batter hit by his own ball is struck out
+ * in softball, and in baseball his pitch is a foul. Pure: the engine's `pitch()` applies it,
+ * and anything else that counts pitches reads the count the same way.
+ */
+export function countAfterPitch(
+  count: { strikes: number; courtesyFoulsUsed?: number },
+  call: PitchCall,
+  rules: GameRules
+): PitchCount {
+  if (call === 'B') return { add: 'ball' }
+  if (count.strikes < STRIKES_FOR_OUT - 1 || call === 'L')
+    return { add: 'strike' }
+  if (call === 'U' && isSoftball(rules))
+    return { add: 'strike', detail: 'ownBall' }
+  if (call !== 'F' && call !== 'U') return { add: 'strike' }
+  if (!isSoftball(rules)) return { add: null }
+  if (freeFoulOf(rules) && (count.courtesyFoulsUsed ?? 0) === 0)
+    return { add: null, courtesyFoulUsed: true }
+  return { add: 'strike', detail: 'foulOut' }
 }

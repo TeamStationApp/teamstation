@@ -1,36 +1,53 @@
-import { isPosition } from '../../common/scoring/state'
+import { fieldersOf } from '../../common/gameRules/play'
+import { rulesOf } from '../../common/scoring/gameRules'
+import {
+  type GamePlayer,
+  isPosition,
+  SELF_PITCH,
+  SELF_PITCH_ID
+} from '../../common/scoring/state'
 import { createStartingPlayers } from '../field/batterModel'
 import { BASES, createPlayers, type FieldPlayer } from '../field/fieldModel'
 import { shortPlayerNames } from './currentSetup'
 import { baseIds, fieldingSide } from './scoringSelectors'
 import {
   type FielderRef,
-  POSITIONS,
+  positionsFor,
   type ScoringSessionState
 } from './scoringTypes'
 
 /** Every nested vector belongs to the renderer, never to the reducer/history. */
 export function fieldPlayersFor(session: ScoringSessionState): FieldPlayer[] {
-  const templates = createPlayers()
+  const { rules } = rulesOf(session)
+  const templates = createPlayers(fieldersOf(rules))
   const line = session.liveData.linescore
   const labels = shortPlayerNames(Object.values(session.gameData.players))
-  const label = (id: number): string => labels.get(id) ?? ''
+  // The self-pitch stand-in is no player: it is named as the line score
+  // names it, in the fielding team's uniform.
+  const label = (id: number): string =>
+    id === SELF_PITCH_ID ? SELF_PITCH.fullName : (labels.get(id) ?? '')
   const players: FieldPlayer[] = []
-  for (const position of POSITIONS) {
+  // A position with no field template is not drawn.
+  for (const position of positionsFor(rules)) {
     const ref = line.defense[position]
     if (ref == null) continue
     const template = templates.find(player => player.id === position)
     if (template == null) continue
-    const player = session.gameData.players[ref.id]
+    const player = session.gameData.players[ref.id] as GamePlayer | undefined
     players.push({
       ...template,
       id: `defense-${ref.id}`,
-      playerId: ref.id,
+      // The stand-in is no fielder a tap may choose.
+      playerId: ref.id === SELF_PITCH_ID ? undefined : ref.id,
       name: label(ref.id),
       displayName: label(ref.id),
       uniformSide:
-        player.teamId === session.gameData.teams.home.id ? 'home' : 'away',
-      jersey: player.jersey
+        player == null
+          ? fieldingSide(session)
+          : player.teamId === session.gameData.teams.home.id
+            ? 'home'
+            : 'away',
+      jersey: player?.jersey ?? ''
     })
   }
   const occupied = baseIds(session)
@@ -94,7 +111,7 @@ export function withStandIns(
   refs: Iterable<FielderRef | undefined>
 ): FieldPlayer[] {
   const defense = session.liveData.linescore.defense
-  const templates = createPlayers()
+  const templates = createPlayers(fieldersOf(rulesOf(session).rules))
   const fielding = fieldingSide(session)
   for (const ref of refs) {
     if (!isPosition(ref) || defense[ref] != null) continue

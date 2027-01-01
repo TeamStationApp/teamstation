@@ -1,8 +1,11 @@
 import React from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import { lstrings, sprintf } from '../../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../../theme/ThemeContext'
+import { InPlaceFade } from '../InPlaceFade'
+import { useSlidAcross } from '../presenceMotion'
 import { GatedView } from './GatedView'
 import { settingRowStyles } from './settingRowStyles'
 
@@ -12,6 +15,8 @@ import { settingRowStyles } from './settingRowStyles'
  * word, as 2 to 6 then Unlimited does, or start with one, as Off, 1, 2 does.
  * Each button stops at its end of the run. Where − and + would leave the
  * name less than `SETTING_NAME_MIN_REM`, they take their own line under it.
+ * A new value fades in where the last one stood, and − slides to the end of a
+ * longer or a shorter one.
  */
 export function SettingStepperRow<Value extends string | number>({
   label,
@@ -36,6 +41,8 @@ export function SettingStepperRow<Value extends string | number>({
   const row = settingRowStyles(theme)
   const styles = getStyles(theme)
   const at = steps.indexOf(value)
+  const words = format(value)
+  const across = useSlidAcross(words)
   const step = (by: number, word: string): React.ReactElement => {
     const next = steps[at + by]
     const inert = disabled || next == null
@@ -63,21 +70,25 @@ export function SettingStepperRow<Value extends string | number>({
   }
   return (
     <GatedView gated={disabled} style={[row.row, row.wrapping]}>
-      <View style={row.wrappingText}>
+      <View style={[row.wrappingText, styles.name]}>
         <Text style={row.title}>{label}</Text>
       </View>
       <View style={styles.stepper}>
-        {step(-1, lstrings.setting_stepper_decrease)}
-        <Text
-          accessibilityLabel={sprintf(
-            lstrings.setting_stepper_value,
-            accessibilityLabel,
-            format(value)
-          )}
-          style={styles.value}
-        >
-          {format(value)}
-        </Text>
+        <Animated.View layout={across}>
+          {step(-1, lstrings.setting_stepper_decrease)}
+        </Animated.View>
+        <InPlaceFade id={words} anchor="end">
+          <Text
+            accessibilityLabel={sprintf(
+              lstrings.setting_stepper_value,
+              accessibilityLabel,
+              words
+            )}
+            style={styles.value}
+          >
+            {words}
+          </Text>
+        </InPlaceFade>
         {step(1, lstrings.setting_stepper_increase)}
       </View>
     </GatedView>
@@ -85,6 +96,8 @@ export function SettingStepperRow<Value extends string | number>({
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
+  // As wide as its words, so its edge stays put when the value's width changes.
+  name: { alignItems: 'flex-start' as const },
   stepper: {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,

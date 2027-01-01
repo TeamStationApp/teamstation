@@ -50,8 +50,12 @@ export function OutcomePicker({
   onChoose,
   onDoublePlay,
   onActive,
-  onPanels
-}: OutcomePickerProps): React.ReactElement {
+  onPanels,
+  fill = false
+}: OutcomePickerProps & {
+  /** The picker is the deck's only contact control: it fills the column. */
+  fill?: boolean
+}): React.ReactElement {
   const theme = useTheme()
   const label = contactKind === 'bunt' ? 'Bunt in Play' : 'Swing in Play'
   const available = (value: string): boolean =>
@@ -349,9 +353,11 @@ export function OutcomePicker({
   }
   return (
     <div
+      data-fill={fill ? 'true' : undefined}
       style={{
         flex: 1,
         minWidth: 0,
+        ...(fill ? { display: 'flex', flexDirection: 'column' } : {}),
         userSelect: 'none',
         WebkitUserSelect: 'none',
         WebkitTouchCallout: 'none'
@@ -389,7 +395,7 @@ export function OutcomePicker({
           position: 'relative',
           padding: '0 3px',
           width: '100%',
-          height: CONTROL_HEIGHT,
+          height: fill ? '100%' : CONTROL_HEIGHT,
           opacity: disabled ? 0.5 : 1,
           transition: `opacity ${menuTime(disabled)}`,
           display: 'flex',

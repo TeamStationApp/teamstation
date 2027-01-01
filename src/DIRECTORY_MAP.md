@@ -1,13 +1,13 @@
 # TeamStation source map
 
-Paths are relative to src/. Use the narrowest outline, definition lookup, search or read. The index contains shipped text; tests and fixtures are searchable with includeTests.
+Paths are relative to src/. Use the narrowest outline, lookup, search or read. The index holds shipped text; tests and fixtures are searchable with includeTests.
 
 Entry points: `server/index.ts` (HTTP), `server/ingest/run.ts` (ingest), `logServer/main.ts` (logs), `app/App.tsx` (app), `app/web/index.tsx` (web app), `app/web/iosAppBanner.ts` (Safari banner), `app/native/index.tsx` (native).
 API contract/client: `common/api.ts`; OpenAPI: `server/openapi.ts`; HTTP boundaries: `server/routes/` (domain logic in sibling server folders).
 Navigation/deep links: `app/navigation/`; screens: `app/screens/`; shared UI: `app/components/`, `app/hooks/`, `app/theme/`; platform adapters: `app/platform/`.
 Database types/connections: `server/db/`; schema changes: `migrate/cli.ts`, `migrate/migrations/`.
 Tess: `app/tess/`, `server/tess/`. Tool rounds: `server/tess/agent.ts`; budgets/compaction: `server/tess/compaction.ts`; instructions: `server/tess/prompt.ts`; dispatch: `server/tess/tools.ts`; hidden codes and keys: `server/tess/secrets.ts`; chat, run in the open app: `server/tess/chatTools.ts`, `server/tess/chatAsks.ts`, `app/tess/tessChats.ts`; indexed reads/search/outline: `server/tess/sourceTools.ts`; index builder/parser/schema: `server/tess/sourceIndex/`.
-Scoring: `app/scoring/`, `app/practice/`, `common/scoring/`, `server/scoring/`; game state/persistence: `server/games/`, `server/events/`; shared event model: `common/gumbo/`.
+Scoring: `app/scoring/`, `app/practice/`, `common/scoring/`, `server/scoring/`; game state/persistence: `server/games/`, `server/events/`; shared event model: `common/gumbo/`; Game Rules: `common/gameRules/`, `server/gameRules/`.
 Scheduling: `server/schedule/`; automatic placement: `common/autoScheduler/`, `common/practiceScheduler/`, `server/autoScheduler/`; scheduling setup: `server/scheduler/`.
 Identity/access: `server/auth/`, `server/access.ts`, `server/middleware/`, `server/users/`; API traffic budgets: `server/middleware/apiRateLimits.ts`, `server/valkey/apiBudgets.ts`, `server/observability/apiRateMetrics.ts`; accounts: `server/account/`; teams/rosters: `server/teams/`; seasons: `server/seasons/`; groups/leagues: `server/groups/`; guardians: `server/people/`; joining: `server/invites/`.
 Chat: `app/chat/`, `server/chat/`, `common/chatCrypto/`, `common/chatLinkPreview.ts`; offline/cache/outbox: `app/sync/`; shared Valkey connections: `server/valkey/`; sockets/change feed: `server/socket/`, `server/changeFeed/`.
@@ -21,4 +21,4 @@ Places/venues: `server/location/`, `server/venues/`; notifications: `server/noti
 Observability: `app/observability/`, `common/observability/`, `server/observability/`; error privacy: `common/sentry/`, `server/sentry/`.
 Build: `build.mjs`, `buildCsp.mjs`; native guidance: `MOBILE.md`; shared test harnesses/fixtures: `test/`; development utilities: `server/dev/`.
 
-Conventions: .native.ts/.native.tsx specialize native behavior; unsuffixed files usually serve web. .test/.spec files are unit tests, .integration.test files use real boundaries, .e2e files are explicit runs, and .models files are real-model evals (npm run test.models). Tests show intended behavior. Keep this map within 4,000 characters; update it in the commit of structural source changes; name only indexed paths.
+Conventions: .native.ts/.native.tsx specialize native behavior; unsuffixed files serve web. .test/.spec files are unit tests, .integration.test files use real boundaries, .e2e files are explicit runs, and .models files are real-model evals (npm run test.models). Keep this map within 4,000 characters; update it in the commit of structural source changes; name only indexed paths.

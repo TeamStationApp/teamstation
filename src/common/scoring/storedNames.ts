@@ -7,7 +7,7 @@ import {
 } from './document'
 import { upgradeRecord } from './legacyRecord'
 import { lineupSaid, saidNames, type SaidPlayer } from './lineup'
-import { POSITIONS } from './state'
+import { ALL_POSITIONS } from './state'
 
 /**
  * A game document in two forms. The **named** form is what the engine builds
@@ -1062,7 +1062,11 @@ function candidatesOf(
 }
 
 /** The engine's actions whose sentence names the pitcher, and the batter. */
-const PITCHER_ACTIONS: ReadonlySet<string> = new Set(['balk', 'wild_pitch'])
+const PITCHER_ACTIONS: ReadonlySet<string> = new Set([
+  'balk',
+  'illegal_pitch',
+  'wild_pitch'
+])
 const BATTER_ACTIONS: ReadonlySet<string> = new Set([
   'intent_walk',
   'catcher_interf',
@@ -1117,7 +1121,7 @@ function ownSaid(play: Json, event: Json, eventType: string): EventSaid {
     object(event.position) && typeof event.position.abbreviation === 'string'
       ? event.position.abbreviation
       : ''
-  const field = (POSITIONS as readonly string[]).includes(position)
+  const field = (ALL_POSITIONS as readonly string[]).includes(position)
     ? (position as never)
     : ('P' as never)
   switch (eventType) {

@@ -14,6 +14,7 @@ import path from 'node:path'
 import { Router } from 'express'
 import { rateLimit } from 'express-rate-limit'
 
+import { BASEBALL_GAME_RULES } from '../../src/common/gameRules/forGame'
 import { asPostEventsBody } from '../../src/common/gumboPlay'
 import { makeId } from '../../src/common/ids'
 import { ScoringSession } from '../../src/common/scoring/session'
@@ -346,7 +347,8 @@ export async function tvFixture(
             home: { id: 'tem_account', name: names.home },
             away: { id: 'tem_opponent', name: names.away }
           },
-          setup
+          setup,
+          rules: BASEBALL_GAME_RULES
         },
         {
           now: () => new Date((time += 200)),

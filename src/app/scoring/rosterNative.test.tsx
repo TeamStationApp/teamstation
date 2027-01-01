@@ -163,6 +163,7 @@ describe('native roster responder', function () {
           <ThemeProvider>
             <RosterContext.Provider value={engine}>
               <PhoneDefensiveField
+                positions={POSITIONS}
                 defense={defense}
                 display={id => `Short ${id}`}
                 spoken={id => `#${id} Full Name ${id}`}

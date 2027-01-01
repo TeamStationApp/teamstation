@@ -215,6 +215,8 @@ async function score(
     await import('../../../../src/common/scoring/session')
   const { startingSetup, teamsOf } =
     await import('../../../../src/common/scoring/startingSetup')
+  const { BASEBALL_GAME_RULES } =
+    await import('../../../../src/common/gameRules/forGame')
   const client = await clientAs(ctx, fixture, 'scorekeeper')
   const game = await client.game(fixture.gameId)
   const [away, home, awayDefault, homeDefault] = await Promise.all([
@@ -240,7 +242,8 @@ async function score(
         { away: awayDefault.lineup, home: homeDefault.lineup },
         false
       ),
-      fenceDistanceFt: game.fenceDistanceFt
+      fenceDistanceFt: game.fenceDistanceFt,
+      rules: BASEBALL_GAME_RULES
     },
     { requireCurrentSetup: true }
   )

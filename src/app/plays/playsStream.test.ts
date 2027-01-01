@@ -126,6 +126,16 @@ describe('the plays stream', function () {
     expect(lines(stream(plays))[0].atBatIndex).equals(1)
   })
 
+  it('says an empty spot’s automatic out with nobody as its batter', function () {
+    const plays = copy(final.plays)
+    plays[0].result.eventType = 'ts_automatic_out'
+    plays[0].matchup = {}
+    const line = lineAt(stream(plays), 0)
+    expect(line.sentence).equals('Empty spot — automatic out.')
+    // Bold, as every finished play's headline.
+    expect(line.lead).equals(line.sentence)
+  })
+
   it('says each play from the side at bat: the batter, then each runner', function () {
     const halves = stream(final.plays)
     expect(lineAt(halves, 2).sentence).equals(
@@ -295,6 +305,31 @@ describe('the plays stream', function () {
     expect(lineAt(stream(plays as GumboPlay[]), 19).sentence).equals(
       'Aaron Judge flies out.'
     )
+  })
+
+  it('says a home run over the limit as the batter’s out, crediting no fielder', function () {
+    const plays = copy(final.plays) as Array<Record<string, any>>
+    plays[19].result.eventType = 'ts_hr_over_limit'
+    plays[19].result.event = 'Home Run Over Limit'
+    // The engine gives the catcher the putout, as an automatic out.
+    plays[19].runners[0].credits = [
+      {
+        player: { id: 1, fullName: 'Will Smith' },
+        credit: 'f_putout',
+        position: {
+          code: '2',
+          name: 'Catcher',
+          type: 'Catcher',
+          abbreviation: 'C'
+        }
+      }
+    ]
+    const line = lineAt(stream(plays as GumboPlay[]), 19)
+    expect(line.sentence).equals(
+      'Aaron Judge homers over the limit and is out.'
+    )
+    expect(line.lead).equals(line.sentence)
+    expect(line.detail).equals(null)
   })
 
   it('says an out of a batter the play does not name from the batter’s side', function () {

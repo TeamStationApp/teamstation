@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BETWEEN_DIVISIONS } from '../../common/gameRules/stored'
+import { RULE_SETS, SETTING_KEYS } from '../../common/gameRules/types'
 import { FIXTURE_MAP, sourceIndexFixture } from '../../test/sourceIndexFixture'
 import { checkApiRequest } from './denyList'
 import {
@@ -246,6 +248,49 @@ describe("Tess's system prompt", function () {
     )
     expect(index).match(
       /PUT \/leagues\/\{leagueId\}\/me\/umpire-availability: .*Body: \{availability\*: \{levels\*/
+    )
+  })
+
+  it('has her read a game’s or a level’s rules before stating one, and send a level’s whole rules to change them', function () {
+    const [instructed, index] = instructions().split('## API index')
+    const rules = instructed.split('## Game rules')[1].split('\n## ')[0]
+    expect(rules).includes('never state a rule you did not read')
+    expect(rules).includes('`GET /games/{gameId}/rules`')
+    expect(rules).includes('`resolvedGameRules`')
+    expect(rules).includes('`homeRunLimit.home` or `homeRunLimit.away`')
+    expect(rules).includes('read its `gameRules` first')
+    expect(rules).includes('locked at its first pitch')
+    for (const route of [
+      'GET /games/{gameId}/rules',
+      'PUT /games/{gameId}/rules/choices',
+      'GET /leagues/{id}',
+      'GET /divisions/{id}',
+      'GET /teams/{id}',
+      'PUT /groups/{kind}/{id}'
+    ])
+      expect(index, route).includes(`\n${route}: `)
+    // She reaches every route a key reaches, forfeits too, each behind the
+    // person's Confirm.
+    expect(index).includes('/forfeit: ')
+    expect(rules).includes('`officialResult`')
+    expect(rules).includes('`statFlags`')
+    // Every set and setting there is, by name.
+    for (const key of [...RULE_SETS, ...SETTING_KEYS])
+      expect(rules).includes(`\`${key}\``)
+    for (const answer of BETWEEN_DIVISIONS)
+      expect(rules).match(new RegExp(`betweenDivisions.*\\b${answer}\\b`))
+    expect(rules).includes('`empty: true`')
+  })
+
+  it('has her say what a forfeit and taking it back do before she proposes one', function () {
+    const rules = instructions().split('## Game rules')[1].split('\n## ')[0]
+    const said = rules.slice(rules.indexOf('Before you propose one of these'))
+    expect(said).includes('tell the person what it does')
+    expect(said).includes(
+      '`POST /games/{gameId}/forfeit` makes the game final with an official result, the score that standings count'
+    )
+    expect(said).includes(
+      '`DELETE /games/{gameId}/forfeit` takes the forfeit back: the game returns to its played score'
     )
   })
 

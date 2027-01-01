@@ -185,7 +185,13 @@ describe('unified box-score HTTP resource', function () {
   })
   it('preserves the default totals contract and checks historical parameters', async () => {
     const totals = await client.boxScore(gameId)
-    expect(totals).has.keys('batting', 'pitching', 'stats')
+    expect(totals).has.keys(
+      'batting',
+      'pitching',
+      'stats',
+      'statFlags',
+      'teamLines'
+    )
     for (const query of [
       'view=unknown',
       'at=1',
@@ -397,7 +403,7 @@ describe('unified box-score HTTP resource', function () {
       { type: 'pitch', call: 'B' },
       { type: 'pitch', call: 'C' }
     ])
-    expect(GAME_SOCKET_PROTOCOL).equals(8)
+    expect(GAME_SOCKET_PROTOCOL).equals(9)
     for (const protocol of [undefined, 3, 5, 6]) {
       await refused(await read('events', protocol))
       await refused(await read('playback', protocol))

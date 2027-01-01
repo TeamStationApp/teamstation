@@ -167,6 +167,24 @@ describe('minimal public team information', () => {
     await show('stats')
     expect(document.body.textContent).includes('membership is required')
   })
+  it('badges a final forfeit on the schedule as one, not as its official scores alone', async () => {
+    await show('schedule', {
+      games: [
+        game({
+          homeScore: 7,
+          awayScore: 0,
+          officialResult: {
+            kind: 'forfeit',
+            forfeitingTeamId: 'away',
+            homeScore: 7,
+            awayScore: 0
+          }
+        })
+      ]
+    })
+    expect(document.body.textContent).includes('FORFEIT 7–0')
+    expect(document.body.textContent).not.includes('0–7')
+  })
   it('spaces its cards a gap apart, with nothing after the last', async () => {
     await show('schedule', {
       games: [game({ id: 'g1' }), game({ id: 'g2' }), game({ id: 'g3' })]

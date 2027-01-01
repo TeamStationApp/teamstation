@@ -10,6 +10,7 @@ import { THREE_STATE } from '../../../rigs/fieldScene.cjs'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   count,
+  gone,
   labelHolds,
   labelled,
   labelStarts,
@@ -104,6 +105,11 @@ async function celebrates(
       )
       await setTrajectory(s.field)
       await sceneHas(s, 'home-run-celebration')
+      // The instruction toast fades out (`FadeView`, FADE_OUT_MS) before it
+      // leaves the page; one still there two seconds on is counted below.
+      await gone(s, labelStarts('Ball trajectory:'), 2000).catch(
+        () => undefined
+      )
       const trajectoryLeft = await count(s, labelStarts('Ball trajectory:'))
       // The celebration mounts before the scoreboard redraws its texture.
       const title = createHash('sha256')

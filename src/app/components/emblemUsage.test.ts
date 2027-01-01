@@ -49,7 +49,8 @@ const ICON_TILES = new Set([
   'screens/VenueScreen.tsx',
   'screens/InvitationsWaiting.tsx',
   'walkup/WalkUpSongScreen.tsx',
-  'walkup/WalkUpTab.tsx'
+  'walkup/WalkUpTab.tsx',
+  'screens/GameForfeitCard.tsx'
 ])
 
 function sources(dir: string): string[] {

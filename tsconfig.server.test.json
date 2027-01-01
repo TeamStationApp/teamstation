@@ -23,6 +23,7 @@
   "exclude": [
     "lib",
     "node_modules",
+    ".refoldBase",
     "src/test/chatWakeCases.ts",
     "src/test/fakeScoreboardSocket.ts",
     "src/test/scoringHelpers.ts",

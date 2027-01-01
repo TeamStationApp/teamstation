@@ -33,6 +33,7 @@ import {
 } from '../../common/gamePlan'
 import { planDocumentInfo } from '../../common/planPdf'
 import { planWarnings, warningSummary } from '../../common/planWarnings'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { begun } from '../../common/scoring/lineup'
 import type { Lineup } from '../../common/scoring/lineupHistory'
 import type { StagedRunner } from '../../common/scoring/rosterCommands'
@@ -42,9 +43,12 @@ import {
   shownWithDefault
 } from '../../common/scoring/startingSetup'
 import {
+  ALL_POSITIONS,
   copyState,
+  EMPTY_SPOT,
   type GameState,
-  POSITIONS,
+  isEmptySpot,
+  isSelfPitch,
   setupOf,
   type Side
 } from '../../common/scoring/state'
@@ -173,7 +177,7 @@ export function lineupsBody(
   })
   const index = (id: number): number => team.players.indexOf(id)
   const defense: SaveLineupsBody['defense'] = {}
-  for (const position of POSITIONS) {
+  for (const position of ALL_POSITIONS) {
     const id = team.defense[position]
     if (id != null && index(id) >= 0) defense[position] = index(id)
   }
@@ -184,8 +188,11 @@ export function lineupsBody(
     side,
     base,
     players,
-    battingOrder: team.battingOrder.map(index).filter(at => at >= 0),
+    battingOrder: team.battingOrder
+      .filter(id => isEmptySpot(id) || index(id) >= 0)
+      .map(id => (isEmptySpot(id) ? EMPTY_SPOT : index(id))),
     defense,
+    selfPitch: isSelfPitch(team.defense.P),
     ...(nextBatter == null || index(nextBatter) < 0
       ? {}
       : { nextBatter: index(nextBatter) }),
@@ -249,8 +256,12 @@ function presented(
   }
 }
 
-/** `game` with only the players `stays` keeps on `side`, at bat and in the field too. */
-function withOnly(
+/**
+ * `game` with only the players `stays` keeps on `side`, at bat and in the
+ * field too. A team pitching to itself goes on doing so, and an empty spot in
+ * the order stays one while anybody bats: an order of empty spots is none.
+ */
+export function withOnly(
   game: GameState,
   side: Side,
   stays: (id: number) => boolean
@@ -258,10 +269,14 @@ function withOnly(
   const kept = copyState(game)
   const team = kept.liveData.boxscore.teams[side]
   team.players = team.players.filter(stays)
-  team.battingOrder = team.battingOrder.filter(stays)
-  for (const position of POSITIONS) {
+  team.battingOrder = team.battingOrder.filter(
+    id => isEmptySpot(id) || stays(id)
+  )
+  if (team.battingOrder.every(isEmptySpot)) team.battingOrder = []
+  for (const position of ALL_POSITIONS) {
     const id = team.defense[position]
-    if (id != null && !stays(id)) team.defense[position] = null
+    if (id != null && !isSelfPitch(id) && !stays(id))
+      team.defense[position] = null
   }
   return kept
 }
@@ -333,6 +348,8 @@ export function planContextOf(side: SidePlan, session: GameState): PlanContext {
   const started = begun(session)
   return {
     rules: side.rules,
+    // The rules this team fields under in this game.
+    gameRules: rulesOf(session).rules,
     sameDay: side.sameDay,
     status: session.final ? 'final' : started ? 'inProgress' : 'scheduled',
     ...(started
@@ -1126,14 +1143,15 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     // The game may have begun since the editor was drawn from it.
     const first =
       plan != null &&
-      planHasPositions(plan) &&
+      planHasPositions(plan, rulesOf(edited).rules) &&
       !begun(edited) &&
       !begun(state.session)
         ? inningDefense(
             plan,
             1,
             edited.liveData.boxscore.teams[saving.side],
-            edited.gameData.players
+            edited.gameData.players,
+            rulesOf(edited).rules
           )
         : null
     const noPitcher = first != null && first.P == null
@@ -1141,7 +1159,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     const edits = edited.liveData.boxscore.teams[saving.side].defense
     const overruled =
       applied != null &&
-      POSITIONS.some(
+      ALL_POSITIONS.some(
         position => (applied[position] ?? null) !== (edits[position] ?? null)
       )
     const draft = applied == null ? edited : copyState(edited)
@@ -1201,6 +1219,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
             planWarnings({
               plan: stored,
               rules: answer.rules,
+              gameRules: rulesOf(edited).rules,
               sameDay: answer.sameDay,
               playedInnings: judged?.playedInnings,
               final: judged?.status === 'final'

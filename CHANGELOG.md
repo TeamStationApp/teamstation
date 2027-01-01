@@ -2,10 +2,12 @@
 
 ## Unreleased
 
+- added: Tests: recorded softball sentences go through the whole dictation engine, from the sound to the scored play, with the other real-model tests (`npm run test.models`)
 - added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
+- changed: On the scoring field and in replays, the left and right fielders stand a little deeper and closer to center, in baseball and softball, so their names stay whole on a phone
 - changed: Add People eases what changes as you use it: the accounts found, those chosen, the messages, the roles Admin turns on and the buttons under them
 - changed: While scoring, the prompt over the field fades in and out, and eases to its new words and size
 - changed: While scoring, Done eases between dim and lit; on the phones so do the pitch, More and Ball in Play buttons
@@ -27,6 +29,8 @@
 - fixed: Tests: the people search test passes in any year, instead of failing once 2026 is over
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit
 - changed: Test infrastructure: most web tests of the scoreboard pages, and those of sponsors, chat history recovery, blocking in chat and dictated plays read their pages through Mason's own steps, so they run on the shared mesh browsers
+- fixed: Tests: the tests of the Add Player scene wait for what fades out to have gone, instead of failing on a busy test machine
+- changed: Test infrastructure: the Plays tab and live-follow tests read their pages through Mason's own steps, so they run on the shared mesh browsers
 - changed: Test infrastructure: the tests of the game recap, the AI model settings, the Plays tab and a member's request from team stats read their pages through Mason's own steps, so they run on the shared mesh browsers
 - fixed: Tests: the roster field's player-entry test measures the footer from Save Rosters while it is still disabled, instead of failing before its first swipe
 - fixed: Tests: the scoring screen's tests wait for a closing sheet to leave before checking it is gone, instead of failing on a busy test machine
@@ -185,12 +189,31 @@
 - fixed: Tests: the Valkey enqueue budget test turns its timers by hand and holds the budget to the millisecond, instead of failing on a busy test machine
 - fixed: Tests: the player and walk-up song fields carry test ids, so the end-to-end tests find each field by its id, press it where it lies and read back what was typed instead of finding it by its label
 - added: Practice Scoring, at the foot of Home: anyone signed in can pick two teams, their own or two placeholder teams, and score a whole game in the real scoring screen, by touch or by voice. Players can be edited, created and added for that game. Nothing in it is saved, and no team, roster, game or statistic changes
+- added: A practice game follows its teams' own Game Rules, by touch and by voice: each team keeps its own home run limit, and a placeholder team plays by the other team's rules
 - added: A game's Plays tab lists its at-bats half-inning by half-inning under a green heading for each half, closing each half with its runs, hits, errors and runners left. Each at-bat says what the batter did first, in bold, then what the runners did, with the result in a blue pill, the fielders who made the play, the outs it added in red and the score it made with the side that scored in green; lineup changes and notes have lines of their own. Tap an at-bat to open its pitches; a finished at-bat's last pitch shows no count. Members of either team can read it
 - added: A final game's page opens on Recap, a short written article about the game for members of either team, with its headline, its date and its plays told in order. It is written once the game is over, without the scorer waiting, and written again when the scorer corrects the game; until it is there the page says it is waiting for it
 - added: A sentence of a game's Recap that tells of one play on video is a link: tapping it plays that play in a video pinned under the pills while the text scrolls below, or beside the text on a phone held sideways. It plays on until just before the next scoring play, or stops shortly after the play when none follows, a press of play starts it again, and it plays on by itself after the connection drops
 - added: Node administrators choose the Anthropic models on Node administration: the AI chatbot's (Tess), how many tokens of context she gets, and the game recap's. A change is used by the next question and the next recap with no restart, and a slug Anthropic does not know is refused. An empty field uses the default: claude-sonnet-5-6, and 200,000 tokens of context for Tess, down from 1,000,000 on her old default model, so she summarizes a long conversation sooner
 - added: On a game being scored, a new line on the Plays tab opens into place and fades in, pushing the lines below it down; with Reduce Motion on it only fades
 - added: On a game being scored, the Plays tab follows each new pitch and play down the page; after scrolling up, a Latest play button takes you back
+- added: Game Rules: a league's or a division's admins pick the rules its games are scored by, Baseball, USA Softball or iPride, and for softball six settings: the home run limit, what a home run over it is, a foul with two strikes, the starting count, the number of fielders and a missing batter. A division follows its league for what it does not set itself, each setting says where its value comes from, and Reset gives one back. A softball league also says whose home run limit applies between two of its divisions, or leaves it to game start. A team in no league or division sets its own.
+- added: Scoring a game under softball rules follows its count, its two-strike foul, its home run limits and its fielders, offers only what softball allows, and names the rest by its rules (Free Foul, Illegal Pitch, Batter Hit by Own Ball). Baseball games look and score as before.
+- added: A home run over its team's limit is an out at once, or ends the inning, as the rules say, with a notice that leaves by itself or at a tap; Undo takes it back.
+- added: Where a league leaves the home run limit between two divisions to game start, the scorer chooses it before the first pitch, with or without a connection, and the first answer is the game's.
+- added: Swapping home and away with no connection keeps a softball game on the right rules: each team's home run limit goes with it, and an answer already given still holds.
+- added: The scoring history, replay narration and dictation count balls, strikes, fouls and illegal pitches by the game's rules, and a dictated sentence stops at a half a home run past the limit ended.
+- added: A softball game's Recap is written as softball, by the game's rules
+- added: In a ten-fielder game, the position pickers, the defense sheet and the fields draw the short fielder (SF), every position save keeps SF, and a game plan placing only SF is read as on.
+- added: In a softball game, Place a Runner works at the start of the top or the bottom of an inning.
+- added: Where a missing batter is an out, a batting order can hold empty spots: each one is an out when its turn comes, with no plate appearance for anybody. From the first pitch, the roster editor's X on a batter says he left the game with no substitute: his spot is an out and his position is empty, asked for if he pitched. A late arrival takes the first empty spot.
+- added: In a softball game, the scorer can choose "Team pitches to itself" in the Assign pitcher sheet, with or without a connection: runs against it are charged to the team, nobody's pitching line is built for it, and it stays through a reload, an undo and a coach's lineup change. Balls hit to the pitcher can only be recorded by dictation, and nobody gets credit. The Defense tab reads "Team" at P.
+- added: A forfeited game has no Recap while the forfeit stands; undoing the forfeit brings it back
+- added: An admin of either team's division, or of its league, can forfeit a game for either team, or both, from the Forfeit section of Game Settings, and undo it there; a team's schedule admin can forfeit its own team from a game with no division. A forfeit counts in the standings and team records as 7–0 in softball and 9–0 in baseball, and a double forfeit as a loss for both teams; the game page, its box score and the team's results show it, and the game's plays are kept.
+- added: Game Settings shows a softball game's rules.
+- added: Stats follow each game's rules: a softball game's at-bats, strikeouts, illegal pitches (ILP), over-limit home runs (HRX), MBA and ERA over 7 innings; the columns and the stats key follow the rules of the games shown; a player's softball batting splits by opponent division; the box score shows the Team line. Baseball games count as before.
+- added: Every game carries the rules it is played under. The scoring API accepts softball's short fielder (SF) as a position, the pitch call `U` (batter hit by his own ball, a strike), the runner reason Left Base Early, the event types `ts_hr_over_limit`, `illegal_pitch` and `ts_automatic_out`, and runs charged to the fielding team rather than a pitcher (`chargedToTeam`).
+- added: Tess answers questions about a game's, team's, division's or league's rules from the Game Rules set for it, and can propose changes to them.
+- changed: On a tablet or computer, the list of plays that holding Undo opens stays inside the field instead of covering the scoring buttons, and one scoring instruction fades into the next
 - added: Test infrastructure: two stream faults, `frozen-video` and `no-audio`, freeze a player's picture or take its sound away, and the account, schedule, umpires and playback specs each name the faults they catch, so a fault run shows which check turned it red; a scenario that runs past its ceiling now ends with a result and its fault cleared, and what it asks after that is refused
 - added: League administrators can send team schedule summaries and release interleague approval requests when their schedules are ready. The Auto-Scheduler shows which seasons have unsent changes.
 - added: League administrators can clear games and practices by season and date, review the counts before confirming, and keep games already played or started.
@@ -515,6 +538,7 @@
 - fixed: Tests: the sign-up funnel test waits for its search to be counted, and the sponsor reel test's recording carries its game's sponsor logos, as an upload does
 - fixed: A player, team or division card dragged and let go where it cannot land, or refused by a locked lineup, travels back to its place instead of vanishing from under the finger. Picked up again on the way it is held at once, and a card dropped on a valid place still lands at once
 - fixed: When a game opens with empty positions, the markers on the field stand in their places at once, instead of jumping there
+- fixed: Tests: the coverage check of the app's screens counts a line only when a test ran it, no longer every line of a file that was merely loaded
 
 ## 1.6.2 (2026-12-18)
 

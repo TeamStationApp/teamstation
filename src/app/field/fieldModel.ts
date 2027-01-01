@@ -134,50 +134,96 @@ export function catcherSpot(
   )
 }
 
-export function createPlayers(): FieldPlayer[] {
+/** One template row: who stands where, and on which side. */
+type PlayerTemplate = [
+  id: string,
+  name: string,
+  displayName: string,
+  jersey: number,
+  x: number,
+  z: number,
+  team: 'defense' | 'runner',
+  runnerBase?: number
+]
+
+/**
+ * Where the corner outfielders are drawn, with nine and with ten. On the
+ * scoring screen that is one player's shoulder width nearer the middle, and
+ * half his height farther up, than where they play (`CORNERS_PLAY`).
+ */
+const CORNERS = { LF: [-39.6, -77.8], RF: [39.6, -77.8] } as const
+
+/**
+ * Where a play has the corner outfielders: what it stores of a ball one took
+ * where he plays, and who is nearest a ball, go by these and not by where
+ * they are drawn.
+ */
+const CORNERS_PLAY: Readonly<Record<string, GroundPoint>> = {
+  LF: { x: -44, z: -69 },
+  RF: { x: 44, z: -69 }
+}
+
+/** Where a play has this fielder: where he stands, but for a corner outfielder in his place. */
+export function playsFrom(
+  player: Pick<FieldPlayer, 'label' | 'position'>
+): GroundPoint {
+  const { label, position } = player
+  const drawn = label === 'LF' || label === 'RF' ? CORNERS[label] : undefined
+  return {
+    ...(drawn?.[0] === position.x && drawn[1] === position.z
+      ? CORNERS_PLAY[label]
+      : position)
+  }
+}
+
+/** The outfield of a game that fields nine, and of one that fields ten. */
+const OUTFIELD = {
+  9: { ...CORNERS, CF: [0, -88] },
+  10: { ...CORNERS, CF: [16, -86] }
+} as const
+
+/**
+ * Every fielder and runner a field can draw. A ten-fielder game has its short
+ * fielder in left center, as deep as center, who moves over for him; he comes
+ * after the runners so they keep their ids and order. Callers look templates
+ * up by id.
+ */
+export function createPlayers(fielders: 9 | 10 = 9): FieldPlayer[] {
+  const { LF, CF, RF } = OUTFIELD[fielders]
   const [secondX, secondZ] = middleInfield(1)
   const [shortX, shortZ] = middleInfield(-1)
-  const positions: Array<[string, string, number, number]> = [
-    ['P', 'Pitcher', 0, -18.44],
-    ['C', 'Catcher', CATCHER_SPOT.x, CATCHER_SPOT.z],
-    ['1B', 'First baseman', 24.17, -40.91],
-    ['2B', 'Second baseman', secondX, secondZ],
-    ['SS', 'Shortstop', shortX, shortZ],
-    ['3B', 'Third baseman', -24.72, -40.12],
-    ['LF', 'Left fielder', -44, -69],
-    ['CF', 'Center fielder', 0, -88],
-    ['RF', 'Right fielder', 44, -69],
-    ['R1', 'Runner on first', BASE - 2, -BASE - 2],
-    ['R2', 'Runner on second', -2, -2 * BASE + 2],
-    ['R3', 'Runner on third', -BASE + 2, -BASE + 2]
+  const templates: PlayerTemplate[] = [
+    ['P', 'Pitcher', 'James W.', 18, 0, -18.44, 'defense'],
+    ['C', 'Catcher', 'Noah C.', 2, CATCHER_SPOT.x, CATCHER_SPOT.z, 'defense'],
+    ['1B', 'First baseman', 'Liam B.', 24, 24.17, -40.91, 'defense'],
+    ['2B', 'Second baseman', 'Ethan K.', 7, secondX, secondZ, 'defense'],
+    ['SS', 'Shortstop', 'Mason L.', 12, shortX, shortZ, 'defense'],
+    ['3B', 'Third baseman', 'Lucas M.', 5, -24.72, -40.12, 'defense'],
+    ['LF', 'Left fielder', 'Owen R.', 21, ...LF, 'defense'],
+    ['CF', 'Center fielder', 'Logan D.', 9, ...CF, 'defense'],
+    ['RF', 'Right fielder', 'Jack S.', 33, ...RF, 'defense'],
+    ['R1', 'Runner on first', 'Alex R.', 14, BASE - 2, -BASE - 2, 'runner', 1],
+    ['R2', 'Runner on second', 'Leo T.', 6, -2, -2 * BASE + 2, 'runner', 2],
+    ['R3', 'Runner on third', 'Max P.', 27, -BASE + 2, -BASE + 2, 'runner', 3]
   ]
-  return positions.map(([id, name, x, z], index) => ({
-    id,
-    label: id,
-    name,
-    displayName: [
-      'James W.',
-      'Noah C.',
-      'Liam B.',
-      'Ethan K.',
-      'Mason L.',
-      'Lucas M.',
-      'Owen R.',
-      'Logan D.',
-      'Jack S.',
-      'Alex R.',
-      'Leo T.',
-      'Max P.'
-    ][index],
-    jersey: String([18, 2, 24, 7, 12, 5, 21, 9, 33, 14, 6, 27][index]),
-    team: index < 9 ? 'defense' : 'runner',
-    position: { x, z },
-    target: { x, z },
-    heading: index === 1 ? Math.PI : 0,
-    speed: 0,
-    runnerBase: index >= 9 ? index - 8 : undefined,
-    stride: 0
-  }))
+  if (fielders === 10)
+    templates.push(['SF', 'Short fielder', 'Ryan H.', 11, -16, -86, 'defense'])
+  return templates.map(
+    ([id, name, displayName, jersey, x, z, team, runnerBase]) => ({
+      id,
+      label: id,
+      name,
+      displayName,
+      jersey: String(jersey),
+      team,
+      position: { x, z },
+      target: { x, z },
+      heading: id === 'C' ? Math.PI : 0,
+      speed: 0,
+      runnerBase,
+      stride: 0
+    })
+  )
 }
 /** Keep free positioning on the playable surface, including a little foul territory. */
 export function clampToField(point: GroundPoint): GroundPoint {

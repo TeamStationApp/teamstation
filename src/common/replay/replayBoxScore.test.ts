@@ -7,10 +7,13 @@ import {
   firstActionOfHalf,
   HOME_PLAYERS,
   importedThenScoredGame,
+  MemoryStore,
   replayActions,
   replayContext,
   scored,
-  stateAfterSteps
+  stateAfterSteps,
+  TEN_FIELDER_RULES,
+  tenFielderSetup
 } from '../../test/replayGameFixture'
 import type { ScoringAction } from '../scoring/actions'
 import { statLines } from '../scoring/credits'
@@ -21,7 +24,8 @@ import {
   type ReplayBattingLine,
   replayBoxScore,
   type ReplayPitchingLine,
-  scoredFrom
+  scoredFrom,
+  teamPitchingLine
 } from './replayBoxScore'
 import { replayTimelineOf } from './replayTimeline'
 
@@ -303,6 +307,15 @@ describe('the replay box score totals', function () {
       hbp: null
     })
   })
+  it('adds the Team line’s runs, and keeps the pitchers’ own counts', function () {
+    const team = teamPitchingLine({ r: 2, er: 1 })
+    const { r, er } = pitcher(1, 4)
+    expect(pitchingTotals([pitcher(1, 4), team])).deep.equals({
+      ...pitchingTotals([pitcher(1, 4)]),
+      r: r + 2,
+      er: er + 1
+    })
+  })
   it('adds innings as outs, and the other pitching columns as they are', function () {
     expect(
       pitchingTotals([pitcher(1, 4), pitcher(2, 5, { er: 1, pc: 31 })])
@@ -318,5 +331,33 @@ describe('the replay box score totals', function () {
       hbp: 2,
       strikes: 24
     })
+  })
+})
+
+describe('replay box score of a softball game', function () {
+  this.timeout(20000)
+
+  it('counts a foul-out as a strikeout', async function () {
+    const setup = tenFielderSetup()
+    const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+    const stored = await scored(
+      [
+        { type: 'pitch', call: 'C' },
+        { type: 'pitch', call: 'F' },
+        { type: 'pitch', call: 'F' },
+        close
+      ],
+      setup,
+      new MemoryStore(),
+      TEN_FIELDER_RULES
+    )
+    const end = replayTimelineOf(
+      stored,
+      replayContext(setup, TEN_FIELDER_RULES)
+    ).end
+    const batter = setup.sides.away.battingOrder[0]
+    expect(
+      replayBoxScore(end).away.batting.find(each => each.id === batter)
+    ).includes({ ab: 1, k: 1 })
   })
 })

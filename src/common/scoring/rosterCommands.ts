@@ -16,14 +16,19 @@ import {
   modelNameOf,
   shortName
 } from './actions'
+import { type GameRulesForGame, rulesOf } from './gameRules'
 import { addPlayer, baseIds, battingSide, begun, ordinal } from './lineup'
 import {
+  ALL_POSITIONS,
   asSessionId,
   copyState,
+  EMPTY_SPOT,
   type GamePlayer,
   type GameState,
+  isEmptySpot,
+  isSelfPitch,
   type Position,
-  POSITIONS,
+  positionsFor,
   type Side,
   withoutUndefined
 } from './state'
@@ -162,7 +167,7 @@ const asSlot = (raw: unknown): number | 'end' => {
   if (slot < 1) throw new TypeError(`Expected a place from 1, got ${slot}`)
   return slot
 }
-const asPosition = asLiteral(...POSITIONS)
+const asPosition = asLiteral(...ALL_POSITIONS)
 
 /**
  * The cleaners of each command, given how its players and its team are
@@ -428,7 +433,17 @@ const APPLY: {
   setLineup(staging, command) {
     const order = [...new Set(command.order.map(id => member(staging, id)))]
     if (order.length === 0) refuse('Name the batters in order')
-    staging.state.liveData.boxscore.teams[staging.side].battingOrder = order
+    const team = staging.state.liveData.boxscore.teams[staging.side]
+    // The spots nobody was named for stay empty where they stand; more
+    // batters than before fill the first of them.
+    const empty = team.battingOrder.flatMap((id, index) =>
+      isEmptySpot(id) ? [index] : []
+    )
+    const left = Math.max(0, team.battingOrder.length - order.length)
+    const spots = [...order]
+    for (const index of empty.slice(Math.max(0, empty.length - left)))
+      spots.splice(Math.min(index, spots.length), 0, EMPTY_SPOT)
+    team.battingOrder = spots
     staging.lines.push(
       `Lineup: ${order.map(id => nameOf(staging.state, id)).join(', ')}`
     )
@@ -446,13 +461,42 @@ const APPLY: {
     // as 3, 4 and 5" puts them there whatever places they held; then each
     // takes his place in turn from the top, and a place past the end, or
     // `end`, is the end.
-    const order = team.battingOrder.filter(id => !places.has(id))
+    let order = team.battingOrder.filter(id => !places.has(id))
     const numbered = [...places].filter(
       (place): place is [number, number] => place[1] !== 'end'
     )
-    for (const [player, slot] of numbered.sort((a, b) => a[1] - b[1]))
+    // A newcomer takes the empty spot he is put in, the first one at the end,
+    // or one of them for a place between batters; anyone else moves in
+    // between. The spots taken go first, all of them, so everybody bats at the
+    // number said.
+    const isNew = (player: number): boolean =>
+      !team.battingOrder.includes(player)
+    const fills = (player: number, index: number): boolean =>
+      isNew(player) && isEmptySpot(order[index])
+    numbered.sort((a, b) => a[1] - b[1])
+    const spots = order.map((id, at) => ({ id, at }))
+    const taken = new Set<number>()
+    for (const [player, slot] of numbered) {
+      const index = Math.min(slot - 1, spots.length)
+      if (isNew(player)) {
+        const next = spots.findIndex(
+          ({ id }, at) => at >= index && isEmptySpot(id)
+        )
+        const spot =
+          next >= 0 ? next : spots.findLastIndex(({ id }) => isEmptySpot(id))
+        if (spot >= 0) taken.add(spots.splice(spot, 1)[0].at)
+      }
+      spots.splice(index, 0, { id: player, at: -1 })
+    }
+    order = order.filter((_, at) => !taken.has(at))
+    for (const [player, slot] of numbered)
       order.splice(Math.min(slot - 1, order.length), 0, player)
-    for (const [player, slot] of places) if (slot === 'end') order.push(player)
+    for (const [player, slot] of places) {
+      if (slot !== 'end') continue
+      const empty = order.findIndex(isEmptySpot)
+      if (empty >= 0 && fills(player, empty)) order[empty] = player
+      else order.push(player)
+    }
     team.battingOrder = order
     for (const player of places.keys())
       staging.lines.push(
@@ -464,12 +508,17 @@ const APPLY: {
     const defense = staging.state.liveData.boxscore.teams[staging.side].defense
     const displaced = new Set<number>()
     const placed = new Map<number, Position>()
+    const positions = positionsFor(rulesOf(staging.state).rules)
     for (const { player, position } of command.places) {
       member(staging, player)
-      for (const held of POSITIONS)
+      if (!positions.includes(position))
+        refuse(`${position} is not a position in this game`)
+      for (const held of ALL_POSITIONS)
         if (defense[held] === player) defense[held] = null
       const holder = defense[position]
-      if (holder != null && holder !== player) displaced.add(holder)
+      // The team pitching to itself is nobody to take off the field.
+      if (holder != null && holder !== player && !isSelfPitch(holder))
+        displaced.add(holder)
       defense[position] = player
       placed.delete(player)
       placed.set(player, position)
@@ -478,7 +527,7 @@ const APPLY: {
       staging.lines.push(`${nameOf(staging.state, player)} to ${position}`)
     // Whoever lost his place keeps his slot in the order.
     for (const player of displaced)
-      if (!POSITIONS.some(position => defense[position] === player))
+      if (!ALL_POSITIONS.some(position => defense[position] === player))
         staging.lines.push(`${nameOf(staging.state, player)} off the field`)
   },
 
@@ -495,7 +544,7 @@ const APPLY: {
       state.liveData.linescore.offense.batter?.id ??
       team.battingOrder[team.battingIndex]
     const slot = due == null ? -1 : team.battingOrder.indexOf(due)
-    if (slot < 0) refuse('Nobody is due up')
+    if (slot < 0 || isEmptySpot(due)) refuse('Nobody is due up')
     team.battingOrder[slot] = player
     staging.nextBatter = player
     staging.lines.push(
@@ -951,7 +1000,7 @@ export function rosterPrompt(state: GameState, sides: readonly Side[]): string {
           const player = state.gameData.players[id]
           const jersey = player.jersey.trim()
           const slot = team.battingOrder.indexOf(id)
-          const position = POSITIONS.find(at => team.defense[at] === id)
+          const position = ALL_POSITIONS.find(at => team.defense[at] === id)
           const roles = [
             ...(slot < 0 ? [] : [`bats ${ordinal(slot + 1)}`]),
             ...(position == null ? [] : [`plays ${position}`])
@@ -1015,7 +1064,7 @@ function rosterTool(
  * input is the command as said (`SaidRosterCommand`) without its `type`,
  * which is the tool's name.
  */
-export function rosterToolSchema(): RosterTool[] {
+export function rosterToolSchema(rules: GameRulesForGame): RosterTool[] {
   return [
     rosterTool(
       'addPlayer',
@@ -1109,7 +1158,7 @@ export function rosterToolSchema(): RosterTool[] {
               player: playerField('The player'),
               position: {
                 type: 'string',
-                enum: POSITIONS,
+                enum: positionsFor(rules.rules),
                 description: 'Where he plays'
               }
             },

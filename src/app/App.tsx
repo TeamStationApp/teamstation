@@ -227,6 +227,7 @@ import {
   GameFormScreen,
   type GameSettingsResult
 } from './screens/GameFormScreen'
+import { GameRulesScreen } from './screens/GameRulesScreen'
 import { type GamePlaybackReturn, GameScreen } from './screens/GameScreen'
 import { GamesFeedScreen } from './screens/GamesFeedScreen'
 import { GroupDivisionsScreen } from './screens/GroupDivisionsScreen'
@@ -3648,6 +3649,15 @@ function Shell(props: AppProps): React.ReactElement {
         leagueId={top.leagueId}
         onNotice={notify}
       />
+    ) : top.name === 'gameRules' ? (
+      <GameRulesScreen
+        key={`${top.kind}:${top.id}`}
+        client={client}
+        level={top.kind}
+        id={top.id}
+        onNotice={notify}
+        onCancel={pop}
+      />
     ) : top.name === 'playingTimeRules' ? (
       <PlayingTimeRulesScreen
         key={`${top.kind}:${top.id}`}
@@ -3930,6 +3940,9 @@ function Shell(props: AppProps): React.ReactElement {
         }}
         onOpenPlayingTime={group => {
           push({ name: 'playingTimeRules', kind: group.kind, id: group.id })
+        }}
+        onOpenGameRules={group => {
+          push({ name: 'gameRules', kind: group.kind, id: group.id })
         }}
         onLocation={group => {
           if (group.kind !== 'division')
@@ -5560,6 +5573,15 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
     return {
       [tab]: [{ name: 'season' as const, seasonId: route.seasonId }, route]
     }
+  }
+  if (route.name === 'gameRules') {
+    // Opened by its address, the settings it is opened from are underneath.
+    const settings = {
+      name: 'groupSettings' as const,
+      kind: route.kind,
+      id: route.id
+    }
+    return { [tab]: [...stackFor(settings)[tab]!, route] }
   }
   if (route.name === 'playingTimeRules') {
     const settings = {

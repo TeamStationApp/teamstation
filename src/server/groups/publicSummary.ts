@@ -2,6 +2,7 @@ import { type Kysely, sql } from 'kysely'
 
 import type { Page } from '../../common/api'
 import { notFound } from '../../common/errors'
+import { resolveGameRules } from '../../common/gameRules/resolve'
 import {
   calendarDateText,
   type GroupKind,
@@ -21,6 +22,7 @@ import type {
   TeamBrief
 } from '../../common/publicGroups'
 import { publicStaffName } from '../../common/publicStaffName'
+import { servedGameRules } from '../../common/servedGameRules'
 import {
   canManageRoster,
   givenRoleLevelsOnTeam,
@@ -33,7 +35,9 @@ import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
 import { eventWindow, type ParsedEventList } from '../events/eventListQuery'
+import { groupLevels } from '../gameRules/chain'
 import { gameIsLive } from '../games/gameLive'
+import { officialResultOf, officialScoreSql } from '../games/officialResult'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
@@ -274,12 +278,17 @@ export async function publicGames(
       'home.kind as homeKind',
       'away.kind as awayKind',
       'games.status',
-      'games.home_score',
-      'games.away_score',
+      'games.official_result',
+      'games.forfeiting_team_id',
+      'games.official_home_score',
+      'games.official_away_score',
       'games.cancellation_reason',
       'games.withdrawn_by_team_id',
       'withdrawn.name as withdrawnName'
     ])
+    // A final game's official scores are its scores here.
+    .select(officialScoreSql('home').as('home_score'))
+    .select(officialScoreSql('away').as('away_score'))
     .select(hasScoringEventsSql.as('hasScoringEvents'))
     // Games the Auto-Scheduler took away leave the schedules.
     .where(visibleScheduleGame())
@@ -348,6 +357,7 @@ export async function publicGames(
     status: row.status,
     homeScore: row.home_score,
     awayScore: row.away_score,
+    officialResult: officialResultOf(row),
     cancellationReason: row.cancellation_reason,
     withdrawnByTeamId: row.withdrawn_by_team_id,
     withdrawnByTeamName: row.withdrawnName
@@ -394,6 +404,7 @@ export async function publicGames(
       status: 'scheduled',
       homeScore: null,
       awayScore: null,
+      officialResult: null,
       cancellationReason: null,
       withdrawnByTeamId: null,
       withdrawnByTeamName: null,
@@ -458,7 +469,11 @@ export const storedPlayingTimeRules = (
   raw: unknown
 ): PlayingTimeRules | null => (raw == null ? null : asPlayingTimeRules(raw))
 
-type RulesFields = 'playingTimeRules' | 'divisionPlayingTimeRules'
+type RulesFields =
+  | 'playingTimeRules'
+  | 'divisionPlayingTimeRules'
+  | 'gameRules'
+  | 'leagueGameRules'
 
 /** Group detail as served: the rules go only to an administrator. */
 export type ServedGroupDetail = Omit<GroupDetail, RulesFields> &
@@ -534,6 +549,34 @@ export async function groupBrief(
             await publicGroup(db, { kind: 'league', id: group.leagueId }, space)
           ],
     canSeePeople: actor != null && (await seesPeopleOf(db, actor, ref))
+  }
+}
+
+/**
+ * A group's Game Rules: what it resolves to, for everyone, and for an
+ * administrator what the group and the league above it store (null for
+ * nothing), which Game Rules edits. A team in a league or a division sets
+ * none, so it is served neither.
+ */
+async function gameRulesOf(
+  db: Kysely<Database>,
+  ref: GroupRef,
+  canManage: boolean
+): Promise<
+  Pick<ServedGroupDetail, 'gameRules' | 'leagueGameRules' | 'resolvedGameRules'>
+> {
+  const levels = await groupLevels(db, ref)
+  const resolvedGameRules = servedGameRules(resolveGameRules(levels))
+  const own = levels.find(({ level }) => level === ref.kind)
+  if (!canManage || own == null) return { resolvedGameRules }
+  const league =
+    ref.kind === 'league'
+      ? undefined
+      : levels.find(({ level }) => level === 'league')
+  return {
+    gameRules: own.stored,
+    leagueGameRules: league?.stored ?? null,
+    resolvedGameRules
   }
 }
 
@@ -856,6 +899,7 @@ export async function groupDetail(
     playerNamePrivacyFormat: privacy.format,
     playerNamePrivacyInheritedFrom: privacy.inheritedFrom,
     ...(canManage ? await playingTimeRulesOf(db, ref) : {}),
+    ...(await gameRulesOf(db, ref, canManage)),
     canManage,
     canManagePeople:
       actor == null || actor.apiTokenId != null

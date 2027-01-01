@@ -41,6 +41,20 @@ const NONE = { input: 0, output: 0, write5m: 0, write1h: 0, read: 0 }
 
 describe('testModels', function () {
   let dir: string
+  /** A config file with both keys, or without xAI's. */
+  const configFile = (speech = true): string => {
+    const file = join(dir, 'keys.json')
+    writeFileSync(
+      file,
+      JSON.stringify({
+        dictation: {
+          ...(speech ? { apiKey: 'xai-test' } : {}),
+          anthropic: { apiKey: 'sk-test' }
+        }
+      })
+    )
+    return file
+  }
 
   beforeEach(function () {
     dir = mkdtempSync(join(tmpdir(), 'test-models-'))
@@ -68,8 +82,9 @@ describe('testModels', function () {
 
   it('runs each file with the config the environment names', function () {
     const seen: Array<{ file: string; env: Record<string, string> }> = []
+    const keys = configFile()
     const result = runModels(
-      { TS_DICTATION_CONFIG: '/keys/dictation.json' },
+      { TS_DICTATION_CONFIG: keys },
       () => {
         throw new Error('not asked when the environment names a config')
       },
@@ -97,7 +112,7 @@ describe('testModels', function () {
           : [file]
       )
     )
-    expect(seen.at(-1)?.env.TS_TESS_CONFIG).equals('/keys/dictation.json')
+    expect(seen.at(-1)?.env.TS_TESS_CONFIG).equals(keys)
     expect(result.code).equals(1)
     expect(result.lines.filter(line => line.startsWith('failed\t'))).lengthOf(1)
     expect(
@@ -119,8 +134,9 @@ describe('testModels', function () {
       unpriced: []
     })
     let defenseRuns = 0
+    const keys = configFile()
     const result = runModels(
-      { TS_DICTATION_CONFIG: '/keys/dictation.json' },
+      { TS_DICTATION_CONFIG: keys },
       () => null,
       (
         _node: string,
@@ -161,10 +177,35 @@ describe('testModels', function () {
     expect(result.lines.find(l => l.includes('promptCases'))).contains(
       'cases ?'
     )
-    // Six files spent, dictatedDefense twice: the total adds every attempt.
+    // Seven files spent, dictatedDefense twice: the total adds every attempt.
     expect(result.lines.at(-1)).equals(
-      'total\trequests 14, tokens in 700 out 70 cache-write 35 cache-read 350, $0.0700'
+      'total\trequests 16, tokens in 800 out 80 cache-write 40 cache-read 400, $0.0800'
     )
+  })
+
+  it('reports the recorded sentences skipped, never passed, without the xAI key, and still runs the rest', function () {
+    const ran: string[] = []
+    const run =
+      (status: number) =>
+      (_node: string, args: string[]): { status: number } => {
+        ran.push(args.at(-1) ?? '')
+        return { status }
+      }
+    const env = { TS_DICTATION_CONFIG: configFile(false) }
+    const result = runModels(env, () => null, run(0))
+    const recorded = 'src/server/dictation/recordedSpeech.models.ts'
+    expect(result.code).equals(2)
+    expect(ran).deep.equals(
+      MODEL_TESTS.map(test => test.file).filter(file => file !== recorded)
+    )
+    expect(result.results.find(r => r.file === recorded)?.outcome).equals(
+      'skipped'
+    )
+    expect(result.lines.find(line => line.includes(recorded))).match(
+      /^skipped\t.*\tno xAI key/
+    )
+    // A failure is still a failure.
+    expect(runModels(env, () => null, run(1)).code).equals(1)
   })
 
   it('runs one eval that --file names, and nothing for any other command line', function () {
@@ -300,10 +341,23 @@ describe('testModels', function () {
   })
 
   it('writes the secret into a private config for the run and removes it', function () {
-    const config = modelConfig({}, () => 'sk-test')
+    const held: Record<string, string> = { anthropic: 'sk-test', speech: 'xai' }
+    const config = modelConfig({}, name => held[name] ?? null)
     expect(config).not.equals(null)
     const written = config!.file
+    expect(JSON.parse(readFileSync(written, 'utf8'))).deep.equals({
+      dictation: { apiKey: 'xai', anthropic: { apiKey: 'sk-test' } }
+    })
+    expect(statSync(written).mode & 0o777).equals(0o600)
     config!.cleanup()
+    expect(existsSync(written)).equals(false)
+    const alone = modelConfig({}, name =>
+      name === 'speech' ? null : 'sk-test'
+    )
+    expect(JSON.parse(readFileSync(alone!.file, 'utf8'))).deep.equals({
+      dictation: { anthropic: { apiKey: 'sk-test' } }
+    })
+    alone!.cleanup()
     const result = runModels(
       {},
       () => 'sk-test',
@@ -335,8 +389,12 @@ describe('testModels', function () {
     expect(settingsSecret({ TS_E2E_HANDOVER: handover })).equals(null)
     writeFileSync(
       handover,
-      JSON.stringify({ secrets: { anthropic: 'sk-test' } })
+      JSON.stringify({ secrets: { anthropic: 'sk-test', speech: 'xai' } })
     )
+    expect(settingsSecret({ TS_E2E_HANDOVER: handover }, 'speech')).equals(
+      'xai'
+    )
+    expect(settingsSecret({ TS_E2E_HANDOVER: handover }, 'jev')).equals(null)
     expect(
       settingsSecret({ TS_E2E_HANDOVER: handover, E2E_LOCAL_SETTINGS: stray })
     ).equals('sk-test')

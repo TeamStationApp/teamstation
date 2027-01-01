@@ -3,6 +3,7 @@ import { sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 
 import { TeamStationClient, type TeamSummary } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { newSetup } from '../../common/scoring/lineup'
 import { ScoringSession } from '../../common/scoring/session'
 import { userIdOfGumbo } from '../../common/userId'
@@ -505,7 +506,7 @@ describe('TV video collections', function () {
         }
       },
       'gam_tv_02',
-      { gamePk: 'gam_tv_02', teams, setup }
+      { gamePk: 'gam_tv_02', teams, setup, rules: BASEBALL_GAME_RULES }
     )
     session.apply({ type: 'pitch', call: 'B' })
     await session.flush()

@@ -1,11 +1,28 @@
+import { type GameRules, isSoftball } from '../gameRules/types'
 import { type CurrentPlay, type GumboPlay, isRealPlay } from '../gumboPlay'
 import { pitchCode } from '../pitchStrike'
 import type { Destination, ResultType, ScoringAction } from './actions'
 import { applyAction, atBatUnderWay } from './apply'
-import { actionForReplay, recordOf, type TeamStationRecord } from './gumbo'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame,
+  rulesOf
+} from './gameRules'
+import {
+  actionForReplay,
+  documentHomeRunKind,
+  recordOf,
+  type TeamStationRecord
+} from './gumbo'
 import { baseIds, freshGame, newSetup, type RosterPlayer } from './lineup'
+import type { HomeRunKind } from './park'
 import { PITCH_TYPES, type PitchType } from './pitchType'
-import { nextDecision } from './rules'
+import {
+  atHomeRunLimit,
+  homeRunLimitOf,
+  nextDecision,
+  unsaidHomeRunKind
+} from './rules'
 import {
   copyGame,
   type FielderRef,
@@ -14,6 +31,7 @@ import {
   type GameTeam,
   isPosition,
   type Position,
+  positionsFor,
   setupOf,
   type Side
 } from './state'
@@ -90,6 +108,8 @@ export interface ImportedContext {
   /** The setup a game whose first play has no record starts from. */
   setup: GameSetup
   fenceDistanceFt?: number
+  /** The rules the game is played under. */
+  rules: GameRulesForGame
   /** The game is over: its last converted play ends it, as a scorer does. */
   final?: boolean
 }
@@ -189,8 +209,10 @@ function destination(base: number): Destination {
 export function importedSetup(
   plays: readonly GumboPlay[],
   rosters: Record<Side, readonly RosterPlayer[]>,
-  teams: Record<Side, GameTeam>
+  teams: Record<Side, GameTeam>,
+  rules: GameRules = BASEBALL_GAME_RULES.rules
 ): GameSetup {
+  const positions = positionsFor(rules)
   const sorted = [...plays].sort(
     (a, b) => a.about.atBatIndex - b.about.atBatIndex
   )
@@ -274,7 +296,7 @@ export function importedSetup(
       for (const credit of credits) {
         if (!object(credit)) continue
         name(fielding, credit.player)
-        const position = positionOf(credit.position)
+        const position = positionOf(credit.position, positions)
         const id = idOf(credit.player)
         if (position != null && position !== 'P' && id != null)
           credited[fielding].push([position, id])
@@ -334,7 +356,12 @@ export function importedSetup(
       }
     return rows
   }
-  const setup = newSetup(teams, { away: roster('away'), home: roster('home') })
+  const setup = newSetup(
+    teams,
+    { away: roster('away'), home: roster('home') },
+    false,
+    rules
+  )
   for (const side of ['away', 'home'] as const) {
     const team = setup.sides[side]
     const batters = order[side].filter(id => team.players.includes(id))
@@ -365,19 +392,33 @@ const POSITION_NUMBERS: Record<string, Position> = {
   '6': 'SS',
   '7': 'LF',
   '8': 'CF',
-  '9': 'RF'
+  '9': 'RF',
+  // TeamStation's Gumbo extension code for softball's short fielder.
+  '14': 'SF'
 }
 
-/** A position as a document names it: `'SS'`, `{ abbreviation }`, `'6'`. */
-function positionOf(raw: unknown): Position | null {
-  if (isPosition(raw)) return raw
-  if (typeof raw === 'string' || typeof raw === 'number')
-    return POSITION_NUMBERS[String(raw)] ?? null
+/**
+ * A position as a document names it: `'SS'`, `{ abbreviation }`, `'6'`, or
+ * softball's extension code (`'14'` SF). One outside the game's
+ * `positions` is none, whichever way it is named.
+ */
+function positionOf(
+  raw: unknown,
+  positions: readonly Position[]
+): Position | null {
+  const known = (value: unknown): value is Position =>
+    isPosition(value) && positions.includes(value)
+  const numbered = (value: string | number): Position | null => {
+    const position = POSITION_NUMBERS[String(value)]
+    return known(position) ? position : null
+  }
+  if (known(raw)) return raw
+  if (typeof raw === 'string' || typeof raw === 'number') return numbered(raw)
   if (!object(raw)) return null
-  if (isPosition(raw.abbreviation)) return raw.abbreviation
+  if (known(raw.abbreviation)) return raw.abbreviation
   const code = raw.code
   if (typeof code === 'string' || typeof code === 'number')
-    return POSITION_NUMBERS[String(code)] ?? null
+    return numbered(code)
   return null
 }
 
@@ -518,8 +559,8 @@ function situationOf(state: GameState): Situation {
 // ---------------------------------------------------------------------------
 // Pitches
 
-/** Gumbo's pitch codes as the engine's six calls, or what else they are. */
-const CALLS: Record<string, 'B' | 'C' | 'S' | 'F' | 'T' | 'L'> = {
+/** Gumbo's pitch codes as the engine's seven calls, or what else they are. */
+const CALLS: Record<string, 'B' | 'C' | 'S' | 'F' | 'T' | 'L' | 'U'> = {
   B: 'B',
   '*B': 'B',
   I: 'B',
@@ -534,7 +575,8 @@ const CALLS: Record<string, 'B' | 'C' | 'S' | 'F' | 'T' | 'L'> = {
   R: 'F',
   T: 'T',
   O: 'T',
-  L: 'L'
+  L: 'L',
+  U: 'U'
 }
 const IN_PLAY = new Set(['X', 'D', 'E'])
 
@@ -574,9 +616,36 @@ function ballInPlayOf(
   }
   const mapped = TRAJECTORY_OF[String(trajectory)]
   if (mapped != null) action.trajectory = mapped
-  const fielder = firstFielder(play)
+  const fielder = firstFielder(play, positionsFor(rulesOf(state).rules))
   if (fielder != null) action.fielder = fielderAt(state, fielder)
+  if (play.result.eventType === 'home_run') {
+    const kind = recordedHomeRunKind(play, state)
+    if (kind != null) action.homeRunKind = kind
+  }
   return action as ScoringAction
+}
+
+/**
+ * The kind of a home run a document recorded, said on its ball, so that a
+ * replay reads it as converted rather than by its own rules' reading of one
+ * said to be neither (`unsaidHomeRunKind`), which could turn it into an out
+ * at the home-run limit: the document's own kind, else, where the batting
+ * team has a home-run limit, the kind the rules converting it give one said
+ * to be neither. One the document recorded with its team at the limit stayed
+ * a home run, so it was in the park. With no kind said and no limit, the ball
+ * says none, as the document does.
+ */
+function recordedHomeRunKind(
+  play: GumboPlay,
+  state: GameState
+): HomeRunKind | undefined {
+  const side = battingSide(state)
+  const said = documentHomeRunKind(play)
+  if (said == null && homeRunLimitOf(state, side) == null) return undefined
+  const kind = said ?? unsaidHomeRunKind(state, side)
+  return kind === 'out-of-park' && atHomeRunLimit(state, side)
+    ? 'in-park'
+    : kind
 }
 
 const TRAJECTORY_OF: Record<string, string> = {
@@ -591,13 +660,16 @@ const TRAJECTORY_OF: Record<string, string> = {
 }
 
 /** The fielder who first handled the ball, by position, from the credits. */
-function firstFielder(play: GumboPlay): Position | null {
+function firstFielder(
+  play: GumboPlay,
+  positions: readonly Position[]
+): Position | null {
   for (const runner of runnersOf(play)) {
     const credits: unknown = (runner as { credits?: unknown }).credits
     if (!Array.isArray(credits)) continue
     for (const credit of credits) {
       if (!object(credit)) continue
-      const position = positionOf(credit.position)
+      const position = positionOf(credit.position, positions)
       if (position != null) return position
     }
   }
@@ -621,12 +693,13 @@ function fielderAt(state: GameState, position: Position): FielderRef {
  */
 function fieldCredited(game: Converting, play: GumboPlay): void {
   const side = fieldingSide(game.state)
+  const positions = positionsFor(rulesOf(game.state).rules)
   for (const runner of runnersOf(play)) {
     const credits: unknown = (runner as { credits?: unknown }).credits
     if (!Array.isArray(credits)) continue
     for (const credit of credits) {
       if (!object(credit)) continue
-      const position = positionOf(credit.position)
+      const position = positionOf(credit.position, positions)
       const id = idOf(credit.player)
       const team = game.state.liveData.boxscore.teams[side]
       if (
@@ -649,12 +722,15 @@ function fieldersOf(
   id: number
 ): FielderRef[] {
   const out: FielderRef[] = []
+  const positions = positionsFor(rulesOf(state).rules)
   for (const runner of runnersOf(play)) {
     if (idOf(runner.details?.runner) !== id) continue
     const credits: unknown = (runner as { credits?: unknown }).credits
     if (!Array.isArray(credits)) continue
     for (const credit of credits) {
-      const position = object(credit) ? positionOf(credit.position) : null
+      const position = object(credit)
+        ? positionOf(credit.position, positions)
+        : null
       const fielder = position == null ? null : fielderAt(state, position)
       if (fielder != null && !out.includes(fielder)) out.push(fielder)
     }
@@ -1028,7 +1104,10 @@ function substitution(
     game.notes.push('substitute not on the roster')
     return
   }
-  const position = positionOf(event.position)
+  const position = positionOf(
+    event.position,
+    positionsFor(rulesOf(state).rules)
+  )
   const code = eventCode(event)
   if (code === 'defensive_switch' || leaving == null) {
     if (position != null)
@@ -1178,7 +1257,10 @@ function settle(game: Converting, play: GumboPlay): void {
     const pending = game.state.pending
     if (pending == null || decision === 'final') return
     if (decision === 'errorAttribution') {
-      const fielder = fielderAt(game.state, firstFielder(play) ?? 'SS')
+      const fielder = fielderAt(
+        game.state,
+        firstFielder(play, positionsFor(rulesOf(game.state).rules)) ?? 'SS'
+      )
       if (
         !game.try({ type: 'fieldingPlay', fielders: [fielder], error: fielder })
       )
@@ -1314,8 +1396,13 @@ function playActions(game: Converting, play: GumboPlay): void {
   // A walk comes from the count, as when scored: the balls it was not given
   // are added until the count awards it. One recorded with no pitch at all is
   // put at three balls first, so only its deciding ball is counted thrown,
-  // not four the scorer never recorded.
-  if (play.result.eventType === 'walk' && !inPlay) {
+  // not four the scorer never recorded. A softball batter hit by a pitch whom
+  // the document has on first walked there: the pitch that hit him is a ball.
+  const walked =
+    play.result.eventType === 'walk' ||
+    (play.result.eventType === 'hit_by_pitch' &&
+      isSoftball(rulesOf(game.state).rules))
+  if (walked && !inPlay) {
     const due = dueOf(game.state)
     const line = game.state.liveData.linescore
     if (
@@ -1518,7 +1605,8 @@ export function importedRecords(
     context.gamePk,
     teams,
     first?.setupBefore ?? context.setup,
-    context.fenceDistanceFt
+    context.fenceDistanceFt,
+    context.rules
   )
   const records = new Map<number, TeamStationRecord>()
   const corrections: ImportedCorrection[] = []

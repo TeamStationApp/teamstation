@@ -28,9 +28,13 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { TagTarget } from '../../common/eventTags'
+import { fieldersOf } from '../../common/gameRules/play'
+import { isSoftball } from '../../common/gameRules/types'
 import { gamePlayerNames } from '../../common/replay/replayNames'
 import { managesRoster } from '../../common/roles'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { rulesOf } from '../../common/scoring/gameRules'
+import { begun, withEmptySpots } from '../../common/scoring/lineup'
 import { undoLength } from '../../common/scoring/lineupHistory'
 import {
   type PlaysLost,
@@ -57,8 +61,13 @@ import {
   type ScoringSession as GameSession
 } from '../../common/scoring/session'
 import type { DefaultLineups } from '../../common/scoring/startingSetup'
-import { type GameState, setupOf } from '../../common/scoring/state'
+import {
+  type GameState,
+  isSelfPitch,
+  setupOf
+} from '../../common/scoring/state'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
+import type { GameRulesAnswer } from '../../common/servedGameRules'
 import type { WalkUpSong } from '../../common/walkUpSong'
 import {
   type ModalPresence,
@@ -71,7 +80,11 @@ import type { BallArcState } from '../field/ballArcModel'
 import { BaseballScreen, FieldKeeper } from '../field/BaseballScreen'
 import type { FieldPlayer } from '../field/fieldModel'
 import { createRelay, type Relay, useRelay } from '../field/fieldPropsRelay'
-import { scoringMenuFrame, WEB_MENU_BUTTON } from '../field/fieldSafeArea'
+import {
+  scoringMenuFrame,
+  toastTopBelow,
+  WEB_MENU_BUTTON
+} from '../field/fieldSafeArea'
 import type { BaseProjection } from '../field/fieldTypes'
 import { scoringFrame } from '../field/scoringFrame'
 import { homeRunKind, homeRunLabel } from '../field/stadiumBoundary'
@@ -80,6 +93,8 @@ import {
   useFieldInsets,
   useFieldSurface
 } from '../field/useFieldSurface'
+import { useNoticedRead } from '../hooks/useNoticedRead'
+import { useScreenScope } from '../hooks/useScreenScope'
 import { lstrings } from '../locales/strings'
 import type { Route } from '../navigation/routes'
 import { scoringRotation } from '../player/multiCam/orientationLock'
@@ -116,6 +131,7 @@ import {
 import { candidateNames } from './candidateNames'
 import {
   assignDefender,
+  assignSelfPitch,
   battingWarningKey,
   emptyDefensePlayers,
   fielderRefOf,
@@ -159,7 +175,7 @@ import {
   rosterPlayerBody
 } from './playerDraft'
 import { usePriorRunnerCorrection } from './priorRunnerCorrection'
-import { PRACTICE_TARGET, useDictationHandover } from './rosterDictation'
+import { practiceTarget, useDictationHandover } from './rosterDictation'
 import { sameValue } from './rosterDirty'
 import {
   RosterEditor,
@@ -170,6 +186,7 @@ import {
 } from './RosterEditor'
 import { type GameChanges, listen, useRosterLive } from './rosterLive'
 import { RotateToPortrait, usePhoneLandscape } from './RotateToPortrait'
+import { RuleChoicesSheet } from './RuleChoicesSheet'
 import { chainAllowed, chainDropError } from './runnerChain'
 import { RunnerControls } from './RunnerControls'
 import type { RunnerDragView } from './runnerDrag'
@@ -197,7 +214,9 @@ import {
   outranksEvent,
   type SaveStatus,
   scoringNotice,
-  useReconnectSaving
+  useReconnectSaving,
+  useRuleNotice,
+  useRuleNoticeTime
 } from './scoringNotice'
 import { ScoringNoticeBar } from './ScoringNoticeBar'
 import { scoringPreferences } from './scoringPreferences'
@@ -223,8 +242,8 @@ import {
 } from './scoringSource'
 import {
   type HistoryEntry,
+  isPosition,
   type Position,
-  POSITIONS,
   type ScoringEvent,
   type Side
 } from './scoringTypes'
@@ -1782,6 +1801,8 @@ function ScoringPanel(props: {
   // and a count that asks the screen to look again whether it can be.
   const stale = useRef(false)
   const [staleCheck, setStaleCheck] = useState(0)
+  // The setup toast's Select opened the rule choices sheet.
+  const [choicesOpen, setChoicesOpen] = useState(false)
   useEffect(() => {
     if (
       model.resumeObservation != null &&
@@ -2145,6 +2166,8 @@ function ScoringPanel(props: {
     return (text: string): string =>
       swaps.reduce((out, [full, label]) => out.split(full).join(label), text)
   }, [state.session, readableState])
+  // A rule's notice, for what it did since the screen opened, until dismissed.
+  const ruleNotice = useRuleNotice(readableSession)
   const displaySession = useMemo(
     () => withRosterDetails(readableSession, props.rosters),
     [readableSession, props.rosters]
@@ -2154,12 +2177,22 @@ function ScoringPanel(props: {
     session.liveData.boxscore.teams[battingSide(session)].battingOrder.length
   const lineupKey = battingWarningKey(session)
   const lineupAccepted =
-    battingCount >= 9 || (battingCount > 0 && acceptedLineup === lineupKey)
+    battingCount >= fieldersOf(rulesOf(session).rules) ||
+    (battingCount > 0 && acceptedLineup === lineupKey)
   const hasActivePlay =
     session.pending != null ||
     state.pendingPlay != null ||
     awaitingResult(session)
-  const setupReady = hasActivePlay || (missing.length === 0 && lineupAccepted)
+  // A question another device's change brought, read before the game is.
+  const [rulesAnswer, setRulesAnswer] = useState<GameRulesAnswer>()
+  const questionHeard = (rulesAnswer?.rules.pending.length ?? 0) > 0
+  const setupReady =
+    hasActivePlay ||
+    (missing.length === 0 &&
+      lineupAccepted &&
+      // The first pitch waits for the choice its league leaves to game start.
+      (begun(session) ||
+        (rulesOf(session).pending.length === 0 && !questionHeard)))
   const choosingRunnerPitch =
     props.active &&
     state.phase === 'runnerPitchType' &&
@@ -2195,7 +2228,8 @@ function ScoringPanel(props: {
   }
   /**
    * Why the menu offers no swap, if it offers none: a game withdrawn, or
-   * scored outside TeamStation, by the server's word on the last read. A
+   * not scored play by play here (scored outside TeamStation, or a forfeit
+   * with no plays), by the server's word on the last read. A
    * game it called scored elsewhere only for its status, marked under way
    * with nothing TeamStation scored, is reset as any other once this screen
    * has scored it: plays here, every one TeamStation's, are what the server
@@ -2209,7 +2243,7 @@ function ScoringPanel(props: {
     return swapEffect(pictured(), { status: 'scheduled', withdrawn: false }) ===
       'reset'
       ? undefined
-      : 'scored outside TeamStation'
+      : 'not scored play by play in TeamStation'
   }
 
   /**
@@ -2648,7 +2682,7 @@ function ScoringPanel(props: {
     url: socketUrl,
     token: props.client.token,
     gameId: props.gameId,
-    ...(practising ? { target: PRACTICE_TARGET } : {}),
+    ...(practising ? { target: practiceTarget(session) } : {}),
     model: dictationModel,
     session,
     log: state.log,
@@ -3002,9 +3036,17 @@ function ScoringPanel(props: {
     // is taken up again, losing the times a correction keeps. With nothing
     // logged, a lineup filled from a roster read late shows in the setup
     // alone.
+    // A read whose only news is the game's rules (written before the first
+    // pitch) resets the screen to them too.
+    const rulesRead = rulesOf(props.game.state)
+    const rulesShown = rulesOf(scoringNow.current.session)
+    const rulesMoved =
+      rulesRead !== rulesShown &&
+      JSON.stringify(rulesRead) !== JSON.stringify(rulesShown)
     if (
       changed &&
-      (!sameActions(shownLog.current, props.game.actions, 'exact') ||
+      (rulesMoved ||
+        !sameActions(shownLog.current, props.game.actions, 'exact') ||
         (shownLog.current.length === 0 &&
           !sameValue(
             setupOf(currentSetup.current),
@@ -3022,8 +3064,11 @@ function ScoringPanel(props: {
         following: !oldUnresolved && !keepHistory,
         session: refreshed.session,
         log: refreshed.log,
-        ...(keepHistory ? { keepHistory } : {})
+        ...(keepHistory ? { keepHistory } : {}),
+        ...(rulesMoved ? { rulesMoved } : {})
       })
+      // What was heard of the rules before this read is in it.
+      if (rulesMoved) setRulesAnswer(undefined)
     }
     // A roster-triggered read may defer behind a save or another read. The
     // eventual automatic follow must refresh the open clean editor too.
@@ -3167,6 +3212,71 @@ function ScoringPanel(props: {
       setStaleCheck(value => value + 1)
     })
   }, [socket, persistent, gameId])
+  // The game's rules, read again before the first pitch: once as the screen
+  // opens (and each time it is shown again), then only on a screen-scope
+  // notice that is not a post's own (a rules write, or a league, division or
+  // team change above the game). A read that fails or is refused changes
+  // nothing. Answered rules that differ from the session's are taken up the
+  // way another device's change is: the session reads the game again.
+  const pitched = begun(state.session)
+  const takeRules = useCallback((answer: GameRulesAnswer): void => {
+    const same =
+      JSON.stringify(answer.rules) ===
+      JSON.stringify(rulesOf(scoringNow.current.session))
+    // The session's own rules again: nothing to hold, or to draw.
+    setRulesAnswer(same ? undefined : answer)
+    if (same) return
+    echoes.current = null
+    stale.current = true
+    setStaleCheck(value => value + 1)
+  }, [])
+  // The scorer's own answer, which the device holds whatever the network
+  // does: the session and the screen play under it at once, and the game is
+  // read again behind it.
+  const takeAnswer = (answer: GameRulesAnswer): void => {
+    takeRules(answer)
+    if (
+      begun(scoringNow.current.session) ||
+      answer.rules.pending.length > 0 ||
+      !props.game.takeRules(answer.rules)
+    )
+      return
+    setRulesAnswer(undefined)
+    const keepHistory = !follow.current.observing
+    const taken = withVisibleLineups(
+      resumedScoringState(
+        props.game.state,
+        [...props.game.actions],
+        state.presentationEnabled,
+        { following: !keepHistory }
+      ),
+      props.latestDefaults()
+    )
+    refreshedLog.current = taken.log
+    dispatch({
+      type: 'RESET',
+      following: !keepHistory,
+      session: taken.session,
+      log: taken.log,
+      ...(keepHistory ? { keepHistory } : {}),
+      rulesMoved: true
+    })
+  }
+  const loadRules = useCallback(async (): Promise<void> => {
+    if (!persistent || pitched) return
+    let answer: GameRulesAnswer
+    try {
+      answer = await client.gameRules(gameId)
+    } catch {
+      return
+    }
+    if (begun(scoringNow.current.session)) return
+    takeRules(answer)
+  }, [client, gameId, persistent, pitched, takeRules])
+  const readRules = useScreenScope(loadRules, client, undefined, {
+    passes: notice => notice.byPost === true
+  })
+  useNoticedRead(readRules)
   const settled =
     (follow.current.observing ||
       // A committed third out or automatic award has no unfinished user
@@ -3486,6 +3596,25 @@ function ScoringPanel(props: {
         type: 'ROSTER',
         draft: assignDefender(fresh, slot.position, id)
       })
+    setDefensiveSlot(undefined)
+  }
+  const softball = isSoftball(rulesOf(session).rules)
+  const selfPitching = isSelfPitch(
+    session.liveData.boxscore.teams[fieldingSide(session)].defense.P
+  )
+  // The same change of the lineup as a player's, saved and undone alike.
+  const chooseSelfPitch = (): void => {
+    const slot = defensiveSlot
+    if (slot == null) return
+    cancelDefensiveCreation()
+    const fresh = currentSetup.current
+    if (
+      fieldingSide(fresh) === slot.side &&
+      editableSetup(fresh) &&
+      isSoftball(rulesOf(fresh).rules) &&
+      !isSelfPitch(fresh.liveData.boxscore.teams[slot.side].defense.P)
+    )
+      dispatch({ type: 'ROSTER', draft: assignSelfPitch(fresh) })
     setDefensiveSlot(undefined)
   }
   const createDefensivePlayers = async (
@@ -3834,6 +3963,19 @@ function ScoringPanel(props: {
       })
     } else dispatch(event)
   }
+  const gameRules = rulesOf(session)
+  // A question the rules read since ask is asked before the session has taken
+  // them. One they no longer ask goes only as the session takes them, so the
+  // message is there for as long as the pitch buttons wait for an answer.
+  const takingRules =
+    !pitched && rulesAnswer != null && questionHeard
+      ? rulesAnswer.rules
+      : gameRules
+  const choicesPending = takingRules.pending.length > 0 && !pitched
+  const choicesShown = choicesOpen && choicesPending && !status.readOnly
+  // Answered, here or on another device, it does not open again by itself.
+  if (choicesOpen && !choicesPending) setChoicesOpen(false)
+  // The rule choices sheet lies over the toast that opened it.
   const setupWarning =
     !status.readOnly &&
     setupEditable(state) &&
@@ -3847,11 +3989,13 @@ function ScoringPanel(props: {
     openRosters(true)
   }
   const setupInstruction = setupWarning
-    ? missing.length > 0
-      ? 'Assign a pitcher'
-      : !lineupAccepted
-        ? 'Insufficient batting lineup.'
-        : undefined
+    ? choicesPending
+      ? lstrings.scoring_rule_choices_message
+      : missing.length > 0
+        ? 'Assign a pitcher'
+        : !lineupAccepted
+          ? 'Insufficient batting lineup.'
+          : undefined
     : undefined
   const defensiveIds = canEditDefense
     ? players
@@ -3881,18 +4025,23 @@ function ScoringPanel(props: {
     sheet === 'rosters' && rosterChanged && rosterLive.conflict
   const notice = scoringNotice({
     held,
+    rule: ruleNotice.notice,
     status,
     rosterConflict,
     event: props.eventNotice?.text,
     phoneOffline,
     reconnecting
   })
+  useRuleNoticeTime(
+    notice?.kind === 'rule' ? notice.id : undefined,
+    ruleNotice.handleDismiss
+  )
   const sideways = usePhoneLandscape()
   const barPlace: BarPlace =
     !props.active ||
     sideways ||
     props.heldHere === true ||
-    outranksEvent({ held, status, rosterConflict })
+    outranksEvent({ held, rule: ruleNotice.notice, status, rosterConflict })
       ? 'taken'
       : sheet === 'rosters'
         ? 'rosters'
@@ -3922,6 +4071,7 @@ function ScoringPanel(props: {
       }
       held={heldGame}
       onSettled={props.onReopen}
+      onRuleDismiss={ruleNotice.handleDismiss}
     />
   )
   const field = (
@@ -3940,18 +4090,41 @@ function ScoringPanel(props: {
       }
       suspended={!props.active}
       setupToast={
-        setupInstruction === 'Insufficient batting lineup.'
+        setupInstruction === lstrings.scoring_rule_choices_message
           ? {
-              message: lineupCountMessage(battingCount),
-              onSetLineup: openLineup,
-              onAcceptLineup:
-                battingCount > 0
-                  ? () => {
-                      setAcceptedLineup(lineupKey)
-                    }
-                  : undefined
+              onSetLineup: () => {
+                setChoicesOpen(true)
+              },
+              actionLabel: lstrings.scoring_rule_choices_select
             }
-          : undefined
+          : setupInstruction === 'Insufficient batting lineup.'
+            ? {
+                message: lineupCountMessage(
+                  battingCount,
+                  rulesOf(session).rules
+                ),
+                onSetLineup: openLineup,
+                onAcceptLineup:
+                  battingCount > 0
+                    ? () => {
+                        // An automatic out for each player missing: the order
+                        // takes its empty spots, and is a full one.
+                        const side = battingSide(session)
+                        const order = withEmptySpots(
+                          session.liveData.boxscore.teams[side].battingOrder,
+                          rulesOf(session).rules
+                        )
+                        if (order.length <= battingCount) {
+                          setAcceptedLineup(lineupKey)
+                          return
+                        }
+                        const draft = copyState(session)
+                        draft.liveData.boxscore.teams[side].battingOrder = order
+                        dispatch({ type: 'ROSTER', draft })
+                      }
+                    : undefined
+              }
+            : undefined
       }
       field={{
         teams: session.gameData.teams,
@@ -3960,14 +4133,13 @@ function ScoringPanel(props: {
         onPlayerTap: id => {
           if (!canEditDefense) return
           const player = players.find(item => item.id === id)
-          if (player == null || !POSITIONS.includes(player.label as Position))
-            return
+          if (player == null || !isPosition(player.label)) return
           // The sheet opens at once over the game as this screen holds it;
           // the server's copy is read behind it, and closes it when the
           // game has moved past what it may change.
           setRosterProblem(undefined)
           const side = fieldingSide(session)
-          setDefensiveSlot({ position: player.label as Position, side })
+          setDefensiveSlot({ position: player.label, side })
           refreshSetup(true)
             .then(fresh => {
               if (
@@ -4268,6 +4440,7 @@ function ScoringPanel(props: {
       controlsAbove={outcomePanels || outcomeMenu || morePanels || moreOpen}
       ballInPlayControl={
         <OutcomeControls
+          bunting={!softball}
           hasRunners={baseIds(session).some(id => id != null)}
           disabled={
             !actionsAllowed ||
@@ -4492,7 +4665,7 @@ function ScoringPanel(props: {
       dictationControl={dictation.control}
       dictationAway={tiebreaker.active}
       dictationLog={dictation.log}
-      accessibilitySummary={`${state.celebration == null ? '' : state.celebration.kind === 'in-park' ? 'IN THE PARK HOME RUN · ' : 'HOME RUN · '}${summary} · Batter ${line.offense.batter == null ? 'waiting' : (shownNames.get(line.offense.batter.id) ?? 'waiting')} ${session.liveData.plays.currentPlay?.matchup.batSide.code === 'L' ? 'left handed' : 'right handed'} · Pitcher ${line.defense.P == null ? 'unassigned' : (shownNames.get(line.defense.P.id) ?? 'unassigned')}${(['first', 'second', 'third'] as const).map(base => ` · ${base} base ${line.offense[base] == null ? 'empty' : (shownNames.get(line.offense[base].id) ?? 'runner')}`).join('')}`}
+      accessibilitySummary={`${state.celebration == null ? '' : state.celebration.kind === 'in-park' ? 'IN THE PARK HOME RUN · ' : 'HOME RUN · '}${summary} · Batter ${line.offense.batter == null ? 'waiting' : (shownNames.get(line.offense.batter.id) ?? 'waiting')} ${session.liveData.plays.currentPlay?.matchup.batSide.code === 'L' ? 'left handed' : 'right handed'} · Pitcher ${line.defense.P == null ? 'unassigned' : isSelfPitch(line.defense.P.id) ? line.defense.P.fullName : (shownNames.get(line.defense.P.id) ?? 'unassigned')}${(['first', 'second', 'third'] as const).map(base => ` · ${base} base ${line.offense[base] == null ? 'empty' : (shownNames.get(line.offense[base].id) ?? 'runner')}`).join('')}`}
     >
       <TiebreakerSheet
         mode={tiebreaker.mode}
@@ -4529,6 +4702,11 @@ function ScoringPanel(props: {
               setDefensiveSlot(undefined)
             }}
             onChoose={chooseDefender}
+            selfPitch={
+              defensiveSlot.position === 'P' && softball
+                ? { chosen: selfPitching, onChoose: chooseSelfPitch }
+                : undefined
+            }
             onAddPlayer={createDefensivePlayer}
             onCancelCreate={cancelDefensiveCreation}
             onAddPlaceholders={createDefensivePlaceholders}
@@ -4951,11 +5129,34 @@ function ScoringPanel(props: {
       </HeldSheet>
       {noticeBar(false)}
       {props.active && <RotateToPortrait />}
+      {/* The cards drop from below ☰, as the instruction toast does: on a
+          phone the status bar moves ☰ down. */}
       <PlanSyncNotice
         cards={planCards}
+        top={toastTopBelow(menuButton)}
         onRetry={retryPlan}
         onAccept={acceptPlan}
       />
+      <HeldSheet>
+        {choicesShown && (
+          <RuleChoicesSheet
+            rules={takingRules}
+            teams={{
+              home: session.gameData.teams.home.name,
+              away: session.gameData.teams.away.name
+            }}
+            client={client}
+            gameId={props.gameId}
+            onClose={() => {
+              setChoicesOpen(false)
+            }}
+            onAnswered={answer => {
+              setChoicesOpen(false)
+              takeAnswer(answer)
+            }}
+          />
+        )}
+      </HeldSheet>
       <FieldMotion
         open={state.session.final}
         appear={false}

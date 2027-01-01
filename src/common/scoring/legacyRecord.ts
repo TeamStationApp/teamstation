@@ -4,7 +4,8 @@ import {
   asGameSetup,
   asLegacyGameSetup,
   type GameSetup,
-  POSITIONS
+  isEmptySpot,
+  positionsIn
 } from './state'
 
 /** Read old session identities without changing the stored play document. */
@@ -63,13 +64,15 @@ export function upgradeRecord(raw: unknown): unknown {
       return {
         ...held,
         players: held.players.map(idOf),
-        battingOrder: held.battingOrder.map(idOf),
+        battingOrder: held.battingOrder.map(id =>
+          isEmptySpot(id) ? id : idOf(id)
+        ),
         defense: Object.fromEntries(
-          POSITIONS.map(position => [
+          positionsIn(held.defense).map(position => [
             position,
-            nullable(held.defense[position])
+            nullable(held.defense[position] ?? null)
           ])
-        ) as GameSetup['sides']['away']['defense'],
+        ),
         pitchCounts: Object.fromEntries(
           Object.entries(held.pitchCounts).map(([id, count]) => [
             idOf(Number(id)),

@@ -2556,7 +2556,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
           batters: rows.map(person),
           defense: Object.fromEntries(
             POSITIONS.map((position, at) => [position, person(rows[at])])
-          ) as Lineup['defense']
+          )
         },
         fromGameId: 'earlier',
         setAt: '2026-01-01T00:00:00.000Z'
@@ -3591,7 +3591,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
           owls: () => {
             const side = homeOf()?.startsWith('Owls') === true ? 'away' : 'home'
             const { battingOrder, defense } = teams()[side]
-            return { side, order: battingOrder, pitcher: defense.P }
+            return { side, order: battingOrder, pitcher: defense.P ?? null }
           },
           swap: async () => {
             await click('Open scoring menu')

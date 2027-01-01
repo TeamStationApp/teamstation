@@ -7,15 +7,20 @@ import {
   tiebreakerSetupError
 } from '../../common/scoring/rules'
 import { applyAction } from '../../common/scoring/session'
-import { copyState } from '../../common/scoring/state'
+import { copyState, EMPTY_SPOT } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { gameFixture } from './isUnscoredGame.test'
 import { overrideHalf } from './overrideModel'
 import { initialScoringState, scoringReducer } from './scoringMachine'
 import { recentRunnerIds } from './tiebreaker'
 
-const initial = (): ReturnType<typeof initialScoringState> =>
-  initialScoringState(scoringSession(gameFixture))
+const initial = (softball = false): ReturnType<typeof initialScoringState> => {
+  const session = scoringSession(gameFixture)
+  if (softball)
+    session.gameData.rules = softballGame({ fielders: 9, startCount: '0-0' })
+  return initialScoringState(session)
+}
 const place = (
   state: ReturnType<typeof initial>,
   playerId: number,
@@ -26,19 +31,81 @@ const place = (
     input: { action: 'Place a Runner (Tiebreaker)', playerId, base }
   })
 
-describe('top-inning tiebreaker setup', () => {
-  it('allows clean tops and refuses bottom halves, finished games and missing batters', () => {
+describe('tiebreaker setup', () => {
+  it('allows clean tops in Baseball and refuses bottom halves, finished games and missing batters, in its own words', () => {
     const state = initial().session
     expect(tiebreakerSetupError(state)).equals(undefined)
     const bottom = copyState(state)
     bottom.liveData.linescore.isTopInning = false
-    expect(tiebreakerSetupError(bottom)).includes('top inning')
+    expect(tiebreakerSetupError(bottom)).equals(
+      'Available only at the start of a top inning'
+    )
+    const pitched = copyState(state)
+    pitched.liveData.linescore.balls = 1
+    expect(tiebreakerSetupError(pitched)).equals(
+      'Available only before the inning starts'
+    )
     expect(tiebreakerSetupError({ ...state, final: true })).equals(
       'The game is over'
     )
     const missing = copyState(state)
     missing.liveData.plays.currentPlay = null
     expect(tiebreakerSetupError(missing)).includes('next batter')
+  })
+
+  it('allows a clean half in softball, top or bottom, and refuses finished games and missing batters', () => {
+    const state = initial(true).session
+    expect(tiebreakerSetupError(state)).equals(undefined)
+    const bottom = copyState(state)
+    bottom.liveData.linescore.isTopInning = false
+    expect(tiebreakerSetupError(bottom)).equals(undefined)
+    // The visitors' plays are no part of the home side's half.
+    const played = copyState(bottom)
+    const top = played.liveData.plays.currentPlay!
+    played.liveData.plays.allPlays.push(top)
+    expect(tiebreakerSetupError(played)).equals(undefined)
+    played.liveData.plays.allPlays.push({
+      ...top,
+      about: { ...top.about, halfInning: 'bottom' }
+    })
+    expect(tiebreakerSetupError(played)).equals(
+      'Available only before the half inning starts'
+    )
+    expect(tiebreakerSetupError({ ...state, final: true })).equals(
+      'The game is over'
+    )
+    const missing = copyState(state)
+    missing.liveData.plays.currentPlay = null
+    expect(tiebreakerSetupError(missing)).includes('next batter')
+  })
+
+  it('pitches and hits when the leadoff spot is empty, with the picture on', () => {
+    const session = copyState(initial().session)
+    session.gameData.rules = softballGame({ fielders: 9 })
+    const { battingOrder } = session.liveData.boxscore.teams.away
+    const [first, second] = battingOrder
+    battingOrder[0] = EMPTY_SPOT
+    session.liveData.linescore.offense.batter = null
+    session.liveData.plays.currentPlay = null
+    const start = { ...initialScoringState(session), presentationEnabled: true }
+    const pitched = scoringReducer(start, { type: 'PITCH', kind: 'ball' })
+    expect(pitched.presentation).deep.include({ kind: 'pitch', batter: second })
+    expect(pitched.session.liveData.linescore.outs).equals(1)
+    const hit = scoringReducer(start, {
+      type: 'OUTCOME',
+      outcome: 'Home Run'
+    })
+    expect(hit.phase).equals('locateLanding')
+    expect(first).not.equals(second)
+  })
+
+  it('offers no empty spot as a runner', () => {
+    const state = copyState(initial().session)
+    const order = state.liveData.boxscore.teams.away.battingOrder
+    order[8] = EMPTY_SPOT
+    const ids = recentRunnerIds(state)
+    expect(ids).not.includes(EMPTY_SPOT)
+    expect(ids[0]).equals(order[7])
   })
 
   it('a first pitch blocks setup and Undo restores it', () => {
@@ -118,9 +185,13 @@ describe('top-inning tiebreaker setup', () => {
     )
   })
 
-  for (const top of [true, false])
-    it(`keeps the selected merged batting slot when setting outs: top=${top}`, () => {
-      const start = initial()
+  for (const [top, softball] of [
+    [true, false],
+    [false, false],
+    [false, true]
+  ])
+    it(`keeps the selected merged batting slot when setting outs: top=${top}, softball=${softball}`, () => {
+      const start = initial(softball)
       const side = top ? 'away' : 'home'
       const batter = top ? 1 : 10
       const order = start.session.liveData.boxscore.teams[side].battingOrder
@@ -137,12 +208,19 @@ describe('top-inning tiebreaker setup', () => {
         const draft = copyState(selected.session)
         draft.liveData.boxscore.teams.away.defense.P = 1
         selected = scoringReducer(selected, { type: 'ROSTER', draft })
-        expect(tiebreakerSetupError(selected.session)).includes('top inning')
-        expect(
-          scoringReducer(selected, { type: 'TIEBREAKER_OUTS', outs: 2 })
-        ).equals(selected)
-        expect(place(selected, 11, 2)).equals(selected)
-        return
+        if (!softball) {
+          expect(tiebreakerSetupError(selected.session)).includes('top inning')
+          expect(
+            scoringReducer(selected, { type: 'TIEBREAKER_OUTS', outs: 2 })
+          ).equals(selected)
+          expect(place(selected, 11, 2)).equals(selected)
+          return
+        }
+        expect(baseIds(place(selected, 11, 2).session)).deep.equals([
+          null,
+          11,
+          null
+        ])
       }
       expect(tiebreakerSetupError(selected.session)).equals(undefined)
       const changed = scoringReducer(selected, {

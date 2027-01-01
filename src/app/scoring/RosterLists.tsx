@@ -7,11 +7,12 @@ import Animated, {
   withTiming
 } from 'react-native-reanimated'
 
-import type { GameState } from '../../common/scoring/state'
+import { type GameState, isEmptySpot } from '../../common/scoring/state'
 import { FadeLayers, Fades } from '../components/FadeLayers'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { CrossFade } from '../components/Swapped'
 import { useMotionPreference } from '../components/useMotionPreference'
+import { lstrings, sprintf } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { BatIcon } from './BatIcon'
 import { CardGrid, useSameIds } from './CardGrid'
@@ -155,9 +156,15 @@ export interface RosterMoves {
     index: number,
     how?: { boundary?: boolean; dropped?: boolean }
   ) => void
-  /** Dropped on slot `index` once the order is locked. */
-  replace: (id: number, index: number) => void
+  /** Dropped on slot `index` once the order is locked, or on an empty spot. */
+  replace: (id: number, index: number, dropped?: boolean) => void
+  /** Into the first empty spot, else at the order's end. */
+  add: (id: number, dropped?: boolean) => void
   remove: (id: number, dropped?: boolean) => void
+  /** The batter in slot `index` leaves the game with no substitute. */
+  leaveGame: (index: number) => void
+  /** Takes the empty spot at `index` out of the order. */
+  removeSpot: (index: number) => void
   clearLineup: () => void
   field: (id: number, position: Position) => void
   unfield: (position: Position) => void
@@ -180,6 +187,9 @@ export function RosterLists({
   roomToCome,
   atOnce,
   moves,
+  emptySpots,
+  batting,
+  positions,
   onHelp
 }: {
   /** The Defense tab, rather than the Lineup tab. */
@@ -197,6 +207,12 @@ export function RosterLists({
   /** The team as it stands came of a drop. */
   atOnce: boolean
   moves: RosterMoves
+  /** The game's rules take an automatic out for each empty spot. */
+  emptySpots: boolean
+  /** The team shown bats now. */
+  batting: boolean
+  /** The game's positions, which the field draws. */
+  positions: readonly Position[]
   onHelp: () => void
 }): React.ReactElement {
   const theme = useTheme()
@@ -262,7 +278,7 @@ export function RosterLists({
         defense
           ? undefined
           : () => {
-              moves.place(id, team.battingOrder.length)
+              moves.add(id)
             }
       }
     >
@@ -290,6 +306,7 @@ export function RosterLists({
         {defense && (
           <DefensiveField
             defense={team.defense}
+            positions={positions}
             compact={compact}
             roomToCome={fieldRoomToCome}
             display={fieldName}
@@ -391,12 +408,85 @@ export function RosterLists({
             dense={dense}
             atOnce={atOnce}
             moves={moves}
+            emptySpots={emptySpots}
+            batting={batting}
             text={text}
           />
         )}
       </View>
     </RosterDragGroup>
   )
+}
+
+/** A batting order and the key of each of its places (`slotKeys`). */
+export interface SlotKeys {
+  order: readonly number[]
+  keys: readonly number[]
+  /** The key the next new empty spot gets; each after it is one lower. */
+  fresh: number
+}
+
+/**
+ * A key for each place in a batting order, kept from `previous`, the order
+ * as it was last drawn: a batter's own id, and for an empty spot, which all
+ * stand as `EMPTY_SPOT`, a number below zero (no player's id is) that stays
+ * with it while it stays. The spots that stay are found by position among
+ * the places that are unchanged (the longest run the two orders share, in
+ * order), and an empty spot that moved takes the key of one that left. Only
+ * a new spot gets a new key, so a card that comes or goes is the one that did.
+ */
+export function slotKeys(
+  previous: SlotKeys | undefined,
+  order: readonly number[]
+): SlotKeys {
+  if (
+    previous?.order.length === order.length &&
+    previous.order.every((id, at) => id === order[at])
+  )
+    return previous
+  const before = previous?.order ?? []
+  const was = previous?.keys ?? []
+  const same = (a: number, b: number): boolean =>
+    a === b || (isEmptySpot(a) && isEmptySpot(b))
+  // longest[i][j]: how many places before[i..] and order[j..] share, in order.
+  const longest = Array.from({ length: before.length + 1 }, () =>
+    new Array<number>(order.length + 1).fill(0)
+  )
+  for (let i = before.length - 1; i >= 0; i--)
+    for (let j = order.length - 1; j >= 0; j--)
+      longest[i][j] = same(before[i], order[j])
+        ? longest[i + 1][j + 1] + 1
+        : Math.max(longest[i + 1][j], longest[i][j + 1])
+  const keys: Array<number | undefined> = order.map(id =>
+    isEmptySpot(id) ? undefined : id
+  )
+  /** The keys of empty spots that are no longer where they were. */
+  const left: number[] = []
+  let i = 0
+  let j = 0
+  while (i < before.length && j < order.length)
+    if (same(before[i], order[j])) {
+      if (isEmptySpot(order[j])) keys[j] = was[i]
+      i++
+      j++
+    } else if (longest[i + 1][j] >= longest[i][j + 1]) {
+      if (isEmptySpot(before[i])) left.push(was[i])
+      i++
+    } else j++
+  for (; i < before.length; i++) if (isEmptySpot(before[i])) left.push(was[i])
+  let fresh = previous?.fresh ?? -1
+  return {
+    order,
+    keys: keys.map(key => key ?? left.shift() ?? fresh--),
+    fresh
+  }
+}
+
+/** `slotKeys` for an order drawn again and again: each spot keeps its key. */
+function useSlotKeys(order: readonly number[]): readonly number[] {
+  const kept = useRef<SlotKeys | undefined>(undefined)
+  kept.current = slotKeys(kept.current, order)
+  return kept.current.keys
 }
 
 /** The Lineup column: the batters in order, under Clear. */
@@ -407,6 +497,8 @@ function BattingOrder({
   dense,
   atOnce,
   moves,
+  emptySpots,
+  batting,
   text
 }: {
   team: Team
@@ -415,10 +507,13 @@ function BattingOrder({
   dense: boolean
   atOnce: boolean
   moves: RosterMoves
+  emptySpots: boolean
+  batting: boolean
   text: TextStyle & { color: string }
 }): React.ReactElement {
   const theme = useTheme()
   const order = team.battingOrder
+  const slots = useSameIds(useSlotKeys(order))
   return (
     <View style={{ flex: 1, minHeight: 0, gap: 6 }}>
       <View
@@ -461,14 +556,78 @@ function BattingOrder({
       {/* The cards end at the margin, under Clear and Save Rosters. */}
       <RosterScrollArea name="Batting lineup" inset={0}>
         <SettledList atOnce={atOnce}>
-          <LeavingCards ids={order} atOnce={atOnce} gap={ROSTER_CARD_GAP}>
-            {id => {
-              const index = order.indexOf(id)
+          <LeavingCards ids={slots} atOnce={atOnce} gap={ROSTER_CARD_GAP}>
+            {slot => {
+              const index = slots.indexOf(slot)
+              const id = order[index]
+              if (isEmptySpot(id))
+                return (
+                  <RosterDrag
+                    targetId={`lineup-${index}`}
+                    onDropPlayer={player => {
+                      moves.replace(player, index)
+                    }}
+                  >
+                    <View style={scoringPlayerCardStyle(theme)}>
+                      {/* The words line up with the names' below a grip. */}
+                      <View
+                        aria-hidden
+                        pointerEvents="none"
+                        style={{
+                          opacity: 0,
+                          marginVertical: -10,
+                          paddingRight: 2
+                        }}
+                      >
+                        <Text style={{ fontSize: 24 }}>≡</Text>
+                      </View>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <CrossFade
+                          swapKey={String(index)}
+                          style={{ flexDirection: 'row' }}
+                        >
+                          <Text
+                            numberOfLines={2}
+                            style={{
+                              ...text,
+                              flex: 1,
+                              color: theme.secondaryTextColor
+                            }}
+                          >
+                            {`${index + 1}. ${lstrings.scoring_empty_spot}`}
+                          </Text>
+                        </CrossFade>
+                      </View>
+                      {/* As tall as the cards beside it; no X once locked. */}
+                      <FadeLayers
+                        layerKey={locked ? null : 'remove'}
+                        style={{ width: 32, height: 32 }}
+                      >
+                        {locked ? null : (
+                          <RosterRemoveButton
+                            label={sprintf(
+                              lstrings.scoring_empty_spot_remove,
+                              index + 1
+                            )}
+                            onPress={() => {
+                              moves.removeSpot(index)
+                            }}
+                          />
+                        )}
+                      </FadeLayers>
+                    </View>
+                  </RosterDrag>
+                )
+              // Once the order is locked, under rules that take an automatic
+              // out, X says a batter left with no substitute; the batter up
+              // has the bat, on the side batting.
               const trailing = !locked
                 ? 'remove'
-                : index === team.battingIndex
+                : index === team.battingIndex && (!emptySpots || batting)
                   ? 'bats'
-                  : null
+                  : emptySpots
+                    ? 'leave'
+                    : null
               return (
                 <RosterDrag
                   playerId={id}
@@ -520,6 +679,16 @@ function BattingOrder({
                             moves.remove(id)
                           }}
                         />
+                      ) : trailing === 'leave' ? (
+                        <RosterRemoveButton
+                          label={sprintf(
+                            lstrings.scoring_left_no_substitute,
+                            names[id].fullName
+                          )}
+                          onPress={() => {
+                            moves.leaveGame(index)
+                          }}
+                        />
                       ) : (
                         <BatIcon
                           label={`${names[id].fullName} bats`}
@@ -536,7 +705,9 @@ function BattingOrder({
             targetId="lineup-end"
             insertion="end"
             onDropPlayer={id => {
-              moves.place(id, order.length, { boundary: true, dropped: true })
+              if (order.includes(id))
+                moves.place(id, order.length, { boundary: true, dropped: true })
+              else moves.add(id, true)
             }}
           >
             <Text

@@ -9,6 +9,7 @@ import {
 } from '../../common/api'
 import type { GumboPlay } from '../../common/gumboPlay'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {
   type EventStore,
   type SaveChange,
@@ -63,7 +64,8 @@ const home = roster(201)
 const context = {
   gamePk: game.id,
   teams: teamsOf(game),
-  setup: startingSetup(game, away, home)
+  setup: startingSetup(game, away, home),
+  rules: BASEBALL_GAME_RULES
 }
 
 const ball: ScoringAction = { type: 'pitch', call: 'B' }
@@ -206,6 +208,40 @@ describe('rebuilding a save a build queued from the log it kept', function () {
     expect(rebuilt!.scoringMutation).equals(undefined)
   })
 
+  it('starts a game the server holds nothing of at the log’s first action under rules it is given, however late and often it is rebuilt, and now without them', async function () {
+    const nothing: StoredGame = { plays: [], currentPlay: null }
+    const queued = await phoneQueues(
+      nothing,
+      [...strikeout, ball],
+      '2026-11-09T18:00:00.000Z'
+    )
+    const rebuilt = await rebuildGameEvents(
+      game.id,
+      queued.log!,
+      reads(nothing),
+      BASEBALL_GAME_RULES
+    )
+    expect(rebuilt!.plays[0].about.startTime).equals(queued.log!.times[0])
+    await new Promise(resolve => setTimeout(resolve, 5))
+    const again = await rebuildGameEvents(
+      game.id,
+      queued.log!,
+      reads(nothing),
+      BASEBALL_GAME_RULES
+    )
+    // As `recoverRules` compares them: the tags' ids are each rebuild's own.
+    const scored = ({ plays, currentPlay }: SaveChange): string =>
+      JSON.stringify([plays, currentPlay], (key, value: unknown) =>
+        key === 'tagTargets' ? undefined : value
+      )
+    expect(scored(again!)).equals(scored(rebuilt!))
+    const started = Date.now()
+    const plain = await rebuildGameEvents(game.id, queued.log!, reads(nothing))
+    expect(Date.parse(String(plain!.plays[0].about.startTime))).at.least(
+      started
+    )
+  })
+
   it('starts a game the server holds nothing of from the teams’ defaults, as the scorer’s session did', async function () {
     const person = (gumboId: number): LineupPerson => ({
       gumboId,
@@ -237,7 +273,8 @@ describe('rebuilding a save a build queued from the log it kept', function () {
       {
         gamePk: game.id,
         teams: teamsOf(game),
-        setup: startingSetup(game, away, home, defaults)
+        setup: startingSetup(game, away, home, defaults),
+        rules: BASEBALL_GAME_RULES
       }
     )
     applied(phone, walk)

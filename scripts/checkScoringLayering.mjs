@@ -28,6 +28,7 @@ import ts from 'typescript'
  * `linescore` works out a game's halves and line score from its plays, as the
  * server does for `games.linescore`, so the Plays tab's half summaries agree
  * with it; it reads copies and changes nothing.
+ * `gameRules` reads the rules a game is played under; it changes nothing.
  */
 export const APP_MAY_IMPORT = [
   'state',
@@ -48,7 +49,8 @@ export const APP_MAY_IMPORT = [
   'scoringEntry',
   'dictatedDepth',
   'caughtFoul',
-  'linescore'
+  'linescore',
+  'gameRules'
 ]
 const LIBRARY = 'src/common/scoring'
 
@@ -78,12 +80,15 @@ function sources(dir) {
 // `isTurnAtBat` tells a turn at bat from a lineup change or a placeholder.
 // `lineupHistory`'s `undoLength` says how far back a log's Undo reaches, and
 // its `reconciledRostersIn` which of a stored play's rosters nobody scored.
+// `lineup`'s `withEmptySpots` answers a short order's full one, a new list.
+// `sideSwap`'s `pregameRecord` tells whether a stored record is still before
+// the first pitch.
 const READ_ONLY_EXPORTS = {
   // The cache inspects a stored play and compares accepted identities; it
   // never constructs a stored scoring record or applies scoring actions.
   gumbo: ['storedRecordOf', 'FINAL_INDEX'],
   scoringMutation: ['sameScoringMutation'],
-  lineup: ['ordinal', 'begun', 'pitchThrown'],
+  lineup: ['ordinal', 'begun', 'pitchThrown', 'withEmptySpots'],
   readerNames: ['withoutReaderNames', 'withReaderNames'],
   rosterAvailability: ['gameRosterEntries'],
   lineupHistory: [
@@ -93,7 +98,8 @@ const READ_ONLY_EXPORTS = {
     'reconciledRostersIn'
   ],
   storedNames: ['namesIn', 'withNames'],
-  importedRecord: ['isTurnAtBat']
+  importedRecord: ['isTurnAtBat'],
+  sideSwap: ['pregameRecord']
 }
 
 function imports(text) {

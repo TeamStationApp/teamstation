@@ -2126,6 +2126,28 @@ describe('the replay screen', function () {
       expect(byLabel('Pause replay')).equals(undefined)
     })
 
+    it('ends once, reading nothing more for a later final frame of a game scored on after its forfeit', async function () {
+      resize(402, 874)
+      const socket = new FakeSocket()
+      const game = await following(socket)
+      const final = {
+        type: 'change' as const,
+        gameId: REPLAY_GAME_ID,
+        kind: 'game' as const,
+        at: '',
+        data: { status: 'final' as const, awayScore: 0, homeScore: 7 }
+      }
+      await socket.emit(final)
+      now = 100
+      await wait(250)
+      expect(byLabel('Pause replay')).equals(undefined)
+      const ended = game.reads()
+      await socket.emit(final)
+      now = 200
+      await wait(250)
+      expect(game.reads()).equals(ended)
+    })
+
     it('ends the view when a read on reconnecting brings the end of the game, reading only where it lands', async function () {
       this.timeout(120000)
       resize(402, 874)

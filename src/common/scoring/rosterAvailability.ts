@@ -3,13 +3,15 @@ import type { Unrostered } from '../unroster'
 import { asGumboId } from '../userId'
 import type { ScoringAction } from './actions'
 import {
+  ALL_POSITIONS,
   copyState,
   type GamePlay,
   type GameSetup,
   type GameState,
   type GameTeam,
+  isEmptySpot,
+  isSelfPitch,
   type PlayEvent,
-  POSITIONS,
   setupOf,
   type Side
 } from './state'
@@ -151,7 +153,7 @@ export function appearedBySide(state: GameState): Record<Side, Set<number>> {
       if (event.replacedPlayer != null) waiting.delete(event.replacedPlayer.id)
       if (toBase(event)) waiting.set(id, batting)
       else if (
-        POSITIONS.some(position => position === event.position) &&
+        ALL_POSITIONS.some(position => position === event.position) &&
         state.gameData.players[id]?.teamId ===
           state.gameData.teams[top ? 'home' : 'away'].id
       )
@@ -300,17 +302,23 @@ export function reconcileRoster(
     team.players = [...new Set(team.players)]
     const beforeDue = team.battingOrder
       .slice(0, team.battingIndex)
-      .filter(id => available.has(id))
+      .filter(id => available.has(id) || isEmptySpot(id))
     // Account merges can make distinct historical turns share one identity.
     // Availability removes people; it must not collapse their saved placements.
-    team.battingOrder = team.battingOrder.filter(id => available.has(id))
+    // An empty spot is nobody's, so it is never unavailable.
+    team.battingOrder = team.battingOrder.filter(
+      id => available.has(id) || isEmptySpot(id)
+    )
+    if (team.battingOrder.every(isEmptySpot)) team.battingOrder = []
     team.battingIndex =
       team.battingOrder.length === 0
         ? 0
         : beforeDue.length % team.battingOrder.length
-    for (const position of POSITIONS) {
+    for (const position of ALL_POSITIONS) {
       const id = team.defense[position]
-      if (id == null || !available.has(id)) team.defense[position] = null
+      // Availability removes people, and the team pitching to itself is none.
+      if (id != null && !isSelfPitch(id) && !available.has(id))
+        team.defense[position] = null
     }
   }
   return next

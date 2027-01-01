@@ -6,7 +6,12 @@ import {
 } from './actions'
 import { type Applied, applyAction } from './apply'
 import { baseIds } from './lineup'
-import { copyState, type GamePlay, type GameState } from './state'
+import {
+  copyGameState,
+  type GamePlay,
+  type GameState,
+  lastPlayed
+} from './state'
 
 export interface PriorRunner {
   runner: number
@@ -14,10 +19,13 @@ export interface PriorRunner {
   to: number
 }
 
-/** Only the immediately preceding play can be corrected from the field. */
+/**
+ * Only the immediately preceding play can be corrected from the field, past
+ * the outs of any empty spots that came up after it.
+ */
 export function priorRunners(state: GameState): PriorRunner[] {
   const { allPlays, currentPlay } = state.liveData.plays
-  const previous = allPlays.at(-1)
+  const previous = lastPlayed(allPlays)
   if (
     state.pending != null ||
     state.final ||
@@ -72,14 +80,18 @@ export function returnPriorRunner(
     item => item.runner === runner && item.to === to
   )
   if (candidate == null) return null
-  const count = state.liveData.plays.allPlays.length
-  let replay = copyState(opening)
+  const { allPlays } = state.liveData.plays
+  const prior = lastPlayed(allPlays)!
+  // The plays up to this one: an empty spot's out may have been filed after
+  // the action that closed it.
+  const count = allPlays.indexOf(prior) + 1
+  let replay = copyGameState(opening)
   let close = -1
   let start = 0
   const starts: number[] = []
   const errorSources = new Map<number, string>()
   const pitchSources = new Map<number, string>()
-  const priorIndex = state.liveData.plays.allPlays.at(-1)!.about.atBatIndex
+  const priorIndex = prior.about.atBatIndex
   const priorPlay = (game: GameState): GamePlay | null =>
     game.liveData.plays.allPlays.find(
       play => play.about.atBatIndex === priorIndex
@@ -155,7 +167,7 @@ export function returnPriorRunner(
     const applied = replayAction(replay, action, i, true, originalSources)
     if (applied.problems.length > 0) return null
     replay = applied.state
-    if (replay.liveData.plays.allPlays.length === count && before < count) {
+    if (replay.liveData.plays.allPlays.length >= count && before < count) {
       close = i
     } else if (replay.liveData.plays.allPlays.length > before) start = i + 1
   }
@@ -255,7 +267,7 @@ export function returnPriorRunner(
     const editedSources: Array<string | undefined> = [...openingSources]
     // Each attempt owns one disposable copy. Invalid attempts never touch the
     // caller, and completed plays are not deep-copied again for every pitch.
-    let next = copyState(opening)
+    let next = copyGameState(opening)
     const promotedErrors = new Map<string, number>()
     let failed = false
     for (const entry of [...edited, ...entries.slice(close)]) {
@@ -324,7 +336,7 @@ export function returnPriorRunner(
     const current = next.liveData.plays.currentPlay
     const original = state.liveData.plays.currentPlay!
     if (
-      next.liveData.plays.allPlays.length !== count ||
+      next.liveData.plays.allPlays.length !== allPlays.length ||
       current?.matchup.batter.id !== original.matchup.batter.id ||
       JSON.stringify(current.count) !== JSON.stringify(original.count) ||
       JSON.stringify(current.runners) !== JSON.stringify(original.runners) ||

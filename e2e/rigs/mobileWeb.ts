@@ -1,6 +1,7 @@
 import { launchAppFresh } from '../core/cloudPhone'
 import { formToolbarUp } from '../core/keyboard'
 import { BlockedError } from '../core/result'
+import { putAwaySavedPasswordSheet } from '../core/savedPasswordSheet'
 import { forgetSignIn } from '../core/signedInHere'
 import { EMAIL_FIELD, PASSWORD_FIELD } from '../core/signIn'
 import type { Surface } from '../core/spec'
@@ -116,7 +117,14 @@ async function typeAddress(m: any, url: string, stepMs: number): Promise<void> {
   // it away first, as it does a keyboard a page's field holds.
   await closeFormToolbar(m, stepMs)
   try {
-    await tapAddress(m)
+    await tapAddress(m).catch(async (error: unknown) => {
+      // iOS's saved-password sheet over the page in front (an earlier run's
+      // sign-in form, its field focused) hides Safari's address bar.
+      if (!(await putAwaySavedPasswordSheet(m, "Safari's address"))) throw error
+      await sleep(stepMs)
+      await closeFormToolbar(m, stepMs)
+      await tapAddress(m)
+    })
   } catch (error) {
     // A field of the page in front holds the keyboard (another run's sign-in
     // form): Safari then draws its address only as a pill above the
@@ -384,8 +392,10 @@ async function openPasswordForm(m: any, ios: boolean): Promise<void> {
     error instanceof Error ? error : new Error(String(error))
   for (let attempt = 0; attempt < 3; attempt++) {
     failure = undefined
-    // The form opens with its e-mail field focused. With Safari's toolbar on
-    // Top the page sits lower, and the keyboard's toolbar covers the button.
+    // The form opens with its e-mail field focused. iOS's saved-password
+    // sheet then covers the button, and, with Safari's toolbar on Top, where
+    // the page sits lower, so does the keyboard's toolbar.
+    if (ios) await putAwaySavedPasswordSheet(m, button)
     await closeFormToolbar(m, 1000)
     try {
       await m.tapOn({ text: button })

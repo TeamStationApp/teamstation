@@ -12034,6 +12034,163 @@
       "file": "e2e/tests/app-shell/settings/dark-phone-android.e2e.ts"
     },
     {
+      "id": "app-shell/settings/game-rules#ipride-league",
+      "title": "An administrator sets Game Rules on a league and its division, with a custom limit and its reset, and a team that leaves its division gets its own",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GameRulesScreen.tsx",
+        "src/app/screens/gameRulesDraft.ts",
+        "src/app/screens/gameRuleRows.ts",
+        "src/app/components/settings/SettingRuleMeta.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/GameRulesSection.tsx",
+        "src/server/gameRules/chain.ts",
+        "src/server/groups/publicSummary.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "name-privacy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-garbage",
+        "wrong-data",
+        "not-saved",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/game-rules",
+      "file": "e2e/tests/app-shell/settings/game-rules.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/game-rules#team-leaves-division",
+      "title": "An administrator sets Game Rules on a league and its division, with a custom limit and its reset, and a team that leaves its division gets its own",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GameRulesScreen.tsx",
+        "src/app/screens/gameRulesDraft.ts",
+        "src/app/screens/gameRuleRows.ts",
+        "src/app/components/settings/SettingRuleMeta.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/GameRulesSection.tsx",
+        "src/server/gameRules/chain.ts",
+        "src/server/groups/publicSummary.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "name-privacy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-garbage",
+        "wrong-data",
+        "not-saved",
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/game-rules",
+      "file": "e2e/tests/app-shell/settings/game-rules.e2e.ts"
+    },
+    {
+      "id": "app-shell/settings/game-rules-narrow#narrow-screens",
+      "title": "Game Rules fits a phone: controls beside or under their names, titles whole, rule meta inside its row",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/GameRulesScreen.tsx",
+        "src/app/screens/gameRulesDraft.ts",
+        "src/app/screens/gameRuleRows.ts",
+        "src/app/components/settings/SettingRuleMeta.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "name-privacy"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [
+        "hidden-element",
+        "wrong-data"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/settings/game-rules-narrow",
+      "file": "e2e/tests/app-shell/settings/game-rules-narrow.e2e.ts"
+    },
+    {
       "id": "app-shell/settings/one-filled-pill#age-sheet",
       "title": "A section shows one filled pill, and its other buttons still work",
       "kind": "e2e",
@@ -15277,6 +15434,41 @@
     },
     {
       "id": "assistant/chat/real-model#password-change-is-refused",
+      "title": "Against the real model, Tess declines, links, proposes, reads and refuses as her prompt says",
+      "kind": "integration",
+      "covers": [
+        "src/server/tess/**",
+        "src/server/routes/tess.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "tess"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "real-model"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0.05,
+      "minutes": 2,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "assistant/chat/real-model",
+      "file": "e2e/tests/assistant/chat/real-model.integration.ts"
+    },
+    {
+      "id": "assistant/chat/real-model#rules-question-reads-the-api",
       "title": "Against the real model, Tess declines, links, proposes, reads and refuses as her prompt says",
       "kind": "integration",
       "covers": [
@@ -62423,6 +62615,100 @@
       "file": "e2e/tests/schedule/divisions/direct-actions.e2e.ts"
     },
     {
+      "id": "schedule/divisions/forfeits#from-game-settings",
+      "title": "A division admin's forfeit and double forfeit count in the standings and read on the game's header, box score and result pill, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/server/routes/forfeit.ts",
+        "src/server/games/officialResult.ts",
+        "src/common/officialResult.ts",
+        "src/common/divisionStandings.ts",
+        "src/server/stats/divisionTeams.ts",
+        "src/server/stats/records.ts",
+        "src/app/screens/format.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/GameForfeitCard.tsx",
+        "src/app/screens/GameForfeitOnly.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/server/seasons/teamDivision.ts",
+        "src/app/screens/BoxScore.tsx",
+        "src/common/scoring/playsLost.ts",
+        "src/server/routes/divisions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "exclusive": false,
+      "spec": "schedule/divisions/forfeits",
+      "file": "e2e/tests/schedule/divisions/forfeits.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/forfeits#single-and-double",
+      "title": "A division admin's forfeit and double forfeit count in the standings and read on the game's header, box score and result pill, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/server/routes/forfeit.ts",
+        "src/server/games/officialResult.ts",
+        "src/common/officialResult.ts",
+        "src/common/divisionStandings.ts",
+        "src/server/stats/divisionTeams.ts",
+        "src/server/stats/records.ts",
+        "src/app/screens/format.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/GameForfeitCard.tsx",
+        "src/app/screens/GameForfeitOnly.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/server/seasons/teamDivision.ts",
+        "src/app/screens/BoxScore.tsx",
+        "src/common/scoring/playsLost.ts",
+        "src/server/routes/divisions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "exclusive": false,
+      "spec": "schedule/divisions/forfeits",
+      "file": "e2e/tests/schedule/divisions/forfeits.e2e.ts"
+    },
+    {
       "id": "schedule/divisions/pages-and-game-settings#approvals",
       "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
       "kind": "e2e",
@@ -77526,6 +77812,158 @@
       "file": "e2e/tests/scoring/game-plan/share-print.e2e.ts"
     },
     {
+      "id": "scoring/game-rules/lock#first-pitch-locks",
+      "title": "A game's rules lock at its first pitch, refuse stale saves and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
+      "id": "scoring/game-rules/lock#older-app-updates",
+      "title": "A game's rules lock at its first pitch, refuse stale saves and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
+      "id": "scoring/game-rules/lock#served-to-readers",
+      "title": "A game's rules lock at its first pitch, refuse stale saves and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
+      "id": "scoring/game-rules/lock#stale-rules-refused",
+      "title": "A game's rules lock at its first pitch, refuse stale saves and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
       "id": "scoring/ground-ball-outs/double-play#six-four-three",
       "title": "A 6-4-3 ground out puts the runner out at second and the batter at first",
       "kind": "e2e",
@@ -91520,6 +91958,645 @@
       "sendsNoMail": true,
       "spec": "scoring/side-swap/before-first-pitch",
       "file": "e2e/tests/scoring/side-swap/before-first-pitch.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/game-start-offline#answered-offline",
+      "title": "The home run limit answered at game start and a swap of home and away, both with no connection, are kept with the plays, and the first of two answers is the game’s",
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/outbox.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/scoring/RuleChoicesSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/scoringSource.ts",
+        "src/server/routes/gameRules.ts",
+        "src/server/gameRules/lock.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/game-start-offline",
+      "file": "e2e/tests/scoring/softball-rules/game-start-offline.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/game-start-offline#offline-swap",
+      "title": "The home run limit answered at game start and a swap of home and away, both with no connection, are kept with the plays, and the first of two answers is the game’s",
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/outbox.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/scoring/RuleChoicesSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/scoringSource.ts",
+        "src/server/routes/gameRules.ts",
+        "src/server/gameRules/lock.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/game-start-offline",
+      "file": "e2e/tests/scoring/softball-rules/game-start-offline.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/game-start-offline#two-answers",
+      "title": "The home run limit answered at game start and a swap of home and away, both with no connection, are kept with the plays, and the first of two answers is the game’s",
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/outbox.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/scoring/RuleChoicesSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/scoringSource.ts",
+        "src/server/routes/gameRules.ts",
+        "src/server/gameRules/lock.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/game-start-offline",
+      "file": "e2e/tests/scoring/softball-rules/game-start-offline.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/hr-limit#inning-ending-out",
+      "title": "A home run limit chosen at game start: a pitch waits for the answer, and one over the limit is the out that ends the inning, with its notice and Undo",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/RuleChoicesSheet.tsx",
+        "src/app/scoring/ScoringRadioRow.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/ScoringSidePanel.tsx",
+        "src/app/scoring/ScoringHistory.tsx",
+        "src/app/field/BaseballScreen.tsx",
+        "src/app/scoring/InstructionToast.tsx",
+        "src/app/scoring/scoringNotice.ts",
+        "src/app/scoring/ScoringNoticeBar.tsx",
+        "src/app/scoring/scoringMachine.ts",
+        "src/server/routes/gameRules.ts",
+        "src/common/servedGameRules.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/hr-limit",
+      "file": "e2e/tests/scoring/softball-rules/hr-limit.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/self-pitch#coach-keeps-it",
+      "title": "A team pitches to itself: chosen and scored offline, kept through a coach’s save, and ended by a player",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/DefensiveRosterSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/currentSetup.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/common/scoring/lineup.ts",
+        "src/common/scoring/lineupHistory.ts",
+        "src/server/events/teamLineups.ts",
+        "src/server/routes/lineups.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/self-pitch",
+      "file": "e2e/tests/scoring/softball-rules/self-pitch.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/self-pitch#dead-link",
+      "title": "A team pitches to itself: chosen and scored offline, kept through a coach’s save, and ended by a player",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/DefensiveRosterSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/currentSetup.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/common/scoring/lineup.ts",
+        "src/common/scoring/lineupHistory.ts",
+        "src/server/events/teamLineups.ts",
+        "src/server/routes/lineups.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/self-pitch",
+      "file": "e2e/tests/scoring/softball-rules/self-pitch.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/self-pitch#offline-and-back",
+      "title": "A team pitches to itself: chosen and scored offline, kept through a coach’s save, and ended by a player",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/DefensiveRosterSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/currentSetup.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/common/scoring/lineup.ts",
+        "src/common/scoring/lineupHistory.ts",
+        "src/server/events/teamLineups.ts",
+        "src/server/routes/lineups.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/self-pitch",
+      "file": "e2e/tests/scoring/softball-rules/self-pitch.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/short-lineup#automatic-out",
+      "title": "Nine batters accepted for ten, and the empty spot’s automatic out with a notice that leaves by itself",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/currentSetup.ts",
+        "src/app/scoring/InstructionToast.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/scoringNotice.ts",
+        "src/app/scoring/ScoringNoticeBar.tsx",
+        "src/common/scoring/lineup.ts",
+        "src/common/scoring/apply.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/short-lineup",
+      "file": "e2e/tests/scoring/softball-rules/short-lineup.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/slowpitch-count#ipride-c",
+      "title": "An iPride game opens with nothing about rules, counts from 1-1 with a free foul, and has softball’s menus, ten fielders and a runner placed in either half",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringRadioRow.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/field/BaseballScreen.tsx",
+        "src/app/field/fieldModel.ts",
+        "src/app/scoring/ScoringControlAppearance.tsx",
+        "src/app/scoring/OutcomeControls.tsx",
+        "src/app/scoring/OutcomePicker.tsx",
+        "src/app/scoring/OutcomePicker.native.tsx",
+        "src/app/scoring/moreActions.ts",
+        "src/app/scoring/MoreMenu.tsx",
+        "src/app/scoring/MoreMenu.native.tsx",
+        "src/app/scoring/ScoringMenuAppearance.tsx",
+        "src/app/scoring/RunnerControls.tsx",
+        "src/app/scoring/playDescription.ts",
+        "src/app/scoring/DefensiveRosterSheet.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/scoring/PlayerEntrySheet.tsx",
+        "src/app/scoring/PlayerPositionField.tsx",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/TiebreakerSheets.tsx",
+        "src/app/scoring/plan/PlanTab.tsx",
+        "src/app/scoring/plan/PlanFieldPicker.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/PlayerSettingsTab.tsx",
+        "src/app/components/PositionFieldPicker.tsx",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/slowpitch-count",
+      "file": "e2e/tests/scoring/softball-rules/slowpitch-count.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/stats-columns#ipride-box-and-team",
+      "title": "Box score, team, player and division stats follow each game's locked rules: ILP, HRX, MBA, the ERA basis, the Team line and the split by the opponent's division",
+      "kind": "e2e",
+      "covers": [
+        "src/server/stats/**",
+        "src/server/stats.ts",
+        "src/server/statsBuilder/builder.ts",
+        "src/common/statFlags.ts",
+        "src/app/screens/statColumns.ts",
+        "src/app/screens/StatsKey.tsx",
+        "src/app/screens/BoxScore.tsx",
+        "src/app/screens/PlayerStatsTable.tsx",
+        "src/app/screens/DivisionPresentation.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "wrong-data",
+        "api-500"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/stats-columns",
+      "file": "e2e/tests/scoring/softball-rules/stats-columns.e2e.ts"
     },
     {
       "id": "scoring/swing-menu/one-drag-outs#ball-caught",

@@ -9,10 +9,10 @@ import type { GameState } from './state'
  * runs, and the batter's hits and at-bats in this game.
  *
  * The batter's line is the completed plate appearances so far, the same
- * count the box score uses. The at-bat now in progress counts once it
- * closes. The scorer's own field scoreboard and a game's public scoreboard
- * both read a game through this, so the two cannot disagree. It reads a
- * game and never changes or stores one.
+ * count the box score uses. The at-bat now in
+ * progress counts once it closes. The scorer's own field scoreboard and a
+ * game's public scoreboard both read a game through this, so the two cannot
+ * disagree. It reads a game and never changes or stores one.
  */
 export function scoreboardOfGame(state: GameState): GameScoreboard {
   const line = state.liveData.linescore

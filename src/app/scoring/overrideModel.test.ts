@@ -12,8 +12,14 @@ import {
   rosterError,
   tiebreakerSetupError
 } from '../../common/scoring/rules'
-import { asGameState, setupOf } from '../../common/scoring/state'
+import {
+  asGameState,
+  copyState,
+  EMPTY_SPOT,
+  setupOf
+} from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { gameFixture } from './isUnscoredGame.test'
 import { overrideActions, overrideDraftOf, overrideHalf } from './overrideModel'
 import {
@@ -185,6 +191,21 @@ describe('override settings model', function () {
     expect(scoringReducer(next, { type: 'UNDO' }).session).deep.equals(
       state.session
     )
+  })
+  it('takes a pinch-hit batter who played SF off the field in a ten-fielder game', function () {
+    const state = initial()
+    state.session.gameData.rules = softballGame({ missingBatter: 'skipped' })
+    const away = state.session.liveData.boxscore.teams.away
+    away.battingOrder = [1, 2, 3, 4, 5, 6, 7, 8]
+    // The batter, 1, moves from the mound to SF.
+    away.defense = { ...away.defense, P: null, SF: 1 }
+    const draft = { ...overrideOf(state.session), pinchHitter: 9 }
+    expect(overrideActions(state.session, draft)).not.property('error')
+    const next = scoringReducer(state, { type: 'OVERRIDE', draft })
+    expect(next.session.liveData.linescore.offense.batter?.id).equals(9)
+    const defense = next.session.liveData.boxscore.teams.away.defense
+    expect(defense).has.property('SF', null)
+    expect(Object.values(defense)).not.include(1)
   })
   it('keeps a non-opening slot pinch hitter at bat before the first pitch and on replay', function () {
     const state = initial()
@@ -986,5 +1007,40 @@ describe('override preview follows the scoring transaction', function () {
         event => event.details.code
       )
     ).deep.equals(['placed_runner'])
+  })
+})
+
+describe('an override over a short lineup', function () {
+  it('makes the batter after an empty spot due, in his own slot', function () {
+    const state = copyState(scoringSession(gameFixture))
+    const { home } = state.liveData.boxscore.teams
+    home.battingOrder[0] = EMPTY_SPOT
+    home.battingOrder[1] = EMPTY_SPOT
+    expect(overrideHalf(state, overrideOf(state), false)).deep.include({
+      batter: home.battingOrder[2],
+      batterIndex: 2
+    })
+    // Round the end of the order.
+    home.battingIndex = 8
+    home.battingOrder[8] = EMPTY_SPOT
+    expect(overrideHalf(state, overrideOf(state), false).batterIndex).equals(2)
+  })
+
+  it('keeps a batter who left with no substitute at bat, in the spot he left empty', function () {
+    const state = copyState(scoringSession(gameFixture))
+    const { away } = state.liveData.boxscore.teams
+    const { batter } = overrideOf(state)
+    away.battingIndex = away.battingOrder.indexOf(batter!)
+    const spot = away.battingIndex
+    away.battingOrder[spot] = EMPTY_SPOT
+    // He is in no spot of the order, yet the turn is still his.
+    expect(away.battingOrder).not.includes(batter)
+    expect(overrideDraftOf(state)).includes({ batter, batterIndex: spot })
+    // So it is after a look at the other half.
+    const bottom = overrideHalf(state, overrideDraftOf(state), false)
+    expect(overrideHalf(state, bottom, true)).includes({
+      batter,
+      batterIndex: spot
+    })
   })
 })

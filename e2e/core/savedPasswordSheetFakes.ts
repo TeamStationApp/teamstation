@@ -55,6 +55,44 @@ export function savedPasswordSheetNode(
   }
 }
 
+/** Where the bubble's Close is. */
+export const BUBBLE_CLOSE_BOX: Bounds = {
+  x: 356,
+  y: 255,
+  width: 15,
+  height: 14
+}
+
+/** iOS 26's saved-password bubble as XCUITest lists it, over a form. */
+export function savedPasswordBubbleNode(): FocusNode {
+  return {
+    id: 'Suggested',
+    text: 'Suggested',
+    type: 'Other',
+    bounds: { x: 10, y: 223, width: 370, height: 81 },
+    children: [
+      {
+        id: SAVED_ACCOUNT,
+        type: 'Other',
+        bounds: { x: 10, y: 245, width: 530, height: 59 }
+      },
+      {
+        id: 'Dismiss',
+        type: 'Other',
+        bounds: { x: 350, y: 245, width: 26, height: 59 },
+        children: [
+          {
+            id: 'xmark',
+            text: 'Close',
+            type: 'Image',
+            bounds: BUBBLE_CLOSE_BOX
+          }
+        ]
+      }
+    ]
+  }
+}
+
 /** The tree flattened, as the typing helper reads it: the screen, then what is on it. */
 export function flatTree(children: FocusNode[]): FocusNode[] {
   const flat = (node: FocusNode): FocusNode[] => [
@@ -71,4 +109,37 @@ export function tapIn(selector: { point?: string }, box: Bounds): boolean {
   return (
     x >= box.x && x < box.x + box.width && y >= box.y && y < box.y + box.height
   )
+}
+
+/**
+ * Puts the sheet over `device`'s page while `covers` says so, until its Close
+ * is tapped: meanwhile every other tap is lost.
+ * Answers how many times it was closed.
+ */
+export function coverWithSheet(
+  device: any,
+  covers: () => boolean = () => true
+): () => number {
+  const { hierarchy, tapOn } = device
+  let closed = 0
+  const up = (): boolean => closed === 0 && covers()
+  device.hierarchy = async () => {
+    const tree = await hierarchy()
+    return {
+      ...tree,
+      children: [
+        ...(tree.children ?? []),
+        ...(up() ? [savedPasswordSheetNode()] : [])
+      ]
+    }
+  }
+  device.tapOn = async (selector: { point?: string }) => {
+    if (!up()) {
+      await tapOn(selector)
+      return
+    }
+    if (tapIn(selector, FILL_BOX)) throw new Error('filled the saved password')
+    if (tapIn(selector, CLOSE_BOX)) closed++
+  }
+  return () => closed
 }

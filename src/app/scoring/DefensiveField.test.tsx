@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PixelRatio } from 'react-native'
 
+import { SELF_PITCH_ID } from '../../common/scoring/state'
 import { pass } from '../../test/easedIn'
 import { onPlatform, preferMotion, restoreMotion } from '../../test/heldSheets'
 import { scoringSession } from '../../test/scoringSession'
@@ -20,7 +21,9 @@ import {
   DefensiveField,
   FIELD_NAME_SCALE,
   fieldCardMetrics,
-  fieldRows
+  fieldLocations,
+  fieldRows,
+  TEN_FIELDER_LOCATIONS
 } from './DefensiveField'
 import { DefensiveFieldArt as NativeDefensiveFieldArt } from './DefensiveFieldArt.native'
 import { gameFixture } from './isUnscoredGame.test'
@@ -30,7 +33,7 @@ import { ROSTER_CARD_GAP, rosterGridColumns } from './rosterLayout'
 import { defenseRosterMinimum } from './RosterLists'
 import { initialScoringState } from './scoringMachine'
 import { ScoringSheetHeight } from './ScoringSheet'
-import { POSITIONS } from './scoringTypes'
+import { ALL_POSITIONS, POSITIONS } from './scoringTypes'
 
 describe('compact defensive field', function () {
   /** Every viewport height the field can take on a sheet, 60 up to 400. */
@@ -39,7 +42,11 @@ describe('compact defensive field', function () {
   it('lays the positions out on six rows at every viewport height, none of three', function () {
     for (const viewport of viewports) {
       const { cardHeight } = fieldCardMetrics(viewport, false)
-      const rows = fieldRows(DEFENSE_LOCATIONS, (cardHeight / viewport) * 100)
+      const rows = fieldRows(
+        DEFENSE_LOCATIONS,
+        (cardHeight / viewport) * 100,
+        POSITIONS
+      )
       expect(rows, `viewport ${viewport}`).deep.equals([
         ['CF'],
         ['LF', 'RF'],
@@ -51,7 +58,7 @@ describe('compact defensive field', function () {
       expect(Math.max(...rows.map(row => row.length))).lessThan(3)
     }
     // Cards tall enough to meet join one row, top to bottom.
-    expect(fieldRows(DEFENSE_LOCATIONS, 40)).deep.equals([
+    expect(fieldRows(DEFENSE_LOCATIONS, 40, POSITIONS)).deep.equals([
       ['CF', 'LF', 'RF', 'SS', '2B', '3B', '1B', 'P', 'C']
     ])
   })
@@ -104,6 +111,7 @@ describe('compact defensive field', function () {
       <ThemeProvider>
         <RosterDragGroup>
           <DefensiveField
+            positions={POSITIONS}
             compact={compact}
             defense={{ P: 1 }}
             display={() => '#7 Mookie Betts'}
@@ -195,6 +203,7 @@ describe('compact defensive field', function () {
       <ThemeProvider>
         <RosterDragGroup>
           <DefensiveField
+            positions={POSITIONS}
             compact={compact}
             defense={{ P: 1 }}
             display={() => name}
@@ -758,6 +767,7 @@ describe('compact defensive field', function () {
             <ThemeProvider>
               <RosterDragGroup>
                 <DefensiveField
+                  positions={POSITIONS}
                   compact
                   defense={{ P: 1 }}
                   display={() => 'Mookie B'}
@@ -904,6 +914,7 @@ describe('compact defensive field', function () {
             <ThemeProvider>
               <RosterDragGroup>
                 <DefensiveField
+                  positions={POSITIONS}
                   compact={theme === tsBallpark}
                   defense={{ P: 1 }}
                   display={() => '#7 Mookie Betts'}
@@ -962,7 +973,7 @@ describe('compact defensive field', function () {
           )
         }
         expect(Object.keys(DEFENSE_LOCATIONS).sort()).deep.equals(
-          [...POSITIONS].sort()
+          [...ALL_POSITIONS].sort()
         )
         expect(
           host.querySelectorAll('[data-roster-target^="defense-"]')
@@ -976,6 +987,7 @@ describe('compact defensive field', function () {
           <ThemeProvider>
             <RosterDragGroup>
               <DefensiveField
+                positions={POSITIONS}
                 defense={{}}
                 display={() => '#7 Mookie Betts'}
                 onPlace={() => undefined}
@@ -1012,6 +1024,7 @@ describe('compact defensive field', function () {
           <ThemeProvider>
             <RosterDragGroup>
               <DefensiveField
+                positions={POSITIONS}
                 defense={{ P: 1, C: null }}
                 display={() => '#7 Mookie Betts'}
                 onPlace={() => undefined}
@@ -1037,6 +1050,93 @@ describe('compact defensive field', function () {
       host.remove()
     }
   })
+  it('fades Team out over who comes to P, and over Unassigned', async function () {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const draw = async (pitcher: number | null): Promise<void> => {
+      await act(async () => {
+        root.render(
+          <ThemeProvider>
+            <RosterDragGroup>
+              <DefensiveField
+                positions={POSITIONS}
+                defense={{ P: pitcher }}
+                display={() => 'Mookie Betts'}
+                onPlace={() => undefined}
+                onClear={() => undefined}
+              />
+            </RosterDragGroup>
+          </ThemeProvider>
+        )
+      })
+    }
+    /** The words at P that are on their way out. */
+    const going = (): string[] =>
+      [...host.querySelectorAll('[aria-hidden="true"]')]
+        .map(layer => layer.textContent ?? '')
+        .filter(words => words.startsWith('P'))
+    try {
+      for (const next of [1, null]) {
+        await draw(SELF_PITCH_ID)
+        await pass(1000)
+        await draw(next)
+        expect(going()).includes('PTeam')
+      }
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
+  it('reads Team at P for one pitching to itself: a tap clears it, and there is nobody to drag', async function () {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const cleared: string[] = []
+    const looked: number[] = []
+    const look = (id: number): string => {
+      looked.push(id)
+      return 'Mookie Betts'
+    }
+    try {
+      await act(async () => {
+        root.render(
+          <ThemeProvider>
+            <RosterDragGroup>
+              <DefensiveField
+                positions={POSITIONS}
+                defense={{ P: SELF_PITCH_ID, C: 2 }}
+                display={look}
+                onPlace={() => undefined}
+                onClear={position => {
+                  cleared.push(position)
+                }}
+              />
+            </RosterDragGroup>
+          </ThemeProvider>
+        )
+      })
+      const pitcher = host.querySelector<HTMLElement>(
+        '[data-roster-target="defense-P"]'
+      )!
+      expect(pitcher.textContent).equals('PTeam')
+      expect(pitcher.getAttribute('data-roster-player')).equals(null)
+      expect(pitcher.getAttribute('aria-label')).equals('Clear P')
+      expect(pitcher.getAttribute('aria-description')).equals('Team')
+      expect(new Set(looked)).deep.equals(new Set([2]))
+      await act(async () => {
+        pitcher.click()
+      })
+      expect(cleared).deep.equals(['P'])
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
   it('takes a drop anywhere on the box a fielder was dragged out of (N2)', async function () {
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -1050,6 +1150,7 @@ describe('compact defensive field', function () {
         <ThemeProvider>
           <RosterDragGroup>
             <DefensiveField
+              positions={POSITIONS}
               defense={defense}
               display={id => `#${id} Fielder`}
               onPlace={(player, position) => {
@@ -1164,10 +1265,10 @@ describe('compact defensive field', function () {
     }
   })
   it('puts Help and Clear in the field’s top corners from 160 points, clear of every card', function () {
-    expect(defenseControlsPlacement(160)).equals('corners')
-    expect(defenseControlsPlacement(400)).equals('corners')
-    expect(defenseControlsPlacement(159.5)).equals('row')
-    expect(defenseControlsPlacement(60)).equals('row')
+    expect(defenseControlsPlacement(160, POSITIONS)).equals('corners')
+    expect(defenseControlsPlacement(400, POSITIONS)).equals('corners')
+    expect(defenseControlsPlacement(159.5, POSITIONS)).equals('row')
+    expect(defenseControlsPlacement(60, POSITIONS)).equals('row')
     // The widest a control's word draws, and the narrowest field (a
     // 320-point screen less its margins).
     const controlWidth = 60
@@ -1207,6 +1308,119 @@ describe('compact defensive field', function () {
         }
       }
   })
+  describe('the ten-fielder field', function () {
+    const TEN = ALL_POSITIONS.slice(0, 10)
+    const heights = Array.from({ length: 35 }, (_, index) => 60 + index * 10)
+
+    it('places the ten on TEN_FIELDER_LOCATIONS and the nine on DEFENSE_LOCATIONS', function () {
+      expect(TEN).includes('SF')
+      expect(fieldLocations(TEN)).equals(TEN_FIELDER_LOCATIONS)
+      expect(fieldLocations(POSITIONS)).equals(DEFENSE_LOCATIONS)
+      expect(TEN_FIELDER_LOCATIONS.SF).deep.equals([33, 8])
+      expect(TEN_FIELDER_LOCATIONS.CF).deep.equals([67, 8])
+      for (const position of ['LF', 'RF', 'SS', '2B', '3B', '1B', 'P', 'C'])
+        expect(TEN_FIELDER_LOCATIONS[position as 'P']).equals(
+          DEFENSE_LOCATIONS[position as 'P']
+        )
+    })
+    it('keeps every two cards apart and lays six rows, none of three, at every viewport height', function () {
+      for (const height of heights) {
+        const { cardHeight } = fieldCardMetrics(height, false)
+        const percent = (cardHeight / height) * 100
+        const cards = TEN.map(position => {
+          const [x, y] = TEN_FIELDER_LOCATIONS[position]
+          return {
+            position,
+            left: x - 15,
+            right: x + 15,
+            top: y - CARD_TOP_OFFSET,
+            bottom: y - CARD_TOP_OFFSET + percent
+          }
+        })
+        for (const a of cards)
+          for (const b of cards)
+            if (a !== b)
+              expect(
+                a.right <= b.left ||
+                  b.right <= a.left ||
+                  a.bottom <= b.top ||
+                  b.bottom <= a.top,
+                `${a.position} and ${b.position} at ${height}`
+              ).equals(true)
+        const rows = fieldRows(TEN_FIELDER_LOCATIONS, percent, TEN)
+        expect(rows, `viewport ${height}`).deep.equals([
+          ['SF', 'CF'],
+          ['LF', 'RF'],
+          ['SS', '2B'],
+          ['3B', '1B'],
+          ['P'],
+          ['C']
+        ])
+      }
+    })
+    it('puts Help and Clear in the row above the field at every height', function () {
+      for (let height = 60; height <= 400; height += 5)
+        expect(defenseControlsPlacement(height, TEN), `${height}`).equals('row')
+    })
+    it('draws the Defense controls row above the field at 330 points, and SF’s card on its place', async function () {
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const root = createRoot(host)
+      try {
+        await act(async () => {
+          root.render(
+            <ThemeProvider>
+              <RosterDragGroup>
+                <DefensiveField
+                  positions={TEN}
+                  defense={{ SF: 1 }}
+                  display={() => '#7 Mookie Betts'}
+                  onPlace={() => undefined}
+                  onClear={() => undefined}
+                  onHelp={() => undefined}
+                  onClearAll={() => undefined}
+                />
+              </RosterDragGroup>
+            </ThemeProvider>
+          )
+        })
+        const field = host.querySelector('[data-testid="Defensive field"]')!
+        const viewport = host.querySelector(
+          '[data-testid="Defensive field viewport"]'
+        ) as unknown as { __reactLayoutHandler: (event: object) => void }
+        for (const height of [0, 330]) {
+          if (height > 0)
+            await act(async () => {
+              viewport.__reactLayoutHandler({
+                nativeEvent: { layout: { x: 0, y: 0, width: 360, height } }
+              })
+            })
+          const row = host.querySelector<HTMLElement>(
+            '[data-testid="Defense controls row"]'
+          )!
+          expect(row, `${height}`).not.equals(null)
+          for (const label of ['Defense help', 'Clear Defense']) {
+            const control = host.querySelector(`[aria-label="${label}"]`)!
+            expect(row.contains(control), label).equals(true)
+            expect(field.contains(control), label).equals(false)
+          }
+          expect(
+            row.compareDocumentPosition(field) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+          ).not.equals(0)
+        }
+        const sf = host
+          .querySelector('[data-roster-target="defense-SF"]')!
+          .closest<HTMLElement>('[style*="left"]')!
+        expect([sf.style.left, sf.style.top]).deep.equals(['18%', '1%'])
+      } finally {
+        await act(async () => {
+          root.unmount()
+        })
+        host.remove()
+      }
+    })
+  })
   it('draws Help and Clear on the field’s corners, or in a row above a field under 160 points, and Clear clears', async function () {
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -1236,6 +1450,7 @@ describe('compact defensive field', function () {
           <ThemeProvider>
             <RosterDragGroup>
               <DefensiveField
+                positions={POSITIONS}
                 defense={{ P: 1 }}
                 display={() => '#7 Mookie Betts'}
                 onPlace={() => undefined}
@@ -1307,6 +1522,7 @@ describe('compact defensive field', function () {
           <ThemeProvider>
             <RosterDragGroup>
               <DefensiveField
+                positions={POSITIONS}
                 defense={{ P: 1 }}
                 display={() => '#7 Mookie Betts'}
                 roomToCome={() => toCome}
@@ -1344,6 +1560,7 @@ describe('compact defensive field', function () {
           <ThemeProvider>
             <RosterDragGroup>
               <DefensiveField
+                positions={POSITIONS}
                 defense={{}}
                 display={() => ''}
                 onPlace={() => undefined}
@@ -1405,6 +1622,7 @@ describe('compact defensive field', function () {
               <ThemeProvider>
                 <RosterDragGroup>
                   <DefensiveField
+                    positions={POSITIONS}
                     defense={{ P: 1 }}
                     display={() => 'Mookie B'}
                     roomToCome={() => toCome}

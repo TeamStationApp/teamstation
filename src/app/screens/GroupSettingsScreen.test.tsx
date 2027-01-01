@@ -6,10 +6,18 @@ import { Platform } from 'react-native'
 import { asAccountName } from '../../common/accountSettings'
 import { asManagePage, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import {
+  resolveGameRules,
+  type StoredAtLevel
+} from '../../common/gameRules/resolve'
 import type { GroupRef } from '../../common/groupCreation'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { formatDateRange } from '../../common/seasonTimeFrames'
+import {
+  type ServedGameRules,
+  servedGameRules
+} from '../../common/servedGameRules'
 import { propsAbove } from '../../test/fiberProps'
 import { buttons, filledButtons } from '../../test/filledButtons'
 import {
@@ -1735,6 +1743,104 @@ describe('the Playing Time Rules row on settings', () => {
       await settle()
       expect(text()).includes('Only a current administrator')
       expect(text()).not.includes('Playing Time Rules')
+      await unmount()
+    }
+  })
+})
+
+describe('the Game Rules row on settings', () => {
+  afterEach(unmount)
+  const served = (levels: StoredAtLevel[]): ServedGameRules =>
+    servedGameRules(resolveGameRules(levels))
+  const LEAGUE: StoredAtLevel = { level: 'league', stored: { set: 'ipride' } }
+  const rulesRow = (): string | null | undefined =>
+    find('Game Rules')?.getAttribute('aria-label')
+
+  it('names each level’s rules and where they come from, and opens them', async () => {
+    for (const [kind, own, line] of [
+      ['league', { set: 'ipride' }, 'iPride — set here'],
+      ['division', null, 'iPride — from league'],
+      ['team', null, 'Baseball — default']
+    ] as const) {
+      const f = fixture(kind)
+      const read = f.client.group.bind(f.client)
+      const levels: StoredAtLevel[] =
+        kind === 'division'
+          ? [LEAGUE, { level: kind, stored: own }]
+          : [{ level: kind, stored: own }]
+      f.client.group = async ref => ({
+        ...(await read(ref)),
+        gameRules: own,
+        resolvedGameRules: served(levels)
+      })
+      const opened: unknown[] = []
+      await mount(
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind, id: 'canonical' }}
+          onOpenGameRules={ref => opened.push(ref)}
+        />
+      )
+      await settle()
+      expect(rulesRow()).equals(`Game Rules, ${line}`)
+      expect(text().indexOf('Game Rules')).greaterThan(
+        text().indexOf('Player Name Privacy')
+      )
+      await press('Game Rules')
+      expect(opened, kind).deep.equals([{ kind, id: 'canonical' }])
+      await unmount()
+    }
+  })
+
+  it('takes a team’s row away once it plays by its league’s rules, and brings it back', async () => {
+    const f = fixture('team')
+    const read = f.client.group.bind(f.client)
+    let inLeague = false
+    f.client.group = async ref => ({
+      ...(await read(ref)),
+      gameRules: inLeague ? undefined : null,
+      resolvedGameRules: served(
+        inLeague ? [LEAGUE] : [{ level: 'team', stored: null }]
+      )
+    })
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'team', id: 'canonical' }}
+      />
+    )
+    await settle()
+    expect(rulesRow()).equals('Game Rules, Baseball — default')
+    inLeague = true
+    await fill('Name', 'Wrens')
+    await press('Save name')
+    await settle(600)
+    expect(rulesRow()).equals(undefined)
+    inLeague = false
+    await fill('Name', 'Larks')
+    await press('Save name')
+    await settle(600)
+    expect(rulesRow()).equals('Game Rules, Baseball — default')
+  })
+
+  it('has no row for a reader, or when the answer carries no Game Rules', async () => {
+    for (const allowed of [true, false]) {
+      const f = fixture('team')
+      f.controls.allowed = allowed
+      const read = f.client.group.bind(f.client)
+      if (!allowed)
+        f.client.group = async ref => ({
+          ...(await read(ref)),
+          resolvedGameRules: served([LEAGUE])
+        })
+      await mount(
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind: 'team', id: 'canonical' }}
+        />
+      )
+      await settle()
+      expect(text()).not.includes('Game Rules')
       await unmount()
     }
   })

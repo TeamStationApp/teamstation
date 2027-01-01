@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { CALL_OF_PITCH_CODE } from '../../common/gumbo/reference'
 import type { GumboPlay } from '../../common/gumboPlay'
 import type { ScoringAction } from '../../common/scoring/actions'
@@ -43,7 +44,9 @@ function start(): GameState {
   return freshGame(
     'g1',
     TEAMS,
-    newSetup(TEAMS, { away: side(AWAY, 'Away'), home: side(HOME, 'Home') })
+    newSetup(TEAMS, { away: side(AWAY, 'Away'), home: side(HOME, 'Home') }),
+    undefined,
+    BASEBALL_GAME_RULES
   )
 }
 
@@ -332,6 +335,7 @@ describe('plate appearances and the state each began in', function () {
           eventType: 'strikeout',
           isPa: true,
           isAb: true,
+          isK: true,
           batterId: 103,
           hitterId: 110,
           pitcherId: PITCHER,
@@ -386,6 +390,7 @@ describe('plate appearances and the state each began in', function () {
       eventType: 'single',
       isPa: true,
       isAb: true,
+      isK: false,
       batterId: 104,
       hitterId: 104,
       pitcherId: 205,
@@ -590,5 +595,59 @@ describe('plate appearances and the state each began in', function () {
     // A game whose plays name somebody TeamStation does not know builds no
     // lines, and so no plate appearances either.
     expect(plateAppearances([first], teams, new Set())).deep.equals([])
+  })
+})
+
+describe('plate appearances softball’s rules make', function () {
+  const fabricated = (
+    eventType: GumboPlay['result']['eventType'],
+    outs: number,
+    over: Partial<GumboPlay> = {}
+  ): GumboPlay => ({
+    about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+    result: { eventType },
+    count: { outs },
+    matchup: { batter: { id: AWAY[0] }, pitcher: { id: PITCHER } },
+    runners: [
+      {
+        movement: { start: null, end: null, isOut: true },
+        details: { eventType, runner: { id: AWAY[0] } }
+      }
+    ],
+    ...over
+  })
+
+  it('makes a foul-out a strikeout', function () {
+    const foulOut = fabricated('strikeout', 1, {
+      teamStation: { detail: { foulOut: true } }
+    })
+    expect(
+      plateAppearances([foulOut], teams, known).map(row => [
+        row.isPa,
+        row.ab,
+        row.k
+      ])
+    ).deep.equals([[true, 1, 1]])
+  })
+
+  it('makes the batter’s out of an inning-ending over-limit home run his pitcher’s only out', function () {
+    const overLimit = fabricated('ts_hr_over_limit', 3, {
+      teamStation: { detail: { halfEndedBy: 'homeRunLimit', outsAdded: 2 } }
+    })
+    const rows = plateAppearances([overLimit], teams, known)
+    expect(rows.map(row => [row.isPa, row.ab, row.outsMade])).deep.equals([
+      [true, 1, 1]
+    ])
+  })
+
+  it('writes no row for an automatic out', function () {
+    const automatic = fabricated('ts_automatic_out', 1)
+    const charged: ChargedPlay[] = []
+    gameStatLines([automatic], teams, known, play => {
+      charged.push(play)
+    })
+    expect(charged.map(play => play.outs)).deep.equals([[]])
+    expect(rowsOf([automatic], charged)).deep.equals([])
+    expect(plateAppearances([automatic], teams, known)).deep.equals([])
   })
 })

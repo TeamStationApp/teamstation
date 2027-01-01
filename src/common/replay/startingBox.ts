@@ -1,4 +1,5 @@
 import type { GameDetail, GameLineupsResponse, Lineup } from '../api'
+import { BASEBALL_GAME_RULES } from '../gameRules/forGame'
 import { freshGame, newSetup, type RosterPlayer } from '../scoring/lineup'
 import { teamsOf, withSideLineup } from '../scoring/startingSetup'
 import { setupOf } from '../scoring/state'
@@ -33,35 +34,46 @@ export function startingBox(
   const rosters = { away: roster(chosen.away), home: roster(chosen.home) }
   if (chosen.away === null && chosen.home === null) return null
   const teams = teamsOf(game)
-  let state = freshGame(game.id, teams, newSetup(teams, rosters))
+  const rules = game.rules ?? BASEBALL_GAME_RULES
+  let state = freshGame(
+    game.id,
+    teams,
+    newSetup(teams, rosters, false, rules.rules),
+    undefined,
+    rules
+  )
   for (const side of ['away', 'home'] as const) {
     const lineup = chosen[side]
     if (lineup !== null) state = withSideLineup(state, side, lineup)
   }
-  const box = replayBoxScore(freshGame(game.id, teams, setupOf(state)))
+  const box = replayBoxScore(
+    freshGame(game.id, teams, setupOf(state), undefined, rules)
+  )
   // Named, unregistered lineup slots are real starters too. These negative
   // keys identify display rows only; they never enter the scoring engine or API.
   for (const side of ['away', 'home'] as const) {
     const lineup = chosen[side]
     if (lineup === null) continue
     const known = box[side].batting
-    box[side].batting = lineup.batters.map(
-      (person, index) =>
-        known.find(row => row.id === person.gumboId) ?? {
-          id: -(index + 1),
-          name: person.name,
-          ab: 0,
-          r: 0,
-          h: 0,
-          rbi: 0,
-          bb: 0,
-          k: 0,
-          sub: false,
-          current: false
-        }
-    )
+    box[side].batting = lineup.batters
+      .filter(person => person.empty !== true)
+      .map(
+        (person, index) =>
+          known.find(row => row.id === person.gumboId) ?? {
+            id: -(index + 1),
+            name: person.name,
+            ab: 0,
+            r: 0,
+            h: 0,
+            rbi: 0,
+            bb: 0,
+            k: 0,
+            sub: false,
+            current: false
+          }
+      )
     const pitcher = lineup.defense.P
-    if (pitcher !== null && pitcher.gumboId === null)
+    if (pitcher?.gumboId === null)
       box[side].pitching = [
         {
           id: -1,

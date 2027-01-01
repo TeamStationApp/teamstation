@@ -53,7 +53,7 @@ function bySide(value: unknown): value is { away: unknown; home: unknown } {
 }
 
 /** `value` with what it keeps of home given to away, and away's to home. */
-function exchanged(value: Json): Json {
+export function exchanged(value: Json): Json {
   const out: Json = {}
   for (const [key, item] of Object.entries(value)) {
     const home = /^home(.*)$/.exec(key)

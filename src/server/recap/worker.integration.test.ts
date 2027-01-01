@@ -257,6 +257,27 @@ describe('the recap worker', function () {
     expect(sent).includes('Juan S')
   })
 
+  it('tells the writer which game is softball', async function () {
+    const hand = byHand()
+    work(hand.write)
+    for (const set of ['baseball', 'ipride'] as const) {
+      await db
+        .updateTable('teams')
+        .set({
+          game_rules: set === 'baseball' ? null : JSON.stringify({ set })
+        })
+        .where('id', 'in', [REPLAY_TEAMS.home.id, REPLAY_TEAMS.away.id])
+        .execute()
+      const gameId = await due()
+      await until('its call', () => hand.calls.length === 1)
+      const [call] = hand.calls.splice(0)
+      expect(call, set).deep.include({ gameId, softball: set === 'ipride' })
+      call.answer(written(call))
+      await until('the recap', async () => (await status(gameId)) === 'ready')
+    }
+    await db.updateTable('teams').set({ game_rules: null }).execute()
+  })
+
   it('has three requests open at most, however many are due', async function () {
     const all: string[] = []
     for (let i = 0; i < 8; i++) all.push(await due())

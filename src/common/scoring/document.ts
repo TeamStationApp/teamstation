@@ -24,15 +24,16 @@ import {
 import { PARK } from './park'
 import { GROUND_OUTS, nextPitchAfter, trajectoryOf } from './rules'
 import {
+  ALL_POSITIONS,
   fenceOf,
   type GamePlay,
   type GameSetup,
   type GameState,
+  isEmptySpot,
   type PlayerRef,
   type PlayEvent,
   type Point,
   type Position,
-  POSITIONS,
   RUNNER_OUT_EVENT,
   type RunnerCredit,
   type Side,
@@ -214,6 +215,8 @@ function actionType(runner: Runner): string | null {
       return 'passed_ball'
     case 'Balk':
       return 'balk'
+    case 'Illegal Pitch':
+      return 'illegal_pitch'
     case 'Steal':
       return `stolen_base_${target(to)}`
     case 'Caught Stealing':
@@ -278,12 +281,20 @@ function movementReason(runner: Runner, onThrow: boolean): string {
         return 'r_out_appeal'
       case 'Back':
         return 'r_out_returning'
+      // Softball's Left Base Early too: MLB has no type for it, and the
+      // play's own record keeps the reason.
       default:
         return 'r_thrown_out'
     }
   }
-  // A balk moves every runner up, but only the batter forces one.
-  if (runner.movement.forced === true && reason !== 'Balk') return 'r_adv_force'
+  // A balk or an illegal pitch moves every runner up, but only the batter
+  // forces one.
+  if (
+    runner.movement.forced === true &&
+    reason !== 'Balk' &&
+    reason !== 'Illegal Pitch'
+  )
+    return 'r_adv_force'
   if (reason === 'Steal') return `r_stolen_base_${target(to)}`
   if (onThrow) return 'r_adv_throw'
   return 'r_adv_play'
@@ -386,6 +397,9 @@ function runnersOf(
           charged && pitcher != null
             ? { id: playerOf(state, setup, pitcher.id)?.id ?? null }
             : null,
+        // A runner who reached against the self-pitch stand-in is the
+        // fielding team's, with no pitcher (`SELF_PITCH`).
+        ...(details.chargedToTeam === true ? { chargedToTeam: true } : {}),
         isScoringEvent: scored,
         rbi: details.rbi === true,
         earned: details.earned === true,
@@ -417,17 +431,26 @@ const CALL_DESCRIPTIONS: Record<string, string> = {
   F: 'Foul',
   T: 'Foul Tip',
   L: 'Foul Bunt',
+  U: 'Batter Hit by Own Ball',
   H: 'Hit By Pitch',
   X: 'In play, out(s)',
   D: 'In play, no out',
   E: 'In play, run(s)'
 }
-const STRIKE_CALLS: ReadonlySet<string> = new Set(['C', 'S', 'F', 'T', 'L'])
+const STRIKE_CALLS: ReadonlySet<string> = new Set([
+  'C',
+  'S',
+  'F',
+  'T',
+  'L',
+  'U'
+])
 const BALL_CALLS: ReadonlySet<string> = new Set(['B', 'H'])
 
 /** The event types of what a play came to without a pitch, by the engine's name. */
 const PLAY_ACTION_TYPES: Record<string, string> = {
   balk: 'balk',
+  illegal_pitch: 'illegal_pitch',
   placed_runner: 'runner_placed',
   intent_walk: 'intent_walk',
   catcher_interference: 'catcher_interf',
@@ -442,7 +465,11 @@ const BATTER_ACTIONS: ReadonlySet<string> = new Set([
   'ts_batter_out'
 ])
 /** The pitcher's doing: the sentence names him. */
-const PITCHER_ACTIONS: ReadonlySet<string> = new Set(['balk', 'wild_pitch'])
+const PITCHER_ACTIONS: ReadonlySet<string> = new Set([
+  'balk',
+  'illegal_pitch',
+  'wild_pitch'
+])
 
 function scoredRunner(runner: Runner): boolean {
   return runner.movement.runScored === true && !runner.movement.isOut
@@ -634,6 +661,13 @@ function actionDescription(
 
 // ---- Hit data ----
 
+/**
+ * MLB's fielded-ball zones are one digit per position. A softball short
+ * fielder has none, so his ball is placed in the zone between the fielders he
+ * stands between, in left-center.
+ */
+const FIELDED_ZONE: Partial<Record<string, string>> = { SF: '48' }
+
 /** MLB's batted-ball trajectory for the scorer's, bunts on their own list. */
 const HIT_TRAJECTORIES: Record<string, { swing: string; bunt: string }> = {
   ground_ball: { swing: 'ground_ball', bunt: 'bunt_grounder' },
@@ -717,7 +751,9 @@ function hitDataOf(play: GamePlay, fenceDistanceFt: number): HitData | null {
     (hit.launchAngle == null ? undefined : trajectoryOf(hit.launchAngle))
   const trajectory = picked == null ? undefined : HIT_TRAJECTORIES[picked]
   const location =
-    hit.position == null ? undefined : GAME_POSITIONS.get(hit.position)?.code
+    hit.position == null
+      ? undefined
+      : (FIELDED_ZONE[hit.position] ?? GAME_POSITIONS.get(hit.position)?.code)
   const distance =
     hit.coordinates == null
       ? undefined
@@ -812,8 +848,11 @@ function actionDocument(
     first == null
       ? (PLAY_ACTION_TYPES[event.details.code] ?? playType)
       : runnerEventType(first, playType)
+  // An illegal pitch with nobody moved (nobody on, or a ball-only penalty)
+  // is only a ball, not base running.
   const isBaseRunningPlay =
     eventType === 'balk' ||
+    (eventType === 'illegal_pitch' && made.length > 0) ||
     (eventType !== 'runner_placed' &&
       made.some(runner => runner.details.byAction === true))
   const { description, said } = actionDescription(
@@ -1010,7 +1049,9 @@ function leavingFor(
       last(holder),
       last(cast.waiting.get(id)?.replaced),
       last(was.battingOrder[now.battingOrder.indexOf(id)])
-    ].find(who => who != null && who !== id && !inGame(who)) ?? holder
+    ].find(
+      who => who != null && !isEmptySpot(who) && who !== id && !inGame(who)
+    ) ?? holder
   return {
     replaced,
     pinch: replaced == null ? undefined : cast.pinch.get(replaced)
@@ -1160,7 +1201,7 @@ function fielded(
   cast.pinch.delete(id)
   const codes = cast.codes[sideOfPlayer(state, setup, id)]
   const slot = slotOf(event)
-  const position = POSITIONS.find(known => known === event.position)
+  const position = ALL_POSITIONS.find(known => known === event.position)
   if (event.details.code !== 'defensive_switch') {
     if (fresh && slot > 0) enteringCode(codes, id, slot)
     return event
@@ -1391,7 +1432,8 @@ function eventsOfPlay(
       ])
     )
     if (!cast.seeded)
-      for (const id of present) if (id != null) cast.appeared.set(id, undefined)
+      for (const id of present)
+        if (id != null && !isEmptySpot(id)) cast.appeared.set(id, undefined)
     cast.seeded = true
     for (const id of [...cast.appeared.keys()])
       if (!present.has(id)) cast.appeared.delete(id)
@@ -1733,7 +1775,9 @@ export const HIGHLIGHT_CREDITED = {
     'sac_fly',
     'sac_fly_double_play',
     'sac_bunt',
-    'sac_bunt_double_play'
+    'sac_bunt_double_play',
+    // The engine's out, not a fielder's: the batter hit it.
+    'ts_hr_over_limit'
   ]),
   pitcher: new Set([
     'strikeout',
@@ -1780,7 +1824,9 @@ export const HIGHLIGHT_CREDITED = {
     'ts_batting_order',
     'ts_courtesy_runner',
     'ts_at_bat_ended',
-    'final_score'
+    'final_score',
+    'illegal_pitch',
+    'ts_automatic_out'
   ])
 } as const satisfies Record<string, ReadonlySet<string>>
 
@@ -1912,7 +1958,9 @@ function documentBody(
       isTopInning: play.about.halfInning === 'top',
       isComplete: play.about.isComplete,
       isScoringPlay: play.runners.some(scoredRunner),
-      hasOut: play.runners.some(runner => runner.movement.isOut),
+      hasOut:
+        play.result.eventType === 'ts_automatic_out' ||
+        play.runners.some(runner => runner.movement.isOut),
       hasReview: false,
       startTime: stamp.startTime ?? null,
       endTime: stamp.endTime ?? null
@@ -1943,6 +1991,7 @@ function documentBody(
 function resultIsOut(play: GamePlay): boolean {
   return (
     play.result.event === RUNNER_OUT_EVENT ||
+    play.result.eventType === 'ts_automatic_out' ||
     play.runners.some(
       runner => runner.movement.isOut && runner.details.byAction !== true
     )

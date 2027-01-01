@@ -35,6 +35,7 @@ import { asPlayerNamePrivacy } from '../../common/playerNamePrivacy'
 import { asPlayingTimeRules } from '../../common/playingTimeRules'
 import type { PublicGroup } from '../../common/publicGroups'
 import { asRoleFlags } from '../../common/roles'
+import { checkStoredGameRules, sameJson } from '../../common/servedGameRules'
 import { asUserId } from '../../common/userId'
 import { adminScopes, roleScopes, visibleScopes } from '../access'
 import type { Actor } from '../auth/sessions'
@@ -42,6 +43,8 @@ import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import type { GuardianInvitation } from '../email/sendMail'
+import { teamHasParent } from '../gameRules/chain'
+import { noteUnlockedGamesBelow } from '../gameRules/unlockedGames'
 import { createGroup } from '../groups/createGroup'
 import { setFollow } from '../groups/follows'
 import { storeGroupPhoto } from '../groups/groupPhoto'
@@ -1158,6 +1161,12 @@ export function groupRoutes(
         }
         if (!allowed) throw forbidden()
         await endParticipation(trx, { teamId, divisionId }, actor.userId)
+        // The team's games not locked yet resolve without this division now.
+        await noteUnlockedGamesBelow(
+          trx,
+          { kind: 'team', id: teamId },
+          clock.now()
+        )
       })
       res.json({ ok: true })
     })
@@ -1217,7 +1226,7 @@ export function groupRoutes(
           : undefined
         const held = await trx
           .selectFrom(table)
-          .select('player_name_privacy')
+          .select(['player_name_privacy', 'game_rules'])
           .where('id', '=', ref.id)
           .executeTakeFirst()
         if (privacy !== undefined && privacy !== held?.player_name_privacy) {
@@ -1253,6 +1262,35 @@ export function groupRoutes(
             })
             .where('id', '=', ref.id)
             .execute()
+        }
+        if (Object.hasOwn(req.body ?? {}, 'gameRules')) {
+          // A league's, a division's or a team's set and settings, cleaned
+          // strictly: a bad one is a 400. Null, or no field, is none set
+          // here. A team in a division or a league plays by theirs.
+          if (ref.kind === 'team' && (await teamHasParent(trx, ref.id)))
+            throw conflict(
+              "This team plays by its league's or division's game rules"
+            )
+          const stored =
+            req.body.gameRules === null
+              ? null
+              : clean(
+                  raw => checkStoredGameRules(raw, ref.kind),
+                  req.body.gameRules
+                )
+          const gameRules =
+            stored == null || Object.keys(stored).length === 0 ? null : stored
+          await trx
+            .updateTable(table)
+            .set({
+              game_rules: gameRules == null ? null : JSON.stringify(gameRules),
+              updated_at: clock.now()
+            })
+            .where('id', '=', ref.id)
+            .execute()
+          // Every game below it not locked yet is served other rules now.
+          if (!sameJson(held?.game_rules ?? null, gameRules))
+            await noteUnlockedGamesBelow(trx, ref, clock.now())
         }
         if (ref.kind !== 'division' && req.body?.locality != null) {
           const locality = clean(asLocality, req.body.locality)
@@ -1337,6 +1375,9 @@ export function groupRoutes(
                     .execute()
               )
               season = seasonId
+              // Each side of its games not locked yet may play for another
+              // division in the new season.
+              await noteUnlockedGamesBelow(trx, ref, clock.now())
             }
           }
           if (leavesSeason && row.season_id != null) {
@@ -1352,6 +1393,9 @@ export function groupRoutes(
               .where('id', '=', ref.id)
               .execute()
             season = null
+            // Each side of its games not locked yet may play for another
+            // division now.
+            await noteUnlockedGamesBelow(trx, ref, clock.now())
           }
           if (override === false && season != null)
             await trx

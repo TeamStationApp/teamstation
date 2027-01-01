@@ -235,6 +235,14 @@ describe('override settings editor', function () {
       outs: 2
     })
   })
+  it('offers up to three balls, two strikes and two outs', async function () {
+    await mount()
+    expect(
+      ['Balls', 'Strikes', 'Outs'].map(
+        label => node(label).querySelectorAll('[role="radio"]').length - 1
+      )
+    ).deep.equals([3, 2, 2])
+  })
   it('supports horizontal count drags, clamps endpoints and leaves vertical scroll alone', async function () {
     await mount()
     await responderDrag(node('Balls 0'), [
@@ -480,5 +488,20 @@ describe('override settings motion', function () {
       await ended()
       expect(there(), row).equals(false)
     }
+  })
+})
+
+describe('the batter list of a short lineup', () => {
+  it('draws an empty spot in its place, with nothing to tap', async () => {
+    const state = stateOf()
+    state.session.liveData.boxscore.teams.away.battingOrder[2] = -1
+    await mount(state)
+    await tap('Batter')
+    expect(document.body.textContent).includes('3. Empty — automatic out')
+    expect(
+      [...document.querySelectorAll('[role="button"]')].filter(each =>
+        (each.textContent ?? '').includes('Empty — automatic out')
+      )
+    ).length(0)
   })
 })

@@ -12,6 +12,7 @@ import {
 } from '../../common/errors'
 import type { PlayerRsvpCounts } from '../../common/eventInfo'
 import { PROTOCOL_HEADER, replaysCurrent } from '../../common/gameSocket'
+import { allowsForfeit } from '../../common/officialResult'
 import { scoreboardOpen } from '../../common/scoreboard'
 import {
   readsKeptBases,
@@ -63,8 +64,11 @@ import {
 } from '../events/videoCollections'
 import { videoSearchDetails } from '../events/videoSearchDetails'
 import { whyEmpty } from '../events/whyEmpty'
+import { needsRulesUpdate, RULES_UPDATE_MESSAGE } from '../gameRules/gate'
+import { gameRulesBothWays } from '../gameRules/loadGameRules'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
+import { officialResultOf } from '../games/officialResult'
 import { gameAvailability } from '../games/rosterAvailability'
 import { hasRecapPlaysSql, hasScoringEventsSql } from '../games/scoringActivity'
 import { isWithdrawnKey, publicUserId } from '../games/withdrawn'
@@ -105,12 +109,20 @@ import { highlightSettings } from '../settings'
 import {
   battingLines,
   battingRates,
+  mbaCounts,
+  opponentSplitsByUser,
   pitchingLines,
-  pitchingRates
+  pitchingRates,
+  withGameRules
 } from '../stats'
 import { boxScoreOrder, gamePlays, pitchingOrder } from '../stats/boxScoreOrder'
 import { teamRecords } from '../stats/records'
-import { statRows, type StatRowWithGame } from '../stats/rows'
+import {
+  boxScoreStatReads,
+  gameStatRules,
+  statRows,
+  type StatRowWithGame
+} from '../stats/rows'
 import { gameStatsStatus } from '../statsBuilder/status'
 import { createTeam } from '../teams/createTeam'
 import { followMerges } from '../teams/followMerges'
@@ -126,6 +138,7 @@ import {
   schedulePage,
   valuesAsked
 } from './divisions'
+import { forfeitAllowed } from './forfeit'
 import { publicGamesRoute } from './publicGames'
 
 /** The kinds of team `GET /teams?kind=` lists. */
@@ -743,6 +756,11 @@ export function teamRoutes(
         // The guests are shown only to a member.
         reader: nonMemberView ? undefined : readerOf(actor)
       })
+      const mayScore =
+        !nonMemberView &&
+        roles != null &&
+        (canScore(roles, game.home_team_id) ||
+          canScore(roles, game.away_team_id))
       const answer = {
         id: game.id,
         umpires: await gameUmpires(
@@ -796,8 +814,11 @@ export function teamRoutes(
               ) ?? null),
         status: game.status,
         hasRecap: game.status === 'final' && game.hasRecapPlays,
+        // The played scores: a final game's official result, which the
+        // lists serve as its scores, is beside them.
         homeScore: game.home_score,
         awayScore: game.away_score,
+        officialResult: officialResultOf(game),
         ingestStatus: game.ingest_status,
         ingestMessage: nonMemberView ? null : game.ingest_message,
         scoringOwner: nonMemberView ? null : game.scoringOwner,
@@ -811,20 +832,27 @@ export function teamRoutes(
           ? withoutTotals(game.linescore)
           : game.linescore,
         fenceDistanceFt: Number(game.resolved_fence_distance_ft),
+        // The rules the game folds with: its locked ones once it has stored
+        // anything scored, else what it resolves to today. A scorer also
+        // reads those of the two teams the other way round.
+        ...(await gameRulesBothWays(db, game, mayScore)),
         assignedRoles: {
           away: assigned?.get(game.away_team_id)?.get(actor!.userId) ?? [],
           home: assigned?.get(game.home_team_id)?.get(actor!.userId) ?? []
         },
-        canScore:
-          !nonMemberView &&
-          roles != null &&
-          (canScore(roles, game.home_team_id) ||
-            canScore(roles, game.away_team_id)),
+        canScore: mayScore,
         canDj:
           !nonMemberView &&
           roles != null &&
           (canKeepSongs(roles, game.home_team_id) ||
             canKeepSongs(roles, game.away_team_id)),
+        // The game page's gear, for somebody who may forfeit the game or undo
+        // its forfeit and may change nothing else in it: an admin of the
+        // visitors' division may not be a member here.
+        canForfeit:
+          actor != null &&
+          editors != null &&
+          allowsForfeit(await forfeitAllowed(db, actor, game, editors)),
         coachSides:
           nonMemberView || roles == null
             ? []
@@ -1125,7 +1153,15 @@ export function teamRoutes(
           ? req.query.divisionId
           : undefined
 
-      const rows = await statRows(db, { teamId, divisionId })
+      const read = await statRows(db, { teamId, divisionId })
+      const rules = await gameStatRules(
+        db,
+        read.map(row => row.gameId)
+      )
+      const rows = withGameRules(read, rules.byGame)
+      // An installed app reads the array; an app that knows the flags asks
+      // for them, and the answer becomes `{lines, statFlags}`.
+      const withFlags = req.query.withFlags === 'true'
       const names = await publicNames(
         db,
         rows.map(row => ({
@@ -1141,25 +1177,28 @@ export function teamRoutes(
       )
 
       if (req.query.kind === 'pitching') {
-        res.json(
-          pitchingLines(rows).map(line => ({
-            ...line,
-            userId: publicUserId(line.userId),
-            shortName: names.get(line.userId) ?? 'Unknown',
-            ip: inningsPitched(line.outs),
-            rates: pitchingRates(line)
-          }))
-        )
-        return
-      }
-      res.json(
-        battingLines(rows).map(line => ({
+        const lines = pitchingLines(rows).map(line => ({
           ...line,
           userId: publicUserId(line.userId),
           shortName: names.get(line.userId) ?? 'Unknown',
-          rates: battingRates(line)
+          ip: inningsPitched(line.outs),
+          rates: pitchingRates(line)
         }))
-      )
+        res.json(withFlags ? { lines, statFlags: rules.statFlags } : lines)
+        return
+      }
+      const mba = mbaCounts(rows)
+      const split = withFlags ? opponentSplitsByUser(rows) : new Map()
+      const lines = battingLines(rows).map(line => ({
+        ...line,
+        userId: publicUserId(line.userId),
+        shortName: names.get(line.userId) ?? 'Unknown',
+        rates: battingRates(line, rules.statFlags, mba.get(line.userId)),
+        ...(split.has(line.userId)
+          ? { byOpponentDivision: split.get(line.userId) }
+          : {})
+      }))
+      res.json(withFlags ? { lines, statFlags: rules.statFlags } : lines)
     })
   )
 
@@ -1236,11 +1275,24 @@ export function teamRoutes(
           ])
         )
           throw updateRequired('Update TeamStation to replay this game.')
+        // An app that folds every game as Baseball would replay this source
+        // under the wrong rules.
+        if (
+          'source' in answer &&
+          (await needsRulesUpdate(
+            db,
+            gameId,
+            actor,
+            Number(req.header(PROTOCOL_HEADER))
+          ))
+        )
+          throw updateRequired(RULES_UPDATE_MESSAGE)
         res.json(answer)
         return
       }
 
-      const rows = await statRows(db, { gameId })
+      const [gameRows, rules, teamLines] = await boxScoreStatReads(db, gameId)
+      const rows = withGameRules(gameRows, rules.byGame)
       const names = await publicNames(
         db,
         rows.map(row => ({
@@ -1305,6 +1357,7 @@ export function teamRoutes(
         rates: pitchingRates(line)
       }))
       const lines = await boxScoreOrder(db, gameId, battingLines(rows), plays)
+      const mba = mbaCounts(rows)
       // The batter a withdrawn line stands in for in this game, so an order
       // that still names him shows the line, not his name beside it. The
       // game's plays name him already.
@@ -1321,13 +1374,15 @@ export function teamRoutes(
           gumboIds: gumboIds.get(line.userId) ?? [],
           openable: opens.has(line.userId),
           shortName: names.get(line.userId) ?? 'Unknown',
-          rates: battingRates(line),
+          rates: battingRates(line, rules.statFlags, mba.get(line.userId)),
           divisionAvg: divisionAvg.get(line.userId) ?? null,
           countedDivisionId: lineDivision(line.teamId),
           standsFor: standsFor.get(line.userId) ?? null
         })),
         pitching,
-        stats: await gameStatsStatus(db, gameId)
+        stats: await gameStatsStatus(db, gameId),
+        statFlags: rules.statFlags,
+        teamLines
       })
     })
   )

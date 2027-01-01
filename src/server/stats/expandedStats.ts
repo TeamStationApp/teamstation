@@ -16,7 +16,9 @@ import {
   emptyLine,
   eventTypeCounts,
   gameStatLines,
-  type PlayerGameLine
+  HR_OVER_LIMIT,
+  type PlayerGameLine,
+  type TeamGameLine
 } from './gumboStats'
 
 type Doc = Record<string, unknown>
@@ -46,7 +48,7 @@ export function expandedGameStatLines(
   knownGumboIds: ReadonlySet<number>,
   charged?: (play: ChargedPlay) => void
 ):
-  | { kind: 'lines'; lines: ExpandedGameLine[] }
+  | { kind: 'lines'; lines: ExpandedGameLine[]; teamLines?: TeamGameLine[] }
   | { kind: 'incomplete'; detail: string } {
   const charges = new Map<GumboPlay, ChargedPlay>()
   const base = gameStatLines(plays, teams, knownGumboIds, entry => {
@@ -198,6 +200,7 @@ export function expandedGameStatLines(
       batter.extra.firstPa ??= atBatIndex
       if (outcome === 'field_error') batter.extra.roe!++
       if (choice) batter.extra.fc!++
+      if (outcome === HR_OVER_LIMIT) batter.extra.hrx++
     }
     // A replaced batter can own the completed strikeout. Record their earlier
     // turn too, so that charged line does not fall to the end of the box score.
@@ -222,7 +225,7 @@ export function expandedGameStatLines(
       pitcher.pitches = null
       pitcher.strikes = null
     }
-    if (counts?.k === true) {
+    if (charges.get(play)?.isK === true) {
       const looking = strikeoutLooking(
         doc(pitches[pitches.length - 1]?.details),
         play.result.description
@@ -244,7 +247,9 @@ export function expandedGameStatLines(
           ? 'wp'
           : type === 'balk' || type === 'forced_balk'
             ? 'bk'
-            : null
+            : type === 'illegal_pitch'
+              ? 'ilp'
+              : null
       if (field == null) return
       // Runner detail can omit its event index. The indexed battery events
       // already establish the count; that detail is not another occurrence.
@@ -392,7 +397,13 @@ export function expandedGameStatLines(
     // may describe the same event in both its result and runner entries.
     if (
       !Array.from(battery).some(key =>
-        key.startsWith(outcome === 'wild_pitch' ? 'wp:' : 'bk:')
+        key.startsWith(
+          outcome === 'wild_pitch'
+            ? 'wp:'
+            : outcome === 'illegal_pitch'
+              ? 'ilp:'
+              : 'bk:'
+        )
       )
     )
       batteryEvent(outcome, null, finalPitcher)
@@ -401,6 +412,7 @@ export function expandedGameStatLines(
   if (halfKey !== '') finishHalf()
   return {
     kind: 'lines',
-    lines: [...lines.values()].sort((a, b) => a.gumboId - b.gumboId)
+    lines: [...lines.values()].sort((a, b) => a.gumboId - b.gumboId),
+    ...(base.teamLines == null ? {} : { teamLines: base.teamLines })
   }
 }

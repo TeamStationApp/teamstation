@@ -29,6 +29,8 @@ import { tapPoint } from '../../../rigs/tapPoint'
 async function stateOf(run: Sheets, setup: { value?: any }): Promise<any> {
   const { recordOf, replayPlays } =
     await import('../../../../src/common/scoring/gumbo')
+  const { BASEBALL_GAME_RULES } =
+    await import('../../../../src/common/gameRules/forGame')
   const book = await run.book(run.game)
   const teams = {
     away: { id: run.world.ids.readyAwayTeam },
@@ -45,7 +47,8 @@ async function stateOf(run: Sheets, setup: { value?: any }): Promise<any> {
       away: { ...teams.away, name: 'Owls' },
       home: { ...teams.home, name: 'Hawks' }
     },
-    setup: setup.value
+    setup: setup.value,
+    rules: BASEBALL_GAME_RULES
   })
   assert.deepEqual(result.problems, [])
   return result.state
@@ -478,6 +481,7 @@ async function workflow(run: Sheets, basesOnly: boolean): Promise<void> {
     state => state.liveData.linescore.isTopInning === false
   )
   if (s.native) await open(run, false, game)
+  // Baseball places a runner only at the start of an inning.
   await more(run)
   await disabledTiebreaker(run)
   await s.menu('End Half Inning')

@@ -4,6 +4,7 @@ import {
   type Problem,
   type ScoringAction
 } from '../../common/scoring/actions'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { pitchThrown } from '../../common/scoring/lineup'
 import { confirmedSides } from '../../common/scoring/lineupHistory'
 import type { StagedRunner } from '../../common/scoring/rosterCommands'
@@ -18,7 +19,8 @@ import {
 import {
   applyAction,
   atBatUnderWay,
-  upcoming
+  upcoming,
+  withAutomaticOutsTaken
 } from '../../common/scoring/session'
 import { copyGame, type GameState, setupOf } from '../../common/scoring/state'
 import { BASES } from '../field/fieldModel'
@@ -36,7 +38,10 @@ import {
   sentenceDefaults,
   sentenceQuestion,
   settleBetween,
-  stealsByBase
+  standInFields,
+  stealsByBase,
+  withoutStandIn,
+  withoutStandInGuesses
 } from './dictatedCompletion'
 import { advanceReel, beginReel, ReelBuilder } from './dictatedReel'
 import { continueDoublePlay, startDoublePlay, tagBase } from './doublePlay'
@@ -307,11 +312,13 @@ function planInning(
     planInningWaits(state)
   )
     return state
+  const { rules } = rulesOf(session)
   const defense = inningDefense(
-    columnPlan(event.column),
+    columnPlan(event.column, rules),
     1,
     session.liveData.boxscore.teams[event.side],
-    session.gameData.players
+    session.gameData.players,
+    rules
   )
   // The game takes a roster with nobody pitching, to be finished before the
   // next pitch; a column that leaves the mound empty is not applied.
@@ -700,14 +707,18 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       ...(event.readOnly === true ? { readOnly: true } : {}),
       ...(event.keepHistory === true
         ? {
-            past: state.past,
-            // With nothing logged, the game starts as this reset gives it,
-            // not as it stood before a lineup was filled: an Undo to the
-            // start comes back here.
-            checkpoints:
-              resumed.log.length === 0
-                ? checkpointsFor(resumed)
-                : state.checkpoints,
+            ...(event.rulesMoved === true
+              ? {}
+              : {
+                  past: state.past,
+                  // With nothing logged, the game starts as this reset gives
+                  // it, not as it stood before a lineup was filled: an Undo to
+                  // the start comes back here.
+                  checkpoints:
+                    resumed.log.length === 0
+                      ? checkpointsFor(resumed)
+                      : state.checkpoints
+                }),
             ...(state.dictation == null ? {} : { dictation: state.dictation }),
             ...(state.celebration == null
               ? {}
@@ -1169,7 +1180,10 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
   }
   return accepted(state, labels[event.kind], next => {
     if (state.presentationEnabled === true)
-      next.presentation = pitchPresentation(state, event.kind)
+      next.presentation = pitchPresentation(
+        { ...state, session: withAutomaticOutsTaken(state.session) },
+        event.kind
+      )
     act(next, {
       type: 'pitch',
       call: ({ ball: 'B', called: 'C', swing: 'S', foul: 'F' } as const)[
@@ -1564,9 +1578,12 @@ function dictated(
 ): ScoringState {
   const { transcript } = event
   if (event.actions.length === 0) return state
-  // A sentence names fielders by player: a stand-in is only ever tapped.
-  const said = event.actions.filter(namesFieldersById)
-  if (said.length < event.actions.length)
+  // A sentence names fielders by player: a stand-in is only ever tapped, or
+  // given a ball below, which an answer to a question sends back.
+  const sent =
+    event.answered === true ? withoutStandIn(event.actions) : event.actions
+  const said = sent.filter(namesFieldersById)
+  if (said.length < sent.length)
     return {
       ...state,
       dictationQuestion: undefined,
@@ -1595,7 +1612,11 @@ function dictated(
   // What was left to be assumed is filled in, a steal is the runner's on the
   // base before the one taken, and runners who move together go lead runner
   // first, however they were said.
-  const defaults = sentenceDefaults(state.session, said, transcript)
+  const defaults = sentenceDefaults(
+    state.session,
+    withoutStandInGuesses(state.session, said, transcript),
+    transcript
+  )
   // What the third out left out is told the scorer with the sentence, once
   // it is played, however long it waits for a reel or an answer.
   const note =
@@ -1604,9 +1625,13 @@ function dictated(
       : event.note
   const between = settleBetween(
     state.session,
-    leadRunnersFirst(
+    standInFields(
       state.session,
-      stealsByBase(state.session, defaults.actions, transcript)
+      leadRunnersFirst(
+        state.session,
+        stealsByBase(state.session, defaults.actions, transcript)
+      ),
+      transcript
     ),
     transcript
   )
@@ -1628,7 +1653,8 @@ function dictated(
         ...(state.queuedDictation ?? []),
         {
           transcript,
-          actions: [...actions],
+          // Read again when its turn comes, the stand-in's ball with it.
+          actions: withoutStandIn(actions),
           acceptedLineup: event.acceptedLineup,
           ...(note == null ? {} : { note })
         }
@@ -1680,7 +1706,7 @@ function dictated(
       if (
         index > 0 &&
         problem.code === 'notNow' &&
-        /^(Missing pitcher|No players in lineup|Accept the current batting lineup)/.test(
+        /^(Missing pitcher|No players in lineup|Accept the current batting lineup|Select game rule choices)/.test(
           problem.message
         )
       ) {

@@ -9,6 +9,7 @@ import { type TagChoices, tagTargets } from '../../common/eventTags'
 import {
   cleanAction,
   FOLD_VERSION,
+  GAME_RULES_SINCE,
   KEEPS_AT_BAT_SINCE,
   KEEPS_BASES_SINCE,
   keepsAtBat,
@@ -16,14 +17,20 @@ import {
   RUNNER_CHAIN_SINCE,
   type ScoringAction,
   THIRD_OUT_CHOICE_SINCE,
+  usesGameRules,
   usesKeptBases,
   usesOverrideSlots,
   usesRunnerChain
 } from '../../common/scoring/actions'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/scoring/gameRules'
 import { gameRosterEntries } from '../../common/scoring/rosterAvailability'
 import {
   type EventStore,
   sameAction,
+  samePlayAction,
   type SaveChange,
   ScoringSession,
   type SessionLog,
@@ -32,6 +39,7 @@ import {
 import { appearedIn, reconcileRoster } from '../../common/scoring/startingSetup'
 import type { Side } from '../../common/scoring/state'
 import { withNames } from '../../common/scoring/storedNames'
+import { foldsLikeBaseball } from '../../common/servedGameRules'
 import { deviceStorage } from '../platform/deviceStorage'
 import {
   type DefaultLineups,
@@ -95,19 +103,38 @@ export interface HeldOpening {
   partial?: boolean
 }
 
+/**
+ * The context a session opens a game with. Its rules are the game's as the
+ * server served them (`rules`, when given, wins), Baseball for a detail
+ * that carries none, and its starting lineups field the positions they name.
+ */
 function context(
   game: GameDetail,
   away: RosterEntry[],
   home: RosterEntry[],
   defaults: DefaultLineups = {},
-  fillRoster = true
+  fillRoster = true,
+  rules: GameRulesForGame = game.rules ?? BASEBALL_GAME_RULES
 ): Parameters<typeof ScoringSession.open>[2] {
   return {
     gamePk: game.id,
     teams: teamsOf(game),
-    setup: startingSetup(game, away, home, defaults, fillRoster),
-    fenceDistanceFt: game.fenceDistanceFt
+    setup: startingSetup(game, away, home, defaults, fillRoster, rules.rules),
+    fenceDistanceFt: game.fenceDistanceFt,
+    rules
   }
+}
+
+/**
+ * A change as the app posts it: without `rules` when the game it was folded
+ * for carried none (a detail from before Game Rules, or a game the phone
+ * swapped without knowing its other rules), so the server locks the rules it
+ * resolves itself. The app posts only rules the server served.
+ */
+function servedOnly(change: SaveChange, served: boolean): SaveChange {
+  if (served || change.rules === undefined) return change
+  const { rules: _, ...rest } = change
+  return rest
 }
 
 /** How the scoring screen, or Coach Game, opens a game. */
@@ -263,6 +290,8 @@ export interface OlderSaveReads {
   held: () => Promise<StoredGame | undefined>
   /** Its plays as the server holds them now. */
   server: () => Promise<StoredGame>
+  /** The game as the phone holds it, with the rules the server served. */
+  game?: () => Promise<GameDetail | undefined>
 }
 
 /**
@@ -310,7 +339,14 @@ function endsHalfOnChoice(play: unknown): boolean {
   )
 }
 
-/** Whether a stored game uses semantics that the queued save could not read. */
+/**
+ * Whether a stored game uses semantics that the queued save could not read.
+ * A build below fold 9 is held where the game holds an action only fold 9
+ * reads (an own-ball `U` pitch, a hit batter's `inZone`, an illegal pitch, a
+ * rule reason). A game whose rules fold otherwise than Baseball's is held as a
+ * whole (`olderSaveFoldsAlike`), since such a build folds every game as
+ * Baseball.
+ */
 function foldsDiffer(stored: StoredGame, version: number): boolean {
   return [...stored.plays, stored.currentPlay].some(play => {
     if (version < THIRD_OUT_CHOICE_SINCE && endsHalfOnChoice(play)) return true
@@ -329,6 +365,7 @@ function foldsDiffer(stored: StoredGame, version: number): boolean {
       record.actions.some(action => {
         if (version < KEEPS_AT_BAT_SINCE && keepsAtBat(action)) return true
         if (version < KEEPS_BASES_SINCE && usesKeptBases(action)) return true
+        if (version < GAME_RULES_SINCE && usesGameRules(action)) return true
         return version < OVERRIDE_SLOTS_SINCE && usesOverrideSlots(action)
       })
     )
@@ -348,6 +385,8 @@ function foldsDiffer(stored: StoredGame, version: number): boolean {
  * made the third out, so a save it queued in a game that ends a half on one
  * is held too. A build below 8 clears the bases on an override that keeps the
  * runners (`keepBases`), so a save it queued in a game that holds one is held.
+ * A build below 9 folds every game as Baseball, so its save is held in a game
+ * whose rules, as the phone holds them, fold otherwise.
  * In other games the folds agree. A failed
  * read of the server throws.
  */
@@ -357,6 +396,10 @@ export async function olderSaveFoldsAlike(
 ): Promise<boolean> {
   const version = foldVersion ?? 0
   if (version >= FOLD_VERSION) return true
+  if (version < GAME_RULES_SINCE) {
+    const rules = (await reads.game?.())?.rules
+    if (rules != null && !foldsLikeBaseball(rules)) return false
+  }
   const held = await reads.held()
   if (held != null && foldsDiffer(held, version)) return false
   return !foldsDiffer(await reads.server(), version)
@@ -375,12 +418,24 @@ export interface GameReads {
   server: () => Promise<StoredGame>
 }
 
+/** How many actions of the game's log its plays hold. */
+function actionsIn(stored: StoredGame): number {
+  return [...stored.plays, stored.currentPlay].reduce<number>((count, play) => {
+    const actions = (play as { teamStation?: { actions?: unknown } } | null)
+      ?.teamStation?.actions
+    return count + (Array.isArray(actions) ? actions.length : 0)
+  }, 0)
+}
+
 /**
  * The game as this build folds it (`ScoringSession.wholeChange`) once `log`,
  * the whole session log a build kept beside a save it queued, is played on
  * the server's plays: what is sent in place of that save, whose plays an
  * older build folded and may name at other indexes. The server's log has to
  * be where `log` began, action for action; only what follows is played.
+ * It folds with `rules` when given (the rules a game locked, which refused
+ * the save), else the phone's copy of the game's, else Baseball, and the
+ * change carries the rules it folded with, but none when neither gave any.
  *
  * Null when the game or a roster is not there to read, when an action of the
  * log no longer reads, when the server's log no longer plays, is not where
@@ -390,7 +445,8 @@ export interface GameReads {
 export async function rebuildGameEvents(
   gameId: string,
   log: SessionLog,
-  reads: GameReads
+  reads: GameReads,
+  rules?: GameRulesForGame
 ): Promise<SaveChange | null> {
   const actions: ScoringAction[] = []
   for (const raw of log.actions) {
@@ -406,6 +462,18 @@ export async function rebuildGameEvents(
   ])
   if (away == null || home == null) return null
   const served = await reads.server()
+  // Under rules it is given, the log plays at the times it was scored at, as
+  // the scorer's own session played it, so two rebuilds of one log come out
+  // the same (`recoverRules` compares two). It opens where the server's plays
+  // end. Without them it plays now.
+  let at: Date | undefined
+  const playAt = (time: unknown): void => {
+    if (rules == null || typeof time !== 'string') return
+    const next = new Date(time)
+    // Play times run forward, whatever the log says.
+    if (at == null || next > at) at = next
+  }
+  playAt(log.times[actionsIn(served)])
   // Opened as the scoring screen opens it (`ServerScoringSource.open`): a
   // game with records is rebuilt from them, and one with none starts where
   // the scorer's own session did, from the teams' defaults.
@@ -417,8 +485,16 @@ export async function rebuildGameEvents(
       }
     },
     gameId,
-    context(game, away, home, await reads.defaults(game), false),
+    context(
+      game,
+      away,
+      home,
+      await reads.defaults(game),
+      false,
+      rules ?? game.rules ?? BASEBALL_GAME_RULES
+    ),
     {
+      now: () => at ?? new Date(),
       requireCurrentSetup: true,
       reconcileSetup: (setup, state) =>
         reconcileRoster(
@@ -433,20 +509,25 @@ export async function rebuildGameEvents(
   )
   if (server.readOnly) return null
   const base = server.actions
+  // Under rules it is given, a change that landed by itself before the save
+  // that was refused is the log's own, though the server's read of it names
+  // its players and the log does not.
+  const same = rules == null ? sameAction : samePlayAction
   if (
     actions.length < base.length ||
-    base.some((action, i) => !sameAction(action, actions[i]))
+    base.some((action, i) => !same(action, actions[i]))
   )
     return null
   for (let i = base.length; i < actions.length; i++) {
     const time = log.times[i]
+    playAt(time)
     const applied = server.apply(
       actions[i],
       typeof time === 'string' ? { time } : {}
     )
     if (applied.problems.length > 0) return null
   }
-  return server.wholeChange()
+  return servedOnly(server.wholeChange(), (rules ?? game.rules) != null)
 }
 
 /** Scores into the server's copy of the game as it is played. */
@@ -500,6 +581,8 @@ export class ServerScoringSource implements ScoringSource {
     const standIn = new Set(options?.standInSides ?? [])
     let currentGame = game
     let rosters = { away, home }
+    // The teams they are of.
+    let rostersOf = { away: game.awayTeamId, home: game.homeTeamId }
     let first = true
     // The defaults shape only a new game: one with records is rebuilt from
     // them, whatever the defaults say now. As the scoring screen opens,
@@ -536,13 +619,41 @@ export class ServerScoringSource implements ScoringSource {
         const readTeams = async (game: GameDetail): Promise<void> => {
           currentGame = game
           if (held.wanting.length > 0) lateDefaults = askDefaults(client, game)
+          // An answer given with no connection moves the rules, and no pitch
+          // is taken until they are read in. Whoever manages a roster may
+          // have only its full-name copy on the phone, which this read does
+          // not find: a side keeps the roster it has, or goes on standing in.
+          const rulesMoved =
+            JSON.stringify(game.rules ?? BASEBALL_GAME_RULES) !==
+            JSON.stringify(held.context.rules)
+          const fresh: Side[] = []
+          const read = async (
+            side: Side,
+            teamId: string
+          ): Promise<RosterEntry[]> => {
+            try {
+              const roster = await client.roster(teamId)
+              fresh.push(side)
+              return roster
+            } catch (error: unknown) {
+              if (
+                rulesMoved &&
+                teamId === rostersOf[side] &&
+                error instanceof HttpError &&
+                error.code === 'offline'
+              )
+                return rosters[side]
+              throw error
+            }
+          }
           const [away, home] = await Promise.all([
-            client.roster(game.awayTeamId),
-            client.roster(game.homeTeamId)
+            read('away', game.awayTeamId),
+            read('home', game.homeTeamId)
           ])
           rosters = { away, home }
-          // Both rosters are read now: no side stands in any longer.
-          standIn.clear()
+          rostersOf = { away: game.awayTeamId, home: game.homeTeamId }
+          // A side whose roster is read stands in no longer.
+          for (const side of fresh) standIn.delete(side)
         }
         const later = !first
         if (later) await readTeams(await client.game(gameId))
@@ -597,11 +708,28 @@ export class ServerScoringSource implements ScoringSource {
               ? {}
               : await lateDefaults()
             : undefined
-        // Asked again after the wait: the scorer may have acted during it.
-        if (swapped || (read != null && mayFill())) {
-          let wanting: Side[] = []
-          if (read == null) defaults = await defaultsOf(client, currentGame)
-          else {
+        // Or the game's rules are not the ones the session holds (a first
+        // pitch locked others, or another scorer answered first): it folds
+        // with the rules read. While plays of the game wait on this device,
+        // those are the rules they were scored under, whatever the game's
+        // are: played again under others they could come out otherwise.
+        const rules =
+          (await client.scoredRules(gameId)) ??
+          currentGame.rules ??
+          BASEBALL_GAME_RULES
+        const rulesMoved =
+          JSON.stringify(rules) !== JSON.stringify(held.context.rules)
+        // Asked again after the waits: the scorer may have acted during them.
+        const fills = read != null && mayFill()
+        if (swapped || fills || rulesMoved) {
+          // New rules alone leave each side its default, or its wait for one.
+          let { wanting, filled } = held
+          if (swapped || fills) {
+            wanting = []
+            filled = true
+          }
+          if (swapped) defaults = await defaultsOf(client, currentGame)
+          else if (fills) {
             // The same teams: a default nobody answered for this time is
             // still the one last read. One the coach has cleared is none.
             defaults = {
@@ -617,16 +745,17 @@ export class ServerScoringSource implements ScoringSource {
             home: currentGame.homeTeamId,
             away: currentGame.awayTeamId,
             wanting,
-            filled: true,
+            filled,
             context: context(
               currentGame,
               rosters.away,
               rosters.home,
               defaults,
-              false
+              false,
+              rules
             )
           }
-          if (!swapped)
+          if (fills)
             options?.onDefaults?.(defaults, wanting.length > 0, {
               [currentGame.awayTeamId]: rosters.away,
               [currentGame.homeTeamId]: rosters.home
@@ -634,8 +763,26 @@ export class ServerScoringSource implements ScoringSource {
         }
         return { ...stored, context: held.context }
       },
+      contextUnder: rules => {
+        held = {
+          ...held,
+          context: context(
+            currentGame,
+            rosters.away,
+            rosters.home,
+            defaults,
+            false,
+            rules
+          )
+        }
+        return held.context
+      },
       save: async (gameId, change, handoff) =>
-        await client.saveGameEvents(gameId, change, handoff)
+        await client.saveGameEvents(
+          gameId,
+          servedOnly(change, currentGame.rules != null),
+          handoff
+        )
     }
     const session = await ScoringSession.open(store, game.id, held.context, {
       requireCurrentSetup: true,

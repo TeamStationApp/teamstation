@@ -11,6 +11,11 @@ import {
   asGameLineupsResponse,
   type SaveLineupsBody
 } from '../../common/api'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
+import type { StoredGameRules } from '../../common/gameRules/stored'
 import { storedGuests } from '../../common/guests'
 import {
   asPostEventsBody,
@@ -36,12 +41,15 @@ import {
   withVisibleDefaults
 } from '../../common/scoring/startingSetup'
 import {
+  EMPTY_SPOT,
   type GameSetup,
   type GameState,
   POSITIONS,
+  SELF_PITCH_ID,
   setupOf,
   type Side
 } from '../../common/scoring/state'
+import { foldsLikeBaseball } from '../../common/servedGameRules'
 import { teamsOfRow } from '../../common/teamLists'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
@@ -53,6 +61,7 @@ import { hashToken } from '../auth/tokens'
 import { type Database, makeDatabase } from '../db/database'
 import { atBatInProgress } from '../events/atBatInProgress'
 import { postGamePlays, readPlays, RESET_SINCE_READ } from '../events/postPlays'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import { playedForOther } from '../games/guestChecks'
 import { createGuestPlayer } from '../games/guestPlayers'
 import { gameAvailability } from '../games/rosterAvailability'
@@ -322,7 +331,7 @@ describe('the lineup routes (U11)', function () {
         }
       },
       scored,
-      { gamePk: scored, teams: TEAMS, setup }
+      { gamePk: scored, teams: TEAMS, setup, rules: BASEBALL_GAME_RULES }
     )
     guestId = (
       await createGuestPlayer(
@@ -1320,7 +1329,8 @@ describe("saving a side's lineup (U8)", function () {
   async function scoring(
     gameId: string,
     /** The scorer's clock, when not the server's. */
-    now?: () => Date
+    now?: () => Date,
+    rules: GameRulesForGame = BASEBALL_GAME_RULES
   ): Promise<ScoringSession> {
     const database = db!
     return await ScoringSession.open(
@@ -1358,7 +1368,12 @@ describe("saving a side's lineup (U8)", function () {
         }
       },
       gameId,
-      { gamePk: gameId, teams: TEAMS, setup: setup() },
+      {
+        gamePk: gameId,
+        teams: TEAMS,
+        setup: setup(),
+        rules
+      },
       { requireCurrentSetup: true, ...(now == null ? {} : { now }) }
     )
   }
@@ -1511,6 +1526,212 @@ describe("saving a side's lineup (U8)", function () {
     expect(await lineupNotifies(games.fresh)).equals(1)
   })
 
+  it('refuses an empty spot in a save where the rules take no automatic out', async function () {
+    const before = await gameRow(games.fresh)
+    const answer = await save(games.fresh, COACH, {
+      side: 'home',
+      base: '',
+      players: homePlayers.map((user, i) => ({
+        gumboId: user.userId,
+        fullName: `H${SURNAMES[i]}`,
+        jersey: String(i + 1)
+      })),
+      battingOrder: [0, -1, 1, 2],
+      defense: { P: 0 }
+    })
+    expect(answer.status, JSON.stringify(answer.body)).equals(400)
+    expect(JSON.stringify(answer.body)).includes('cannot leave a spot empty')
+    expect(await gameRow(games.fresh)).deep.equals(before)
+  })
+
+  describe('with the hosts pitching to themselves', function () {
+    /** The rules of the league both teams are in. */
+    const leaguePlays = async (
+      rules: StoredGameRules | null
+    ): Promise<void> => {
+      await db!
+        .updateTable('leagues')
+        .set({ game_rules: rules == null ? null : JSON.stringify(rules) })
+        .where('id', '=', 'lea_lineups_reels')
+        .execute()
+    }
+    beforeEach(async () => {
+      await leaguePlays({ set: 'ipride', homeRunLimit: 1 })
+    })
+    after(async () => {
+      await leaguePlays(null)
+    })
+
+    /** A game under softball rules whose scorer has put the team at P. */
+    async function selfPitched(): Promise<string> {
+      const gameId = makeId('game')
+      await db!
+        .insertInto('games')
+        .values({
+          id: gameId,
+          home_team_id: home,
+          away_team_id: away,
+          start_at: new Date()
+        })
+        .execute()
+      const session = await softball(gameId)
+      const held = setupOf(session.state)
+      held.sides.home.defense.P = SELF_PITCH_ID
+      expect(
+        session.apply({
+          type: 'lineup',
+          kind: 'roster',
+          side: 'home',
+          setup: held
+        }).problems
+      ).deep.equals([])
+      await session.flush()
+      expect(session.problem).equals(null)
+      return gameId
+    }
+    async function softball(gameId: string): Promise<ScoringSession> {
+      const rules = await loadGameRules(db!, gameId)
+      expect(foldsLikeBaseball(rules)).equals(false)
+      return await scoring(gameId, undefined, rules)
+    }
+    const pitcher = async (gameId: string): Promise<unknown> =>
+      (await softball(gameId)).state.liveData.boxscore.teams.home.defense.P
+    /** The hosts' side as it stands with its first two batters swapped. */
+    async function swapped(gameId: string): Promise<SaveLineupsBody> {
+      const body = bodyOf((await softball(gameId)).state, 'home')
+      const defense = Object.fromEntries(
+        Object.entries(body.defense).filter(([, index]) => index >= 0)
+      )
+      const [first, second, ...rest] = body.battingOrder
+      return { ...body, defense, battingOrder: [second, first, ...rest] }
+    }
+
+    it('keeps it through a coach’s save that moves a batter, told of it or not', async function () {
+      for (const said of [{ selfPitch: true }, {}]) {
+        const gameId = await selfPitched()
+        const body = await swapped(gameId)
+        const answer = await save(gameId, COACH, { ...body, ...said })
+        expect(answer.status, JSON.stringify(answer.body)).equals(200)
+        const read = asGameLineupsResponse(answer.body)
+        expect(read.home.current?.defense.P).deep.equals({
+          gumboId: null,
+          name: 'Team',
+          jersey: ''
+        })
+        expect(batters(read.home)).deep.equals(
+          body.battingOrder.map(index => body.players[index].gumboId)
+        )
+        expect(await pitcher(gameId)).equals(SELF_PITCH_ID)
+      }
+    })
+
+    it('ends it when the coach clears P or puts a player there', async function () {
+      const cleared = await selfPitched()
+      const none = await save(cleared, COACH, {
+        ...(await swapped(cleared)),
+        selfPitch: false
+      })
+      expect(none.status, JSON.stringify(none.body)).equals(200)
+      expect(await pitcher(cleared)).equals(null)
+      for (const said of [{ selfPitch: false }, {}]) {
+        const replaced = await selfPitched()
+        const body = await swapped(replaced)
+        const answer = await save(replaced, COACH, {
+          ...body,
+          ...said,
+          defense: { ...body.defense, P: 9 }
+        })
+        expect(answer.status, JSON.stringify(answer.body)).equals(200)
+        expect(await pitcher(replaced)).equals(body.players[9].gumboId)
+      }
+    })
+
+    it('refuses it beside a player at P, and under Baseball’s rules, the game’s since included', async function () {
+      const gameId = await selfPitched()
+      const body = await swapped(gameId)
+      const before = await gameRow(gameId)
+      const beside = await save(gameId, COACH, {
+        ...body,
+        defense: { ...body.defense, P: 9 },
+        selfPitch: true
+      })
+      expect(beside.status, JSON.stringify(beside.body)).equals(400)
+      await leaguePlays(null)
+      expect(foldsLikeBaseball(await loadGameRules(db!, gameId))).equals(true)
+      const baseball = await save(gameId, COACH, { ...body, selfPitch: true })
+      expect(baseball.status, JSON.stringify(baseball.body)).equals(400)
+      expect(JSON.stringify(baseball.body)).includes('cannot pitch to itself')
+      const after = await gameRow(gameId)
+      expect(after.pregame).deep.equals(before.pregame)
+      expect(after.lineups_digest).equals(before.lineups_digest)
+      // The game now opens with P empty, and a coach's save says so.
+      const opened = await scoring(gameId)
+      expect(opened.problem).equals(null)
+      expect(opened.state.liveData.boxscore.teams.home.defense.P).equals(null)
+      const saved = await save(gameId, COACH, body)
+      expect(saved.status, JSON.stringify(saved.body)).equals(200)
+      expect(asGameLineupsResponse(saved.body).home.current?.defense.P).equals(
+        null
+      )
+    })
+
+    it('has DJ Game start with the first batter when the spot before him is empty', async function () {
+      const gameId = await selfPitched()
+      const atBat = async (): Promise<ReturnType<typeof asDjGame>['atBat']> =>
+        asDjGame((await ask('GET', `/games/${gameId}/dj`, COACH)).body).atBat
+      const session = await softball(gameId)
+      const held = setupOf(session.state)
+      const [first, second] = held.sides.away.battingOrder
+      expect((await atBat())?.userId).equals(userIdOfGumbo(first))
+      held.sides.away.battingOrder[0] = EMPTY_SPOT
+      expect(
+        session.apply({
+          type: 'lineup',
+          kind: 'roster',
+          side: 'away',
+          setup: held
+        }).problems
+      ).deep.equals([])
+      await session.flush()
+      expect(session.problem).equals(null)
+      expect(await atBat()).deep.include({
+        side: 'away',
+        userId: userIdOfGumbo(second)
+      })
+    })
+
+    it('stores nobody at P as the team’s default, and its next game asks for a pitcher', async function () {
+      try {
+        const gameId = await selfPitched()
+        const session = await softball(gameId)
+        expect(
+          session.apply({ type: 'pitch', call: 'B' }).problems
+        ).deep.equals([])
+        await session.flush()
+        expect(session.problem).equals(null)
+        const stored = asDefaultLineup(
+          (await ask('GET', `/teams/${home}/default-lineup`, COACH)).body
+        )
+        expect(stored.fromGameId).equals(gameId)
+        expect(stored.lineup?.defense.P).equals(null)
+        const next = await startingContext(
+          db!,
+          games.set,
+          { home_team_id: home, away_team_id: away },
+          () => true
+        )
+        expect(next.setup.sides.home.defense.P).equals(null)
+        expect(next.setup.sides.home.defense.C).not.equals(null)
+      } finally {
+        await db!
+          .updateTable('teams')
+          .set({ default_lineup: null })
+          .where('id', 'in', [away, home])
+          .execute()
+      }
+    })
+  })
+
   for (const scope of ['explicit', 'side', 'both'] as const)
     it(`lets an unchanged coach save cancel a deferred change (${scope})`, async function () {
       const gameId = makeId('game')
@@ -1631,9 +1852,7 @@ describe("saving a side's lineup (U8)", function () {
     })
     const reversed: Lineup = {
       batters: [...order].reverse().map(person),
-      defense: Object.fromEntries(
-        POSITIONS.map(position => [position, null])
-      ) as Lineup['defense']
+      defense: Object.fromEntries(POSITIONS.map(position => [position, null]))
     }
     await db!
       .updateTable('teams')
@@ -1715,7 +1934,7 @@ describe("saving a side's lineup (U8)", function () {
             const id = team.defense[position]
             return [position, id == null ? null : personOf(id)]
           })
-        ) as Lineup['defense']
+        )
       }
     }
     const storedAt = new Date().toISOString()
@@ -1834,7 +2053,7 @@ describe("saving a side's lineup (U8)", function () {
             const id = team.defense[position]
             return [position, id == null ? null : personOf(id)]
           })
-        ) as Lineup['defense']
+        )
       }
     }
     const storedAt = new Date().toISOString()
@@ -1954,7 +2173,7 @@ describe("saving a side's lineup (U8)", function () {
           const id = team.defense[position]
           return [position, id == null ? null : personOf(id)]
         })
-      ) as Lineup['defense']
+      )
     }
     await db!
       .updateTable('teams')
@@ -2435,7 +2654,7 @@ describe("saving a side's lineup (U8)", function () {
           const id = team.defense[position]
           return [position, id == null ? null : personOf(id)]
         })
-      ) as Lineup['defense']
+      )
     }
     await db!
       .updateTable('teams')
@@ -2536,7 +2755,7 @@ describe("saving a side's lineup (U8)", function () {
           const id = team.defense[position]
           return [position, id == null ? null : personOf(id)]
         })
-      ) as Lineup['defense']
+      )
     }
     await db!
       .updateTable('teams')
@@ -2629,7 +2848,7 @@ describe("saving a side's lineup (U8)", function () {
           const id = team.defense[position]
           return [position, id == null ? null : personOf(id)]
         })
-      ) as Lineup['defense']
+      )
     }
     await db!
       .updateTable('teams')

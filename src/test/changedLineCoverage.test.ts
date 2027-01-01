@@ -1,7 +1,11 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+import { transform } from 'sucrase'
 
 const {
   changedLines,
@@ -18,6 +22,12 @@ const {
   withoutTypeOnlyLines,
   xccovCounts
 } = require('../../scripts/changed-line-coverage.cjs')
+const {
+  main,
+  mergeCounts,
+  provenCounts,
+  suiteLineCounts
+} = require('../../scripts/changed-line-suite-counts.cjs')
 
 describe('changed executable line coverage gate', function () {
   it('requires source expressions even when a report omits their statements', function () {
@@ -659,6 +669,75 @@ describe('native mapped V8 coverage evidence', () => {
     ).throws('owning-function counter missing')
   })
 
+  it('tells of a line without a counter, and leaves it without one, when asked to', () => {
+    const told: string[] = []
+    const options = {
+      unproven: (file: string, line: number) => told.push(`${file}:${line}`)
+    }
+    const noText = { ...map, sourcesContent: ['first()', null] }
+    expect(
+      mappedV8LineCounts(
+        source,
+        { ...noText, mappings: 'AAAA' },
+        scripts,
+        { '/src/native-a.ts': new Set([1, 2]) },
+        options
+      )
+    ).deep.equals({ '/src/native-a.ts': { 1: 1 } })
+    expect(mappedV8LineCounts(source, map, [], required, options)).deep.equals({
+      '/src/native-a.ts': {},
+      '/src/native-b.ts': {}
+    })
+    expect(told).deep.equals([
+      '/src/native-a.ts:2',
+      '/src/native-a.ts:1',
+      '/src/native-b.ts:1'
+    ])
+  })
+
+  it('asks no counter of a line that only shapes the code beside it', () => {
+    const source = [
+      "'worklet'",
+      'try {', // 2
+      '  a() } catch {', // 3
+      '} finally {',
+      '  b()', // 5
+      '}',
+      'if (c) {', // 7
+      '  d()', // 8
+      '} else {',
+      '  e(`one', // 10
+      '',
+      '  two`)', // 12
+      '}',
+      'export const names = [1', // 14
+      '] as const',
+      'const held = use(', // 16
+      '  () =>',
+      '    c', // 18
+      '      ? () => {',
+      '          d()', // 20
+      '        }',
+      '      : e!', // 22
+      ')!',
+      'const refs = make<', // 24
+      '  string',
+      '>()',
+      'const view = (', // 27
+      '  <Svg.Text', // 28
+      '    size={1}', // 29
+      '  >',
+      '    Some words',
+      '    {c > 1', // 32
+      '      < 2}', // 33
+      '  </Svg.Text>',
+      ')'
+    ].join('\n')
+    expect([...executableLines('view.tsx', source)]).deep.equals([
+      2, 3, 5, 7, 8, 10, 12, 14, 16, 18, 20, 22, 24, 27, 28, 29, 32, 33
+    ])
+  })
+
   it('preserves an unexecuted block range as zero, not its enclosing count', () => {
     const withUncalled = [
       {
@@ -685,6 +764,249 @@ describe('native mapped V8 coverage evidence', () => {
         '/src/native-b.ts'
       ]
     ).deep.equals({ 1: 1 })
+  })
+})
+
+describe('the lines one suite ran', () => {
+  /** A screen: a function between an import and the styles below it. */
+  const screen = [
+    "import { base } from './base'",
+    'export function Screen(open: boolean): number {',
+    '  if (open) {',
+    '    return base + 1',
+    '  } else {',
+    '    return base',
+    '  }',
+    '}',
+    'export const styles = { width: base }'
+  ]
+  const required = { 'src/Screen.ts': [3, 4, 6, 9] }
+
+  function project(files: Record<string, string>): string {
+    const cwd = mkdtempSync(join(tmpdir(), 'suite-counts-'))
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(cwd, path)), { recursive: true })
+      writeFileSync(join(cwd, path), text)
+    }
+    return cwd
+  }
+
+  /**
+   * What esbuild makes of the screen in a suite's bundle, where a module loads
+   * on `require`. Its helpers, the first lines, are left empty.
+   */
+  const code = [
+    ...Array.from({ length: 26 }, () => ''),
+    '// src/base.ts',
+    'var base;',
+    'var init_base = __esm({',
+    '  "src/base.ts"() {',
+    '    base = 1;',
+    '  }',
+    '});',
+    '',
+    '// src/Screen.ts',
+    'var Screen_exports = {};',
+    '__export(Screen_exports, {',
+    '  Screen: () => Screen,',
+    '  styles: () => styles',
+    '});',
+    'function Screen(open) {',
+    '  if (open) {',
+    '    return base + 1;',
+    '  } else {',
+    '    return base;',
+    '  }',
+    '}',
+    'var styles;',
+    'var init_Screen = __esm({',
+    '  "src/Screen.ts"() {',
+    '    init_base();',
+    '    styles = { width: base };',
+    '  }',
+    '});',
+    '',
+    '// src/entry.ts',
+    'init_Screen();',
+    '//# sourceMappingURL=suite.cjs.map'
+  ].join('\n')
+  const map = {
+    version: 3,
+    sources: ['../src/base.ts', '../src/Screen.ts', '../src/entry.ts'],
+    sourcesContent: [
+      'export const base = 1',
+      screen.join('\n'),
+      "require('./Screen')"
+    ],
+    mappings:
+      ';'.repeat(26) +
+      ';AAAA,IAAa;AAAb;AAAA;AAAO,IAAM,OAAO;AAAA;AAAA;;;ACApB;AAAA;AAAA;AAAA;AAAA;AACO,SAAS,OAAO,MAAuB;AAC5C,MAAI,MAAM;AACR,WAAO,OAAO;AAAA,EAChB,OAAO;AACL,WAAO;AAAA,EACT;AACF;AAPA,IAQa;AARb;AAAA;AAAA;AAQO,IAAM,SAAS,EAAE,OAAO,KAAK;AAAA;AAAA;;;ACRpC;',
+    names: []
+  }
+
+  interface Ran {
+    from: string
+    to: string
+    count: number
+  }
+  interface Suite {
+    cwd: string
+    report: (functions: Ran[]) => {
+      result: Array<{
+        url: string
+        functions: Array<{
+          ranges: Array<{
+            startOffset: number
+            endOffset: number
+            count: number
+          }>
+        }>
+      }>
+    }
+  }
+  function bundled(): Suite {
+    const cwd = project({
+      'src/base.ts': 'export const base = 1',
+      'src/Screen.ts': screen.join('\n'),
+      'lib/suite.cjs': code,
+      'lib/suite.cjs.map': JSON.stringify(map)
+    })
+    return {
+      cwd,
+      report: functions => ({
+        result: [
+          {
+            url: pathToFileURL(join(cwd, 'lib/suite.cjs')).href,
+            functions: [{ from: '', to: '', count: 1 }, ...functions].map(
+              ({ from, to, count }) => {
+                const startOffset = code.indexOf(from)
+                const endOffset =
+                  to === ''
+                    ? code.length
+                    : code.indexOf(to, startOffset) + to.length
+                return { ranges: [{ startOffset, endOffset, count }] }
+              }
+            )
+          }
+        ]
+      })
+    }
+  }
+  /** The module body esbuild leaves, its function moved out in front of it. */
+  const body = { from: '"src/Screen.ts"() {', to: '\n  }', count: 1 }
+  const uncalled = { from: 'function Screen(', to: '\n}', count: 0 }
+
+  it('calls a function that only loaded not run, though its module body ran around it', () => {
+    const { cwd, report } = bundled()
+    expect(code.indexOf(uncalled.from)).lessThan(code.indexOf(body.from))
+    const reports = [report([uncalled, body])]
+    const counts = suiteLineCounts({
+      reports,
+      required,
+      bundle: 'lib/suite.cjs',
+      cwd
+    })
+    expect(counts).deep.equals({ 'src/Screen.ts': { 3: 0, 4: 0, 6: 0, 9: 1 } })
+  })
+
+  it('counts a called function, and not the branch it did not take', () => {
+    const { cwd, report } = bundled()
+    const reports = [report([{ ...uncalled, count: 2 }, body])]
+    const taken = code.indexOf('{', code.indexOf('if (open)'))
+    reports[0].result[0].functions[1].ranges.push({
+      startOffset: taken,
+      endOffset: code.indexOf('}', taken) + 1,
+      count: 0
+    })
+    expect(
+      suiteLineCounts({ reports, required, bundle: 'lib/suite.cjs', cwd })
+    ).deep.equals({ 'src/Screen.ts': { 3: 2, 4: 0, 6: 2, 9: 1 } })
+  })
+
+  it('gives no count to a function V8 did not report, instead of its module’s', () => {
+    const { cwd, report } = bundled()
+    const counts = suiteLineCounts({
+      reports: [report([body])],
+      required,
+      bundle: 'lib/suite.cjs',
+      cwd
+    })
+    expect(counts).deep.equals({ 'src/Screen.ts': { 9: 1 } })
+    expect(provenCounts(required, counts)).deep.equals({
+      'src/Screen.ts': { 3: 0, 4: 0, 6: 0, 9: 1 }
+    })
+  })
+
+  it('reads no bundle of other code, and refuses one that left no counters', () => {
+    const { cwd, report } = bundled()
+    writeFileSync(join(cwd, 'src/Screen.ts'), `// Moved.\n${screen.join('\n')}`)
+    const reports = [report([uncalled, body])]
+    const bundle = 'lib/suite.cjs'
+    expect(suiteLineCounts({ reports, required, bundle, cwd })).deep.equals({})
+    expect(() =>
+      suiteLineCounts({ reports: [], required, bundle, cwd })
+    ).throws('No V8 counters')
+  })
+
+  it('reads a file sucrase compiled by itself, and refuses other code under its name', () => {
+    const cwd = project({ 'src/Screen.ts': screen.join('\n') })
+    const path = join(cwd, 'src/Screen.ts')
+    const { code, sourceMap } = transform(screen.join('\n'), {
+      transforms: ['imports', 'typescript'],
+      sourceMapOptions: { compiledFilename: path },
+      filePath: path
+    })
+    const map = Buffer.from(JSON.stringify(sourceMap)).toString('base64')
+    const ran = `${code}\n//# sourceMappingURL=data:application/json;charset=utf-8;base64,${map}`
+    const from = ran.indexOf('function Screen(')
+    const reportOf = (length: number): unknown => ({
+      result: [
+        {
+          url: pathToFileURL(path).href,
+          functions: [
+            { ranges: [{ startOffset: 0, endOffset: length, count: 1 }] },
+            {
+              ranges: [
+                {
+                  startOffset: from,
+                  endOffset: ran.indexOf('\n}', from) + 2,
+                  count: 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    })
+    expect(
+      suiteLineCounts({ reports: [reportOf(ran.length)], required, cwd })
+    ).deep.equals({ 'src/Screen.ts': { 3: 0, 4: 0, 6: 0, 9: 1 } })
+    expect(() =>
+      suiteLineCounts({ reports: [reportOf(ran.length - 1)], required, cwd })
+    ).throws('V8 ran other code')
+  })
+
+  it('reads the files V8 left and writes the counts, as the command does', () => {
+    const { cwd, report } = bundled()
+    for (const [name, text] of Object.entries({
+      'v8/1.json': JSON.stringify(report([uncalled, body])),
+      'v8/2.json': JSON.stringify({ result: [] }),
+      'v8/notes.txt': 'no report',
+      'required.json': JSON.stringify(required)
+    })) {
+      mkdirSync(dirname(join(cwd, name)), { recursive: true })
+      writeFileSync(join(cwd, name), text)
+    }
+    main(['v8', 'required.json', 'counts.json', 'lib/suite.cjs'], cwd)
+    expect(
+      JSON.parse(readFileSync(join(cwd, 'counts.json'), 'utf8'))
+    ).deep.equals({ 'src/Screen.ts': { 3: 0, 4: 0, 6: 0, 9: 1 } })
+  })
+
+  it('merges suites by the most any of them ran, never by an average', () => {
+    expect(
+      mergeCounts({ a: { 1: 0, 2: 3 } }, { a: { 1: 2, 2: 1 }, b: { 1: 0 } })
+    ).deep.equals({ a: { 1: 2, 2: 3 }, b: { 1: 0 } })
   })
 })
 

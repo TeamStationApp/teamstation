@@ -10,9 +10,11 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { pageOf, pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { eventually } from '../../test/testTime'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ManagementCard } from './ManagementCard'
 import { TeamPage } from './TeamPage'
@@ -75,8 +77,14 @@ describe('restored access-aware team presentation', () => {
         detail({ canViewPrivate: true, canManagePeople: allowed })
       api.teamGamesPage = async (_id, query) => pageOfGames([], query)
       api.roster = async () => []
-      api.teamStats = async () => []
-      api.teamPitchingStats = async () => []
+      api.teamStatsTable = async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
+      api.teamPitchingStatsTable = async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
       api.standings = async () => []
       api.follows = async () => []
       let created = ''
@@ -137,8 +145,14 @@ describe('restored access-aware team presentation', () => {
         )
       }
       api.roster = async () => []
-      api.teamStats = async () => []
-      api.teamPitchingStats = async () => []
+      api.teamStatsTable = async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
+      api.teamPitchingStatsTable = async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
       await mount(
         <TeamPage
           client={api}
@@ -155,7 +169,17 @@ describe('restored access-aware team presentation', () => {
       })
       expect(groups).equals(2)
       expect(games).equals(2)
-      expect(document.body.textContent).not.includes('Pending approval')
+      // The badge fades to the next one before its words are gone.
+      await eventually(
+        'the badge gone',
+        async () => {
+          await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 20))
+          })
+          return document.body.textContent ?? ''
+        },
+        words => !words.includes('Pending approval')
+      )
       expect(document.body.textContent).includes(
         refused ? 'Team membership removed' : 'Canceled'
       )
@@ -185,8 +209,14 @@ describe('restored access-aware team presentation', () => {
         return pageOfGames([], query)
       }
       api.roster = async () => []
-      api.teamStats = async () => []
-      api.teamPitchingStats = async () => []
+      api.teamStatsTable = async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
+      api.teamPitchingStatsTable = async () => ({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
       api.invites = async () => ({ canInvite: true, invites: [] })
       let settings = ''
       const view = (id: string): React.ReactElement => (
@@ -238,6 +268,8 @@ describe('restored access-aware team presentation', () => {
       'roster',
       'teamStats',
       'teamPitchingStats',
+      'teamStatsTable',
+      'teamPitchingStatsTable',
       'standings',
       'invites'
     ] as const)
@@ -300,6 +332,8 @@ describe('restored access-aware team presentation', () => {
       for (const method of [
         'teamStats',
         'teamPitchingStats',
+        'teamStatsTable',
+        'teamPitchingStatsTable',
         'invites'
       ] as const)
         api[method] = async () => {
@@ -348,8 +382,14 @@ describe('restored access-aware team presentation', () => {
       return pageOfGames([], query)
     }
     api.roster = async () => []
-    api.teamStats = async () => []
-    api.teamPitchingStats = async () => []
+    api.teamStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
+    api.teamPitchingStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
     api.invites = async () => ({ canInvite: true, invites: [] })
     let settings = ''
     await mount(
@@ -407,8 +447,14 @@ describe('restored access-aware team presentation', () => {
       return pageOfGames([], query)
     }
     api.roster = async () => []
-    api.teamStats = async () => []
-    api.teamPitchingStats = async () => []
+    api.teamStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
+    api.teamPitchingStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
     await mount(
       <TeamPage client={api} id="demo" onOpenGame={() => undefined} />
     )
@@ -445,8 +491,14 @@ describe('restored access-aware team presentation', () => {
       return pageOfGames([], query)
     }
     api.roster = async () => []
-    api.teamStats = async () => []
-    api.teamPitchingStats = async () => []
+    api.teamStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
+    api.teamPitchingStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
     await mount(
       <TeamPage
         client={api}

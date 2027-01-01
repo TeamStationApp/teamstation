@@ -4,18 +4,26 @@ import { PerspectiveCamera } from 'three'
 
 import { asRosterEntry } from '../../common/api'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {
   applyAction as applyStoredAction,
   ScoringSession
 } from '../../common/scoring/session'
-import { copyState, setupOf } from '../../common/scoring/state'
+import {
+  copyState,
+  EMPTY_SPOT,
+  SELF_PITCH_ID,
+  setupOf
+} from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { guestCreator } from '../../test/guestPlayers'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { ipride } from '../../test/softballRules'
 import { projectPlayerLabel } from '../field/playerPresentation'
 import {
   assignDefender,
+  assignSelfPitch,
   battingWarningKey,
   defensiveRosterLabel,
   emptyDefensePlayers,
@@ -170,7 +178,12 @@ describe('current scoring setup', function () {
     const live = await ScoringSession.open(
       store,
       'g1',
-      { gamePk: 'g1', teams: initial.gameData.teams, setup: setupOf(initial) },
+      {
+        gamePk: 'g1',
+        teams: initial.gameData.teams,
+        setup: setupOf(initial),
+        rules: BASEBALL_GAME_RULES
+      },
       { requireCurrentSetup: true }
     )
     expect(setupEditable(initialScoringState(live.state))).equals(false)
@@ -248,11 +261,36 @@ describe('current scoring setup', function () {
       original.liveData.boxscore.teams.home.players
     )
   })
+  it('puts the team at P, which leaves the pitcher on the bench, until a player pitches', function () {
+    const original = game()
+    const before = original.liveData.boxscore.teams.home
+    const { P: pitcher, C: catcher } = before.defense
+    const itself = assignSelfPitch(original)
+    const team = itself.liveData.boxscore.teams.home
+    expect(team.defense).deep.equals({ ...before.defense, P: SELF_PITCH_ID })
+    expect(team.players).deep.equals(before.players)
+    expect(team.battingOrder).deep.equals(before.battingOrder)
+    expect(missingDefense(itself)).deep.equals([])
+    expect(before.defense.P).equals(pitcher)
+    expect(
+      assignDefender(itself, 'P', catcher!).liveData.boxscore.teams.home.defense
+    ).deep.equals({ ...before.defense, P: catcher, C: null })
+  })
   it('formats actual lineup counts, stable acceptance keys and roster names', function () {
-    expect(lineupCountMessage(0)).equals('No players in lineup')
-    expect(lineupCountMessage(1)).equals('Only one player in lineup')
-    expect(lineupCountMessage(8)).equals('Only eight players in lineup')
-    expect(lineupCountMessage(10)).equals('Only 10 players in lineup')
+    const baseball = BASEBALL_GAME_RULES.rules
+    const told = (count: number): string => lineupCountMessage(count, baseball)
+    expect(told(0)).equals('No players in lineup')
+    expect(told(1)).equals('Only one player in lineup')
+    expect(told(8)).equals('Only eight players in lineup')
+    expect(told(10)).equals('Only 10 players in lineup')
+    const softball = ipride()
+    expect(lineupCountMessage(0, softball)).equals('No players in lineup')
+    expect(lineupCountMessage(9, softball)).equals(
+      'Only nine players in lineup. The empty spot is an automatic out.'
+    )
+    expect(lineupCountMessage(8, softball)).equals(
+      'Only eight players in lineup. The 2 empty spots are automatic outs.'
+    )
     const session = game()
     const player = session.gameData.players[1]
     expect(
@@ -483,7 +521,8 @@ describe('current scoring setup', function () {
     const opened = await ScoringSession.open(store, 'g1', {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     })
     expect(missingDefense(opened.state)).deep.equals(['P'])
     const fixed = assignDefender(
@@ -528,7 +567,8 @@ describe('current scoring setup', function () {
     const reopened = await ScoringSession.open(store, 'g1', {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     })
     expect(
       reopened.state.liveData.boxscore.teams.away.battingOrder
@@ -674,6 +714,10 @@ describe('a roster edit saved after a late side was filled', function () {
     const set = game()
     set.liveData.boxscore.teams.away.battingOrder.reverse()
     expect(withSidesFilledSince(set, empty, full)).equals(set)
+    // Set to an empty spot, which holds no player.
+    const spot = withoutAway()
+    spot.liveData.boxscore.teams.away.battingOrder = [EMPTY_SPOT]
+    expect(withSidesFilledSince(spot, empty, full)).equals(spot)
     // Emptied in the edit itself.
     expect(withSidesFilledSince(empty, full, full)).equals(empty)
     // Nothing came.

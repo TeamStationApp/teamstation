@@ -16,15 +16,18 @@ import {
   rateLimited,
   unavailable
 } from '../../common/errors'
-import type {
-  PersonSettings,
-  PlayerSettings
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import {
+  type PersonSettings,
+  playerPositionsFor,
+  type PlayerSettings
 } from '../../common/playerSettings'
 import { userIdOfGumbo } from '../../common/userId'
 import { layOutAll, preferMotion } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { takeTime } from '../../test/realTimings'
 import { endFades, growing, leaving, pageSays } from '../../test/revealTesting'
+import { ipride } from '../../test/softballRules'
 import { steadily } from '../../test/steadyClock'
 import {
   type ManualClock,
@@ -115,6 +118,8 @@ const jordan = asRosterEntry({
   inheritedFrom: null
 })
 
+const BASEBALL = playerPositionsFor(BASEBALL_GAME_RULES.rules)
+
 interface Saved {
   teamId: string | null
   userId: string
@@ -128,6 +133,7 @@ function settingsClient(
 ): TeamStationClient {
   return {
     guardians: async () => [],
+    teamRules: async () => ({ rules: BASEBALL_GAME_RULES.rules }),
     roster: async () => {
       if (roster instanceof Error) throw roster
       return roster
@@ -626,8 +632,145 @@ describe('a player’s settings form', function () {
       bats: jordan.bats,
       throws: jordan.throws
     }
-    expect(changesOf(jordan, draft)).deep.equals({ jersey: null })
-    expect(changesOf({ ...jordan, jersey: null }, draft)).deep.equals({})
+    expect(changesOf(jordan, draft, BASEBALL)).deep.equals({ jersey: null })
+    expect(changesOf({ ...jordan, jersey: null }, draft, BASEBALL)).deep.equals(
+      {}
+    )
+  })
+
+  it('sends back a stored SF the editor does not offer when the positions change', function () {
+    const fielder = { ...jordan, positions: ['P', 'SF'] }
+    const draft = {
+      jersey: fielder.jersey ?? '',
+      positions: ['C' as const],
+      bats: fielder.bats,
+      throws: fielder.throws
+    }
+    expect(changesOf(fielder, draft, BASEBALL)).deep.equals({
+      positions: ['C', 'SF']
+    })
+    expect(
+      changesOf(fielder, { ...draft, positions: ['P' as const] }, BASEBALL)
+    ).deep.equals({})
+  })
+
+  it('reads the team’s rules once beside its roster, and on a ten-fielder team keeps a tapped SF marked and sends it', async function () {
+    const saves: Saved[] = []
+    const asked: string[] = []
+    const client = Object.assign(settingsClient([jordan], saves), {
+      teamRules: async (teamId: string) => {
+        asked.push(teamId)
+        return { rules: ipride({ homeRunLimit: 1 }) }
+      },
+      group: async () => {
+        throw new Error('The tab reads no group')
+      }
+    })
+    await render(
+      <PlayerSettingsTab
+        client={client}
+        teamId="t1"
+        userId={userIdOfGumbo(7)}
+      />
+    )
+    expect(asked).deep.equals(['t1'])
+    expect(checked('Player position SF')).equals(false)
+    await press('Player position SF')
+    expect(checked('Player position SF')).equals(true)
+    await press('Save')
+    expect(saves.map(save => save.settings)).deep.equals([
+      { positions: ['CF', 'SF'] }
+    ])
+  })
+
+  it('waits for the team’s rules before drawing the form, so its positions are first drawn as the team fields them', async function () {
+    let answer: (rules: unknown) => void = () => undefined
+    const client = Object.assign(settingsClient([jordan], []), {
+      teamRules: async () =>
+        await new Promise(resolve => {
+          answer = resolve
+        })
+    })
+    await render(
+      <PlayerSettingsTab
+        client={client}
+        teamId="t1"
+        userId={userIdOfGumbo(7)}
+      />
+    )
+    // The roster is read, the rules not yet: no picker of Baseball's nine.
+    expect(document.querySelector('[aria-label="Player position CF"]')).equals(
+      null
+    )
+    expect(text()).includes('Loading')
+    await act(async () => {
+      answer({ rules: ipride({ homeRunLimit: 1 }) })
+      await delay(10)
+    })
+    expect(checked('Player position CF')).equals(true)
+    expect(
+      document.querySelector('[aria-label="Player position SF"]')
+    ).not.equals(null)
+  })
+
+  it('offers Baseball’s positions with no team or on a failed read', async function () {
+    let asked = 0
+    const failing = Object.assign(settingsClient([jordan], []), {
+      teamRules: async () => {
+        asked++
+        throw new Error('offline')
+      }
+    })
+    await render(
+      <PlayerSettingsTab
+        client={failing}
+        teamId="t1"
+        userId={userIdOfGumbo(7)}
+      />
+    )
+    expect(asked).equals(1)
+    expect(document.querySelector('[aria-label="Player position SF"]')).equals(
+      null
+    )
+    await act(async () => {
+      root?.unmount()
+    })
+    asked = 0
+    await render(
+      <PlayerSettingsTab client={failing} userId={userIdOfGumbo(7)} />
+    )
+    expect(asked).equals(0)
+  })
+
+  it('shows a stored SF on a Baseball team marked and disabled, and sends it back unchanged', async function () {
+    const saves: Saved[] = []
+    const fielder = { ...jordan, positions: ['CF', 'SF'] }
+    await render(
+      <PlayerSettingsTab
+        client={settingsClient([fielder], saves)}
+        teamId="t1"
+        userId={userIdOfGumbo(7)}
+      />
+    )
+    expect(checked('Player position SF')).equals(true)
+    expect(labelled('Player position SF').getAttribute('aria-disabled')).equals(
+      'true'
+    )
+    await press('Player position SF')
+    expect(checked('Player position SF')).equals(true)
+    expect(saveDisabled()).equals(true)
+    await press('Player position P')
+    await press('Save')
+    expect(saves.map(save => save.settings)).deep.equals([
+      { positions: ['P', 'CF', 'SF'] }
+    ])
+    const draft = {
+      jersey: fielder.jersey ?? '',
+      positions: ['CF' as const],
+      bats: fielder.bats,
+      throws: fielder.throws
+    }
+    expect(changesOf(fielder, draft, BASEBALL)).deep.equals({})
   })
 
   it('sets, steps and clears the birth month, keeping a refusal on the screen', async function () {

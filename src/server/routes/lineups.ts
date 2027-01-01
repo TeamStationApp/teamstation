@@ -24,6 +24,7 @@ import {
   unauthorized
 } from '../../common/errors'
 import { asExternalIdAt } from '../../common/externalIds'
+import { isSoftball } from '../../common/gameRules/types'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -34,8 +35,10 @@ import {
   asRosterPlayerBody
 } from '../../common/playerSettings'
 import type { Problem, ScoringAction } from '../../common/scoring/actions'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { addPlayer, pitchThrown } from '../../common/scoring/lineup'
 import {
+  firstBatterOf,
   type Lineup,
   NO_DEFAULT_LINEUP,
   placeholderSidesOf
@@ -57,10 +60,14 @@ import {
 } from '../../common/scoring/session'
 import { startingSetup, teamsOf } from '../../common/scoring/startingSetup'
 import {
+  ALL_POSITIONS,
+  EMPTY_SPOT,
   type GameSetup,
   type GameState,
-  type Position,
-  POSITIONS,
+  isEmptySpot,
+  isSelfPitch,
+  positionsFor,
+  SELF_PITCH_ID,
   setupOf,
   type Side
 } from '../../common/scoring/state'
@@ -93,6 +100,7 @@ import {
   storedLineupsDigest,
   type TeamSideLineups
 } from '../events/teamLineups'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import { ensureExternalGuests } from '../games/externalGuests'
 import { fenceDistanceFor, gameHasPlays } from '../games/fenceDistance'
 import {
@@ -589,7 +597,7 @@ export function lineupRoutes(
         (pregameOnly
           ? {
               side: 'away' as const,
-              gumboId: lineups.away.current?.batters[0]?.gumboId ?? null
+              gumboId: firstBatterOf(lineups.away.current)?.gumboId ?? null
             }
           : null)
       const atBatUser =
@@ -884,7 +892,8 @@ async function saveSide(
  * screen of somebody who `sees` the teams it does opens it: the teams'
  * rosters as they stand, never topped up with made-up players, each arranged
  * as its team's default lineup when he may see that team (as
- * `GET /teams/:teamId/default-lineup` asks), else in roster order.
+ * `GET /teams/:teamId/default-lineup` asks), else in roster order, fielding
+ * the positions the game's rules have.
  */
 export async function startingContext(
   db: Trx,
@@ -903,6 +912,7 @@ export async function startingContext(
     .select(['id', 'name', 'logo_path', 'default_lineup'])
     .where('id', 'in', [game.home_team_id, game.away_team_id])
     .execute()
+  const rules = await loadGameRules(db, gameId)
   const row = (id: string): (typeof rows)[number] | undefined =>
     rows.find(item => item.id === id)
   const teams = {
@@ -944,9 +954,11 @@ export async function startingContext(
             )?.lineup
           : null
       },
-      false
+      false,
+      rules.rules
     ),
-    fenceDistanceFt: await fenceDistanceFor(db, gameId)
+    fenceDistanceFt: await fenceDistanceFor(db, gameId),
+    rules
   }
 }
 
@@ -1033,7 +1045,7 @@ function sideActions(
     const other = setup.sides[side === 'away' ? 'home' : 'away']
     other.players = other.players.filter(held => held !== id)
     other.battingOrder = other.battingOrder.filter(held => held !== id)
-    for (const position of POSITIONS)
+    for (const position of ALL_POSITIONS)
       if (other.defense[position] === id) other.defense[position] = null
   }
   const ids: number[] = []
@@ -1086,13 +1098,22 @@ function sideActions(
     ids.push(id)
   }
   team.players = ids
-  team.battingOrder = body.battingOrder.map(index => ids[index])
+  team.battingOrder = body.battingOrder.map(index =>
+    isEmptySpot(index) ? EMPTY_SPOT : ids[index]
+  )
+  // An older app says nothing of a team that pitches to itself, and its save
+  // leaves one as it is unless it puts somebody at P.
+  const selfPitch =
+    body.selfPitch ?? (body.defense.P == null && isSelfPitch(team.defense.P))
+  if (selfPitch && !isSoftball(rulesOf(state).rules))
+    throw badRequest("A team cannot pitch to itself under this game's rules")
   team.defense = Object.fromEntries(
-    POSITIONS.map(position => {
+    positionsFor(rulesOf(state).rules).map(position => {
       const index = body.defense[position]
       return [position, index == null ? null : ids[index]]
     })
-  ) as Record<Position, number | null>
+  )
+  if (selfPitch) team.defense.P = SELF_PITCH_ID
   const runners = body.runners ?? []
   if (
     held &&
@@ -1157,7 +1178,8 @@ async function djBatters(
         person.gumboId == null ? [] : [person.gumboId]
       )
     )
-    return lineup.batters.map(person => {
+    const batters = lineup.batters.filter(person => person.empty !== true)
+    return batters.map(person => {
       const userId =
         person.gumboId == null ? null : accounts.get(person.gumboId)!
       return {

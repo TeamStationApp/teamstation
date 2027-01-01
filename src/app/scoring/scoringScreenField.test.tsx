@@ -10,12 +10,16 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { tagTargets } from '../../common/eventTags'
+import { rulesForGame } from '../../common/gameRules/forGame'
+import type { SoftballSettings } from '../../common/gameRules/types'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { storedRecordOf } from '../../common/scoring/gumbo'
 import { baseIds, freshGame, overrideOf } from '../../common/scoring/rules'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
-import { setupOf } from '../../common/scoring/state'
+import { EMPTY_SPOT, SELF_PITCH_ID, setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { fadeDone } from '../../test/drawnFade'
 import { pass, untilGone } from '../../test/easedIn'
 import { propsOf } from '../../test/fiberProps'
 import { stubFieldInsets } from '../../test/fieldInsetsStub'
@@ -28,6 +32,7 @@ import {
 import { leaveRosters } from '../../test/rosterSheet'
 import { F } from '../../test/scoringGames'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import { ipride, softballGame } from '../../test/softballRules'
 import { steadily } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
 import { ENTER_MS } from '../components/stateMotion'
@@ -38,6 +43,8 @@ import type {
   FieldCanvasProps,
   FieldPlacement
 } from '../field/fieldTypes'
+import type { CachingClient } from '../sync/cachingClient'
+import type { OutboxNotice } from '../sync/outbox'
 import { localTagRevision } from '../sync/tagRevisions'
 import { ThemeProvider } from '../theme/ThemeContext'
 import webMusic from '../walkup/walkUpMusic'
@@ -54,7 +61,7 @@ import {
   memoryStore,
   type ScoringSource
 } from './scoringSource'
-import { POSITIONS } from './scoringTypes'
+import { POSITIONS, type ScoringSessionState } from './scoringTypes'
 import { TagBaseLabels } from './TagBaseLabels'
 
 type Props = Parameters<typeof BaseballScreen>[0]
@@ -173,6 +180,15 @@ async function step(run: () => void): Promise<void> {
     run()
   })
 }
+/**
+ * Waits out the notice bar's way out, and its words' cross-fade, both run on
+ * Reanimated's clock, which `fadeDone` does not end.
+ */
+async function noticeLeft(): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 400))
+  })
+}
 
 function placement(entityId: string): FieldPlacement {
   const event: FieldPlacement = {
@@ -195,7 +211,9 @@ async function mount(
     away: scoringRoster(1),
     home: scoringRoster(10)
   },
-  extra: Partial<ScreenProps> = {}
+  extra: Partial<ScreenProps> = {},
+  /** Changes the client before the screen opens with it. */
+  prepare?: (client: CachingClient) => void
 ): Promise<(changed: Partial<ScreenProps>) => Promise<void>> {
   HTMLCanvasElement.prototype.getContext = (() => null) as typeof getContext
   const client = testCachingClient()
@@ -205,6 +223,7 @@ async function mount(
     mintedRosterEntry(player)
   client.createRosterPlayer = async (_teamId, player) =>
     mintedRosterEntry(player)
+  prepare?.(client)
   const node = document.createElement('div')
   document.body.appendChild(node)
   container = node
@@ -939,7 +958,8 @@ describe('scoring screen field wiring', function () {
         {
           gamePk: 'g1',
           teams: initial.gameData.teams,
-          setup: setupOf(initial)
+          setup: setupOf(initial),
+          rules: BASEBALL_GAME_RULES
         },
         { requireCurrentSetup: true }
       )
@@ -1537,7 +1557,8 @@ describe('scoring screen field wiring', function () {
         const reopened = await ScoringSession.open(store, 'g1', {
           gamePk: 'g1',
           teams: initial.gameData.teams,
-          setup: setupOf(initial)
+          setup: setupOf(initial),
+          rules: BASEBALL_GAME_RULES
         })
         expect(reopened.state.gameData.players[id]).deep.equals(savedPlayer)
       })
@@ -1579,12 +1600,19 @@ describe('scoring screen field wiring', function () {
       const context = {
         gamePk: 'g1',
         teams: initial.gameData.teams,
-        setup: setupOf(initial)
+        setup: setupOf(initial),
+        rules: BASEBALL_GAME_RULES
       }
       const legacy = ScoringSession.start(
         store,
         'g1',
-        freshGame('g1', initial.gameData.teams, setupOf(initial))
+        freshGame(
+          'g1',
+          initial.gameData.teams,
+          setupOf(initial),
+          undefined,
+          BASEBALL_GAME_RULES
+        )
       )
       for (const action of [
         { type: 'gameFlow', kind: 'placeRunner', runner: 2, base: '1B' },
@@ -1661,7 +1689,8 @@ describe('scoring screen field wiring', function () {
       const context = {
         gamePk: 'g1',
         teams: initial.gameData.teams,
-        setup: setupOf(initial)
+        setup: setupOf(initial),
+        rules: BASEBALL_GAME_RULES
       }
       const original = ScoringSession.start(store, 'g1', initial, {
         requireCurrentSetup: true
@@ -1774,7 +1803,8 @@ describe('scoring screen field wiring', function () {
     const reopened = await ScoringSession.open(store, 'g1', {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     })
     expect(reopened.state.liveData.plays.allPlays).has.length(3)
     expect(reopened.state.liveData.linescore.balls).equals(0)
@@ -1785,7 +1815,13 @@ describe('scoring screen field wiring', function () {
       if (problem === 'partial')
         initial.liveData.boxscore.teams.away.battingOrder.pop()
       else initial.liveData.boxscore.teams.home.defense.P = null
-      const game = freshGame('g1', initial.gameData.teams, setupOf(initial))
+      const game = freshGame(
+        'g1',
+        initial.gameData.teams,
+        setupOf(initial),
+        undefined,
+        BASEBALL_GAME_RULES
+      )
       game.liveData.linescore.offense.first = {
         id: 2,
         fullName: game.gameData.players[2].fullName
@@ -1807,7 +1843,8 @@ describe('scoring screen field wiring', function () {
     const context = {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     }
     const legacy = ScoringSession.start(store, 'g1', initial)
     const ball: ScoringAction = {
@@ -1867,7 +1904,8 @@ describe('scoring screen field wiring', function () {
     const context = {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     }
     const live = await ScoringSession.open(store, 'g1', context, {
       requireCurrentSetup: true
@@ -1896,7 +1934,8 @@ describe('scoring screen field wiring', function () {
     const context = {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     }
     const first = await ScoringSession.open(store, 'g1', context)
     const peer = await ScoringSession.open(store, 'g1', context)
@@ -1946,12 +1985,15 @@ describe('scoring screen field wiring', function () {
       const prepared = freshGame(
         initial.gamePk,
         initial.gameData.teams,
-        setupOf(initial)
+        setupOf(initial),
+        undefined,
+        BASEBALL_GAME_RULES
       )
       const context = {
         gamePk: 'g1',
         teams: prepared.gameData.teams,
-        setup: setupOf(prepared)
+        setup: setupOf(prepared),
+        rules: BASEBALL_GAME_RULES
       }
       const store = memoryStore()
       const first = await ScoringSession.open(store, 'g1', context)
@@ -2037,7 +2079,8 @@ describe('scoring screen field wiring', function () {
     const context = {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     }
     const store = memoryStore()
     const first = await ScoringSession.open(store, 'g1', context)
@@ -3239,7 +3282,13 @@ describe('scoring screen field wiring', function () {
   it('plays a ball to an empty position with a nameless stand-in, then shows the plate again (U14)', async function () {
     const initial = scoringSession(gameFixture)
     initial.liveData.boxscore.teams.home.defense.SS = null
-    const game = freshGame('g1', initial.gameData.teams, setupOf(initial))
+    const game = freshGame(
+      'g1',
+      initial.gameData.teams,
+      setupOf(initial),
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     const live = ScoringSession.start(memoryStore(), 'g1', game, {
       requireCurrentSetup: true
     })
@@ -3415,6 +3464,69 @@ describe('scoring screen field wiring', function () {
     })
     expect(props().summary).to.be.a('string')
   })
+  it('never offers a Baseball game a team that pitches to itself', async function () {
+    await mount()
+    const pitcher = field().players.find(player => player.label === 'P')!
+    await step(() => field().onPlayerTap?.(pitcher.id))
+    expect(document.querySelector('[aria-label^="Assign P "]')).not.equals(null)
+    expect(
+      document.querySelector('[aria-label^="Team pitches to itself"]')
+    ).equals(null)
+  })
+  it('puts the team at P from the field, shows it chosen, and gives P back to a player', async function () {
+    const session = scoringSession(gameFixture)
+    const softball = freshGame(
+      session.gamePk,
+      session.gameData.teams,
+      setupOf(session),
+      undefined,
+      softballGame({ homeRunLimit: 1, fielders: 9 })
+    )
+    const live = ScoringSession.start(memoryStore(), 'g1', softball)
+    await mount({ open: async () => live })
+    const pitcher = (): number | null | undefined =>
+      live.state.liveData.boxscore.teams.home.defense.P
+    const before = pitcher()!
+    const card =
+      '[aria-label^="Team pitches to itself"]:not([aria-hidden="true"] *)'
+    const click = async (selector: string): Promise<void> => {
+      await step(() => {
+        document.querySelector<HTMLElement>(selector)!.click()
+      })
+      await untilGone('Defensive roster')
+    }
+    const tapOn = async (label: string): Promise<void> => {
+      const shown = field().players.find(player => player.label === label)!
+      await step(() => field().onPlayerTap?.(shown.id))
+    }
+    await tapOn('C')
+    expect(document.querySelector(card)).equals(null)
+    await step(() => {
+      document.querySelector<HTMLElement>('[aria-label="Cancel"]')!.click()
+    })
+    await untilGone('Defensive roster')
+    await tapOn('P')
+    await click(card)
+    expect(pitcher()).equals(SELF_PITCH_ID)
+    expect(props().canPitch).equals(true)
+    expect(props().accessibilitySummary).includes('Pitcher Team')
+    // The square on the field opens the sheet again, the card chosen.
+    await tapOn('P')
+    expect(document.querySelector(card)!.getAttribute('aria-selected')).equals(
+      'true'
+    )
+    const length = live.actions.length
+    await click(card)
+    expect(live.actions).has.length(length)
+    await tapOn('P')
+    await click(
+      `[aria-label^="Assign P "][aria-label*="${
+        session.gameData.players[before].jersey
+      } "]`
+    )
+    expect(pitcher()).equals(before)
+    expect(props().accessibilitySummary).not.includes('Pitcher Team')
+  })
   it('assigns current defense from the field, reuses placeholder quantity and dismisses complete warnings', async function () {
     const session = scoringSession(gameFixture)
     const home = session.liveData.boxscore.teams.home
@@ -3424,7 +3536,9 @@ describe('scoring screen field wiring', function () {
     const prepared = freshGame(
       session.gamePk,
       session.gameData.teams,
-      setupOf(session)
+      setupOf(session),
+      undefined,
+      BASEBALL_GAME_RULES
     )
     await mount({
       open: async () => ScoringSession.start(memoryStore(), 'g1', prepared)
@@ -3523,7 +3637,9 @@ describe('scoring screen field wiring', function () {
         const prepared = freshGame(
           session.gamePk,
           session.gameData.teams,
-          setupOf(session)
+          setupOf(session),
+          undefined,
+          BASEBALL_GAME_RULES
         )
         const phone: WalkUpMusic = {
           ...webMusic,
@@ -3743,7 +3859,8 @@ describe('scoring screen field wiring', function () {
             {
               gamePk: 'g1',
               teams: initial.gameData.teams,
-              setup: setupOf(initial)
+              setup: setupOf(initial),
+              rules: BASEBALL_GAME_RULES
             },
             { requireCurrentSetup: true }
           )
@@ -3802,7 +3919,8 @@ describe('scoring screen field wiring', function () {
       const reopened = await ScoringSession.open(store, 'g1', {
         gamePk: 'g1',
         teams: initial.gameData.teams,
-        setup: setupOf(initial)
+        setup: setupOf(initial),
+        rules: BASEBALL_GAME_RULES
       })
       expect(reopened.state.liveData.boxscore.teams.home.players).has.length(13)
       expect(
@@ -3848,7 +3966,8 @@ describe('scoring screen field wiring', function () {
     const live = await ScoringSession.open(store, 'g1', {
       gamePk: 'g1',
       teams: initial.gameData.teams,
-      setup: setupOf(initial)
+      setup: setupOf(initial),
+      rules: BASEBALL_GAME_RULES
     })
     await mount({ persistent: true, open: async () => live })
     fail = true
@@ -3920,7 +4039,8 @@ describe('scoring screen field wiring', function () {
       const context = {
         gamePk: 'g1',
         teams: initial.gameData.teams,
-        setup: setupOf(initial)
+        setup: setupOf(initial),
+        rules: BASEBALL_GAME_RULES
       }
       const store = memoryStore()
       const live = await ScoringSession.open(store, 'g1', context)
@@ -3962,7 +4082,9 @@ describe('scoring screen field wiring', function () {
     const prepared = freshGame(
       session.gamePk,
       session.gameData.teams,
-      setupOf(session)
+      setupOf(session),
+      undefined,
+      BASEBALL_GAME_RULES
     )
     await mount({
       open: async () => ScoringSession.start(memoryStore(), 'g1', prepared)
@@ -4419,5 +4541,273 @@ describe('a field kept under the screens that take it', function () {
       )
     })
     expect(canvases(host)).length(0)
+  })
+})
+
+describe('a game’s length on the scoring screen', function () {
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    HTMLCanvasElement.prototype.getContext = getContext
+    container?.remove()
+    container = undefined
+  })
+  const press = async (label: string): Promise<void> => {
+    const control = Array.from(
+      document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)
+    ).at(-1)
+    expect(control, label).not.equals(undefined)
+    await step(() => {
+      control!.click()
+    })
+    await fadeDone()
+  }
+  const text = (): string => document.body.textContent ?? ''
+  /** An iPride game at the start of the top of an inning. */
+  const open = async (
+    inning: number,
+    [away, home]: [number, number],
+    change: Partial<SoftballSettings> = {},
+    outs = 0,
+    begin: {
+      prepare?: (session: ScoringSessionState) => void
+      play?: ScoringAction[]
+    } = {}
+  ): Promise<ScoringSession> => {
+    const session = scoringSession(gameFixture)
+    // The fixture's nine bat, a full lineup unless `change` asks for more.
+    const rules = { ...ipride({ homeRunLimit: 1, fielders: 9 }), ...change }
+    session.gameData.rules = rulesForGame({
+      homeRules: rules,
+      awayRules: rules
+    })
+    const line = session.liveData.linescore
+    line.currentInning = inning
+    line.outs = outs
+    line.teams.away.runs = away
+    line.teams.home.runs = home
+    session.liveData.plays.currentPlay!.about.inning = inning
+    begin.prepare?.(session)
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    for (const action of begin.play ?? [])
+      expect(live.apply(action).problems).deep.equals([])
+    await mount({ open: async () => live })
+    return live
+  }
+
+  it('accepts a short lineup with its empty spot', async function () {
+    const live = await open(1, [0, 0], { fielders: 10 })
+    expect(props().setupToast?.message).equals(
+      'Only nine players in lineup. The empty spot is an automatic out.'
+    )
+    expect(props().canPitch).equals(false)
+    await step(() => props().setupToast?.onAcceptLineup?.())
+    expect(live.state.liveData.boxscore.teams.away.battingOrder).deep.equals([
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      EMPTY_SPOT
+    ])
+    expect(props().canPitch).equals(true)
+  })
+
+  it('says the out an empty spot takes until it is tapped, and again after an Undo', async function () {
+    const strikeOut: ScoringAction[] = [
+      { type: 'pitch', call: 'C' },
+      { type: 'pitch', call: 'C' }
+    ]
+    const endHalf: ScoringAction = { type: 'gameFlow', kind: 'endHalf' }
+    // Eight have struck out: the ninth is up, with nobody on or out.
+    const live = await open(1, [0, 0], { fielders: 10 }, 0, {
+      prepare: session => {
+        session.liveData.boxscore.teams.away.battingOrder.push(EMPTY_SPOT)
+      },
+      play: [
+        { type: 'pitch', call: 'C' },
+        ...strikeOut,
+        ...strikeOut,
+        ...strikeOut,
+        endHalf,
+        ...strikeOut,
+        ...strikeOut,
+        ...strikeOut,
+        endHalf,
+        ...strikeOut,
+        ...strikeOut,
+        endHalf,
+        endHalf
+      ]
+    })
+    const line = (): ScoringSessionState['liveData']['linescore'] =>
+      live.state.liveData.linescore
+    expect([line().offense.batter?.id, line().outs]).deep.equals([9, 0])
+    const strike = async (): Promise<void> => {
+      await press('Called Strike')
+      await settle()
+    }
+    const NOTICE = 'Empty spot — automatic out. 2 outs.'
+    await strike()
+    await strike()
+    expect([line().offense.batter?.id, line().outs]).deep.equals([1, 2])
+    expect(text()).includes(NOTICE)
+
+    // Undo takes the out back with the strikeout, and it is said again.
+    await step(() => {
+      props().onUndo()
+    })
+    await settle()
+    await fadeDone()
+    await noticeLeft()
+    expect([line().offense.batter?.id, line().outs]).deep.equals([9, 0])
+    expect(text()).not.includes('Empty spot')
+    await strike()
+    expect(text()).includes(NOTICE)
+
+    // It stays through the next batter's pitch.
+    await strike()
+    expect(text()).includes(NOTICE)
+    await press(`${NOTICE} Dismiss`)
+    await noticeLeft()
+    expect(text()).not.includes('Empty spot')
+  })
+
+  it('lets a rule notice leave by itself after five seconds, then says who was told of an add its full time', async function () {
+    this.timeout(40000)
+    const wait = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+    const TOLD = 'Mookie B was added. Their guardians were notified.'
+    const told = new Set<(notice: OutboxNotice) => void>()
+    // The spot after the batter up is empty: his strikeout brings its out.
+    const session = scoringSession(gameFixture)
+    const rules = ipride({ homeRunLimit: 1, fielders: 9 })
+    session.gameData.rules = rulesForGame({
+      homeRules: rules,
+      awayRules: rules
+    })
+    const { battingIndex, battingOrder } = session.liveData.boxscore.teams.away
+    battingOrder[(battingIndex + 1) % battingOrder.length] = EMPTY_SPOT
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    await mount({ open: async () => live }, undefined, {}, client => {
+      client.subscribeOutboxNotices = listener => {
+        told.add(listener)
+        return () => {
+          told.delete(listener)
+        }
+      }
+    })
+    for (let strike = 0; strike < 3; strike++) {
+      await press('Called Strike')
+      await settle()
+    }
+    expect(text()).includes('Empty spot — automatic out. 2 outs.')
+    // The add lands while the rule's notice stands.
+    await act(async () => {
+      for (const listener of [...told])
+        listener({ teamId: 'home', message: TOLD, added: true })
+    })
+    await wait(3500)
+    expect(text(), 'still up').includes('Empty spot — automatic out. 2 outs.')
+    expect(text()).not.includes(TOLD)
+    await wait(1500)
+    await noticeLeft()
+    await wait(500)
+    expect(text(), 'gone by itself').not.includes('Empty spot')
+    expect(text(), 'after it').includes(TOLD)
+    // Its full time: still up near the end of its 8 s.
+    await wait(6500)
+    expect(text(), 'standing').includes(TOLD)
+    await wait(1500)
+    await noticeLeft()
+    expect(text(), 'gone after its time').not.includes(TOLD)
+  })
+})
+
+describe('a home run under a home-run limit on the scoring screen', function () {
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    HTMLCanvasElement.prototype.getContext = getContext
+    container?.remove()
+    container = undefined
+  })
+  const press = async (label: string): Promise<void> => {
+    const control = Array.from(
+      document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)
+    ).at(-1)
+    expect(control, label).not.equals(undefined)
+    await step(() => {
+      control!.click()
+    })
+  }
+  const text = (): string => document.body.textContent ?? ''
+  /** Home Run from Swing in Play, its landing dropped over the fence. */
+  const overTheFence = async (): Promise<void> => {
+    await press('Swing in Play')
+    await press('Home Run')
+    await step(() =>
+      field().onLandingAccepted?.(
+        { target: { x: 0, z: -129 }, angle: 45, landingHeight: 7.75 },
+        field().interaction!.generation
+      )
+    )
+  }
+
+  it('takes the out past the limit at once, and says so until it is tapped', async function () {
+    const session = scoringSession(gameFixture)
+    session.gameData.rules = softballGame({
+      homeRunLimit: 0,
+      overLimit: 'out',
+      fielders: 9
+    })
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    const render = await mount({ open: async () => live })
+    await overTheFence()
+    expect(document.querySelector('[role="radio"]')).equals(null)
+    await step(() =>
+      field().onTrajectoryAccepted?.(45, field().interaction!.generation)
+    )
+    await settle()
+    if (live.state.liveData.plays.allPlays.length === 0)
+      await press('Finish at-bat')
+    expect(live.state.liveData.plays.allPlays.at(-1)?.result.eventType).equals(
+      'ts_hr_over_limit'
+    )
+    expect(text()).includes('Over the home-run limit — batter out.')
+    await press('Over the home-run limit — batter out. Dismiss')
+    // It fades away where it stands (Reduce Motion, as here), then is gone.
+    await fadeDone()
+    await noticeLeft()
+    expect(text()).not.includes('Over the home-run limit')
+    // Put away, it stays away across a redraw.
+    await render({})
+    expect(text()).not.includes('Over the home-run limit')
+  })
+
+  it('leaves a rule notice from before the screen opened unsaid', async function () {
+    const session = scoringSession(gameFixture)
+    session.liveData.plays.allPlays.push({
+      ...session.liveData.plays.currentPlay!,
+      about: { ...session.liveData.plays.currentPlay!.about, atBatIndex: 99 },
+      result: {
+        ...session.liveData.plays.currentPlay!.result,
+        eventType: 'ts_hr_over_limit'
+      }
+    })
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    await mount({ open: async () => live })
+    expect(text()).not.includes('Over the home-run limit')
   })
 })

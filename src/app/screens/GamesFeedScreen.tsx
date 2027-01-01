@@ -62,6 +62,7 @@ import {
   clock,
   matchupLines,
   matchupTitle,
+  officialStatus,
   shortDate,
   shortDateNoWeekday,
   shortTime
@@ -474,6 +475,7 @@ const GameCardRow = memo(function GameCardRow(props: {
             pendingApproval={game.pendingApproval}
             cancellationReason={game.cancellationReason}
             withdrawnByTeamName={game.withdrawnByTeamName}
+            officialResult={game.officialResult}
             onPress={
               options == null
                 ? undefined
@@ -509,9 +511,11 @@ const GameCardRow = memo(function GameCardRow(props: {
                     ? OFFLINE_UNPLAYABLE
                     : game.isLive
                       ? 'live'
-                      : game.awayScore == null
-                        ? undefined
-                        : `${game.awayScore}–${game.homeScore}`
+                      : game.status === 'final' && game.officialResult != null
+                        ? officialStatus(game.officialResult)
+                        : game.awayScore == null
+                          ? undefined
+                          : `${game.awayScore}–${game.homeScore}`
             }
             badgeTone={
               game.isLive && !game.pendingApproval && !unplayable

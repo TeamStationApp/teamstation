@@ -4,6 +4,10 @@ import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
 import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
+import {
   asPostEventsBody,
   type CurrentPlay,
   type GumboPlay
@@ -14,7 +18,7 @@ import { currentDocumentOf } from '../../common/scoring/document'
 import { freshGame } from '../../common/scoring/lineup'
 import { reconcileRoster } from '../../common/scoring/rosterAvailability'
 import { ScoringSession } from '../../common/scoring/session'
-import { setupOf } from '../../common/scoring/state'
+import { SELF_PITCH_ID, setupOf } from '../../common/scoring/state'
 import { teamsOfRow } from '../../common/teamLists'
 import type { Unrostered } from '../../common/unroster'
 import { storedUnrostered } from '../../common/unroster'
@@ -31,6 +35,7 @@ import { type Database, makeDatabase } from '../db/database'
 import { atBatOf } from '../events/atBatInProgress'
 import { postGamePlays, readPlays } from '../events/postPlays'
 import { lineupsAnswer, storedLineupsDigest } from '../events/teamLineups'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import { createGuestPlayer } from './guestPlayers'
 import { gameAvailability } from './rosterAvailability'
 import { reconcileUnbegunLineup, setRostered } from './unroster'
@@ -83,6 +88,7 @@ describe('atomic game availability', function () {
         [
           'gam_empty',
           'gam_saved',
+          'gam_self_pitch',
           'gam_pending',
           'gam_walk',
           'gam_hbp',
@@ -188,7 +194,10 @@ describe('atomic game availability', function () {
     }
     expect(failure).property('code', code)
   }
-  const open = async (id: string): Promise<ScoringSession> =>
+  const open = async (
+    id: string,
+    rules: GameRulesForGame = BASEBALL_GAME_RULES
+  ): Promise<ScoringSession> =>
     await ScoringSession.open(
       {
         load: async () => {
@@ -209,7 +218,8 @@ describe('atomic game availability', function () {
       {
         gamePk: id,
         teams: fixture().gameData.teams,
-        setup: setupOf(fixture())
+        setup: setupOf(fixture()),
+        rules
       },
       { setTimer: () => null, clearTimer: () => undefined }
     )
@@ -265,7 +275,13 @@ describe('atomic game availability', function () {
       availability.guestPlayers,
       availability.unrostered
     )
-    const refreshed = freshGame(id, teams, setup)
+    const refreshed = freshGame(
+      id,
+      teams,
+      setup,
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     const newState = score(refreshed, { type: 'pitch', call: 'B' })
     const currentPlay = currentDocumentOf(
       newState,
@@ -503,6 +519,54 @@ describe('atomic game availability', function () {
     expect(
       (await open('gam_saved')).state.liveData.boxscore.teams.away.battingOrder
     ).deep.equals(returned.battingOrder)
+  })
+  it('leaves a team pitching to itself at P when a player is switched off before the first pitch', async () => {
+    const hosts = db
+      .selectFrom('games')
+      .select('home_team_id')
+      .where('id', '=', 'gam_self_pitch')
+    await db
+      .updateTable('teams')
+      .set({ game_rules: JSON.stringify({ set: 'ipride' }) })
+      .where('id', '=', hosts)
+      .execute()
+    const rules = await loadGameRules(db, 'gam_self_pitch')
+    const initial = fixture()
+    initial.gameData.rules = rules
+    const setup = setupOf(initial)
+    setup.sides.away.defense.P = SELF_PITCH_ID
+    await db
+      .updateTable('games')
+      .set({
+        currentPlay: currentDocumentOf(
+          initial,
+          initial.liveData.plays.currentPlay,
+          { setupBefore: setup, actions: [] }
+        )
+      })
+      .where('id', '=', 'gam_self_pitch')
+      .execute()
+    const away = async (): Promise<{
+      players: number[]
+      P: number | null | undefined
+      C: number | null | undefined
+    }> => {
+      const { players, defense } = (await open('gam_self_pitch', rules)).state
+        .liveData.boxscore.teams.away
+      return { players, P: defense.P, C: defense.C }
+    }
+    const before = await away()
+    expect(before.P).equals(SELF_PITCH_ID)
+    // The catcher is left out: his place empties, and the team still pitches.
+    await toggle('gam_self_pitch', before.C!, false)
+    const after = await away()
+    expect(after.players).not.includes(before.C)
+    expect(after).include({ P: SELF_PITCH_ID, C: null })
+    await db
+      .updateTable('teams')
+      .set({ game_rules: null })
+      .where('id', '=', hosts)
+      .execute()
   })
   it('rolls the switch and setup back while a play needs its result', async () => {
     const action = {

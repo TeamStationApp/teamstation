@@ -11,6 +11,7 @@ import { eventTypeName } from '../gumboEventTypes'
 import { type CurrentPlay, type GumboPlay, isRealPlay } from '../gumboPlay'
 import {
   cleanAction,
+  HOME_RUN_KINDS,
   keepsAtBat,
   type Problem,
   type ScoringAction
@@ -24,20 +25,23 @@ import {
   PlayFolder,
   type PlayStamp
 } from './document'
+import type { GameRulesForGame } from './gameRules'
 import { upgradeRecord } from './legacyRecord'
 import {
   freshGame,
   ordinal,
   refOf,
+  resetCount,
   startAppearance,
   updateDefense
 } from './lineup'
+import type { HomeRunKind } from './park'
 import { choiceOpen } from './rules'
 import {
   asGamePlay,
   asGameSetup,
   copyGame,
-  copyState,
+  copyGameState,
   type GamePlay,
   type GameSetup,
   type GameState,
@@ -228,12 +232,64 @@ export function foldFinal(state: GameState, stamp: PlayStamp): GumboPlay {
   return finalDocumentOf(state, stamp)
 }
 
+const isAutomaticOut = (play: GamePlay): boolean =>
+  play.result.eventType === 'ts_automatic_out'
+
 /** One play's share of the log: the setup it started from and its actions. */
 export interface Segment {
   liveScoring?: true
   setupBefore: GameSetup
   actions: ScoringAction[]
   startTime?: string | null
+}
+
+/** A completed play with its share of the log. */
+export interface SegmentedPlay {
+  play: GamePlay
+  segment: Segment
+}
+
+/**
+ * `completed` once an action has landed: with the plays it finished, or
+ * without the automatic outs End Game took back, whose actions go to the
+ * ending.
+ */
+export function segmentsAfter(
+  completed: readonly SegmentedPlay[],
+  before: GameState,
+  action: ScoringAction,
+  applied: Applied,
+  current: Segment
+): {
+  finished: SegmentedPlay[]
+  completed: readonly SegmentedPlay[]
+  current: Segment
+} {
+  const split = segmentAfter(before, action, applied, current)
+  const takenBack =
+    before.liveData.plays.allPlays.length -
+    applied.state.liveData.plays.allPlays.length
+  if (takenBack <= 0)
+    return {
+      ...split,
+      completed:
+        split.finished.length === 0
+          ? completed
+          : [...completed, ...split.finished]
+    }
+  const dropped = completed.slice(-takenBack)
+  return {
+    finished: [],
+    completed: completed.slice(0, -takenBack),
+    current: {
+      ...split.current,
+      setupBefore: dropped[0].segment.setupBefore,
+      actions: [
+        ...dropped.flatMap(each => each.segment.actions),
+        ...split.current.actions
+      ]
+    }
+  }
 }
 
 /**
@@ -247,7 +303,7 @@ export function segmentAfter(
   action: ScoringAction,
   applied: Applied,
   current: Segment
-): { finished: Array<{ play: GamePlay; segment: Segment }>; current: Segment } {
+): { finished: SegmentedPlay[]; current: Segment } {
   const completed = applied.state.liveData.plays.allPlays.slice(
     before.liveData.plays.allPlays.length
   )
@@ -282,7 +338,22 @@ export function segmentAfter(
   // Ending the half completes the at-bat it was taken in. A later pitch that
   // closes a play already decided belongs to the next at-bat instead.
   const endsTheAtBat = keepsAtBat(action)
-  if (applied.transitions[0]?.type === 'playClosed' && !endsTheAtBat) {
+  // Automatic outs are filed between the plays they fall between. None of
+  // them owns an action another play was made by.
+  const first = endsTheAtBat ? undefined : applied.filedFirst
+  if (first != null) {
+    completed.slice(0, first.plays).forEach((play, index) => {
+      finished.push({
+        play,
+        segment:
+          index === 0 ? segment : { setupBefore: first.setup, actions: [] }
+      })
+    })
+    segment = { setupBefore: first.setup, actions: [action], ...feature }
+    rest = completed.slice(first.plays)
+  } else if (action.type === 'lineup' && isAutomaticOut(completed[0]))
+    segment = { ...segment, ...feature, actions: [...segment.actions, action] }
+  else if (applied.transitions[0]?.type === 'playClosed' && !endsTheAtBat) {
     finished.push({ play: completed[0], segment })
     const closed = applyAction(
       copyGame(before),
@@ -291,6 +362,14 @@ export function segmentAfter(
     )
     segment = { setupBefore: setupOf(closed.state), actions: [action] }
     rest = completed.slice(1)
+    if (action.type === 'gameFlow' && action.kind === 'closePlay') {
+      for (const play of rest)
+        finished.push({
+          play,
+          segment: { setupBefore: segment.setupBefore, actions: [] }
+        })
+      rest = []
+    }
   } else
     segment = { ...segment, ...feature, actions: [...segment.actions, action] }
   for (const play of rest) {
@@ -354,6 +433,7 @@ export function replayPlays(
     teams: Record<Side, GameTeam>
     setup: GameSetup
     fenceDistanceFt?: number
+    rules: GameRulesForGame
   },
   onAction?: (
     state: GameState,
@@ -380,7 +460,8 @@ export function replayPlays(
     context.gamePk,
     context.teams,
     setup,
-    context.fenceDistanceFt
+    context.fenceDistanceFt,
+    context.rules
   )
   if (prefix.length > 0) state = fromDocuments(state, prefix)
   const base = state
@@ -492,19 +573,43 @@ function appearedInDocument(
 }
 
 /**
+ * The kind of home run a stored play's TeamStation detail says it was, when
+ * it says one: a play scored here, or read again from such a play's
+ * document, counts toward a home-run limit by it.
+ */
+export function documentHomeRunKind(play: unknown): HomeRunKind | undefined {
+  if (play == null || typeof play !== 'object') return undefined
+  const raw = (play as { teamStation?: unknown }).teamStation
+  const detail =
+    raw != null && typeof raw === 'object'
+      ? (raw as { detail?: unknown }).detail
+      : undefined
+  const kind =
+    detail != null && typeof detail === 'object'
+      ? (detail as { homeRunKind?: unknown }).homeRunKind
+      : undefined
+  return HOME_RUN_KINDS.find(known => known === kind)
+}
+
+/**
  * The state a run of plays TeamStation did not score leaves behind: the half,
  * the outs, the score, who is on base and who bats next. Each play stands in
  * the game's list so the next play takes the next index.
  */
 function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
-  const state = copyState(start)
+  const state = copyGameState(start)
   const line = state.liveData.linescore
   let half: 'top' | 'bottom' = 'top'
   let inning = 1
   let outs = 0
   let bases: Array<number | null> = [null, null, null]
-  const placeholder = (index: number, doc: GumboPlay | null): GamePlay =>
-    asGamePlay({
+  const placeholder = (index: number, doc: GumboPlay | null): GamePlay => {
+    // A home run counts toward the limit by the kind its document says.
+    const homeRunKind =
+      doc?.result.eventType === 'home_run'
+        ? documentHomeRunKind(doc)
+        : undefined
+    return asGamePlay({
       about: {
         atBatIndex: index,
         inning: doc?.about.inning ?? inning,
@@ -533,9 +638,14 @@ function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
           : appearedInDocument(state, doc, doc.about.halfInning ?? half),
       source: {
         system: 'teamstation',
-        teamstation: { version: 'estimated-v1', outcome: '' }
+        teamstation: {
+          version: 'estimated-v1',
+          outcome: '',
+          ...(homeRunKind == null ? {} : { homeRunKind })
+        }
       }
     })
+  }
   for (const doc of plays) {
     while (state.liveData.plays.allPlays.length < doc.about.atBatIndex)
       state.liveData.plays.allPlays.push(
@@ -575,7 +685,11 @@ function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
     const batter = sessionId(state, doc.matchup?.batter)
     const side: Side = half === 'top' ? 'away' : 'home'
     const order = state.liveData.boxscore.teams[side]
-    if (batter != null && order.battingOrder.includes(batter))
+    // Nobody batted in an empty spot's automatic out: the spot was the one due.
+    if (doc.result.eventType === 'ts_automatic_out')
+      order.battingIndex =
+        (order.battingIndex + 1) % Math.max(1, order.battingOrder.length)
+    else if (batter != null && order.battingOrder.includes(batter))
       order.battingIndex =
         (order.battingOrder.indexOf(batter) + 1) % order.battingOrder.length
     state.liveData.plays.allPlays.push(placeholder(doc.about.atBatIndex, doc))
@@ -591,8 +705,7 @@ function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
   line.isTopInning = half === 'top'
   line.inningState = half === 'top' ? 'Top' : 'Bottom'
   line.outs = outs
-  line.balls = 0
-  line.strikes = 0
+  resetCount(state)
   line.offense = {
     batter: null,
     first: refOf(state, bases[0]),

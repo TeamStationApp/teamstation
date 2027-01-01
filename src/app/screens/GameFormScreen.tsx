@@ -2,14 +2,27 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Pressable,
+  type StyleProp,
   StyleSheet,
   Switch,
   Text,
-  View
+  View,
+  type ViewStyle
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
-import type { GameDivision, TeamStationClient } from '../../common/api'
+import type {
+  GameDetail,
+  GameDivision,
+  TeamStationClient
+} from '../../common/api'
+import { HttpError } from '../../common/errors'
 import type { EventType } from '../../common/eventInfo'
+import {
+  allowsForfeit,
+  type ForfeitAnswer,
+  type GameForfeit
+} from '../../common/officialResult'
 import type { PublicGroup } from '../../common/publicGroups'
 import {
   resetWarning,
@@ -18,15 +31,20 @@ import {
 import { type FieldSize, fieldSizeLabel, placeLabel } from '../../common/venues'
 import { Button, Card, Screen, TextField } from '../components'
 import { CancelAction } from '../components/CancelAction'
+import { EasedHolds, useEasedOpacity } from '../components/EasedHolds'
 import { EventArrivalField } from '../components/EventArrivalField'
 import { EventScheduleFields } from '../components/EventScheduleFields'
 import { EventTypeRow } from '../components/EventTypeRow'
 import { EventVenueFields } from '../components/EventVenueFields'
 import { useBackOverride } from '../components/headerSlot'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { ListRow } from '../components/ListRow'
 import { RadioMark } from '../components/RadioMark'
+import { Reveal } from '../components/Reveal'
+import { useEasedPill } from '../components/useEased'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
+import { HeldSheet } from '../scoring/useHeldSheet'
 import { offlineCreateFailure } from '../sync/useOffline'
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -50,6 +68,13 @@ import {
   swapSides,
   TEAM_GAME_NOTE
 } from './gameDraft'
+import {
+  afterForfeit,
+  FORFEIT_SWAP_MS,
+  GameForfeitCard
+} from './GameForfeitCard'
+import { GameForfeitOnly } from './GameForfeitOnly'
+import { GameRulesSection } from './GameRulesSection'
 import { orderCustodians, type TeamChoice } from './PlaceholderTeamForm'
 import { TeamSelectorScene } from './TeamSelectorScene'
 
@@ -72,11 +97,70 @@ function draftFields(value: GameDraft, loaded: LoadedGame): string | undefined {
   }
 }
 
+/** Whether two reads hold the same game, field for field, in any order. */
+function sameGame(a: LoadedGame['game'], b: LoadedGame['game']): boolean {
+  const fields = (game: LoadedGame['game']): string =>
+    JSON.stringify(
+      Object.entries(game)
+        .filter(([, value]) => value !== undefined)
+        .sort(([x], [y]) => (x < y ? -1 : 1))
+    )
+  return fields(a) === fields(b)
+}
+
+/** The teams of a game's divisions whose schedule the caller runs. */
+async function consentTeams(
+  client: TeamStationClient,
+  state: LoadedGame
+): Promise<{ host: string[]; cross: string[] }> {
+  const teams = async (id?: string | null): Promise<string[]> => {
+    if (id == null) return []
+    const read = await client
+      .group({ kind: 'division', id })
+      .catch(() => undefined)
+    return read?.canManage === true &&
+      read.group.kind === 'division' &&
+      read.group.id === id
+      ? read.competingTeams.map(team => team.id)
+      : []
+  }
+  if (state.game.divisionId == null) return { host: [], cross: [] }
+  const [host, cross] = await Promise.all([
+    teams(state.game.divisionId),
+    teams(state.crossDivisionId)
+  ])
+  return { host, cross }
+}
+
+/** What goes faint while it is held, easing there and back. */
+function Faint({
+  held,
+  style,
+  children,
+  ...group
+}: {
+  held: boolean
+  style?: StyleProp<ViewStyle>
+  children: React.ReactNode
+  accessibilityRole?: 'radiogroup'
+  accessibilityLabel?: string
+}): React.ReactElement {
+  const eased = useEasedOpacity(held ? 0.5 : 1)
+  return (
+    <Animated.View {...group} style={[style, eased]}>
+      {children}
+    </Animated.View>
+  )
+}
+
 /**
  * The longest division name two Counts in choices still show side by side,
  * in characters: about half the capsule's 27rem on a narrow phone.
  */
 const COUNTS_SHARED_NAME = 16
+
+/** The gap between the page's cards. */
+const PAGE_GAP_REM = 1.25
 
 const retryKey = (): string =>
   `game-${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -153,6 +237,15 @@ export function GameFormScreen({
   const [resetAsked, setResetAsked] = useState(false)
   /** Where the game counts, and where it could; none when it did not load. */
   const [counts, setCounts] = useState<GameDivision>()
+  /** What this person may do about the game's forfeit; none when unread. */
+  const [forfeit, setForfeit] = useState<GameForfeit>()
+  /** The form is read again in place, after a forfeit or its undo. */
+  const [refreshing, setRefreshing] = useState(false)
+  /** For somebody who may forfeit the game and open nothing else of it. */
+  const [forfeitOnly, setForfeitOnly] = useState<{
+    game: GameDetail
+    read: GameForfeit
+  }>()
   /**
    * A saved swap whose new home team plays in another division: whether
    * the game moves there too, and what closing the form says either way.
@@ -171,12 +264,6 @@ export function GameFormScreen({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [retry, setRetry] = useState(0)
-  /**
-   * A move from Counts in reloads the game, and only what the move changes:
-   * `movedTo` holds the move's own answer for that reload.
-   */
-  const [moved, setMoved] = useState(0)
-  const movedTo = useRef<GameDivision | undefined>(undefined)
   const begin = useLatestRequest()
   const submitted = useRef<{ body: string; key: string } | undefined>(undefined)
   const createdPlaceholders = useRef(new Map<string, TeamChoice>())
@@ -196,6 +283,8 @@ export function GameFormScreen({
     setError('')
     setDivisionConsentTeams([])
     setCrossConsentTeams([])
+    setForfeitOnly(undefined)
+    setRefreshing(false)
     const load = async (): Promise<void> => {
       if (sourceKind != null && sourceId != null) {
         const own = await client.group({ kind: sourceKind, id: sourceId })
@@ -225,57 +314,46 @@ export function GameFormScreen({
         )
         return
       }
-      // After a move: where the game counts is the move's answer, and its
-      // teams are the ones that loaded, which a move does not change.
-      const after = movedTo.current
-      movedTo.current = undefined
-      const kept = after == null ? undefined : loadedDraft.current
       // Started first, as it needs only the game's id. Without it the form
       // shows no Counts in, and nothing else changes.
-      const division =
-        after ?? client.gameDivision(gameId!).catch(() => undefined)
-      const state = await client.gameScheduling(gameId!)
-      const team = async (
-        id: string,
-        held?: TeamChoice
-      ): Promise<TeamChoice> => {
-        if (held?.group.id === id) return held
+      const division = client.gameDivision(gameId!).catch(() => undefined)
+      // Nor does a server without this read, or one that failed: no section.
+      const forfeitRead = client.gameForfeit(gameId!).catch(() => undefined)
+      let state: LoadedGame
+      try {
+        state = await client.gameScheduling(gameId!)
+      } catch (caught) {
+        if (!(caught instanceof HttpError) || caught.code !== 'forbidden')
+          throw caught
+        const read = await forfeitRead
+        if (read == null || !allowsForfeit(read)) throw caught
+        const game = await client.game(gameId!)
+        if (current()) setForfeitOnly({ game, read })
+        return
+      }
+      const team = async (id: string): Promise<TeamChoice> => {
         const read = await client.group({ kind: 'team', id })
         return {
           group: read.group,
           canManage: read.canManage || read.canManagePeople === true
         }
       }
-      const [home, away, read] = await Promise.all([
-        team(state.game.homeTeamId, kept?.home),
-        team(state.game.awayTeamId, kept?.away),
-        division
+      const [home, away, read, mayForfeit] = await Promise.all([
+        team(state.game.homeTeamId),
+        team(state.game.awayTeamId),
+        division,
+        forfeitRead
       ])
       if (!current()) return
       setLoaded(state)
       setCounts(read)
+      setForfeit(mayForfeit)
       setMovePrompt(undefined)
       setMoveError('')
-      if (state.game.divisionId != null) {
-        const consentTeams = async (id?: string): Promise<string[]> => {
-          if (id == null) return []
-          const read = await client
-            .group({ kind: 'division', id })
-            .catch(() => undefined)
-          return read?.canManage === true &&
-            read.group.kind === 'division' &&
-            read.group.id === id
-            ? read.competingTeams.map(team => team.id)
-            : []
-        }
-        const [host, cross] = await Promise.all([
-          consentTeams(state.game.divisionId),
-          consentTeams(state.crossDivisionId)
-        ])
-        if (!current()) return
-        setDivisionConsentTeams(host)
-        setCrossConsentTeams(cross)
-      }
+      const consents = await consentTeams(client, state)
+      if (!current()) return
+      setDivisionConsentTeams(consents.host)
+      setCrossConsentTeams(consents.cross)
       setPermitted(state.canPropose)
       setOriginalNames({
         [home.group.id]: home.group.name,
@@ -297,6 +375,7 @@ export function GameFormScreen({
           setDraft(undefined)
           setLoaded(undefined)
           setCounts(undefined)
+          setForfeit(undefined)
           setPermitted(false)
           setLoadError(
             caught instanceof Error
@@ -310,7 +389,7 @@ export function GameFormScreen({
       .finally(() => {
         if (current()) setLoading(false)
       })
-  }, [client, sourceKind, sourceId, gameId, creating, retry, moved, begin])
+  }, [client, sourceKind, sourceId, gameId, creating, retry, begin])
 
   // Who may keep a placeholder made here, best first.
   const homeId = draft?.home?.group.id
@@ -392,6 +471,78 @@ export function GameFormScreen({
     if (opened == null || loaded == null) return false
     return draftFields(value, loaded) === opened
   }
+  /**
+   * Reads the game again under the form after a forfeit or its undo, which
+   * change what a swap and Counts in may do, or after a move from Counts in,
+   * given its answer: the draft, its edits and the page's place stay. A game somebody else changed meanwhile keeps the
+   * version it loaded with, so the next Save is refused rather than putting
+   * their change back.
+   */
+  const refresh = async (moved?: GameDivision): Promise<void> => {
+    if (gameId == null || loaded == null) return
+    const current = begin()
+    setRefreshing(true)
+    setError('')
+    try {
+      const [state, division, read] = await Promise.all([
+        client.gameScheduling(gameId),
+        moved ?? client.gameDivision(gameId).catch(() => undefined),
+        // A move goes through on a server without this read.
+        moved == null
+          ? client.gameForfeit(gameId)
+          : client.gameForfeit(gameId).catch(() => undefined),
+        // The section above moves first, and the form's own notes after it.
+        moved == null
+          ? new Promise(resolve => setTimeout(resolve, FORFEIT_SWAP_MS))
+          : undefined
+      ])
+      const consents =
+        moved == null ? undefined : await consentTeams(client, state)
+      if (!current() || !mounted.current) return
+      // The division is the one thing a move changes of the game.
+      const same = sameGame(
+        moved == null
+          ? loaded.game
+          : { ...loaded.game, divisionId: state.game.divisionId },
+        state.game
+      )
+      const next: LoadedGame = same
+        ? state
+        : { ...loaded, plays: state.plays, canSwap: state.canSwap }
+      setLoaded(next)
+      if (same) setPermitted(state.canPropose)
+      if (loadedDraft.current != null)
+        loadedFields.current = draftFields(loadedDraft.current, next)
+      // Asked of the plays as they were.
+      setResetAsked(false)
+      setCounts(division)
+      setForfeit(read)
+      if (consents != null) {
+        setDivisionConsentTeams(consents.host)
+        setCrossConsentTeams(consents.cross)
+      }
+    } catch (caught) {
+      if (current() && mounted.current)
+        setError(
+          caught instanceof Error
+            ? caught.message
+            : 'Game settings could not load.'
+        )
+    } finally {
+      if (current() && mounted.current) setRefreshing(false)
+    }
+  }
+  const forfeitChanged = (answer: ForfeitAnswer): void => {
+    // The held line follows the answer, though the refresh may fail.
+    setForfeit(read => (read == null ? read : afterForfeit(read, answer)))
+    refresh().catch(() => undefined)
+  }
+  // One function for the card, which draws again only for its own changes.
+  const latestForfeit = useRef(forfeitChanged)
+  latestForfeit.current = forfeitChanged
+  const onForfeit = useCallback((answer: ForfeitAnswer): void => {
+    latestForfeit.current(answer)
+  }, [])
   /** Swaps the game's sides, resetting its plays once the scorer confirmed. */
   const swapGame = async (): Promise<void> => {
     if (draft == null || loaded == null || gameId == null) return
@@ -444,7 +595,7 @@ export function GameFormScreen({
   }
   /**
    * Moves the game to another of its teams' divisions: from Counts in,
-   * reloading the form, whose version covers the division; from the swap
+   * reading again the game, whose version covers the division; from the swap
    * prompt, closing it with the swap's notice and where the game counts now.
    * Its progress and its failure show where it was asked for.
    */
@@ -462,8 +613,8 @@ export function GameFormScreen({
       const answer = await client.moveGameDivision(gameId, division.divisionId)
       if (!mounted.current) return
       if (closing == null) {
-        movedTo.current = answer
-        setMoved(value => value + 1)
+        setCounts(answer)
+        await refresh(answer)
       } else
         onSaved({
           id: gameId,
@@ -583,36 +734,65 @@ export function GameFormScreen({
   })
   const heading = (
     <View ref={handoff.ref} collapsable={false}>
-      <Text style={styles.title} accessibilityRole="header">
-        {title}
-      </Text>
+      <InPlaceFade id={title}>
+        <Text style={styles.title} accessibilityRole="header">
+          {title}
+        </Text>
+      </InPlaceFade>
     </View>
   )
-  if (loading || draft == null)
-    return (
-      <Screen onScroll={handoff.handleScroll}>
-        <View style={styles.page}>
-          {heading}
-          {loading ? (
-            <Text style={styles.hint}>
-              {creating ? 'Loading game…' : 'Loading game settings…'}
-            </Text>
-          ) : (
-            <>
-              <Text accessibilityRole="alert" style={styles.error}>
-                {loadError}
-              </Text>
-              <Button
-                label={creating ? 'Retry game' : 'Retry game settings'}
-                onPress={() => {
-                  setRetry(value => value + 1)
-                }}
-              />
-              <CancelAction label="Cancel" onPress={onCancel} />
-            </>
-          )}
-        </View>
-      </Screen>
+  // The loading line, a failed load, the form and the page of somebody who
+  // may only forfeit take each other's place through one fade.
+  const scene = (
+    id: string,
+    body: React.ReactNode,
+    over?: React.ReactNode
+  ): React.ReactElement => (
+    <Screen onScroll={handoff.handleScroll}>
+      <View style={styles.page}>
+        {heading}
+        <InPlaceFade id={id}>
+          <EasedHolds>
+            <View style={styles.page}>{body}</View>
+          </EasedHolds>
+        </InPlaceFade>
+      </View>
+      {over}
+    </Screen>
+  )
+  if (loading)
+    return scene(
+      'loading',
+      <Text style={styles.hint}>
+        {creating ? 'Loading game…' : 'Loading game settings…'}
+      </Text>
+    )
+  if (forfeitOnly != null && gameId != null)
+    return scene(
+      'forfeitOnly',
+      <GameForfeitOnly
+        client={client}
+        gameId={gameId}
+        game={forfeitOnly.game}
+        read={forfeitOnly.read}
+        onBack={onCancel}
+      />
+    )
+  if (draft == null)
+    return scene(
+      'failed',
+      <>
+        <Text accessibilityRole="alert" style={styles.error}>
+          {loadError}
+        </Text>
+        <Button
+          label={creating ? 'Retry game' : 'Retry game settings'}
+          onPress={() => {
+            setRetry(value => value + 1)
+          }}
+        />
+        <CancelAction label="Cancel" onPress={onCancel} />
+      </>
     )
 
   // A saved swap waits for its answer: only the prompt's buttons act.
@@ -694,33 +874,43 @@ export function GameFormScreen({
   const teamRow = (side: Side): React.ReactElement => {
     const choice = draft[side]
     const label = side === 'home' ? 'Home' : 'Away'
+    // Who may never replace a team gets a plain row; a row held for a while
+    // stays a button, faint, so that its chevron does not come and go.
     const open =
-      replaceable.includes(side) && !inert
+      replaceable.includes(side) && (permitted || swapOnly)
         ? () => {
             // Opening the selector again asks again after a failure.
             if (administered === 'failed') setKeepersAsked(value => value + 1)
             setChoosing(side)
           }
         : undefined
-    return choice == null ? (
-      <ListRow
-        title={`Choose ${label} Team`}
-        subtitle={label}
-        emblemIcon="groups"
-        onPress={open}
-      />
-    ) : (
-      <ListRow
-        title={choice.group.name}
-        subtitle={`${label}${choice.group.external ? ' · Placeholder' : ''}`}
-        group={{
-          kind: 'team',
-          id: choice.group.id,
-          name: choice.group.name,
-          uri: choice.group.imageUrl
-        }}
-        onPress={open}
-      />
+    const row =
+      choice == null ? (
+        <ListRow
+          title={`Choose ${label} Team`}
+          subtitle={label}
+          emblemIcon="groups"
+          disabled={inert}
+          onPress={open}
+        />
+      ) : (
+        <ListRow
+          disabled={inert}
+          title={choice.group.name}
+          subtitle={`${label}${choice.group.external ? ' · Placeholder' : ''}`}
+          group={{
+            kind: 'team',
+            id: choice.group.id,
+            name: choice.group.name,
+            uri: choice.group.imageUrl
+          }}
+          onPress={open}
+        />
+      )
+    return (
+      <Reveal eases resizes swaps>
+        <InPlaceFade id={choice?.group.id ?? 'none'}>{row}</InPlaceFade>
+      </Reveal>
     )
   }
   // The chosen registry field, named with its venue, and its size.
@@ -736,287 +926,318 @@ export function GameFormScreen({
     draft.field == null
       ? undefined
       : fieldSizeLabel(draft.field.size as FieldSize)
-  return (
-    <Screen onScroll={handoff.handleScroll}>
-      <View style={styles.page}>
-        {heading}
-        {creating && sourceKind === 'team' && (
-          <EventTypeRow
-            value={eventType}
-            disabled={inert || eventTeam == null || eventBusy}
-            onChange={type => {
-              setEventType(type)
-              if (!arrivalTouched.current)
-                change({ arrival: type === 'game' ? '45' : '0' })
-            }}
-          />
-        )}
-        {eventMode && eventTeam != null ? (
-          <EventDetailsForm
-            client={client}
-            teamId={eventTeam.id}
-            eventType={eventType}
-            hideType
-            hideTitle
-            creationRetry={eventRetry}
-            onBusyChange={setEventBusy}
-            draft={{
-              title: eventTitle,
-              schedule: draft.schedule,
-              venue: draft.venue,
-              address: draft.address,
-              notes: draft.notes,
-              arrival: draft.arrival
-            }}
-            onDraftChange={next => {
-              if (next.arrival !== draft.arrival) arrivalTouched.current = true
-              setEventTitle(next.title)
-              change({
-                schedule: next.schedule,
-                venue: next.venue,
-                address: next.address,
-                notes: next.notes,
-                arrival: next.arrival
-              })
-            }}
-            onSaved={id => {
-              onEventCreated?.(id)
-            }}
-            onCancel={onCancel}
-          />
-        ) : (
-          <>
-            <Card flush>
-              {teamRow('home')}
-              <View style={styles.divider} />
-              {teamRow('away')}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Swap home and away"
-                accessibilityState={{ disabled: swapInert }}
-                disabled={swapInert}
-                onPress={() => {
-                  setResetAsked(false)
-                  change(swapSides(draft))
-                }}
-                style={({ pressed }) => [
-                  styles.swap,
-                  pressed && styles.pressed,
-                  swapInert && styles.inert
-                ]}
-              >
-                <Text style={styles.swapLabel}>Swap home and away</Text>
-              </Pressable>
-              {countsShown && (
-                <View testID="counts-in" style={styles.counts}>
-                  <Text style={styles.countsLabel}>COUNTS IN</Text>
-                  <View style={styles.choicesRow}>
-                    {/* PlayerForm's radio pill, one filled capsule, for two
+  const fieldWords =
+    draft.field == null
+      ? 'Choose a field from the registry'
+      : `${fieldPlace} · ${fieldSize}`
+  const gap = theme.rem(PAGE_GAP_REM)
+  // The game's own sides, whatever the draft has swapped or chosen since.
+  const opened = loadedDraft.current
+  const forfeitSides =
+    creating || opened?.home == null || opened.away == null
+      ? undefined
+      : { home: opened.home.group, away: opened.away.group }
+  return scene(
+    'form',
+    <>
+      {creating && sourceKind === 'team' && (
+        <EventTypeRow
+          value={eventType}
+          disabled={inert || eventTeam == null || eventBusy}
+          onChange={type => {
+            setEventType(type)
+            if (!arrivalTouched.current)
+              change({ arrival: type === 'game' ? '45' : '0' })
+          }}
+        />
+      )}
+      <Reveal eases resizes swaps>
+        <InPlaceFade id={eventMode && eventTeam != null ? 'event' : 'game'}>
+          {eventMode && eventTeam != null ? (
+            <EventDetailsForm
+              client={client}
+              teamId={eventTeam.id}
+              eventType={eventType}
+              hideType
+              hideTitle
+              creationRetry={eventRetry}
+              onBusyChange={setEventBusy}
+              draft={{
+                title: eventTitle,
+                schedule: draft.schedule,
+                venue: draft.venue,
+                address: draft.address,
+                notes: draft.notes,
+                arrival: draft.arrival
+              }}
+              onDraftChange={next => {
+                if (next.arrival !== draft.arrival)
+                  arrivalTouched.current = true
+                setEventTitle(next.title)
+                change({
+                  schedule: next.schedule,
+                  venue: next.venue,
+                  address: next.address,
+                  notes: next.notes,
+                  arrival: next.arrival
+                })
+              }}
+              onSaved={id => {
+                onEventCreated?.(id)
+              }}
+              onCancel={onCancel}
+            />
+          ) : (
+            <View style={styles.page}>
+              <Card flush>
+                {teamRow('home')}
+                <View style={styles.divider} />
+                {teamRow('away')}
+                <Faint held={swapInert}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Swap home and away"
+                    accessibilityState={{ disabled: swapInert }}
+                    disabled={swapInert}
+                    onPress={() => {
+                      setResetAsked(false)
+                      change(swapSides(draft))
+                    }}
+                    style={({ pressed }) => [
+                      styles.swap,
+                      pressed && styles.pressed
+                    ]}
+                  >
+                    <Text style={styles.swapLabel}>Swap home and away</Text>
+                  </Pressable>
+                </Faint>
+                {countsShown && (
+                  <View testID="counts-in" style={styles.counts}>
+                    <Text style={styles.countsLabel}>COUNTS IN</Text>
+                    <View style={styles.choicesRow}>
+                      {/* PlayerForm's radio pill, one filled capsule, for two
                         names that share its line; rows, the chosen one
                         marked, for names too long to. */}
-                    <View
-                      accessibilityRole="radiogroup"
-                      accessibilityLabel="Counts in"
-                      style={[
-                        countsRows ? styles.choiceRows : styles.choices,
-                        !countsEditable && styles.inert
-                      ]}
-                    >
-                      {counts.options.map((option, index) => {
-                        const chosen = option.divisionId === counts.divisionId
-                        // The one it counts in, or one the caller may move
-                        // it to.
-                        const disabled =
-                          !countsEditable || (!chosen && !option.canMove)
-                        return (
-                          <Pressable
-                            key={option.divisionId}
-                            accessibilityRole="radio"
-                            accessibilityLabel={`Counts in ${option.name}`}
-                            accessibilityState={{
-                              checked: chosen,
-                              disabled
-                            }}
-                            // react-native-web renders no `aria-checked` from
-                            // the state above.
-                            aria-checked={chosen}
-                            disabled={disabled}
-                            onPress={() => {
-                              if (!chosen)
-                                moveDivision(option).catch(() => undefined)
-                            }}
-                            style={({ pressed }) =>
-                              countsRows
-                                ? [
-                                    styles.choiceRow,
-                                    index > 0 && styles.choiceRowDivider,
-                                    pressed && styles.pressed
-                                  ]
-                                : [
-                                    styles.choice,
-                                    chosen
-                                      ? styles.chosen
-                                      : pressed && styles.choicePressed
-                                  ]
-                            }
-                          >
-                            {countsRows ? (
-                              <>
-                                <Text style={styles.choiceRowLabel}>
-                                  {option.name}
-                                </Text>
-                                <RadioMark
-                                  testID={
-                                    chosen ? 'counts-mark-on' : 'counts-mark'
-                                  }
-                                  on={chosen}
+                      <Faint
+                        held={!countsEditable}
+                        accessibilityRole="radiogroup"
+                        accessibilityLabel="Counts in"
+                        style={countsRows ? styles.choiceRows : styles.choices}
+                      >
+                        {counts.options.map((option, index) => {
+                          const chosen = option.divisionId === counts.divisionId
+                          // The one it counts in, or one the caller may move
+                          // it to.
+                          const disabled =
+                            !countsEditable || (!chosen && !option.canMove)
+                          return (
+                            <Pressable
+                              key={option.divisionId}
+                              accessibilityRole="radio"
+                              accessibilityLabel={`Counts in ${option.name}`}
+                              accessibilityState={{
+                                checked: chosen,
+                                disabled
+                              }}
+                              // react-native-web renders no `aria-checked` from
+                              // the state above.
+                              aria-checked={chosen}
+                              disabled={disabled}
+                              onPress={() => {
+                                if (!chosen)
+                                  moveDivision(option).catch(() => undefined)
+                              }}
+                              style={({ pressed }) =>
+                                countsRows
+                                  ? [
+                                      styles.choiceRow,
+                                      index > 0 && styles.choiceRowDivider,
+                                      pressed && styles.pressed
+                                    ]
+                                  : [
+                                      styles.choice,
+                                      !chosen && pressed && styles.choicePressed
+                                    ]
+                              }
+                            >
+                              {countsRows ? (
+                                <>
+                                  <Text style={styles.choiceRowLabel}>
+                                    {option.name}
+                                  </Text>
+                                  <RadioMark
+                                    testID={
+                                      chosen ? 'counts-mark-on' : 'counts-mark'
+                                    }
+                                    on={chosen}
+                                  />
+                                </>
+                              ) : (
+                                <PillChoice
+                                  name={option.name}
+                                  chosen={chosen}
                                 />
-                              </>
-                            ) : (
-                              <Text
-                                style={[
-                                  styles.choiceLabel,
-                                  chosen && styles.chosenLabel
-                                ]}
-                              >
-                                {option.name}
-                              </Text>
-                            )}
-                          </Pressable>
-                        )
-                      })}
+                              )}
+                            </Pressable>
+                          )
+                        })}
+                      </Faint>
+                      <View style={styles.spinner}>
+                        <Reveal still shown={moving != null}>
+                          <ActivityIndicator
+                            accessibilityLabel="Moving the game"
+                            color={theme.activeColor}
+                          />
+                        </Reveal>
+                      </View>
                     </View>
-                    {moving != null && (
-                      <ActivityIndicator
-                        accessibilityLabel="Moving the game"
-                        color={theme.activeColor}
-                      />
-                    )}
+                    <Reveal
+                      eases
+                      resizes
+                      shown={!prompting && moveError !== ''}
+                      gapBefore={theme.rem(COUNTS_GAP_REM)}
+                    >
+                      <Text accessibilityRole="alert" style={styles.error}>
+                        {moveError}
+                      </Text>
+                    </Reveal>
+                    <Reveal
+                      eases
+                      resizes
+                      shown={countsHint != null}
+                      gapBefore={theme.rem(COUNTS_GAP_REM)}
+                    >
+                      <InPlaceFade id={countsHint ?? ''} hold>
+                        <Text style={styles.hint}>{countsHint}</Text>
+                      </InPlaceFade>
+                    </Reveal>
                   </View>
-                  {!prompting && moveError !== '' && (
-                    <Text accessibilityRole="alert" style={styles.error}>
-                      {moveError}
-                    </Text>
-                  )}
-                  {countsHint != null && (
-                    <Text style={styles.hint}>{countsHint}</Text>
-                  )}
-                </View>
-              )}
-            </Card>
-            <Card style={styles.card}>
-              <Text style={styles.section}>Details</Text>
-              <EventScheduleFields
-                client={client}
-                value={draft.schedule}
-                onChange={schedule => {
-                  change({ schedule })
-                }}
-                disabled={inert}
-              />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  draft.field == null
-                    ? 'Field: none chosen'
-                    : `Field: ${fieldPlace}, ${fieldSize}`
-                }
-                disabled={inert}
-                onPress={() => {
-                  setChoosingField(true)
-                }}
-                style={({ pressed }) => [
-                  styles.fieldRow,
-                  pressed && styles.pressed,
-                  inert && styles.inert
-                ]}
-              >
-                <Text style={styles.fieldLabel}>FIELD (OPTIONAL)</Text>
-                <Text style={styles.fieldValue}>
-                  {draft.field == null
-                    ? 'Choose a field from the registry'
-                    : `${fieldPlace} · ${fieldSize}`}
-                </Text>
-              </Pressable>
-              {draft.field != null && (
-                <Button
-                  label="Clear field"
-                  kind="text"
-                  small
-                  disabled={inert}
-                  onPress={() => {
-                    change({ field: null })
+                )}
+              </Card>
+              <Card style={styles.card}>
+                <Text style={styles.section}>Details</Text>
+                <EventScheduleFields
+                  client={client}
+                  value={draft.schedule}
+                  onChange={schedule => {
+                    change({ schedule })
                   }}
+                  disabled={inert}
                 />
-              )}
-              <EventVenueFields
-                client={client}
-                value={{
-                  venue: draft.venue,
-                  address: draft.address,
-                  notes: draft.notes
-                }}
-                disabled={inert}
-                placeLocked={draft.field != null}
-                onChange={value => {
-                  change(value)
-                }}
-              />
-            </Card>
-            {choosesExhibition(formMode, loaded) && (
-              <Card>
-                <View style={styles.switchRow}>
-                  <View style={styles.switchText}>
-                    <Text style={styles.switchLabel}>Exhibition</Text>
-                    <Text style={styles.hint}>Does not count in standings</Text>
-                  </View>
-                  <Switch
-                    accessibilityLabel="Exhibition"
-                    value={draft.exhibition}
+                <Faint held={inert}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      draft.field == null
+                        ? 'Field: none chosen'
+                        : `Field: ${fieldPlace}, ${fieldSize}`
+                    }
                     disabled={inert}
-                    trackColor={{
-                      false: theme.defaultBorderColor,
-                      true: theme.successColor
+                    onPress={() => {
+                      setChoosingField(true)
                     }}
-                    onValueChange={exhibition => {
-                      change({ exhibition })
+                    style={({ pressed }) => [
+                      styles.fieldRow,
+                      pressed && styles.pressed
+                    ]}
+                  >
+                    <Text style={styles.fieldLabel}>FIELD (OPTIONAL)</Text>
+                    <Reveal eases resizes swaps>
+                      <InPlaceFade id={fieldWords}>
+                        <Text style={styles.fieldValue}>{fieldWords}</Text>
+                      </InPlaceFade>
+                    </Reveal>
+                  </Pressable>
+                </Faint>
+                <Reveal
+                  eases
+                  shown={draft.field != null}
+                  gapBefore={theme.rem(CARD_GAP_REM)}
+                >
+                  <Button
+                    label="Clear field"
+                    kind="text"
+                    small
+                    disabled={inert}
+                    onPress={() => {
+                      change({ field: null })
                     }}
                   />
-                </View>
+                </Reveal>
+                <EventVenueFields
+                  client={client}
+                  value={{
+                    venue: draft.venue,
+                    address: draft.address,
+                    notes: draft.notes
+                  }}
+                  disabled={inert}
+                  placeLocked={draft.field != null}
+                  onChange={value => {
+                    change(value)
+                  }}
+                />
               </Card>
-            )}
-            <Card style={styles.card}>
-              <Text style={styles.section}>More</Text>
-              <EventArrivalField
-                value={draft.arrival}
-                disabled={inert}
-                onChange={arrival => {
-                  arrivalTouched.current = true
-                  change({ arrival })
-                }}
-              />
-              {creating && (
-                <>
-                  {division != null && (
-                    <Text style={styles.hint}>
-                      In {division.name}.{' '}
-                      {divisionApproves
-                        ? 'You can schedule this game for both division participants.'
-                        : 'Each team must approve unless you can approve for it.'}
-                    </Text>
-                  )}
-                  {sourceKind === 'team' && (
-                    <TextField
-                      label="Outside tournament (optional)"
+              {choosesExhibition(formMode, loaded) && (
+                <Card>
+                  <View style={styles.switchRow}>
+                    <View style={styles.switchText}>
+                      <Text style={styles.switchLabel}>Exhibition</Text>
+                      <Text style={styles.hint}>
+                        Does not count in standings
+                      </Text>
+                    </View>
+                    <Switch
+                      accessibilityLabel="Exhibition"
+                      value={draft.exhibition}
                       disabled={inert}
-                      value={draft.outsideTournament}
-                      onChangeText={outsideTournament => {
-                        change({ outsideTournament })
+                      trackColor={{
+                        false: theme.defaultBorderColor,
+                        true: theme.successColor
+                      }}
+                      onValueChange={exhibition => {
+                        change({ exhibition })
                       }}
                     />
-                  )}
-                  {outsideRange && dismissedRange !== rangeWarning && (
-                    <>
+                  </View>
+                </Card>
+              )}
+              <Card style={styles.card}>
+                <Text style={styles.section}>More</Text>
+                <EventArrivalField
+                  value={draft.arrival}
+                  disabled={inert}
+                  onChange={arrival => {
+                    arrivalTouched.current = true
+                    change({ arrival })
+                  }}
+                />
+                {creating && (
+                  <>
+                    {division != null && (
+                      <Text style={styles.hint}>
+                        In {division.name}.{' '}
+                        {divisionApproves
+                          ? 'You can schedule this game for both division participants.'
+                          : 'Each team must approve unless you can approve for it.'}
+                      </Text>
+                    )}
+                    {sourceKind === 'team' && (
+                      <TextField
+                        label="Outside tournament (optional)"
+                        disabled={inert}
+                        value={draft.outsideTournament}
+                        onChangeText={outsideTournament => {
+                          change({ outsideTournament })
+                        }}
+                      />
+                    )}
+                    <Reveal
+                      eases
+                      shown={outsideRange && dismissedRange !== rangeWarning}
+                      gapBefore={theme.rem(CARD_GAP_REM)}
+                      style={styles.warning}
+                    >
                       <Text style={styles.hint}>
                         This date is outside the division’s reference time
                         frame. You may still send and schedule this game.
@@ -1028,45 +1249,89 @@ export function GameFormScreen({
                           setDismissedRange(rangeWarning)
                         }}
                       />
-                    </>
-                  )}
-                </>
+                    </Reveal>
+                  </>
+                )}
+              </Card>
+              {gameId != null && loaded != null && (
+                <GameRulesSection
+                  client={client}
+                  gameId={gameId}
+                  revision={`${loaded.game.homeTeamId}:${loaded.game.awayTeamId}:${loaded.game.divisionId ?? ''}`}
+                  gap={gap}
+                />
               )}
-            </Card>
-            {creating && !permitted && (
-              <Text style={styles.hint}>
-                You need administrator access to create a game here.
-              </Text>
-            )}
-            {scoredElsewhere && (
-              <Text style={styles.hint}>{SWAP_SCORED_ELSEWHERE}</Text>
-            )}
-            {loaded != null && !loaded.canPropose && (
-              <Text style={styles.hint}>
-                {swapOnly
-                  ? "As this game's scorekeeper you can swap home and away."
-                  : loaded.game.status === 'cancelled'
-                    ? 'This canceled game cannot be changed. Create a new game.'
-                    : 'You need administrator access to change this game.'}
-              </Text>
-            )}
-            {resetShown && loaded?.plays != null && draft.home != null && (
-              <Text accessibilityRole="alert" style={styles.hint}>
-                {resetWarning(loaded.plays)} {draft.away?.group.name} will bat
-                first, and {draft.home.group.name} will be at home. Lineups,
-                guests and unavailable players move with their teams. Lineups go
-                back to how they were at the first pitch.
-              </Text>
-            )}
-            {problem == null && missing.length > 0 && (
-              <Text style={styles.hint}>
-                An administrator, coach or assistant of {missing.join(' and ')}{' '}
-                must approve
-                {creating ? ' this game.' : ' changes.'}
-              </Text>
-            )}
-            {error !== '' && (
-              <>
+              {forfeitSides != null && gameId != null && (
+                <GameForfeitCard
+                  client={client}
+                  gameId={gameId}
+                  read={forfeit}
+                  home={forfeitSides.home}
+                  away={forfeitSides.away}
+                  startAt={loaded?.game.startAt}
+                  disabled={busy || prompting || refreshing}
+                  gapBefore={gap}
+                  onChanged={onForfeit}
+                />
+              )}
+              {creating && !permitted && (
+                <Text style={styles.hint}>
+                  You need administrator access to create a game here.
+                </Text>
+              )}
+              <Reveal
+                eases
+                waitsForSwap
+                shown={scoredElsewhere}
+                gapBefore={gap}
+              >
+                <Text style={styles.hint}>{SWAP_SCORED_ELSEWHERE}</Text>
+              </Reveal>
+              {loaded != null && !loaded.canPropose && (
+                <Text style={styles.hint}>
+                  {swapOnly
+                    ? "As this game's scorekeeper you can swap home and away."
+                    : loaded.game.status === 'cancelled'
+                      ? 'This canceled game cannot be changed. Create a new game.'
+                      : 'You need administrator access to change this game.'}
+                </Text>
+              )}
+              <Reveal
+                eases
+                shown={
+                  resetShown && loaded?.plays != null && draft.home != null
+                }
+                gapBefore={gap}
+              >
+                {loaded?.plays != null && (
+                  <Text accessibilityRole="alert" style={styles.hint}>
+                    {resetWarning(loaded.plays)} {draft.away?.group.name} will
+                    bat first, and {draft.home?.group.name} will be at home.
+                    Lineups, guests and unavailable players move with their
+                    teams. Lineups go back to how they were at the first pitch.
+                  </Text>
+                )}
+              </Reveal>
+              <Reveal
+                eases
+                resizes
+                shown={problem == null && missing.length > 0}
+                gapBefore={gap}
+              >
+                <InPlaceFade id={missing.join(' and ')}>
+                  <Text style={styles.hint}>
+                    An administrator, coach or assistant of{' '}
+                    {missing.join(' and ')} must approve
+                    {creating ? ' this game.' : ' changes.'}
+                  </Text>
+                </InPlaceFade>
+              </Reveal>
+              <Reveal
+                eases
+                shown={error !== ''}
+                gapBefore={gap}
+                style={styles.page}
+              >
                 <Text accessibilityRole="alert" style={styles.error}>
                   {error}
                 </Text>
@@ -1074,172 +1339,239 @@ export function GameFormScreen({
                   <Button
                     label="Reload game settings"
                     kind="secondary"
-                    disabled={busy}
+                    disabled={busy || refreshing}
                     onPress={() => {
                       setRetry(value => value + 1)
                     }}
                   />
                 )}
-              </>
-            )}
-            {creating && sourceKind === 'team' && (
-              <Text style={styles.note}>{TEAM_GAME_NOTE}</Text>
-            )}
-            {movePrompt != null && (
-              <Card style={styles.card}>
-                {/* useConfirmedAction's shape: a titled question, its
-                    error above the action, and a quiet way out. */}
-                <Text style={styles.section}>
-                  Move this game to {movePrompt.team}'s division too?
-                </Text>
-                {moveError !== '' && (
-                  <Text accessibilityRole="alert" style={styles.error}>
-                    {moveError}
-                  </Text>
-                )}
-                <Button
-                  label={`Move to ${movePrompt.division.name}`}
-                  busy={busy}
-                  onPress={() => {
-                    moveDivision(movePrompt.division, movePrompt.notice).catch(
-                      () => undefined
-                    )
-                  }}
-                />
-                <CancelAction
-                  label="Not now"
-                  disabled={busy}
-                  onPress={() => {
-                    keepDivision(movePrompt.notice)
-                  }}
-                />
-              </Card>
-            )}
-            {/* The prompt's Move is the form's one filled button while it
+              </Reveal>
+              {creating && sourceKind === 'team' && (
+                <Text style={styles.note}>{TEAM_GAME_NOTE}</Text>
+              )}
+              {/* The prompt's Move is the form's one filled button while it
                 asks: the swap is saved already. */}
-            {!prompting && (
-              <Button
-                label={resetShown ? 'Reset and Swap' : 'Save'}
-                block
-                // A move beside Counts in spins there, not here.
-                busy={busy && moving == null}
-                color={resetShown ? theme.dangerColor : theme.successColor}
-                disabled={
-                  (!permitted && !(swapOnly && onlySwapped())) ||
-                  problem != null ||
-                  moving != null
-                }
+              <Reveal eases resizes swaps>
+                <InPlaceFade
+                  id={
+                    movePrompt != null
+                      ? 'prompt'
+                      : resetShown
+                        ? 'reset'
+                        : 'save'
+                  }
+                >
+                  {movePrompt != null ? (
+                    <Card style={styles.card}>
+                      {/* useConfirmedAction's shape: a titled question, its
+                        error above the action, and a quiet way out. */}
+                      <Text style={styles.section}>
+                        Move this game to {movePrompt.team}'s division too?
+                      </Text>
+                      <Reveal
+                        eases
+                        resizes
+                        shown={moveError !== ''}
+                        gapBefore={theme.rem(CARD_GAP_REM)}
+                      >
+                        <Text accessibilityRole="alert" style={styles.error}>
+                          {moveError}
+                        </Text>
+                      </Reveal>
+                      <SendButton
+                        label={`Move to ${movePrompt.division.name}`}
+                        busy={busy}
+                        onPress={() => {
+                          moveDivision(
+                            movePrompt.division,
+                            movePrompt.notice
+                          ).catch(() => undefined)
+                        }}
+                      />
+                      <CancelAction
+                        label="Not now"
+                        disabled={busy}
+                        onPress={() => {
+                          keepDivision(movePrompt.notice)
+                        }}
+                      />
+                    </Card>
+                  ) : (
+                    <SendButton
+                      label={resetShown ? 'Reset and Swap' : 'Save'}
+                      block
+                      // A move beside Counts in spins there, not here.
+                      busy={busy && moving == null}
+                      color={
+                        resetShown ? theme.dangerColor : theme.successColor
+                      }
+                      disabled={
+                        (!permitted && !(swapOnly && onlySwapped())) ||
+                        problem != null ||
+                        moving != null
+                      }
+                      onPress={() => {
+                        submitGame().catch(() => undefined)
+                      }}
+                    />
+                  )}
+                </InPlaceFade>
+              </Reveal>
+              <CancelAction
+                label="Cancel"
+                disabled={busy}
                 onPress={() => {
-                  submitGame().catch(() => undefined)
+                  // The swap is saved: Cancel answers the prompt as Not now.
+                  if (movePrompt != null) keepDivision(movePrompt.notice)
+                  else onCancel()
                 }}
               />
-            )}
-            <CancelAction
-              label="Cancel"
-              disabled={busy}
-              onPress={() => {
-                // The swap is saved: Cancel answers the prompt as Not now.
-                if (movePrompt != null) keepDivision(movePrompt.notice)
-                else onCancel()
-              }}
-            />
-            {loaded?.canPropose === true &&
-              loaded.withdrawTeamIds.map(id => (
-                <Button
-                  key={id}
-                  label={`Withdraw ${originalNames[id] ?? 'team'}`}
-                  kind="text"
-                  small
-                  textColor={theme.dangerColor}
-                  disabled={busy || prompting}
-                  onPress={() => {
-                    setConfirmation(id)
-                  }}
-                />
-              ))}
-            {confirmation != null && (
-              <Card style={styles.card}>
-                <Text style={styles.hint}>
-                  Withdraw {originalNames[confirmation] ?? 'this team'}? The
-                  game stays on the schedule as canceled due to withdrawal.
-                </Text>
-                <Button
-                  label="Confirm withdrawal"
-                  busy={busy}
-                  onPress={() => {
-                    withdraw().catch(() => undefined)
-                  }}
-                />
-                <Button
-                  label="Keep game"
-                  kind="secondary"
-                  disabled={busy}
-                  onPress={() => {
-                    setConfirmation(undefined)
-                  }}
-                />
-              </Card>
-            )}
-          </>
+              {loaded?.canPropose === true &&
+                loaded.withdrawTeamIds.map(id => (
+                  <Button
+                    key={id}
+                    label={`Withdraw ${originalNames[id] ?? 'team'}`}
+                    kind="text"
+                    small
+                    textColor={theme.dangerColor}
+                    disabled={busy || prompting}
+                    onPress={() => {
+                      setConfirmation(id)
+                    }}
+                  />
+                ))}
+              <Reveal eases shown={confirmation != null} gapBefore={gap}>
+                <Card style={styles.card}>
+                  <Text style={styles.hint}>
+                    Withdraw {originalNames[confirmation ?? ''] ?? 'this team'}?
+                    The game stays on the schedule as canceled due to
+                    withdrawal.
+                  </Text>
+                  <SendButton
+                    label="Confirm withdrawal"
+                    busy={busy}
+                    onPress={() => {
+                      withdraw().catch(() => undefined)
+                    }}
+                  />
+                  <Button
+                    label="Keep game"
+                    kind="secondary"
+                    disabled={busy}
+                    onPress={() => {
+                      setConfirmation(undefined)
+                    }}
+                  />
+                </Card>
+              </Reveal>
+            </View>
+          )}
+        </InPlaceFade>
+      </Reveal>
+    </>,
+    <>
+      <HeldSheet>
+        {choosingField && (
+          <FieldPickerScene
+            forGames
+            client={client}
+            onChoose={field => {
+              setChoosingField(false)
+              change({
+                field,
+                venue: field.venueName,
+                address: field.address
+              })
+            }}
+            onClose={() => {
+              setChoosingField(false)
+            }}
+          />
         )}
-      </View>
-      {choosingField && (
-        <FieldPickerScene
-          forGames
-          client={client}
-          onChoose={field => {
-            setChoosingField(false)
-            change({
-              field,
-              venue: field.venueName,
-              address: field.address
-            })
-          }}
-          onClose={() => {
-            setChoosingField(false)
-          }}
-        />
-      )}
-      {choosing != null && (
-        <TeamSelectorScene
-          client={client}
-          title={`Choose ${choosing === 'home' ? 'Home' : 'Away'} Team`}
-          anchor={anchor!}
-          excludeIds={[
-            draft[choosing === 'home' ? 'away' : 'home']?.group.id,
-            anchor?.teamId
-          ].filter((id): id is string => id != null)}
-          currentId={draft[choosing]?.group.id}
-          custodians={custodians}
-          custodianNote={custodianNote}
-          onChoose={choice => {
-            try {
-              setDraft(chooseTeam(draft, choosing, choice, formMode))
-              setError('')
-            } catch (caught) {
-              setError(
-                caught instanceof Error ? caught.message : String(caught)
-              )
-            }
-            setChoosing(undefined)
-          }}
-          onClose={() => {
-            setChoosing(undefined)
-          }}
-        />
-      )}
-    </Screen>
+      </HeldSheet>
+      <HeldSheet>
+        {choosing != null && (
+          <TeamSelectorScene
+            client={client}
+            title={`Choose ${choosing === 'home' ? 'Home' : 'Away'} Team`}
+            anchor={anchor!}
+            excludeIds={[
+              draft[choosing === 'home' ? 'away' : 'home']?.group.id,
+              anchor?.teamId
+            ].filter((id): id is string => id != null)}
+            currentId={draft[choosing]?.group.id}
+            custodians={custodians}
+            custodianNote={custodianNote}
+            onChoose={choice => {
+              try {
+                setDraft(chooseTeam(draft, choosing, choice, formMode))
+                setError('')
+              } catch (caught) {
+                setError(
+                  caught instanceof Error ? caught.message : String(caught)
+                )
+              }
+              setChoosing(undefined)
+            }}
+            onClose={() => {
+              setChoosing(undefined)
+            }}
+          />
+        )}
+      </HeldSheet>
+    </>
   )
 }
 
+/** A choice of Counts in's capsule: its fill, easing on and off, and name. */
+function PillChoice({
+  name,
+  chosen
+}: {
+  name: string
+  chosen: boolean
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const { fill, label } = useEasedPill(
+    chosen,
+    ['transparent', theme.pillActiveBackground],
+    [theme.pillTextColor, theme.pillActiveTextColor]
+  )
+  return (
+    <>
+      <Animated.View style={[styles.choiceFill, fill]} />
+      <Animated.Text style={[styles.choiceLabel, label]}>{name}</Animated.Text>
+    </>
+  )
+}
+
+/** A button that sends its write, crossing to its busy look and back. */
+function SendButton(
+  props: React.ComponentProps<typeof Button>
+): React.ReactElement {
+  return (
+    <InPlaceFade id={props.busy === true ? 'busy' : 'ready'}>
+      <Button {...props} />
+    </InPlaceFade>
+  )
+}
+
+/** The space between Counts in's label, choices and lines, in rem. */
+const COUNTS_GAP_REM = 0.375
+
+/** The space between a card's fields, in rem. */
+const CARD_GAP_REM = 1
+
 const getStyles = cacheStyles((theme: Theme) => ({
-  page: { gap: theme.rem(1.25) },
+  page: { gap: theme.rem(PAGE_GAP_REM) },
   title: {
     fontSize: theme.rem(1.5),
     color: theme.primaryTextColor,
     fontFamily: theme.semiBoldTextFont
   },
-  card: { gap: theme.rem(1) },
+  card: { gap: theme.rem(CARD_GAP_REM) },
+  warning: { gap: theme.rem(CARD_GAP_REM) },
   fieldRow: {
     gap: theme.rem(0.375),
     minHeight: theme.rem(3),
@@ -1287,7 +1619,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   // The form's label-to-control gap (`fieldRow`), inset as the card's team
   // rows are.
   counts: {
-    gap: theme.rem(0.375),
+    gap: theme.rem(COUNTS_GAP_REM),
     paddingHorizontal: theme.rem(theme.cardContentInsetRem),
     paddingVertical: theme.rem(theme.cardContentInsetRem),
     borderTopWidth: 1,
@@ -1299,6 +1631,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     letterSpacing: 0.5,
     color: theme.primaryTextColor
   },
+  // The spinner's place, kept while it is not there.
+  spinner: { width: 20, height: 20 },
   choicesRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1348,7 +1682,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center',
     borderRadius: theme.rem(1.125)
   },
-  chosen: { backgroundColor: theme.pillActiveBackground },
+  choiceFill: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: theme.rem(1.125)
+  },
   choicePressed: { backgroundColor: theme.pillPressedBackground },
   choiceLabel: {
     maxWidth: '100%',
@@ -1357,9 +1694,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.pillTextColor,
     fontFamily: theme.semiBoldTextFont
   },
-  chosenLabel: { color: theme.pillActiveTextColor },
   pressed: { backgroundColor: theme.highlightRowActiveBackground },
-  inert: { opacity: 0.5 },
   switchRow: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -9,11 +9,21 @@ import {
   single,
   strike,
   strikeout,
+  TEAMS,
   walk
 } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
+import { userIdOfGumbo } from '../userId'
 import { type ScoringAction, usesRunnerChain } from './actions'
 import { applyAction } from './apply'
-import { fielderOf, positionOf, statLines } from './credits'
+import {
+  fielderOf,
+  finishedPlateLine,
+  positionOf,
+  statLines,
+  strikeoutBatter
+} from './credits'
+import { freshGame, newSetup } from './lineup'
 import {
   type FielderRef,
   type GamePlay,
@@ -46,7 +56,61 @@ function last(state: GameState): GamePlay {
   return state.liveData.plays.allPlays[state.liveData.plays.allPlays.length - 1]
 }
 
+/** The kit's game with ten fielders: the hosts' tenth, 19, at SF. */
+function tenFielders(): GameState {
+  const roster = (
+    start: number,
+    count: number
+  ): Array<{
+    userId: string
+    gumboId: number
+    shortName: string
+    jersey: string
+  }> =>
+    Array.from({ length: count }, (_, i) => ({
+      userId: userIdOfGumbo(start + i),
+      gumboId: start + i,
+      shortName: `Player ${i + 1}`,
+      jersey: String(i + 1)
+    }))
+  const rules = softballGame({
+    startCount: '0-0',
+    missingBatter: 'skipped'
+  })
+  return freshGame(
+    'g1',
+    TEAMS,
+    newSetup(
+      TEAMS,
+      { away: roster(1, 9), home: roster(10, 10) },
+      false,
+      rules.rules
+    ),
+    undefined,
+    rules
+  )
+}
+const SF = 19
+
 describe('fielding credits', function () {
+  it('credits the short fielder’s putout and assist to SF', function () {
+    const state = after(
+      tenFielders(),
+      ...groundOut(SF),
+      out(1, 'batter', [SF, F['1B']]),
+      close,
+      { type: 'ballInPlay', contact: 'swing', fielder: F.SS },
+      { type: 'result', eventType: 'field_out', outBy: 'throw' },
+      out(2, 'batter', [F.SS, SF]),
+      close
+    )
+    const [first, second] = state.liveData.plays.allPlays
+    expect(credits(first)).deep.equals(['SF f_assist', '1B f_putout'])
+    expect(first.runners[0].credits[0].player?.id).equals(SF)
+    expect(credits(second)).deep.equals(['SS f_assist', 'SF f_putout'])
+    expect(positionOf(state, SF)).equals('SF')
+  })
+
   it('credits a 6-4-3 double play: the shortstop and second baseman assist, second and first put out', function () {
     const state = after(
       walk(game()),
@@ -364,6 +428,56 @@ describe('a pinch hitter at two strikes (U25, 9.15(b))', function () {
     expect(line(first, 1)).deep.equals({ pa: 1, ab: 1, k: 1, bb: 0 })
     expect(line(first, 19)).equals(undefined)
     expect(line(first, 20)).equals(undefined)
+  })
+})
+
+describe('stat lines by the game’s rules', function () {
+  const struckOut = (): GamePlay =>
+    structuredClone(strikeout(game()).liveData.plays.allPlays[0])
+
+  it('counts a foul-out as a strikeout', function () {
+    const play = struckOut()
+    play.source.teamstation.foulOut = true
+    const counted = statLines([play])
+    expect(counted.batting[1]).includes({ pa: 1, ab: 1, k: 1 })
+    expect(counted.pitching[F.P].k).equals(1)
+  })
+
+  it('charges a pinch hitter’s strikeout with two strikes to whoever was up for them', function () {
+    const plays = after(
+      game(),
+      {
+        type: 'lineup',
+        kind: 'addPlayer',
+        player: 19,
+        side: 'away',
+        name: 'Bench'
+      },
+      strike,
+      {
+        type: 'lineup',
+        kind: 'substitute',
+        side: 'away',
+        player: 19,
+        replaces: 1
+      },
+      strike,
+      strike,
+      close
+    ).liveData.plays.allPlays
+    const play = plays.find(each => each.result.eventType === 'strikeout')!
+    expect(strikeoutBatter(play)).equals(19)
+    expect(finishedPlateLine(play)).deep.equals({ id: 19, hits: 0, atBats: 1 })
+    expect(statLines(plays).batting[1]).equals(undefined)
+    expect(statLines(plays).batting[19]).includes({ pa: 1, k: 1 })
+  })
+
+  it('gives no pitcher an automatic out', function () {
+    const play = struckOut()
+    play.result.eventType = 'ts_automatic_out'
+    const lines = statLines([play])
+    expect(lines.pitching[F.P].outs).equals(0)
+    expect(lines.batting).deep.equals({})
   })
 })
 

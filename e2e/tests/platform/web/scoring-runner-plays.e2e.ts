@@ -11,11 +11,6 @@ import {
   type ScoringRunner
 } from '../../../rigs/platform/scoringRunner'
 
-/** Where the runner is dropped for each base, on the scoring screen. */
-const SECOND = '39%,44.5%'
-const THIRD = '12%,49%'
-const FIRST = '88%,49%'
-
 /**
  * A batted ball through the screen: the result, the fielder (a tap, or a
  * catcher's drag into foul ground), the trajectory, then Finish at-bat unless
@@ -72,7 +67,7 @@ async function failedPickoff(ctx: HarnessContext): Promise<void> {
   const baseline = await r.current()
   const actions = baseline.teamStation.actions.length
   // Dropped back on first: a pickoff throw that missed the runner.
-  await r.drag(1, 'stay', FIRST)
+  await r.drag(1, 'stay')
   await r.wait(
     'failed pickoff',
     async () =>
@@ -92,11 +87,8 @@ async function failedPickoff(ctx: HarnessContext): Promise<void> {
     }
   })
   await r.undo(actions)
-  for (const [base, target] of [
-    [2, SECOND],
-    [3, THIRD]
-  ] as const) {
-    await r.drag(base - 1, 'next', target)
+  for (const base of [2, 3]) {
+    await r.drag(base - 1, 'next')
     await r.tap('^Steal$')
     await r.wait(
       'stolen base',
@@ -104,7 +96,7 @@ async function failedPickoff(ctx: HarnessContext): Promise<void> {
         (await r.current()).runners.at(-1)?.movement.end === `${base}B`
     )
     const advanced = await r.current()
-    await r.drag(base, 'stay', target)
+    await r.drag(base, 'stay')
     await r.wait(
       'failed pickoff at advanced base',
       async () =>
@@ -166,7 +158,7 @@ async function misplayCredit(ctx: HarnessContext): Promise<void> {
     )
     for (const reuse of [true, false]) {
       await pause(500)
-      await r.drag(2, 'next', THIRD)
+      await r.drag(2, 'next')
       await r.tap(`^${reason}$`)
       await r.m.tapOn(await r.at(FIELDING['Host 05']))
       await ctx.checkpoint(`${key}-error-reuse-${reuse ? 'shared' : 'own'}`, {

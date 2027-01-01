@@ -7,6 +7,51 @@
 set -e
 cd "$(dirname "$0")"
 only=" $* "
+# A sentence of src/server/dictation/recordedSpeech.models.ts, spoken by xAI's
+# text to speech in the voice rex, with the same silence and format as a clip.
+# The key comes from XAI_API_KEY and goes only into the request's header;
+# without it these are left as they are.
+spoken() {
+  case "$only" in "  " | *" $1 "*) ;; *) return 0 ;; esac
+  if [ -z "$XAI_API_KEY" ]; then
+    echo "$1 not made: no XAI_API_KEY" >&2
+    return 0
+  fi
+  node --input-type=module - "$1" "$2" <<'JS'
+import { writeFileSync } from 'node:fs'
+const [name, text] = process.argv.slice(2)
+const answer = await fetch('https://api.x.ai/v1/tts', {
+  method: 'POST',
+  headers: {
+    authorization: `Bearer ${process.env.XAI_API_KEY}`,
+    'content-type': 'application/json'
+  },
+  body: JSON.stringify({
+    text,
+    voice_id: 'rex',
+    language: 'en',
+    output_format: { codec: 'pcm', sample_rate: 16000 }
+  })
+})
+if (!answer.ok) throw new Error(`Speech answered ${answer.status}`)
+const pad = Buffer.alloc(16000)
+const data = Buffer.concat([pad, Buffer.from(await answer.arrayBuffer()), pad])
+const header = Buffer.alloc(44)
+header.write('RIFF', 0, 'latin1')
+header.writeUInt32LE(36 + data.length, 4)
+header.write('WAVEfmt ', 8, 'latin1')
+header.writeUInt32LE(16, 16)
+header.writeUInt16LE(1, 20)
+header.writeUInt16LE(1, 22)
+header.writeUInt32LE(16000, 24)
+header.writeUInt32LE(32000, 28)
+header.writeUInt16LE(2, 32)
+header.writeUInt16LE(16, 34)
+header.write('data', 36, 'latin1')
+header.writeUInt32LE(data.length, 40)
+writeFileSync(`${name}.wav`, Buffer.concat([header, data]))
+JS
+}
 clip() {
   case "$only" in "  " | *" $1 "*) ;; *) return 0 ;; esac
   say -o "/tmp/$1.aiff" "$2"
@@ -111,3 +156,11 @@ clip bettsPinchHits 'Betts pinch hits.'
 clip freemanRunsSecond 'Freeman runs for the runner on second.'
 clip ballAndPinchRunner 'Ball one, and Freeman pinch runs at first.'
 clip chaseSingled 'Chase was picked off.'
+# Softball sentences: src/server/dictation/recordedSpeech.models.ts
+spoken softballFoulOut "Foul ball, he's out."
+spoken softballCourtesyFoul 'Courtesy foul.'
+spoken softballShortFielder 'Flies out to the short fielder.'
+spoken softballIllegalPitch 'Illegal pitch.'
+spoken softballSteal 'He steals second.'
+spoken softballHomeRunOver 'Home run over the left field fence.'
+spoken softballSelfPitch 'Single to center field.'

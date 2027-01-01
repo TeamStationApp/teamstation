@@ -4,6 +4,7 @@ import { describe, it } from 'mocha'
 import { game, TEAMS } from '../../test/scoringGames'
 import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import type { ScoringAction } from './actions'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { FINAL_INDEX } from './gumbo'
 import {
   asSwapEffect,
@@ -11,6 +12,7 @@ import {
   playsLostText,
   resetsPlays,
   resetWarning,
+  SWAP_SCORED_ELSEWHERE,
   swapEffect
 } from './playsLost'
 import {
@@ -42,7 +44,12 @@ class Store implements EventStore {
   }
 }
 
-const context = { gamePk: 'g1', teams: TEAMS, setup: setupOf(game()) }
+const context = {
+  gamePk: 'g1',
+  teams: TEAMS,
+  setup: setupOf(game()),
+  rules: BASEBALL_GAME_RULES
+}
 const roster: ScoringAction = {
   type: 'lineup',
   kind: 'roster',
@@ -254,6 +261,19 @@ describe('the plays a reset loses', function () {
     expect(swapEffect(ended, { status: 'final', withdrawn: true })).equals(
       'withdrawn'
     )
+  })
+
+  it('refuses a forfeit with no plays without saying it was scored outside TeamStation', function () {
+    expect(
+      swapEffect(
+        { plays: [], currentPlay: null },
+        { status: 'final', withdrawn: false }
+      )
+    ).equals('scoredElsewhere')
+    expect(SWAP_SCORED_ELSEWHERE).equals(
+      "This game's result was not scored play by play in TeamStation, so home and away cannot be swapped here."
+    )
+    expect(SWAP_SCORED_ELSEWHERE).does.not.contain('scored outside')
   })
 
   it('reads a swap effect a server sent, and none it does not know', function () {

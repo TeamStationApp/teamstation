@@ -1,3 +1,5 @@
+import { BALLS_FOR_WALK, STRIKES_FOR_OUT } from '../gameRules/play'
+import { isSoftball } from '../gameRules/types'
 import { isLaunchAngle } from '../launchAngle'
 import { isPitchSpeed, isPitchZone } from '../pitchData'
 import {
@@ -13,6 +15,7 @@ import {
   type LineupAction,
   PITCH_CALL_NAMES,
   type PitchAction,
+  positionsNamed,
   type Problem,
   type ResultAction,
   type RunnerMovementAction,
@@ -34,6 +37,8 @@ import {
   runDecision,
   scoredOnError
 } from './earnedRuns'
+import { wonByLastPlay } from './gameLength'
+import { rulesOf } from './gameRules'
 import {
   addPlayer,
   applyOverride,
@@ -46,9 +51,12 @@ import {
   fieldingSide,
   isDefensiveLineupEvent,
   lineupChanges,
+  NOBODY,
+  openEmptySpot,
   ordinal,
   playerRef,
   recordsOverrideReplacement,
+  resetCount,
   saidNames,
   startAppearance
 } from './lineup'
@@ -56,10 +64,12 @@ import { homeRunKind, isFair } from './park'
 import { pitchZone } from './pitchLocation'
 import { pitchTypeOf } from './pitchType'
 import {
+  atHomeRunLimit,
   canField,
   choiceOpen,
   closesFirst,
   completesHitOffer,
+  countAfterPitch,
   currentSetupError,
   forcedFrom,
   GROUND_OUTS,
@@ -68,24 +78,31 @@ import {
   HIT_BASES,
   homeBackProposal,
   inPlay,
-  moreEligibility,
   nextDecision,
   nextPitchAfter,
   pendingPutouts,
+  playEligibility,
   previousRunnerError,
+  ruleChoicesError,
   runnerDecisionError,
   tiebreakerSetupError,
   trajectoryLabel,
   trajectoryOf,
-  undoesHitOffer
+  undoesHitOffer,
+  unsaidHomeRunKind
 } from './rules'
 import {
   BASE_KEYS,
   copyGame,
+  copyGameState,
   copyState,
+  defensesWithin,
+  EMPTY_SPOT,
   type FielderRef,
   type GamePlay,
+  type GameSetup,
   type GameState,
+  isEmptySpot,
   isPosition,
   lineupSideKey,
   lineupsOf,
@@ -95,11 +112,13 @@ import {
   type PlayEvent,
   type Point,
   type Position,
+  positionsFor,
   type Resolution,
   type ResolutionOutcome,
   type RouteHop,
   RUNNER_OUT_EVENT,
   type RunnerCredit,
+  SELF_PITCH_ID,
   setupOf,
   type Side,
   withoutUndefined
@@ -127,6 +146,12 @@ export interface Applied {
   transitions: Transition[]
   /** The play the action touched: the current one, or the one it completed. */
   play: GamePlay | null
+  /**
+   * With an empty spot in either order: the plays the action filed before it
+   * took effect, a play already decided and the automatic outs that came up,
+   * and the setup it then found. Those plays are not of its making.
+   */
+  filedFirst?: { plays: number; setup: GameSetup }
   /** Anything the action asserted that the game forbids. */
   problems: Problem[]
 }
@@ -146,9 +171,16 @@ interface Ctx {
   state: GameState
   out: Transition[]
   replay: boolean
+  filedFirst?: Applied['filedFirst']
   /** What each runner is charged with, while the action lands. */
   charges: ChargeBook
 }
+
+/** The reason of a runner put on base to start a half. */
+const PLACED = 'Place a Runner (Tiebreaker)'
+
+/** What the play of an empty spot in the order is called. */
+const AUTOMATIC_OUT = 'Automatic Out'
 
 const line = (ctx: Ctx): GameState['liveData']['linescore'] =>
   ctx.state.liveData.linescore
@@ -200,6 +232,26 @@ interface Recorded {
   defender?: Point
 }
 
+/** What a runner entry says of who he is charged to. */
+type RunnerChargeDetails = Pick<
+  GamePlay['runners'][number]['details'],
+  'responsiblePitcher' | 'chargedToTeam'
+>
+/**
+ * A runner entry's charge: his pitcher's, or, when he reached against the
+ * self-pitch stand-in, the fielding team's, with no pitcher at all. A runner
+ * charged to a pitcher gets no `chargedToTeam` key, so his entry is written
+ * as it was before the stand-in.
+ */
+function chargeDetails(pitcher: PlayerRef | null): RunnerChargeDetails {
+  if (pitcher?.id === SELF_PITCH_ID)
+    return { responsiblePitcher: null, chargedToTeam: true }
+  const charge: Omit<RunnerChargeDetails, 'chargedToTeam'> = {
+    responsiblePitcher: pitcher
+  }
+  return charge as RunnerChargeDetails
+}
+
 /** Writes one runner's movement onto the current play. */
 function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
   const state = ctx.state
@@ -238,7 +290,7 @@ function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
     details: {
       runner: playerRef(state, movement.playerId),
       movementReason: record.reason,
-      responsiblePitcher: charge.pitcher,
+      ...chargeDetails(charge.pitcher),
       ...run,
       rbi: scored && record.rbi === true,
       playIndex,
@@ -274,6 +326,22 @@ function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
       delete play.source.teamstation.retainedPitch
   }
   play.count = count(ctx)
+}
+
+/**
+ * A home run over the limit ends the half: the outs become 3, as a third out
+ * leaves them. The play marks what ended it and the outs it added, which no
+ * runner made. With 3 out already there is nothing to add.
+ */
+function endHalfOverLimit(ctx: Ctx): void {
+  const l = line(ctx)
+  if (l.outs >= 3) return
+  const play = current(ctx)
+  play.source.teamstation.halfEndedBy = 'homeRunLimit'
+  play.source.teamstation.outsAdded = 3 - l.outs
+  l.outs = 3
+  play.count.outs = 3
+  ctx.state.homeQueue = []
 }
 /** A runner's movement as an event of its own, after its runner entry. */
 function actionEvent(
@@ -327,6 +395,8 @@ function actionEvent(
 }
 function countPitch(ctx: Ctx): void {
   const play = current(ctx)
+  // The self-pitch stand-in throws no pitches of its own to count.
+  if (play.matchup.pitcher.id === SELF_PITCH_ID) return
   const counts =
     ctx.state.liveData.boxscore.teams[fieldingSide(ctx.state)].pitchCounts
   counts[play.matchup.pitcher.id] = (counts[play.matchup.pitcher.id] ?? 0) + 1
@@ -450,8 +520,7 @@ function nextHalf(ctx: Ctx): void {
   l.isTopInning = !l.isTopInning
   l.inningState = l.isTopInning ? 'Top' : 'Bottom'
   l.currentInningOrdinal = ordinal(l.currentInning)
-  l.balls = 0
-  l.strikes = 0
+  resetCount(state)
   l.outs = 0
   l.offense = { batter: null, first: null, second: null, third: null }
   delete l.errorlessOuts
@@ -707,6 +776,107 @@ function fileThirdOutChoiceBatter(ctx: Ctx): void {
   })
 }
 
+/** Moves the order on past a finished turn: the next batter, or the next half. */
+function nextInOrder(ctx: Ctx): void {
+  const state = ctx.state
+  const battingLineup = state.liveData.boxscore.teams[battingSide(state)]
+  battingLineup.battingIndex =
+    (battingLineup.battingIndex + 1) % battingLineup.battingOrder.length
+  if (line(ctx).outs >= 3) nextHalf(ctx)
+  else {
+    resetCount(state)
+    state.awaitingBatter = startAppearance(state)
+    ctx.out.push({
+      type: 'batterChanged',
+      batter: line(ctx).offense.batter?.id ?? null
+    })
+  }
+}
+
+/**
+ * Takes the automatic out of each empty spot now due: a play of its own with
+ * nobody at bat, no plate appearance and no putout, which moves the order on
+ * and may end the half. It waits for a pitcher, and for the at-bat of a
+ * batter who has left his spot empty.
+ */
+function takeAutomaticOuts(ctx: Ctx): void {
+  while (ctx.state.pending == null && !ctx.state.final) {
+    const state = ctx.state
+    const { battingOrder, battingIndex } =
+      state.liveData.boxscore.teams[battingSide(state)]
+    if (!isEmptySpot(battingOrder[battingIndex])) return
+    const { plays } = state.liveData
+    if (plays.currentPlay == null) openEmptySpot(state)
+    if (plays.currentPlay?.matchup.batter.id !== NOBODY.id) return
+    const play = current(ctx)
+    line(ctx).outs++
+    addErrorlessOut(state)
+    play.result.event = AUTOMATIC_OUT
+    play.result.eventType = 'ts_automatic_out'
+    play.result.description = AUTOMATIC_OUT
+    play.count.outs = line(ctx).outs
+    state.recentPitch = null
+    filePlay(ctx)
+    nextInOrder(ctx)
+  }
+}
+
+/**
+ * The game as its next batter finds it: an empty spot that leads off is out
+ * before the first pitch. For a reader of the batter a pitch is about, before
+ * the pitch is applied; the game itself takes the out with the pitch.
+ */
+export function withAutomaticOutsTaken(state: GameState): GameState {
+  const { battingOrder, battingIndex } =
+    state.liveData.boxscore.teams[battingSide(state)]
+  if (
+    state.liveData.plays.currentPlay != null ||
+    !isEmptySpot(battingOrder[battingIndex])
+  )
+    return state
+  const copy = copyGame(state)
+  const ctx: Ctx = {
+    state: copy,
+    out: [],
+    charges: chargeBook(copy),
+    replay: false
+  }
+  takeAutomaticOuts(ctx)
+  return ctx.state
+}
+
+/**
+ * Takes back the automatic outs that came up after the last thing played, for
+ * a game that ends there: the spots never batted. Only the half now up is
+ * read, so an out that ended a half stands.
+ */
+function takeBackAutomaticOuts(ctx: Ctx): void {
+  const { state } = ctx
+  const { allPlays } = state.liveData.plays
+  const l = line(ctx)
+  const team = state.liveData.boxscore.teams[battingSide(state)]
+  const count = team.battingOrder.length
+  for (;;) {
+    const last = allPlays.at(-1)
+    if (
+      last?.result.eventType !== 'ts_automatic_out' ||
+      // A play read from its document is not this game's to take back.
+      last.lineups == null ||
+      last.about.inning !== l.currentInning ||
+      last.about.halfInning !== (l.isTopInning ? 'top' : 'bottom')
+    )
+      return
+    allPlays.pop()
+    l.outs = Math.max(0, l.outs - 1)
+    const before = (team.battingIndex - 1 + count) % Math.max(1, count)
+    if (isEmptySpot(team.battingOrder[before])) team.battingIndex = before
+    for (const row of last.runners) {
+      setBase(ctx, row.details.runner.id, 0)
+      ctx.charges.delete(row.details.runner.id)
+    }
+  }
+}
+
 /** Ends the decided play, moves the order on, and brings up the next batter. */
 function closePlay(ctx: Ctx): void {
   const state = ctx.state
@@ -714,21 +884,9 @@ function closePlay(ctx: Ctx): void {
   fileThirdOutChoiceBatter(ctx)
   refineEventType(current(ctx), state.pending)
   filePlay(ctx)
-  const battingLineup = state.liveData.boxscore.teams[battingSide(state)]
-  battingLineup.battingIndex =
-    (battingLineup.battingIndex + 1) % battingLineup.battingOrder.length
   state.pending = null
   state.homeQueue = []
-  if (line(ctx).outs >= 3) nextHalf(ctx)
-  else {
-    line(ctx).balls = 0
-    line(ctx).strikes = 0
-    state.awaitingBatter = startAppearance(state)
-    ctx.out.push({
-      type: 'batterChanged',
-      batter: line(ctx).offense.batter?.id ?? null
-    })
-  }
+  nextInOrder(ctx)
   const deferred = ctx.state.deferredLineups ?? []
   delete ctx.state.deferredLineups
   for (const action of deferred) {
@@ -768,6 +926,8 @@ function closePlay(ctx: Ctx): void {
  *   play; on anything else, a double or triple play.
  */
 function refineEventType(play: GamePlay, pending: Resolution | null): void {
+  // An illegal bunt is the batter's out and nothing more.
+  if (play.source.teamstation.illegalBunt === true) return
   const made = play.runners.filter(runner => runner.details.byAction !== true)
   const outs = made.filter(runner => runner.movement.isOut).length
   const type = play.result.eventType
@@ -852,6 +1012,7 @@ function safeActionEventType(reason: string, to: number): string {
   if (reason === 'Wild Pitch') return 'wild_pitch'
   if (reason === 'Passed Ball') return 'passed_ball'
   if (reason === 'Balk') return 'balk'
+  if (reason === 'Illegal Pitch') return 'illegal_pitch'
   if (reason === 'Defensive Indifference') return 'defensive_indiff'
   if (reason === 'Throwing Error' || reason === 'Fielding Error') return 'error'
   return 'other_advance'
@@ -876,9 +1037,7 @@ const LINEUP_EVENT_CODES = new Set([
  */
 export function atBatUnderWay(play: GamePlay): boolean {
   return (
-    play.runners.some(
-      runner => runner.details.movementReason !== 'Place a Runner (Tiebreaker)'
-    ) ||
+    play.runners.some(runner => runner.details.movementReason !== PLACED) ||
     play.playEvents.some(
       event =>
         event.isSubstitution !== true &&
@@ -915,7 +1074,7 @@ function interruptedEvent(play: GamePlay): {
     runner =>
       runner.movement.start !== runner.movement.end &&
       runner.details.movementReason !== 'Back' &&
-      runner.details.movementReason !== 'Place a Runner (Tiebreaker)'
+      runner.details.movementReason !== PLACED
   )
   const named =
     [...moves].reverse().find(runner => runner.movement.runScored === true) ??
@@ -1000,6 +1159,8 @@ function omitBattedBall(ctx: Ctx): void {
     ctx.state.liveData.boxscore.teams[fieldingSide(ctx.state)].pitchCounts
   const kept: PlayEvent[] = []
   const indexes = new Map<number, number>()
+  resetCount(ctx.state)
+  const { balls, strikes } = line(ctx)
   for (const event of play.playEvents) {
     if (event.isPitch) {
       const pitcher = event.player.id
@@ -1010,12 +1171,10 @@ function omitBattedBall(ctx: Ctx): void {
       kept.push({
         ...event,
         index: kept.length,
-        count: { ...event.count, balls: 0, strikes: 0 }
+        count: { ...event.count, balls, strikes }
       })
     }
   }
-  line(ctx).balls = 0
-  line(ctx).strikes = 0
   if (!play.runners.some(runner => runner.movement.runScored === true)) {
     // No play is filed when the unfinished batter has no independent run.
     delete ctx.filedEventIndexes
@@ -1109,7 +1268,9 @@ function resolveAutomaticHomes(ctx: Ctx): void {
     move.homeReleased = true
     move.resolved = true
     const reason =
-      pending.automaticAward === true && pending.outcome !== 'Balk'
+      pending.automaticAward === true &&
+      pending.outcome !== 'Balk' &&
+      pending.outcome !== 'Illegal Pitch'
         ? current(ctx).result.event
         : pending.outcome
     const rbi = earnsRbi(pending.outcome, reason)
@@ -1484,10 +1645,10 @@ function reserveBeforePitch(ctx: Ctx, pitch: PitchAction): void {
   const detail = play.source.teamstation
   const bases = baseIds(ctx.state)
   const lineScore = line(ctx)
+  const rules = rulesOf(ctx.state).rules
   const inningEnds =
-    pitch.call !== 'B' &&
-    pitch.call !== 'F' &&
-    lineScore.strikes === 2 &&
+    countAfterPitch(lineScore, pitch.call, rules).add === 'strike' &&
+    lineScore.strikes === STRIKES_FOR_OUT - 1 &&
     lineScore.outs === 2
   if (inningEnds) return
   for (const group of pitch.beforeAdvances ?? pitch.beforeErrors ?? []) {
@@ -1511,7 +1672,7 @@ function reserveBeforePitch(ctx: Ctx, pitch: PitchAction): void {
       // On ball four a forced runner takes his award instead.
       return (
         pitch.call !== 'B' ||
-        lineScore.balls !== 3 ||
+        lineScore.balls !== BALLS_FOR_WALK - 1 ||
         bases.slice(0, base).some(id => id == null)
       )
     })
@@ -1528,6 +1689,21 @@ function reserveBeforePitch(ctx: Ctx, pitch: PitchAction): void {
     detail.chainErrors ??= []
     detail.chainErrors.push({ ...group, runners, event })
   }
+}
+
+/** What a pitch adds to the count (`countAfterPitch`), using a courtesy foul it takes. */
+function countCall(
+  ctx: Ctx,
+  call: PitchAction['call']
+): { add: 'ball' | 'strike' | null; detail?: 'foulOut' | 'ownBall' } {
+  const l = line(ctx)
+  const { courtesyFoulUsed, ...counted } = countAfterPitch(
+    l,
+    call,
+    rulesOf(ctx.state).rules
+  )
+  if (courtesyFoulUsed) l.courtesyFoulsUsed = (l.courtesyFoulsUsed ?? 0) + 1
+  return counted
 }
 
 function pitch(ctx: Ctx, action: PitchAction): void {
@@ -1554,8 +1730,9 @@ function pitch(ctx: Ctx, action: PitchAction): void {
   if (action.beforeAdvances != null || action.beforeErrors != null)
     reserveBeforePitch(ctx, action)
   countPitch(ctx)
-  if (action.call === 'B') l.balls++
-  else if (action.call !== 'F' || l.strikes < 2) l.strikes++
+  const counted = countCall(ctx, action.call)
+  if (counted.add === 'ball') l.balls++
+  else if (counted.add === 'strike') l.strikes++
   pitchEvent(ctx, action.call, PITCH_CALL_NAMES[action.call], {
     balls: l.balls,
     strikes: l.strikes,
@@ -1575,8 +1752,8 @@ function pitch(ctx: Ctx, action: PitchAction): void {
     action.call === 'F'
       ? null
       : { atBatIndex: play.about.atBatIndex, index: play.playEvents.length - 1 }
-  if (l.balls >= 4 || l.strikes >= 3) {
-    const walk = l.balls >= 4
+  if (l.balls >= BALLS_FOR_WALK || l.strikes >= STRIKES_FOR_OUT) {
+    const walk = l.balls >= BALLS_FOR_WALK
     const originalBases = baseIds(ctx.state)
     const pending = newResolution(ctx, walk ? 'Walk' : 'Strikeout', {
       automaticAward: walk
@@ -1586,6 +1763,8 @@ function pitch(ctx: Ctx, action: PitchAction): void {
     play.result.eventType = walk ? 'walk' : 'strikeout'
     play.result.description = play.result.event
     play.source.teamstation.outcome = play.result.event
+    if (!walk && counted.detail != null)
+      play.source.teamstation[counted.detail] = true
     if (walk) {
       let carry: number | null = play.matchup.batter.id
       for (let base = 1; base <= 3 && carry != null; base++) {
@@ -1728,10 +1907,13 @@ function ballInPlay(ctx: Ctx, action: BallInPlayAction): void {
 
 /**
  * Whether a fielder is in the field now: a player on the defense, or a
- * stand-in at a position nobody is playing.
+ * stand-in at a position of the game nobody is playing. Nobody plays P while
+ * a team pitches to itself: a ball there is that position's, no player's.
  */
 function isFielder(ctx: Ctx, id: FielderRef): boolean {
-  return canField(line(ctx).defense, id)
+  const { defense } = line(ctx)
+  if (id === 'P' && defense.P?.id === SELF_PITCH_ID) return true
+  return canField(defense, id, positionsFor(rulesOf(ctx.state).rules))
 }
 
 /** One hop of a stored route: the player, or a stand-in's position. */
@@ -1775,19 +1957,26 @@ function result(ctx: Ctx, action: ResultAction): void {
   }
   if (inPlay(play))
     refuse('notNow', 'A ball in play needs a batted-ball result')
+  const rules = rulesOf(ctx.state).rules
+  // In softball a hit batter takes no base: the pitch counts, a strike when it was in his zone.
+  if (type === 'hit_by_pitch' && isSoftball(rules)) {
+    pitch(ctx, { type: 'pitch', call: action.inZone === true ? 'C' : 'B' })
+    return
+  }
   ctx.state.recentPitch = null
   if (type === 'strikeout') {
-    if (moreEligibility(ctx.state, 'Dropped Third Strike') != null)
+    if (playEligibility(ctx.state, 'Dropped Third Strike') != null)
       refuse('illegal', 'Requires two strikes and first empty or two outs')
+    const strikes = STRIKES_FOR_OUT
     countPitch(ctx)
     // Strike three the catcher did not hold: a strike, not a ball in play.
-    pitchEvent(ctx, 'S', 'Dropped Third Strike', { ...count(ctx), strikes: 3 })
+    pitchEvent(ctx, 'S', 'Dropped Third Strike', { ...count(ctx), strikes })
     play.result.event = 'Strikeout'
     play.result.eventType = 'strikeout'
     play.result.description = 'Dropped Third Strike'
     play.source.teamstation.outcome = 'Dropped Third Strike'
-    line(ctx).strikes = 3
-    play.count.strikes = 3
+    line(ctx).strikes = strikes
+    play.count.strikes = strikes
     ctx.state.pending = newResolution(ctx, 'Dropped Third Strike')
     prepareBatterResult(ctx)
     return
@@ -1870,6 +2059,10 @@ function battedResult(
   const play = current(ctx)
   if (!inPlay(play)) ballInPlay(ctx, { type: 'ballInPlay', contact: 'swing' })
   const contact = play.source.teamstation.contactKind ?? 'swing'
+  if (contact === 'bunt' && isSoftball(rulesOf(ctx.state).rules)) {
+    illegalBunt(ctx)
+    return
+  }
   if (contact === 'bunt' && outcome === 'Home Run')
     refuse('illegal', 'A bunt cannot be a home run')
   if (
@@ -1877,15 +2070,26 @@ function battedResult(
     !baseIds(ctx.state).some(id => id != null)
   )
     refuse('illegal', "A fielder's choice needs a runner on base")
+  // A home run said to be neither is read as the batting team's limit has it.
+  const side = battingSide(ctx.state)
+  const kind =
+    play.source.teamstation.homeRunKind ?? unsaidHomeRunKind(ctx.state, side)
+  if (
+    outcome === 'Home Run' &&
+    kind === 'out-of-park' &&
+    atHomeRunLimit(ctx.state, side)
+  ) {
+    homeRunOverLimit(ctx, contact)
+    return
+  }
   // A stand-in at an empty position is known by his position alone.
   const standIn = play.hitData?.position
   const fielder =
     play.hitData?.fielder?.id ?? (isPosition(standIn) ? standIn : undefined)
-  const kind = play.source.teamstation.homeRunKind
   ctx.state.pending = newResolution(ctx, outcome, {
     contactKind: contact,
     fielder,
-    ...(outcome === 'Home Run' ? { homeRunKind: kind ?? 'in-park' } : {})
+    ...(outcome === 'Home Run' ? { homeRunKind: kind } : {})
   })
   if (outcome === 'Error') batterReachedOnError(ctx)
   play.result.event = outcome
@@ -1894,8 +2098,7 @@ function battedResult(
   play.source.teamstation.outcome = outcome
   if (GROUND_OUTS.includes(outcome) || outcome === 'Ball Caught')
     play.source.teamstation.outSubtype = outcome
-  if (outcome === 'Home Run')
-    play.source.teamstation.homeRunKind = kind ?? 'in-park'
+  if (outcome === 'Home Run') play.source.teamstation.homeRunKind = kind
   else {
     delete play.source.teamstation.homeRunKind
     delete play.source.teamstation.landingHeight
@@ -1910,6 +2113,65 @@ function battedResult(
   prepareHit(ctx)
   if (action.advance === 'ground') prepareGroundOut(ctx)
   prepareBatterResult(ctx)
+}
+
+/**
+ * A bunt where the rules allow none, whatever result was posted for it: the
+ * batter is out, the catcher's putout, and the runners hold. It is no hit
+ * and no sacrifice.
+ */
+function illegalBunt(ctx: Ctx): void {
+  const play = current(ctx)
+  const detail = play.source.teamstation
+  play.result.event = 'Illegal Bunt'
+  play.result.eventType = 'field_out'
+  play.result.description = 'Illegal Bunt'
+  detail.outcome = 'Illegal Bunt'
+  detail.illegalBunt = true
+  delete detail.homeRunKind
+  delete detail.landingHeight
+  ctx.state.pending = newResolution(ctx, 'Batter Out — Other', {
+    contactKind: 'bunt',
+    automaticAward: true
+  })
+  finishOut(ctx, {
+    runner: play.matchup.batter.id,
+    from: 0,
+    to: 0,
+    reason: 'Illegal Bunt',
+    fielders: [line(ctx).defense.C?.id ?? 'C']
+  })
+}
+
+/**
+ * A home run over the fence with the batting team at its limit: the batter
+ * is out, the catcher's putout, and the runners hold. It is no hit, scores
+ * nobody and does not count toward the limit. Where the rules make it an
+ * inning-ending out, the half ends with it, the outs it added marked.
+ */
+function homeRunOverLimit(ctx: Ctx, contactKind: 'swing' | 'bunt'): void {
+  const play = current(ctx)
+  const detail = play.source.teamstation
+  play.result.event = 'Home Run Over Limit'
+  play.result.eventType = 'ts_hr_over_limit'
+  play.result.description = 'Home Run Over Limit'
+  detail.outcome = 'Home Run Over Limit'
+  // The ball left the park, and the field still draws where it went.
+  detail.homeRunKind = 'out-of-park'
+  ctx.state.pending = newResolution(ctx, 'Batter Out — Other', {
+    contactKind,
+    automaticAward: true
+  })
+  finishOut(ctx, {
+    runner: play.matchup.batter.id,
+    from: 0,
+    to: 0,
+    reason: 'Home Run Over Limit',
+    fielders: [line(ctx).defense.C?.id ?? 'C']
+  })
+  const { rules } = rulesOf(ctx.state)
+  if (isSoftball(rules) && rules.overLimit === 'endsInning')
+    endHalfOverLimit(ctx)
 }
 
 function fieldingPlay(ctx: Ctx, action: FieldingPlayAction): void {
@@ -2709,14 +2971,14 @@ function baseRunning(ctx: Ctx, action: BaseRunningAction): void {
 function batteryEvent(ctx: Ctx, action: BatteryEventAction): void {
   if (ctx.state.pending != null)
     refuse('notNow', 'Finish the current play first')
-  const label =
-    action.kind === 'balk'
-      ? 'Balk'
-      : action.kind === 'wild_pitch'
-        ? 'Wild Pitch'
-        : 'Passed Ball'
-  const why = moreEligibility(ctx.state, label)
+  const label = BATTERY_LABELS[action.kind]
+  // Whatever the rules turn off, a posted play the game allows applies.
+  const why = playEligibility(ctx.state, label)
   if (why != null) refuse('illegal', why)
+  if (action.kind === 'illegal_pitch') {
+    illegalPitch(ctx)
+    return
+  }
   if (action.kind !== 'balk') {
     const advances = action.advances ?? []
     if (advances.length === 0) refuse('malformed', 'Say where each runner went')
@@ -2751,6 +3013,12 @@ function batteryEvent(ctx: Ctx, action: BatteryEventAction): void {
     sameAppearance: true
   })
   ctx.state.pending = pending
+  everyRunnerUp(ctx, pending)
+  applyAwardMovements(ctx, 'Balk')
+}
+
+/** Every runner on base one base up, as a balk or an illegal pitch sends him. */
+function everyRunnerUp(ctx: Ctx, pending: Resolution): void {
   baseIds(ctx.state).forEach((id, index) => {
     if (id != null)
       pending.movements.push({
@@ -2762,7 +3030,39 @@ function batteryEvent(ctx: Ctx, action: BatteryEventAction): void {
         automaticHome: index === 2
       })
   })
-  applyAwardMovements(ctx, 'Balk')
+}
+
+const BATTERY_LABELS = {
+  wild_pitch: 'Wild Pitch',
+  passed_ball: 'Passed Ball',
+  balk: 'Balk',
+  illegal_pitch: 'Illegal Pitch'
+} as const
+
+/**
+ * The pitcher's illegal pitch, with or without runners. In baseball each
+ * runner takes a base, as on a balk, and the award closes; in softball
+ * nobody moves. Then the ball counts, and may walk the batter: a pitch he
+ * swung at is scored as the swing.
+ */
+function illegalPitch(ctx: Ctx): void {
+  ctx.state.recentPitch = null
+  playAction(ctx, 'illegal_pitch', 'Illegal Pitch')
+  if (
+    !isSoftball(rulesOf(ctx.state).rules) &&
+    baseIds(ctx.state).some(id => id != null)
+  ) {
+    const pending = newResolution(ctx, 'Illegal Pitch', {
+      automaticAward: true,
+      sameAppearance: true
+    })
+    ctx.state.pending = pending
+    everyRunnerUp(ctx, pending)
+    applyAwardMovements(ctx, 'Illegal Pitch')
+    // The award is closed before the ball, which needs no play open.
+    settle(ctx)
+  }
+  pitch(ctx, { type: 'pitch', call: 'B' })
 }
 
 /** The runner a pinch runner runs for: the side at bat's man on the base. */
@@ -2876,6 +3176,11 @@ function lineup(ctx: Ctx, action: LineupAction): void {
       }
     }
   }
+  // A posted setup fields only the game's positions.
+  setup = {
+    ...setup,
+    sides: defensesWithin(setup.sides, positionsFor(rulesOf(state).rules))
+  }
   // Who took whose place in the order: a substitute bats when his man was due.
   const replaced: Record<number, number> = {}
   if (
@@ -2912,6 +3217,14 @@ function lineup(ctx: Ctx, action: LineupAction): void {
     if (action.kind === 'battingOrder') {
       if (action.order == null) refuse('malformed', 'Give the whole order')
       team.battingOrder = [...action.order]
+    } else if (action.kind === 'vacate') {
+      const slot =
+        action.player == null ? -1 : team.battingOrder.indexOf(action.player)
+      if (slot < 0) refuse('illegal', 'Say which batter leaves the order')
+      team.battingOrder[slot] = EMPTY_SPOT
+      for (const [position, id] of Object.entries(team.defense))
+        if (id === action.player)
+          team.defense[position as keyof typeof team.defense] = null
     } else if (action.kind === 'addPlayer') {
       if (action.player == null)
         refuse('malformed', 'Create the player before adding him to the game')
@@ -2936,9 +3249,23 @@ function lineup(ctx: Ctx, action: LineupAction): void {
         if (!team.players.includes(action.player))
           team.players.push(action.player)
       }
+      // A late arrival takes the first spot left empty.
+      const empty = team.battingOrder.findIndex(isEmptySpot)
+      if (empty >= 0 && !team.battingOrder.includes(action.player))
+        team.battingOrder[empty] = action.player
     } else if (action.kind === 'position') {
       if (action.position == null || action.player == null)
         refuse('malformed', 'Give a position and a player')
+      // The self-pitch stand-in pitches only, and only in softball;
+      // elsewhere it is no member of the team.
+      if (
+        action.player === SELF_PITCH_ID &&
+        (action.position !== 'P' || !isSoftball(rulesOf(state).rules))
+      )
+        refuse(
+          'illegal',
+          `${state.gameData.teams[sideName].name} has an invalid or duplicate defender.`
+        )
       for (const [position, id] of Object.entries(team.defense))
         if (id === action.player)
           team.defense[position as keyof typeof team.defense] = null
@@ -3068,6 +3395,7 @@ function gameFlow(ctx: Ctx, action: GameFlowAction): void {
     if (filing.kind === 'partial') filePartialResult(ctx)
     else if (filing.kind === 'begun') closeInterruptedAtBat(ctx)
     else if (filing.kind === 'batted') omitBattedBall(ctx)
+    else takeBackAutomaticOuts(ctx)
     state.liveData.plays.currentPlay = null
     state.pending = null
     state.homeQueue = []
@@ -3260,6 +3588,16 @@ export function applyAction(
   })
   if ('problem' in cleaned) return unchanged(cleaned.problem)
   const action = cleaned.action
+  // A position the game does not field, wherever the action names one.
+  const positions = positionsFor(rulesOf(state).rules)
+  const outside = positionsNamed(action).find(
+    position => !positions.includes(position)
+  )
+  if (outside != null)
+    return unchanged({
+      code: 'malformed',
+      message: `${outside} is not a position in this game`
+    })
   if (state.final)
     return unchanged({ code: 'gameOver', message: 'The game is over' })
   // New live scoring honors setup limits; stored legacy actions still replay.
@@ -3295,15 +3633,26 @@ export function applyAction(
       })
   }
   const played = state.liveData.plays.allPlays.length
-  const copy = inPlace ? state : copyState(state)
+  const copy = inPlace ? state : copyGameState(state)
   delete copy.lineupWarning
   const ctx: Ctx = { state: copy, out: [], charges: chargeBook(copy), replay }
   const lineupBefore = action.type === 'lineup' ? setupOf(copy) : undefined
-  const mound = copy.liveData.linescore.defense.P
+  const mound = copy.liveData.linescore.defense.P ?? null
   errorlessOuts(copy)
   try {
     if (closesFirst(action) && nextDecision(ctx.state) === 'close')
       closePlay(ctx)
+    // The batter an action is about is the one after any empty spots.
+    if (action.type !== 'lineup' && action.type !== 'gameFlow')
+      takeAutomaticOuts(ctx)
+    const filedFirst = ctx.state.liveData.plays.allPlays.length - played
+    if (
+      filedFirst > 0 &&
+      (['away', 'home'] as const).some(side =>
+        ctx.state.liveData.boxscore.teams[side].battingOrder.some(isEmptySpot)
+      )
+    )
+      ctx.filedFirst = { plays: filedFirst, setup: setupOf(ctx.state) }
     if (
       ctx.state.awaitingBatter != null &&
       action.type !== 'lineup' &&
@@ -3318,6 +3667,16 @@ export function applyAction(
       action.type !== 'gameFlow'
     ) {
       const problem = currentSetupError(ctx.state, acceptedLineup)
+      if (problem != null) refuse('notNow', problem)
+    }
+    // An override, a half ended or a runner placed is scoring too, which
+    // locks the game's rules: it waits for their choices, and nothing else.
+    if (
+      requireCurrentSetup &&
+      action.type === 'gameFlow' &&
+      action.kind !== 'endGame'
+    ) {
+      const problem = ruleChoicesError(ctx.state)
       if (problem != null) refuse('notNow', problem)
     }
     // All movements of one award share the board from before the first move.
@@ -3362,7 +3721,21 @@ export function applyAction(
         delete ctx.state.deferredLineups
     }
     settle(ctx)
+    // A lineup saved before the game starts nothing.
+    const { currentInning, isTopInning } = line(ctx)
+    const started = begun(ctx.state) || currentInning > 1 || !isTopInning
+    // A spot due after the hit that won the game waits for the scorer to play
+    // on: its out could end the half the game was won in.
+    if (started && !wonByLastPlay(ctx.state)) takeAutomaticOuts(ctx)
     keepCharges(ctx.state, ctx.charges, mound)
+    // `keepCharges` puts the batter's charge back on his entries: one against
+    // the self-pitch stand-in is the team's.
+    for (const runner of ctx.state.liveData.plays.currentPlay?.runners ?? [])
+      if (runner.details.responsiblePitcher?.id === SELF_PITCH_ID)
+        Object.assign(
+          runner.details,
+          chargeDetails(runner.details.responsiblePitcher)
+        )
     const open = ctx.state.liveData.plays.currentPlay
     if (
       action.type === 'runnerMovement' &&
@@ -3404,6 +3777,7 @@ export function applyAction(
     ...(ctx.filedEventIndexes == null
       ? {}
       : { filedEventIndexes: ctx.filedEventIndexes }),
+    ...(ctx.filedFirst == null ? {} : { filedFirst: ctx.filedFirst }),
     transitions: ctx.out,
     play:
       plays.length > played

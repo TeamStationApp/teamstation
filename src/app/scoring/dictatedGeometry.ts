@@ -5,16 +5,18 @@ import type {
 } from '../../common/scoring/actions'
 import type { Depth } from '../../common/scoring/depth'
 import {
+  ALL_POSITIONS,
   fenceOf,
   type GameState,
-  type Position,
-  POSITIONS
+  isSelfPitch,
+  type Position
 } from '../../common/scoring/state'
 import {
   BASES,
   createPlayers,
   DIRT_EDGE,
-  type GroundPoint
+  type GroundPoint,
+  playsFrom
 } from '../field/fieldModel'
 import { OUTFIELD_RADIUS } from '../field/stadiumBoundary'
 
@@ -135,10 +137,28 @@ const IN_FRONT_OF_THE_PLATE: GroundPoint = { x: 0, z: -4 }
  * and outfielder's spot. The catcher crouches behind the plate, but a ball
  * he catches comes down just in front of it.
  */
-export function fielderSpot(position: Position): GroundPoint {
+export function fielderSpot(
+  position: Position,
+  fielders: 9 | 10 = 9
+): GroundPoint {
   if (position === 'C') return { ...IN_FRONT_OF_THE_PLATE }
-  const player = createPlayers().find(player => player.id === position)
-  return player == null ? { x: 0, z: 0 } : { ...player.position }
+  const player = createPlayers(fielders).find(player => player.id === position)
+  return player == null ? { x: 0, z: 0 } : playsFrom(player)
+}
+
+/**
+ * Who stands at each position, as dictation reads it. A softball team that
+ * pitches to itself has nobody at P: its stand-in takes no credit and is no
+ * answer to who did. A ball the words say he fielded is the position's
+ * (`standInFields`).
+ */
+export function fieldersIn(
+  game: GameState
+): GameState['liveData']['linescore']['defense'] {
+  const { defense } = game.liveData.linescore
+  if (!isSelfPitch(defense.P?.id)) return defense
+  const { P: standIn, ...fielders } = defense
+  return fielders
 }
 
 /** A fielder's position in the field, from the game's defense. */
@@ -146,8 +166,8 @@ export function positionOf(
   game: GameState,
   fielder: number
 ): Position | undefined {
-  const defense = game.liveData.linescore.defense
-  return POSITIONS.find(position => defense[position]?.id === fielder)
+  const defense = fieldersIn(game)
+  return ALL_POSITIONS.find(position => defense[position]?.id === fielder)
 }
 
 const FIRST_SIDE: readonly Position[] = ['1B', '2B', 'RF']
@@ -168,7 +188,7 @@ export function foulSide(game: GameState, fielder?: number): 1 | -1 {
 
 /** Who catches a foul nobody named: the corner infielder on its side. */
 export function foulFielder(game: GameState): number | undefined {
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   return (foulSide(game) === 1 ? defense['1B'] : defense['3B'])?.id
 }
 
@@ -181,7 +201,7 @@ export function foulPoint(game: GameState, fielder?: number): GroundPoint {
   const position = fielder == null ? undefined : positionOf(game, fielder)
   if (position === 'C') return { x: side * 3, z: 5 }
   const depth =
-    position === 'LF' || position === 'CF' || position === 'RF' ? 70 : 28
+    position != null && ['LF', 'CF', 'RF', 'SF'].includes(position) ? 70 : 28
   return at(side * FOUL_ANGLE, depth)
 }
 

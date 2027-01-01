@@ -142,9 +142,11 @@ function TeamSearch({
       setFailed(undefined)
       setBusyId(team.id)
       try {
-        const [detail, roster] = await Promise.all([
+        const [detail, roster, answer] = await Promise.all([
           client.teamBrief(team.id).catch(unlessOffline),
-          client.roster(team.id)
+          client.roster(team.id),
+          // Not read, the game is played as with a placeholder.
+          client.teamRules(team.id).catch(() => undefined)
         ])
         if (!open.current) return
         const divisions = detail?.participatingDivisions ?? []
@@ -162,7 +164,8 @@ function TeamSearch({
                 ]
           ),
           placeholder: false,
-          roster
+          roster,
+          ...(answer == null ? {} : { rules: answer.rules })
         })
       } catch {
         if (!open.current) return

@@ -15,6 +15,9 @@ export const REPLACED_KEEPS_TIME_MS = 60_000
 export function radarActionCategory(action: ScoringAction): string | undefined {
   if (action.type === 'pitch')
     return ['B', 'C', 'S'].includes(action.call) ? 'plain' : action.call
+  // Softball's illegal pitch is a ball thrown.
+  if (action.type === 'batteryEvent' && action.kind === 'illegal_pitch')
+    return 'plain'
   if (action.type === 'ballInPlay') return 'inPlay'
   if (action.type === 'result') {
     if (action.eventType === 'strikeout') return 'plain'

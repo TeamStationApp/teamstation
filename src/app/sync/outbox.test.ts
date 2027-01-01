@@ -12,10 +12,18 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import {
+  answeredRules,
+  asGameRulesForGame,
+  type GameRulesForGame,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { rulesSummary } from '../../common/gameRules/summary'
 import type { CreateGroup } from '../../common/groupCreation'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import type { NewRosterPlayer } from '../../common/playerSettings'
 import { FOLD_VERSION } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { FINAL_INDEX, recordOf } from '../../common/scoring/gumbo'
 import {
   sameScoringMutation,
@@ -34,6 +42,7 @@ import { userIdOfGumbo } from '../../common/userId'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { prepareOffline } from '../../test/offlineSetTesting'
 import { scoringSession } from '../../test/scoringSession'
+import { ipride, softballGame } from '../../test/softballRules'
 import { candidateNames } from '../scoring/candidateNames'
 import { shortPlayerNames } from '../scoring/currentSetup'
 import { guestRenames, sendGuestRenames } from '../scoring/guestRenames'
@@ -57,6 +66,7 @@ import {
   eventsKey,
   fullRosterKey,
   gameKey,
+  gameRulesKey,
   lineupsKey,
   rosterKey
 } from './documentKeys'
@@ -1893,6 +1903,47 @@ describe('the phone outbox', function () {
     expect(
       (lineups.away as { current: { batters: unknown[] } }).current.batters
     ).deep.equals([{ gumboId: null, name: '', jersey: '' }, null])
+    const short = appliedLineups(
+      null,
+      { side: 'away', players: [{}], battingOrder: [-1, 0], defense: {} },
+      'local-d'
+    )
+    expect(
+      (short.away as { current: { batters: unknown[] } }).current.batters
+    ).deep.equals([
+      { gumboId: null, name: '', jersey: '', empty: true },
+      { gumboId: null, name: '', jersey: '' }
+    ])
+  })
+
+  it('draws a queued save of a team that pitches to itself as the server will', function () {
+    const team = { gumboId: null, name: 'Team', jersey: '' }
+    const ruth = { gumboId: 7, name: 'Ruth', jersey: '3' }
+    const pitcherAfter = (
+      held: unknown,
+      save: Record<string, unknown>
+    ): unknown => {
+      const drawn = appliedLineups(
+        { home: { current: { batters: [], defense: { P: held } } } },
+        {
+          side: 'home',
+          players: [{ gumboId: 7, fullName: 'Ruth', jersey: '3' }],
+          battingOrder: [0],
+          defense: {},
+          ...save
+        },
+        'local-d'
+      )
+      return (drawn.home as { current: { defense: { P: unknown } } }).current
+        .defense.P
+    }
+    expect(pitcherAfter(ruth, { selfPitch: true })).deep.equals(team)
+    expect(pitcherAfter(team, { selfPitch: false })).equals(null)
+    // One an older app queued says nothing of it.
+    expect(pitcherAfter(team, {})).deep.equals(team)
+    expect(pitcherAfter(team, { defense: { P: 0 } })).deep.equals(ruth)
+    expect(pitcherAfter(ruth, {})).equals(null)
+    expect(pitcherAfter(null, {})).equals(null)
   })
 
   it('does not send a later post of a game while an earlier one waits, and sends another game’s (Chain order)', async function () {
@@ -4726,7 +4777,8 @@ describe('the phone outbox', function () {
     const context = {
       gamePk: 'g1',
       teams: game.gameData.teams,
-      setup: setupOf(game)
+      setup: setupOf(game),
+      rules: BASEBALL_GAME_RULES
     }
     const scoring = await ScoringSession.open(store, 'g1', context)
     expect(scoring.state.gameData.players[guest]).deep.include({
@@ -6847,6 +6899,7 @@ describe('the phone outbox', function () {
       expect(JSON.parse(String(p.document(gameKey('g1'))!.body))).deep.include({
         homeTeamId: 'tem_home'
       })
+      expect(p.sent.map(sent => sent.path)).not.includes('/games/g1/rules')
     })
 
     describe('behind a post of plays sent at once and not yet answered', function () {
@@ -8113,7 +8166,8 @@ describe('the phone outbox', function () {
         {
           gamePk: 'g1',
           teams: SWAPPED_TEAMS,
-          setup: setupOf(scoringSession(game))
+          setup: setupOf(scoringSession(game)),
+          rules: BASEBALL_GAME_RULES
         }
       )
       return setupOf(session.state)
@@ -8359,6 +8413,12 @@ describe('the phone outbox', function () {
       }
       const keys = new Map<string, { text: string; answer: Answer }>()
       const handler: Handler = async sent => {
+        // The game as the scoring screen opened it, with its rules.
+        const [, detail] = /^\/games\/([^/]+)$/.exec(sent.path) ?? []
+        if (detail != null && sent.method === 'GET')
+          return {
+            body: { ...gameFixture, id: detail, rules: BASEBALL_GAME_RULES }
+          }
         const [, gameId, kind] =
           /^\/games\/([^/]+)\/(events|lineups)$/.exec(sent.path) ?? []
         if (gameId == null) return refusal(404, 'notFound', 'Not found')
@@ -8430,6 +8490,7 @@ describe('the phone outbox', function () {
       count: number,
       gameId = 'g1'
     ): Promise<string[]> => {
+      await p.client.game(gameId)
       await p.client.gameEvents(gameId)
       s.online.value = false
       for (let at = 1; at <= count; at++) await pitch(p, at, {}, gameId)
@@ -8900,6 +8961,7 @@ describe('the phone outbox', function () {
     it('sends a let-go first save alone under its key, and the rest together after', async function () {
       const s = scoringServer()
       const p = phone(s.handler)
+      await p.client.game('g1')
       await p.client.gameEvents('g1')
       let out = true
       s.answer.value = async () => {
@@ -9049,7 +9111,12 @@ describe('the phone outbox', function () {
           save: async (id, change) => await p.client.saveGameEvents(id, change)
         },
         'g1',
-        { gamePk: 'g1', teams, setup: setupOf(scoringSession(gameFixture)) },
+        {
+          gamePk: 'g1',
+          teams,
+          setup: setupOf(scoringSession(gameFixture)),
+          rules: BASEBALL_GAME_RULES
+        },
         { setTimer: () => null, clearTimer: () => undefined }
       )
       const score = async (
@@ -9090,6 +9157,172 @@ describe('the phone outbox', function () {
       expect(held.scoringMutation).deep.equals(session.observedScoringMutation)
     })
 
+    it('rebuilds a stale lineup save queued before games carried rules as baseball, and sends it as one queued with them', async function () {
+      const teams = {
+        away: { id: gameFixture.awayTeamId, name: gameFixture.awayTeamName },
+        home: { id: gameFixture.homeTeamId, name: gameFixture.homeTeamName }
+      }
+      /** The posts a refused lineup save makes, and its rebuilt recovery. */
+      const recovered = async (
+        withRules: boolean
+      ): Promise<{ posts: SaveChange[]; recovery: Record<string, any> }> => {
+        let online = true
+        let digest = 'D0'
+        let held: Record<string, unknown> = {
+          plays: [],
+          currentPlay: null,
+          playsDigest: 'plays-0',
+          lineupsDigest: digest,
+          generation: 1,
+          scoringMutation: null
+        }
+        const posts: SaveChange[] = []
+        const handler: Handler = sent => {
+          if (sent.method === 'GET') {
+            if (sent.path === '/games/g1')
+              return { body: { ...gameFixture, generation: 1 } }
+            if (sent.path === '/games/g1/lineups')
+              return {
+                body: {
+                  away: side('away'),
+                  home: side('home'),
+                  digest,
+                  generation: 1
+                }
+              }
+            if (sent.path === '/games/g1/events')
+              return { body: { ...held, lineupsDigest: digest } }
+            return refusal(404, 'notFound', 'Not found')
+          }
+          if (!online) return 'offline'
+          const body = sent.body as SaveChange
+          posts.push(body)
+          if (body.lineupsBase != null && body.lineupsBase !== digest) {
+            // Refused, and the network goes before the rebuilt save.
+            online = false
+            return refusal(409, 'conflict', 'Somebody changed the lineups', {
+              stale: true
+            })
+          }
+          const plays = new Map(
+            (held.plays as Array<{ gumbo: GumboPlay }>).map(row => [
+              row.gumbo.about.atBatIndex,
+              row.gumbo
+            ])
+          )
+          for (const index of body.remove) plays.delete(index)
+          for (const taken of body.plays)
+            plays.set(taken.about.atBatIndex, taken)
+          held = {
+            ...held,
+            plays: [...plays.values()].map((gumbo, index) => ({
+              id: `e${index}`,
+              gameId: 'g1',
+              gumbo
+            })),
+            currentPlay: body.currentPlay ?? held.currentPlay,
+            playsDigest: `plays-${String(body.scoringMutation?.id)}`,
+            scoringMutation: body.scoringMutation ?? held.scoringMutation
+          }
+          return { body: { ...held, lineupsDigest: digest } }
+        }
+        const p = phone(handler)
+        await p.client.game('g1')
+        await p.client.gameLineups('g1')
+        await p.client.gameEvents('g1')
+        let tick = 0
+        const session = await ScoringSession.open(
+          {
+            load: async id => await p.client.gameEvents(id),
+            save: async (id, change) =>
+              await p.client.saveGameEvents(id, change)
+          },
+          'g1',
+          {
+            gamePk: 'g1',
+            teams,
+            setup: setupOf(scoringSession(gameFixture)),
+            rules: BASEBALL_GAME_RULES
+          },
+          {
+            now: () => new Date(Date.UTC(2026, 9, 30, 18) + 1000 * tick++),
+            setTimer: () => null,
+            clearTimer: () => undefined
+          }
+        )
+        const score = async (
+          action: Parameters<typeof session.apply>[0]
+        ): Promise<void> => {
+          expect(session.apply(action).problems).deep.equals([])
+          await session.flush()
+        }
+        await score({
+          type: 'lineup',
+          kind: 'roster',
+          setup: setupOf(session.state),
+          confirmed: ['away', 'home']
+        })
+        await score({ type: 'pitch', call: 'B' })
+        // Offline, the fielding side's order changes; another device then
+        // saves the lineups.
+        online = false
+        const [first, second, ...rest] =
+          session.state.liveData.boxscore.teams.home.battingOrder
+        await score({
+          type: 'lineup',
+          kind: 'battingOrder',
+          side: 'home',
+          order: [second, first, ...rest]
+        })
+        const [queued] = p.rows()
+        const recovery = JSON.parse(String(queued.lineup_recovery))
+        expect(recovery.context.rules).deep.equals(BASEBALL_GAME_RULES)
+        if (!withRules) {
+          // As a build before rules queued it.
+          delete recovery.context.rules
+          const text = JSON.stringify(recovery).replaceAll("'", "''")
+          p.sql(
+            `UPDATE outbox SET lineup_recovery = '${text}' WHERE id = '${String(queued.id)}'`
+          )
+        }
+        digest = 'D1'
+        online = true
+        p.clock.now += 60_000
+        p.client.wakeOutbox(true)
+        await p.client.drainOutbox()
+        // Rebuilt on the new lineups, with the rules it was read with.
+        const [rebuilt] = p.rows()
+        expect(rebuilt.state).equals('pending')
+        online = true
+        p.clock.now += 60_000
+        p.client.wakeOutbox(true)
+        await p.client.drainOutbox()
+        expect(p.rows()).deep.equals([])
+        return {
+          posts: posts.slice(-2),
+          recovery: JSON.parse(String(rebuilt.lineup_recovery))
+        }
+      }
+      const queuedWith = await recovered(true)
+      const queuedWithout = await recovered(false)
+      expect(queuedWithout.recovery.context.rules).deep.equals(
+        BASEBALL_GAME_RULES
+      )
+      expect(queuedWith.posts.map(post => post.lineupsBase)).deep.equals([
+        'D0',
+        'D1'
+      ])
+      // Alike but for the ids each run makes afresh.
+      const alike = (value: unknown): unknown =>
+        JSON.parse(
+          JSON.stringify(value).replace(
+            /"(tag_[0-9a-z_]+|(plays-)?[0-9a-f]{16}-[0-9a-f]{32})"/g,
+            '"id"'
+          )
+        )
+      expect(alike(queuedWithout)).deep.equals(alike(queuedWith))
+    })
+
     it('tells the scoring the head of a run carried was rejected', async function () {
       const s = scoringServer()
       const p = phone(s.handler)
@@ -9110,6 +9343,1535 @@ describe('the phone outbox', function () {
           rejectedScoring: rejected
         }
       ])
+    })
+  })
+
+  describe('the answer at game start', function () {
+    const asked = rulesForGame({
+      homeRules: ipride({ homeRunLimit: 5 }),
+      awayRules: ipride({ homeRunLimit: 3 }),
+      between: 'choose'
+    })
+    const CHOICES = '/games/g1/rules/choices'
+    const answerBody = (rules: GameRulesForGame): unknown => ({
+      locked: false,
+      rules,
+      summary: rulesSummary(rules.rules, rules.homeRunLimit)
+    })
+
+    /** A phone holding the game, whose question `served` answers once online. */
+    async function rig(
+      served: () => Answer | Promise<Answer> = () => ({
+        body: answerBody(answeredRules(asked, 'lower'))
+      }),
+      detail: Record<string, unknown> = { rules: asked },
+      /** What its rules' own read answers, where it has one. */
+      rulesRead?: unknown
+    ): Promise<{
+      p: ReturnType<typeof phone>
+      notices: OutboxNotice[]
+      online: (value: boolean) => void
+      go: () => Promise<void>
+      /** The writes that reached the server. */
+      writes: () => Sent[]
+      rules: () => GameRulesForGame
+    }> {
+      let online = true
+      let stored = detail
+      const reached: Sent[] = []
+      const p = phone(async sent => {
+        if (!online) return 'offline'
+        if (sent.method === 'GET') {
+          if (sent.path === '/games/g1')
+            return { body: { ...gameFixture, id: 'g1', ...stored } }
+          if (sent.path === '/games/g1/events')
+            return { body: eventsDoc('g1', 'D0') }
+          if (sent.path === '/games/g1/rules' && rulesRead != null)
+            return { body: rulesRead }
+          return refusal(404, 'notFound', 'Not found')
+        }
+        reached.push(sent)
+        if (sent.path !== CHOICES) return { body: eventsDoc('g1', 'D0') }
+        const answer = await served()
+        const taken = asGameRulesForGame(
+          (answer as { body?: { rules?: unknown } }).body?.rules
+        )
+        // The game is served under the answer from then on, either way round.
+        const other = asGameRulesForGame(detail.swappedRules)
+        if (taken != null)
+          stored = {
+            ...detail,
+            rules: taken,
+            ...(other == null || taken.answer == null
+              ? {}
+              : { swappedRules: answeredRules(other, taken.answer) })
+          }
+        return answer
+      })
+      const notices: OutboxNotice[] = []
+      p.client.subscribeOutboxNotices(notice => notices.push(notice))
+      await p.client.game('g1')
+      await p.client.gameEvents('g1')
+      return {
+        p,
+        notices,
+        online: value => {
+          online = value
+        },
+        go: async () => {
+          online = true
+          p.clock.now += 60_000
+          p.client.wakeOutbox(true)
+          await p.client.drainOutbox()
+        },
+        writes: () => reached,
+        rules: () =>
+          JSON.parse(String(p.document(gameKey('g1'))?.body))
+            .rules as GameRulesForGame
+      }
+    }
+    const saved = async (
+      r: { p: ReturnType<typeof phone> },
+      rules: GameRulesForGame
+    ): Promise<void> => {
+      await r.p.client.saveGameEvents('g1', {
+        plays: [play(1)],
+        remove: [],
+        lineupsBase: 'D0',
+        generation: 1,
+        rules
+      })
+    }
+
+    it('sends it at once with a connection, and keeps it on the phone’s copy', async function () {
+      const r = await rig()
+      const answer = await r.p.client.answerHomeRunRule('g1', 'lower')
+      expect(answer.rules).deep.equals(answeredRules(asked, 'lower'))
+      expect(r.writes().map(sent => [sent.method, sent.path])).deep.equals([
+        ['PUT', CHOICES]
+      ])
+      expect(r.writes()[0].body).deep.equals({ homeRuns: 'lower' })
+      expect(r.p.rows()).deep.equals([])
+      expect(r.rules()).deep.equals(answeredRules(asked, 'lower'))
+      expect(r.p.document(gameKey('g1'))?.pending).equals(0)
+      // The screen took the answer itself: nothing to say or read again.
+      expect(r.notices).deep.equals([])
+    })
+
+    it('answers from the phone’s copy with none, and sends it ahead of the plays', async function () {
+      const r = await rig()
+      r.online(false)
+      const answer = await r.p.client.answerHomeRunRule('g1', 'lower')
+      const lower = answeredRules(asked, 'lower')
+      expect(answer).deep.equals(answerBody(lower))
+      expect(lower.homeRunLimit).deep.equals({ home: 3, away: 3 })
+      // Opened again, the game asks nothing.
+      expect((await r.p.client.game('g1')).rules).deep.equals(lower)
+      expect(r.p.document(gameKey('g1'))?.pending).equals(1)
+      await saved(r, lower)
+      expect(r.p.rows().map(row => row.path)).deep.equals([
+        CHOICES,
+        '/games/g1/events'
+      ])
+      expect(r.writes()).deep.equals([])
+      await r.go()
+      expect(r.writes().map(sent => sent.path)).deep.equals([
+        CHOICES,
+        '/games/g1/events'
+      ])
+      expect((r.writes()[1].body as SaveChange).rules).deep.equals(lower)
+      expect(r.p.rows()).deep.equals([])
+      expect(r.rules()).deep.equals(lower)
+      expect(r.p.document(gameKey('g1'))?.pending).equals(0)
+      // Read again once, by the last save's landing, not by the answer's.
+      expect(r.notices).deep.equals([
+        { gameId: 'g1', message: '', reconcileScoring: true }
+      ])
+    })
+
+    it('answers both copies, the game’s and its rules’, and lands on both', async function () {
+      const theirs = answeredRules(asked, 'higher')
+      const r = await rig(
+        () => ({ body: answerBody(theirs) }),
+        { rules: asked },
+        answerBody(asked)
+      )
+      const rulesCopy = (): { body: unknown; pending: unknown } => {
+        const held = r.p.document(gameRulesKey('g1'))
+        return { body: JSON.parse(String(held?.body)), pending: held?.pending }
+      }
+      await r.p.client.gameRules('g1')
+      r.online(false)
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      const lower = answeredRules(asked, 'lower')
+      expect(rulesCopy()).deep.equals({ body: answerBody(lower), pending: 1 })
+      expect(await r.p.client.gameRules('g1')).deep.equals(answerBody(lower))
+      expect(r.rules()).deep.equals(lower)
+      await r.go()
+      expect(rulesCopy()).deep.equals({ body: answerBody(theirs), pending: 0 })
+      expect(r.rules()).deep.equals(theirs)
+    })
+
+    it('has the screen read the game when no play waits behind it', async function () {
+      const r = await rig()
+      r.online(false)
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      await r.go()
+      expect(r.notices).deep.equals([
+        { gameId: 'g1', message: '', reconcileScoring: true }
+      ])
+    })
+
+    for (const offline of [false, true])
+      it(`says another scorer’s answer came first, and takes it (${offline ? 'queued' : 'sent at once'})`, async function () {
+        const theirs = answeredRules(asked, 'higher')
+        const r = await rig(() => ({ body: answerBody(theirs) }))
+        r.online(!offline)
+        const answer = await r.p.client.answerHomeRunRule('g1', 'lower')
+        expect(answer.rules.answer).equals(offline ? 'lower' : 'higher')
+        await r.go()
+        expect(r.rules()).deep.equals(theirs)
+        expect(r.notices[0]).deep.equals({
+          gameId: 'g1',
+          message:
+            'Another scorer chose the home run limit first; theirs is used.'
+        })
+        expect(r.notices).length(offline ? 2 : 1)
+      })
+
+    it('names no other scorer where the game stopped asking', async function () {
+      const settled = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 4 }),
+        awayRules: ipride({ homeRunLimit: 4 }),
+        between: 'choose'
+      })
+      const r = await rig(() => ({ body: answerBody(settled) }))
+      r.online(false)
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      await r.go()
+      expect(r.rules()).deep.equals(settled)
+      expect(r.notices.map(notice => notice.message)).deep.equals([''])
+    })
+
+    it('never holds the plays behind it, though the server refuses it', async function () {
+      const r = await rig(() => refusal(403, 'forbidden', 'Not yours'))
+      r.online(false)
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      await saved(r, answeredRules(asked, 'lower'))
+      await r.go()
+      await r.go()
+      expect(r.writes().map(sent => sent.path)).deep.equals([
+        CHOICES,
+        '/games/g1/events'
+      ])
+      expect(r.p.rows()).deep.equals([])
+    })
+
+    it('throws a refusal with a connection, and leaves the question open', async function () {
+      const r = await rig(() => refusal(403, 'forbidden', 'Not yours'))
+      let thrown: unknown
+      await r.p.client
+        .answerHomeRunRule('g1', 'lower')
+        .catch((error: unknown) => {
+          thrown = error
+        })
+      expect((thrown as Error).message).equals('Not yours')
+      expect(r.rules()).deep.equals(asked)
+      expect(r.p.rows()).deep.equals([])
+    })
+
+    it('gives the game its other rules when home and away swap, and back, on both copies', async function () {
+      const other = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 3, fielders: 9 }),
+        awayRules: ipride({ homeRunLimit: 5 }),
+        between: 'choose'
+      })
+      const r = await rig(
+        () => ({ body: answerBody(answeredRules(asked, 'home')) }),
+        { rules: asked, swappedRules: other },
+        answerBody(asked)
+      )
+      await r.p.client.gameRules('g1')
+      r.online(false)
+      const both = (): unknown => {
+        const copy = JSON.parse(String(r.p.document(gameKey('g1'))?.body))
+        return [copy.rules, copy.swappedRules]
+      }
+      const { swapped } = await r.p.client.queueSwap('g1', 'swap')
+      expect(swapped?.game.rules).deep.equals(other)
+      expect(both()).deep.equals([other, asked])
+      expect(await r.p.client.gameRules('g1')).deep.equals(answerBody(other))
+      // The connection back, and nothing sent yet: the server's older answer
+      // doesn't put the old order back.
+      r.online(true)
+      expect(await r.p.client.gameRules('g1')).deep.equals(answerBody(other))
+      r.online(false)
+      expect(r.p.document(gameRulesKey('g1'))?.pending).equals(1)
+      // Answered after it: `home` is the team that is home now.
+      const { rules } = await r.p.client.answerHomeRunRule('g1', 'home')
+      expect(rules.homeRunLimit).deep.equals({ home: 3, away: 3 })
+      expect(both()).deep.equals([
+        answeredRules(other, 'home'),
+        answeredRules(asked, 'home')
+      ])
+      await r.p.client.queueSwap('g1', 'swap')
+      expect(both()).deep.equals([
+        answeredRules(asked, 'home'),
+        answeredRules(other, 'home')
+      ])
+      await r.go()
+      expect(r.p.rows()).deep.equals([])
+      // The game is read again, and its rules' own copy is the game's then.
+      expect(both()).deep.equals([
+        answeredRules(asked, 'home'),
+        answeredRules(other, 'home')
+      ])
+      expect(r.p.document(gameRulesKey('g1'))).equals(undefined)
+    })
+
+    it('keeps no rules through a swap where the phone was not served the other order’s', async function () {
+      const r = await rig()
+      r.online(false)
+      const { swapped } = await r.p.client.queueSwap('g1', 'swap')
+      expect(swapped?.game).not.to.have.any.keys('rules', 'swappedRules')
+    })
+
+    it('answers the other order’s rules too when it is sent at once, and reads the game again when another scorer’s came first', async function () {
+      const other = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 3 }),
+        awayRules: ipride({ homeRunLimit: 5 }),
+        between: 'choose'
+      })
+      const theirs = answeredRules(asked, 'higher')
+      const r = await rig(() => ({ body: answerBody(theirs) }), {
+        rules: asked,
+        swappedRules: other
+      })
+      const held = (): unknown =>
+        JSON.parse(String(r.p.document(gameKey('g1'))?.body)).swappedRules
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      expect(held()).deep.equals(answeredRules(other, 'higher'))
+
+      const q = await rig(() => ({ body: answerBody(theirs) }), {
+        rules: asked,
+        swappedRules: other
+      })
+      q.online(false)
+      await q.p.client.answerHomeRunRule('g1', 'lower')
+      const reads = (): number =>
+        q.p.sent.filter(
+          sent => sent.method === 'GET' && sent.path === '/games/g1'
+        ).length
+      const before = reads()
+      await q.go()
+      expect(reads()).equals(before + 1)
+    })
+
+    it('reads the game again when it stopped asking, whose other order is still under the answer sent', async function () {
+      const other = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 3 }),
+        awayRules: ipride({ homeRunLimit: 5 }),
+        between: 'choose'
+      })
+      const settled = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 5 }),
+        awayRules: ipride({ homeRunLimit: 3 }),
+        between: 'own'
+      })
+      const detail: Record<string, unknown> = {
+        rules: asked,
+        swappedRules: other
+      }
+      const settledOther = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 3 }),
+        awayRules: ipride({ homeRunLimit: 5 }),
+        between: 'own'
+      })
+      const r = await rig(() => ({ body: answerBody(settled) }), detail)
+      r.online(false)
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      // The league's change reaches the other order too.
+      detail.swappedRules = settledOther
+      await r.go()
+      const copy = JSON.parse(String(r.p.document(gameKey('g1'))?.body))
+      expect(copy.rules).deep.equals(settled)
+      expect(copy.swappedRules).deep.equals(settledOther)
+    })
+
+    it('answers the copies of a swap queued while an answer was on its way', async function () {
+      const other = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 3 }),
+        awayRules: ipride({ homeRunLimit: 5 }),
+        between: 'choose'
+      })
+      const r = await rig(
+        async () => {
+          // The signal goes before the swap does.
+          r.online(false)
+          await r.p.client.queueSwap('g1', 'swap')
+          expect(r.rules()).deep.equals(other)
+          return { body: answerBody(answeredRules(asked, 'lower')) }
+        },
+        { rules: asked, swappedRules: other }
+      )
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      expect(r.p.rows().map(row => row.path)).deep.equals([
+        '/games/g1/swap-sides'
+      ])
+      expect(r.rules()).deep.equals(answeredRules(other, 'lower'))
+    })
+
+    for (const softball of [true, false])
+      it(`gives a swap up, and the rules’ own copy ${softball ? 'is read again' : 'stays as it is in a baseball game'}`, async function () {
+        const other = rulesForGame({
+          homeRules: ipride({ homeRunLimit: 3 }),
+          awayRules: ipride({ homeRunLimit: 5 }),
+          between: 'choose'
+        })
+        const own = softball ? asked : BASEBALL_GAME_RULES
+        const r = await rig(
+          undefined,
+          softball ? { rules: asked, swappedRules: other } : { rules: own },
+          answerBody(own)
+        )
+        await r.p.client.gameRules('g1')
+        const reads = (): number =>
+          r.p.sent.filter(sent => sent.path === '/games/g1/rules').length
+        const before = reads()
+        r.online(false)
+        await r.p.client.queueSwap('g1', 'swap')
+        await r.p.client.drainOutbox()
+        await r.p.client.discardGame('g1')
+        expect(r.p.rows()).deep.equals([])
+        expect(reads()).equals(before + (softball ? 1 : 0))
+        // Nothing holds the server's own answer back from then on.
+        r.online(true)
+        expect(await r.p.client.gameRules('g1')).deep.equals(answerBody(own))
+        const copy = r.p.document(gameRulesKey('g1'))
+        expect(copy?.pending).equals(0)
+        expect(JSON.parse(String(copy?.body))).deep.equals(answerBody(own))
+      })
+
+    it('queues nothing where the phone has no rules of the game', async function () {
+      const r = await rig(undefined, {})
+      r.online(false)
+      let thrown: unknown
+      await r.p.client
+        .answerHomeRunRule('g1', 'lower')
+        .catch((error: unknown) => {
+          thrown = error
+        })
+      expect(thrown).instanceOf(HttpError)
+      expect(r.p.rows()).deep.equals([])
+    })
+  })
+
+  describe('the rules a game was folded with (M6)', function () {
+    // Their home-run limits differ, so the two fold otherwise.
+    const IPRIDE_C = softballGame({ homeRunLimit: 1 })
+    const IPRIDE_A = softballGame({ homeRunLimit: 5 })
+    const RULES_CHANGED = "This game's rules changed since it was opened"
+    const rulesChanged = (rules: unknown = IPRIDE_A): Answer =>
+      refusal(409, 'conflict', RULES_CHANGED, {
+        stale: true,
+        reason: 'rulesChanged',
+        rules
+      })
+    const kept: SessionLog = {
+      actions: [
+        { type: 'pitch', call: 'B' },
+        { type: 'pitch', call: 'C' }
+      ],
+      times: ['2026-11-09T18:00:00.000Z', null]
+    }
+    const longer: SessionLog = {
+      actions: [...kept.actions, { type: 'pitch', call: 'B' }],
+      times: [...kept.times, null]
+    }
+    const mutation = (at: number): ScoringMutation => ({
+      at,
+      id: `s${at}`,
+      revision: 0,
+      frontier: at + 1
+    })
+    const detailWith = (rules: unknown): unknown => ({
+      ...gameFixture,
+      id: 'g1',
+      ...(rules == null ? {} : { rules })
+    })
+    /** The game as `rebuildGameEvents` folds it under `rules`. */
+    const rebuiltUnder = (
+      rules: GameRulesForGame | undefined,
+      plays: GumboPlay[] = [play(0), play(1), play(2)]
+    ): SaveChange => ({
+      plays,
+      remove: [],
+      currentPlay: play(3) as unknown as CurrentPlay,
+      ...(rules == null ? {} : { rules }),
+      scoringBase: null,
+      scoringMutation: { at: 9, id: 'rebuilt', revision: 0, frontier: 3 }
+    })
+    const at = (sent: Sent): number[] =>
+      (sent.body as SaveChange).plays.map(gumbo => gumbo.about.atBatIndex)
+
+    /**
+     * A phone holding the game as the server served it (`cached`, with no
+     * rules when null), whose saves are queued with no signal. Once
+     * `go` brings the signal back, each post of plays takes the next of
+     * `answers`, and is taken when none is left. `wrap` stands between
+     * the client and its file, when given.
+     */
+    async function rig(
+      outbox: Pick<OutboxOptions, 'rebuildEvents' | 'olderSave'> = {},
+      cached: unknown = IPRIDE_C,
+      wrap?: (store: DocumentStore) => DocumentStore
+    ): Promise<{
+      p: ReturnType<typeof phone>
+      answers: Answer[]
+      reads: Record<string, unknown>
+      readsDown: { value: boolean }
+      /** The game's reads get no answer until their request is aborted. */
+      readsStall: { value: boolean }
+      save: (change?: Partial<SaveChange>) => Promise<void>
+      go: () => Promise<void>
+      events: () => Sent[]
+      keys: () => string[]
+    }> {
+      let online = false
+      const readsDown = { value: false }
+      const readsStall = { value: false }
+      const answers: Answer[] = []
+      const reads: Record<string, unknown> = {
+        '/games/g1': detailWith(cached),
+        '/games/g1/events': eventsDoc('g1', 'D0'),
+        '/games/g1/lineups': lineupsDoc('D0')
+      }
+      const p: ReturnType<typeof phone> = phone(
+        async sent => {
+          if (sent.method === 'GET') {
+            if (readsDown.value) return 'offline'
+            if (readsStall.value && sent.path === '/games/g1') {
+              const signal = p.signals.at(-1)
+              return await new Promise<Answer>((_resolve, reject) => {
+                signal?.addEventListener('abort', () => {
+                  reject(new DOMException('Aborted', 'AbortError'))
+                })
+              })
+            }
+            if (sent.path === '/me/roles')
+              return { body: { teams: {}, guardianOf: [] } }
+            return sent.path in reads
+              ? { body: reads[sent.path] }
+              : refusal(404, 'notFound', 'Not found')
+          }
+          if (!online) return 'offline'
+          if (sent.path === '/games/g1/lineups')
+            return { body: lineupsDoc('D1') }
+          return answers.shift() ?? { body: eventsDoc('g1', 'D0') }
+        },
+        wrap,
+        outbox
+      )
+      await p.client.game('g1')
+      await p.client.gameEvents('g1')
+      await p.client.gameLineups('g1')
+      return {
+        p,
+        answers,
+        reads,
+        readsDown,
+        readsStall,
+        save: async (change = {}) => {
+          await p.client.saveGameEvents('g1', {
+            plays: [play(1)],
+            remove: [],
+            lineupsBase: 'D0',
+            generation: 1,
+            ...change
+          })
+        },
+        go: async () => {
+          // Only what goes once the signal is back is counted.
+          if (!online) {
+            p.sent.splice(0)
+            p.signals.splice(0)
+          }
+          online = true
+          p.clock.now += 60_000
+          p.client.wakeOutbox(true)
+          await p.client.drainOutbox()
+        },
+        events: () =>
+          p
+            .posts()
+            .filter(
+              call => call.path === '/games/g1/events' && call.key != null
+            ),
+        keys: () => p.rows().map(row => String(row.idempotency_key))
+      }
+    }
+
+    it('caches the game as served, rules and all', async function () {
+      const r = await rig()
+      expect(
+        JSON.parse(String(r.p.document(gameKey('g1'))?.body)).rules
+      ).deep.equals(IPRIDE_C)
+    })
+
+    it('rebuilds a queued pitch save refused for changed rules under the locked rules, keeps a lineup write queued between in place, reads the game again and sends it', async function () {
+      const asked: Array<[string, SessionLog, GameRulesForGame | undefined]> =
+        []
+      const r = await rig({
+        rebuildEvents: async (gameId, log, _signal, rules) => {
+          asked.push([gameId, log, rules])
+          return rebuiltUnder(rules)
+        }
+      })
+      await r.save({
+        rules: IPRIDE_C,
+        scoringMutation: mutation(1),
+        log: kept
+      })
+      await r.p.client.saveLineups('g1', lineupSave('D0'))
+      await r.save({
+        plays: [play(2)],
+        rules: IPRIDE_C,
+        scoringBase: mutation(1),
+        scoringMutation: mutation(2),
+        log: longer,
+        deviceLineupRecovery: {
+          baseline: { generation: 1, plays: [] },
+          context: { gamePk: 'g1', rules: IPRIDE_C }
+        } as unknown as LineupRecovery
+      })
+      const [k1, , k3] = r.keys()
+      r.p.sent.splice(0)
+      // Refused for the rules once, then the rebuilt save finds the server
+      // busy, so what the queue holds can be read.
+      r.answers.push(
+        rulesChanged(),
+        refusal(503, 'unavailable', 'Try again in a moment')
+      )
+      await r.go()
+      // Rebuilt from the newest log, under the rules it posted and under the
+      // locked ones.
+      expect(
+        asked.map(([gameId, log, rules]) => [gameId, log, rules])
+      ).deep.equals([
+        ['g1', longer, IPRIDE_C],
+        ['g1', longer, IPRIDE_A]
+      ])
+      const refusedAt = r.p.sent.findIndex(
+        call => call.method === 'POST' && call.key === k1
+      )
+      // The game is read again for the next session to open on its rules.
+      expect(
+        r.p.sent
+          .slice(refusedAt)
+          .some(call => call.method === 'GET' && call.path === '/games/g1')
+      ).equals(true)
+      const [row] = r.p.rows()
+      expect(r.p.rows()).length(1)
+      expect(row.idempotency_key).not.equals(k3)
+      expect(row.idempotency_key).not.equals(k1)
+      expect(bodyOf(row)).deep.include({
+        rules: IPRIDE_A,
+        currentPlay: play(3),
+        scoringMutation: { at: 9, id: 'rebuilt', revision: 0, frontier: 3 }
+      })
+      expect(
+        (bodyOf(row).plays as GumboPlay[]).map(gumbo => gumbo.about.atBatIndex)
+      ).deep.equals([0, 1, 2])
+      expect(JSON.parse(String(row.lineup_recovery)).context.rules).deep.equals(
+        IPRIDE_A
+      )
+      // The lineup write queued between them went before it.
+      expect(
+        r.p
+          .posts()
+          .filter(call => call.key != null)
+          .map(call => [call.path, (call.body as SaveChange).rules ?? null])
+      ).deep.equals([
+        ['/games/g1/events', IPRIDE_C],
+        ['/games/g1/lineups', null],
+        ['/games/g1/events', IPRIDE_A]
+      ])
+      await r.go()
+      expect(r.p.rows()).deep.equals([])
+      const last = r.events().at(-1)!
+      expect(last.key).equals(row.idempotency_key)
+      expect((last.body as SaveChange).rules).deep.equals(IPRIDE_A)
+    })
+
+    const held: Array<
+      [
+        string,
+        {
+          outbox?: Pick<OutboxOptions, 'rebuildEvents'>
+          refused?: unknown
+          log?: SessionLog | null
+        }
+      ]
+    > = [
+      [
+        'the two rebuilds score the game otherwise',
+        {
+          outbox: {
+            rebuildEvents: async (_gameId, _log, _signal, rules) =>
+              rebuiltUnder(
+                rules,
+                rules?.homeRunLimit.home === 5 ? [play(0), play(1)] : undefined
+              )
+          }
+        }
+      ],
+      [
+        'a rebuild cannot be played',
+        {
+          outbox: {
+            rebuildEvents: async (_gameId, _log, _signal, rules) =>
+              rules?.homeRunLimit.home === 5 ? null : rebuiltUnder(rules)
+          }
+        }
+      ],
+      ['the chain kept no log', { log: null }],
+      ['the refusal names the rules the save posted', { refused: IPRIDE_C }],
+      [
+        'the refusal names rules that fold as the save’s do',
+        { refused: { ...IPRIDE_C, answer: 'own' } }
+      ],
+      [
+        'the refusal’s rules do not clean',
+        { refused: { rules: { set: 'ipride' } } }
+      ],
+      ['the queue cannot rebuild', { outbox: { rebuildEvents: undefined } }]
+    ]
+    for (const [why, { outbox, refused, log }] of held)
+      it(`holds the game, parked with the refusal, where ${why}, never rebased as a lineup`, async function () {
+        let rebuilds = 0
+        const r = await rig(
+          outbox ?? {
+            rebuildEvents: async (_gameId, _log, _signal, rules) => {
+              rebuilds++
+              return rebuiltUnder(rules)
+            }
+          }
+        )
+        // A lineup-only save, which a stale refusal of its lineups would
+        // rebase from the server's copy (`recoverLineup`).
+        await r.save({
+          plays: [],
+          rules: IPRIDE_C,
+          ...(log === null ? {} : { log: log ?? kept }),
+          deviceLineupRecovery: {
+            baseline: { generation: 1, plays: [] },
+            context: { gamePk: 'g1', rules: IPRIDE_C }
+          } as unknown as LineupRecovery
+        })
+        r.p.sent.splice(0)
+        r.answers.push(rulesChanged(refused))
+        await r.go()
+        expect(r.p.rows().map(row => [row.state, row.message])).deep.equals([
+          ['parked', RULES_CHANGED]
+        ])
+        expect((await r.p.client.outboxSummary()).games.g1?.state).equals(
+          'parked'
+        )
+        expect(r.events()).length(1)
+        // Neither the server's plays read to rebase on, nor the game, but
+        // where the refusal is not one of rules.
+        if (!why.includes('do not clean'))
+          expect(
+            r.p.sent
+              .filter(call => call.method === 'GET')
+              .map(call => call.path)
+          ).deep.equals([])
+        if (why.startsWith('the refusal')) expect(rebuilds).equals(0)
+      })
+
+    it('lets go of a game held for changed rules as of any held game: its rows go and the game is read again', async function () {
+      const r = await rig({
+        rebuildEvents: async (_gameId, _log, _signal, rules) =>
+          rebuiltUnder(
+            rules,
+            rules?.homeRunLimit.home === 5 ? [play(0), play(1)] : undefined
+          )
+      })
+      await r.save({ rules: IPRIDE_C, log: kept })
+      r.answers.push(rulesChanged())
+      await r.go()
+      expect(r.p.rows().map(row => [row.state, row.message])).deep.equals([
+        ['parked', RULES_CHANGED]
+      ])
+      expect((await r.p.client.outboxSummary()).games.g1?.state).equals(
+        'parked'
+      )
+      r.p.sent.splice(0)
+      expect(await r.p.client.discardHeld({ kind: 'game', id: 'g1' })).equals(
+        'arrived'
+      )
+      expect(r.p.rows()).deep.equals([])
+      expect((await r.p.client.outboxSummary()).games.g1).equals(undefined)
+      expect(
+        r.p.sent.filter(call => call.method === 'GET').map(call => call.path)
+      ).includes('/games/g1/events')
+    })
+
+    it('sends a save refused for changed rules again once the server can be read, and rebuilds it then', async function () {
+      let reachable = false
+      const r = await rig({
+        rebuildEvents: async (_gameId, _log, _signal, rules) => {
+          if (!reachable)
+            throw new HttpError(
+              'offline',
+              'Cannot reach TeamStation. Check your connection and try again.'
+            )
+          return rebuiltUnder(rules)
+        }
+      })
+      await r.save({ rules: IPRIDE_C, log: kept })
+      r.answers.push(rulesChanged(), rulesChanged())
+      await r.go()
+      expect(r.p.rows().map(row => row.state)).deep.equals(['pending'])
+      expect(r.events()).length(1)
+      reachable = true
+      await r.go()
+      // Sent again as it was, refused again, and rebuilt this time.
+      expect(r.events()).length(3)
+      expect(r.p.rows()).deep.equals([])
+      expect((r.events().at(-1)!.body as SaveChange).rules).deep.equals(
+        IPRIDE_A
+      )
+    })
+
+    it('cuts off at the request deadline a rebuild a give-up waits on, and gives the save up', async function () {
+      let asked: AbortSignal | undefined
+      const r = await rig({
+        rebuildEvents: async (_gameId, _log, signal) => {
+          asked = signal
+          return await new Promise<SaveChange>((_resolve, reject) => {
+            signal?.addEventListener('abort', () => {
+              reject(new DOMException('Aborted', 'AbortError'))
+            })
+          })
+        }
+      })
+      await r.save({ rules: IPRIDE_C, log: kept })
+      r.answers.push(rulesChanged())
+      const draining = r.go()
+      const rebuilding = (): boolean => asked != null
+      for (let i = 0; i < 2000 && !rebuilding(); i++)
+        await new Promise(resolve => setTimeout(resolve, 1))
+      expect(asked?.aborted).equals(false)
+      const given = r.p.client.giveUpGame('g1')
+      for (let i = 0; i < 20; i++)
+        await new Promise(resolve => setTimeout(resolve, 1))
+      r.p.timers
+        .find(
+          timer => timer.ms === REQUEST_DEADLINE_MS && timer.cleared !== true
+        )!
+        .run()
+      await given
+      expect(asked?.aborted).equals(true)
+      await draining
+      expect(r.p.rows()).deep.equals([])
+      expect(r.events()).length(1)
+    })
+
+    it('cuts off at the request deadline the read of the game after a rebuild, which a give-up waits on', async function () {
+      const r = await rig({
+        rebuildEvents: async (_gameId, _log, _signal, rules) =>
+          rebuiltUnder(rules)
+      })
+      await r.save({ rules: IPRIDE_C, log: kept })
+      r.answers.push(rulesChanged())
+      // The game read again once the save is rebuilt gets no answer.
+      r.readsStall.value = true
+      const draining = r.go()
+      const reread = (call: Sent): boolean =>
+        call.method === 'GET' && call.path === '/games/g1'
+      for (let i = 0; i < 2000 && !r.p.sent.some(reread); i++)
+        await new Promise(resolve => setTimeout(resolve, 1))
+      const reading = r.p.signals[r.p.sent.findIndex(reread)]
+      expect(reading?.aborted).equals(false)
+      // Only that read stalls: what the give-up reads after is answered.
+      r.readsStall.value = false
+      const given = r.p.client.giveUpGame('g1')
+      for (let i = 0; i < 20; i++)
+        await new Promise(resolve => setTimeout(resolve, 1))
+      r.p.timers
+        .find(
+          timer => timer.ms === REQUEST_DEADLINE_MS && timer.cleared !== true
+        )!
+        .run()
+      await given
+      await draining
+      expect(reading?.aborted).equals(true)
+      expect(r.p.rows()).deep.equals([])
+      // Refused once; the rebuilt save never went.
+      expect(r.events()).length(1)
+    })
+
+    for (const rules of [IPRIDE_A, undefined])
+      it(`sends a save an older build queued, rebuilt, ${rules == null ? 'with no rules where the rebuild folded on none' : 'carrying the rules it was rebuilt under'}`, async function () {
+        const asked: Array<GameRulesForGame | undefined> = []
+        // A rebuild folds on none where the phone's copy of the game, and
+        // the server, hold none.
+        const r = await rig(
+          {
+            rebuildEvents: async (_gameId, _log, _signal, given) => {
+              asked.push(given)
+              return rebuiltUnder(rules)
+            }
+          },
+          rules == null ? null : IPRIDE_C
+        )
+        await r.save({ rules: IPRIDE_C, log: kept })
+        r.p.sql("UPDATE outbox SET fold_version = NULL WHERE game_id = 'g1'")
+        await r.go()
+        // Folded as the phone's copy of the game is: no rules named.
+        expect(asked).deep.equals([undefined])
+        const [sent] = r.events()
+        expect(r.events()).length(1)
+        expect(at(sent)).deep.equals([0, 1, 2])
+        if (rules == null) expect(sent.body).not.has.property('rules')
+        else expect((sent.body as SaveChange).rules).deep.equals(rules)
+        expect(r.p.rows()).deep.equals([])
+      })
+
+    it('sends saves queued together as one carrying the last one’s rules', async function () {
+      const r = await rig()
+      const last = { ...IPRIDE_C, answer: 'own' as const }
+      await r.save({ rules: IPRIDE_C, scoringMutation: mutation(1) })
+      await r.save({
+        plays: [play(2)],
+        rules: IPRIDE_C,
+        scoringBase: mutation(1),
+        scoringMutation: mutation(2)
+      })
+      await r.save({
+        plays: [play(3)],
+        rules: last,
+        scoringBase: mutation(2),
+        scoringMutation: mutation(3)
+      })
+      const [k1, , k3] = r.keys()
+      await r.go()
+      const [merged] = r.events()
+      expect(merged.key).equals(`m-${k1}-${k3}`)
+      expect((merged.body as SaveChange).rules).deep.equals(last)
+    })
+
+    for (const [what, cached, later] of [
+      ['rules that fold otherwise', IPRIDE_C, IPRIDE_A],
+      [
+        'no rules, folded as Baseball, after rules that do not fold like it',
+        BASEBALL_GAME_RULES,
+        undefined
+      ]
+    ] as const)
+      it(`never sends as one a save and one queued after it under ${what} (2.harness-review.1)`, async function () {
+        const r = await rig({}, cached)
+        await r.save({ rules: IPRIDE_C, scoringMutation: mutation(1) })
+        await r.save({
+          plays: [play(2)],
+          ...(later == null ? {} : { rules: later }),
+          scoringBase: mutation(1),
+          scoringMutation: mutation(2)
+        })
+        const [k1, k2] = r.keys()
+        await r.go()
+        const sent = r.events()
+        expect(sent.map(call => call.key)).deep.equals([k1, k2])
+        expect(at(sent[0])).deep.equals([1])
+        expect((sent[0].body as SaveChange).rules).deep.equals(IPRIDE_C)
+        expect(at(sent[1])).include(2)
+        if (later == null) expect(sent[1].body).not.has.property('rules')
+        else expect((sent[1].body as SaveChange).rules).deep.equals(later)
+        expect(r.p.rows()).deep.equals([])
+      })
+
+    for (const [named, copies] of [
+      [true, 0],
+      [false, 1]
+    ] as const)
+      it(`reads the phone’s copy of the game ${copies === 0 ? 'not at all to send saves that name their rules' : 'once to send saves that name none'} (2.harness-review.3)`, async function () {
+        let read = 0
+        const r = await rig({}, BASEBALL_GAME_RULES, store => ({
+          ...store,
+          atomically: async work =>
+            await store.atomically(
+              async tx =>
+                await work({
+                  ...tx,
+                  read: async key => {
+                    if (key === gameKey('g1')) read++
+                    return await tx.read(key)
+                  }
+                })
+            )
+        }))
+        const rules = named ? { rules: IPRIDE_C } : {}
+        await r.save({ ...rules, scoringMutation: mutation(1) })
+        await r.save({
+          plays: [play(2)],
+          ...rules,
+          scoringBase: mutation(1),
+          scoringMutation: mutation(2)
+        })
+        read = 0
+        await r.go()
+        expect(r.events()).length(1)
+        expect(at(r.events()[0])).deep.equals([1, 2])
+        expect(read).equals(copies)
+      })
+
+    it('says which rules the unsent plays of a game were scored under, and none once they are sent', async function () {
+      const r = await rig()
+      const scored = async (): Promise<unknown> =>
+        await r.p.client.scoredRules('g1')
+      expect(await scored()).equals(undefined)
+      await r.save({ rules: IPRIDE_A, scoringMutation: mutation(1) })
+      expect(await scored()).deep.equals(IPRIDE_A)
+      expect(await r.p.client.scoredRules('g2')).equals(undefined)
+      await r.go()
+      expect(await scored()).equals(undefined)
+    })
+
+    it('reads one queued row for the rules of a game whose newest save was scored, however many wait', async function () {
+      // The reads of each transaction that asks for a chain's newest row.
+      const asks: string[][] = []
+      const r = await rig({}, IPRIDE_C, store => ({
+        ...store,
+        atomically: async work =>
+          await store.atomically(async tx => {
+            const reads: string[] = []
+            const done = await work({
+              ...tx,
+              outbox: async () => {
+                reads.push('all')
+                return await tx.outbox()
+              },
+              newestOf: async (chain, seq) => {
+                reads.push('one')
+                return await tx.newestOf(chain, seq)
+              }
+            })
+            if (reads.includes('one')) asks.push(reads)
+            return done
+          })
+      }))
+      await r.save({ rules: IPRIDE_A, scoringMutation: mutation(1) })
+      await r.save({
+        plays: [play(2)],
+        rules: IPRIDE_A,
+        scoringBase: mutation(1),
+        scoringMutation: mutation(2)
+      })
+      await r.p.client.saveLineups('g1', lineupSave('D0'))
+      asks.splice(0)
+      expect(await r.p.client.scoredRules('g1')).deep.equals(IPRIDE_A)
+      // The lineup save ahead of it, then the newest scored save.
+      expect(asks).deep.equals([['one', 'one']])
+    })
+
+    it('lets go of an older read of a game’s rules when the game is read with others, and keeps the same ones', async function () {
+      const r = await rig()
+      const answer = (rules: GameRulesForGame): object => ({
+        locked: false,
+        rules,
+        summary: 'iPride'
+      })
+      r.reads['/games/g1/rules'] = answer(IPRIDE_C)
+      await r.p.client.gameRules('g1')
+      await r.p.client.serverRead('/games/g1')
+      expect(r.p.document(gameRulesKey('g1'))).not.equals(undefined)
+      r.reads['/games/g1'] = detailWith(IPRIDE_A)
+      await r.p.client.serverRead('/games/g1')
+      expect(r.p.document(gameRulesKey('g1'))).equals(undefined)
+    })
+
+    it('rebuilds a save an older build queued ahead of a swap from the plays on its own side of it, on the sides the swap was made from', async function () {
+      const asked: Array<[SessionLog, string | undefined]> = []
+      const r = await rig(
+        {
+          rebuildEvents: async (_gameId, log, _signal, rules, homeTeamId) => {
+            asked.push([log, homeTeamId])
+            return rebuiltUnder(rules)
+          }
+        },
+        null
+      )
+      await r.save({ scoringMutation: mutation(1), log: kept })
+      await r.p.client.queueSwap('g1', 'swap')
+      await r.save({
+        plays: [play(2)],
+        scoringMutation: mutation(2),
+        log: longer
+      })
+      r.p.sql("UPDATE outbox SET fold_version = 8 WHERE game_id = 'g1'")
+      const behind = r.p.rows().at(-1)!
+      r.answers.push(refusal(503, 'unavailable', 'Try again in a moment'))
+      await r.go()
+      expect(asked).deep.equals([[kept, gameFixture.homeTeamId]])
+      expect(r.events().map(at)).deep.equals([[0, 1, 2]])
+      const rows = r.p.rows()
+      expect(rows.map(row => row.path)).deep.equals([
+        '/games/g1/events',
+        '/games/g1/swap-sides',
+        behind.path
+      ])
+      expect(rows[2].body).equals(behind.body)
+    })
+
+    it('writes the swapped game with no rules, on the phone and in its answer', async function () {
+      const r = await rig()
+      const { swapped } = await r.p.client.queueSwap('g1', 'swap')
+      expect(swapped?.game.homeTeamId).equals(gameFixture.awayTeamId)
+      expect(swapped?.game).not.has.property('rules')
+      const stored = JSON.parse(String(r.p.document(gameKey('g1'))?.body))
+      expect(stored.homeTeamId).equals(gameFixture.awayTeamId)
+      expect(stored).not.has.property('rules')
+    })
+
+    for (const named of [true, false])
+      it(`rebuilds a stale lineup save ${named ? 'under the rules the game has now' : 'with no rules where the refused one named none'}`, async function () {
+        // A save that names none is one of a game played as Baseball.
+        const own = named ? IPRIDE_C : BASEBALL_GAME_RULES
+        const teams = {
+          away: { id: gameFixture.awayTeamId, name: gameFixture.awayTeamName },
+          home: { id: gameFixture.homeTeamId, name: gameFixture.homeTeamName }
+        }
+        let online = true
+        let digest = 'D0'
+        let held: Record<string, unknown> = {
+          plays: [],
+          currentPlay: null,
+          playsDigest: 'plays-0',
+          lineupsDigest: digest,
+          generation: 1,
+          scoringMutation: null
+        }
+        const handler: Handler = sent => {
+          if (sent.method === 'GET') {
+            if (sent.path === '/games/g1')
+              return {
+                body: {
+                  ...gameFixture,
+                  generation: 1,
+                  rules: digest === 'D1' && named ? IPRIDE_A : own
+                }
+              }
+            if (sent.path === '/games/g1/lineups')
+              return {
+                body: {
+                  away: side('away'),
+                  home: side('home'),
+                  digest,
+                  generation: 1
+                }
+              }
+            if (sent.path === '/games/g1/events')
+              return { body: { ...held, lineupsDigest: digest } }
+            return refusal(404, 'notFound', 'Not found')
+          }
+          if (!online) return 'offline'
+          const body = sent.body as SaveChange
+          if (body.lineupsBase != null && body.lineupsBase !== digest) {
+            // Refused, and the network goes before the rebuilt save.
+            online = false
+            return refusal(409, 'conflict', 'Somebody changed the lineups', {
+              stale: true
+            })
+          }
+          const plays = new Map(
+            (held.plays as Array<{ gumbo: GumboPlay }>).map(row => [
+              row.gumbo.about.atBatIndex,
+              row.gumbo
+            ])
+          )
+          for (const taken of body.plays)
+            plays.set(taken.about.atBatIndex, taken)
+          held = {
+            ...held,
+            plays: [...plays.values()].map((gumbo, index) => ({
+              id: `e${index}`,
+              gameId: 'g1',
+              gumbo
+            })),
+            currentPlay: body.currentPlay ?? held.currentPlay,
+            playsDigest: `plays-${String(body.scoringMutation?.id)}`,
+            scoringMutation: body.scoringMutation ?? held.scoringMutation
+          }
+          return { body: { ...held, lineupsDigest: digest } }
+        }
+        const p = phone(handler)
+        await p.client.game('g1')
+        await p.client.gameLineups('g1')
+        await p.client.gameEvents('g1')
+        let tick = 0
+        const session = await ScoringSession.open(
+          {
+            load: async id => await p.client.gameEvents(id),
+            save: async (id, change) =>
+              await p.client.saveGameEvents(id, change)
+          },
+          'g1',
+          {
+            gamePk: 'g1',
+            teams,
+            setup: setupOf(scoringSession(gameFixture)),
+            rules: own
+          },
+          {
+            now: () => new Date(Date.UTC(2026, 9, 30, 18) + 1000 * tick++),
+            setTimer: () => null,
+            clearTimer: () => undefined
+          }
+        )
+        const score = async (
+          action: Parameters<typeof session.apply>[0]
+        ): Promise<void> => {
+          expect(session.apply(action).problems).deep.equals([])
+          await session.flush()
+        }
+        await score({
+          type: 'lineup',
+          kind: 'roster',
+          setup: setupOf(session.state),
+          confirmed: ['away', 'home']
+        })
+        await score({ type: 'pitch', call: 'B' })
+        // Offline, the fielding side's order changes; another device then
+        // saves the lineups.
+        online = false
+        const [first, second, ...rest] =
+          session.state.liveData.boxscore.teams.home.battingOrder
+        await score({
+          type: 'lineup',
+          kind: 'battingOrder',
+          side: 'home',
+          order: [second, first, ...rest]
+        })
+        const [queued] = p.rows()
+        expect(queued.lineup_recovery).not.equals(null)
+        p.sql(
+          named
+            ? `UPDATE outbox SET body = json_set(body, '$.rules', json('${JSON.stringify(IPRIDE_C)}'))`
+            : "UPDATE outbox SET body = json_remove(body, '$.rules')"
+        )
+        digest = 'D1'
+        online = true
+        p.clock.now += 60_000
+        p.client.wakeOutbox(true)
+        await p.client.drainOutbox()
+        // Rebuilt on the new lineups, naming rules only where it did.
+        const [rebuilt] = p.rows()
+        expect(rebuilt.state).equals('pending')
+        expect(bodyOf(rebuilt).lineupsBase).equals('D1')
+        if (named) {
+          // Another scorer's answer came first: the game's, not the phone's.
+          expect(bodyOf(rebuilt).rules).deep.equals(IPRIDE_A)
+          expect(
+            JSON.parse(String(rebuilt.lineup_recovery)).context.rules
+          ).deep.equals(IPRIDE_A)
+        } else expect(bodyOf(rebuilt)).not.has.property('rules')
+      })
+
+    describe('a save with no rules for a game that does not fold like Baseball', function () {
+      it('is rebuilt under the game’s rules and sent once carrying them, for all the chain’s saves with none', async function () {
+        const asked: Array<[SessionLog, GameRulesForGame | undefined]> = []
+        let judged = 0
+        const r = await rig({
+          rebuildEvents: async (_gameId, log, _signal, rules) => {
+            asked.push([log, rules])
+            return rebuiltUnder(rules)
+          },
+          olderSave: async () => {
+            judged++
+            return true
+          }
+        })
+        // As a build before rules queued them: no rules, its log kept.
+        await r.save({ log: kept })
+        await r.save({ plays: [play(2)], log: longer })
+        expect(r.p.rows().map(row => row.fold_version)).deep.equals([
+          FOLD_VERSION,
+          FOLD_VERSION
+        ])
+        await r.go()
+        expect(asked).deep.equals([[longer, IPRIDE_C]])
+        expect(judged).equals(0)
+        const sent = r.events()
+        expect(sent).length(1)
+        expect(at(sent[0])).deep.equals([0, 1, 2])
+        expect(sent[0].body).deep.include({
+          rules: IPRIDE_C,
+          currentPlay: play(3)
+        })
+        expect(r.p.rows()).deep.equals([])
+      })
+
+      it('is rebuilt again under the game’s rules when an older build’s save was rebuilt with none', async function () {
+        const asked: Array<GameRulesForGame | undefined> = []
+        const r = await rig({
+          rebuildEvents: async (_gameId, _log, _signal, rules) => {
+            asked.push(rules)
+            // As a copy of the game with no rules folds it: none posted.
+            return rebuiltUnder(rules)
+          }
+        })
+        await r.save({ rules: IPRIDE_C, log: kept })
+        r.p.sql("UPDATE outbox SET fold_version = NULL WHERE game_id = 'g1'")
+        await r.go()
+        // The first rebuild left the save with no rules; the game's are
+        // not Baseball, so it is rebuilt again under them.
+        expect(asked).deep.equals([undefined, IPRIDE_C])
+        expect(r.events()).length(1)
+        expect((r.events()[0].body as SaveChange).rules).deep.equals(IPRIDE_C)
+        expect(r.p.rows()).deep.equals([])
+      })
+
+      it('reads the game’s rules first when the phone’s copy has none, and is rebuilt under them', async function () {
+        const asked: Array<GameRulesForGame | undefined> = []
+        const r = await rig(
+          {
+            rebuildEvents: async (_gameId, _log, _signal, rules) => {
+              asked.push(rules)
+              return rebuiltUnder(rules)
+            }
+          },
+          null
+        )
+        await r.save({ log: kept })
+        r.reads['/games/g1'] = detailWith(IPRIDE_C)
+        r.p.sent.splice(0)
+        await r.go()
+        expect(
+          r.p.sent.filter(call => call.method === 'GET').map(call => call.path)
+        ).include('/games/g1')
+        expect(asked).deep.equals([IPRIDE_C])
+        expect((r.events()[0].body as SaveChange).rules).deep.equals(IPRIDE_C)
+        expect(r.p.rows()).deep.equals([])
+      })
+
+      it('reads only the game for its rules, into the phone’s copy, where a later drain finds them (2.harness-review.2)', async function () {
+        const asked: Array<GameRulesForGame | undefined> = []
+        const r = await rig(
+          {
+            rebuildEvents: async (_gameId, _log, _signal, rules) => {
+              asked.push(rules)
+              return rebuiltUnder(rules)
+            }
+          },
+          null
+        )
+        const gets = (): string[] =>
+          r.p.sent.filter(call => call.method === 'GET').map(call => call.path)
+        await r.save({ log: kept })
+        r.reads['/games/g1'] = detailWith(IPRIDE_C)
+        await r.go()
+        expect(gets()).deep.equals(['/games/g1'])
+        expect(
+          JSON.parse(String(r.p.document(gameKey('g1'))?.body)).rules
+        ).deep.equals(IPRIDE_C)
+        // Queued again with no signal, and sent by the next drain.
+        r.answers.push('offline')
+        await r.save({ plays: [play(2)], log: longer })
+        expect(r.p.rows()).length(1)
+        r.p.sent.splice(0)
+        await r.go()
+        expect(gets()).deep.equals([])
+        expect(asked).deep.equals([IPRIDE_C, IPRIDE_C])
+        expect(r.events()).length(1)
+        expect((r.events()[0].body as SaveChange).rules).deep.equals(IPRIDE_C)
+        expect(r.p.rows()).deep.equals([])
+      })
+
+      for (const [what, served] of [
+        ['Baseball', BASEBALL_GAME_RULES],
+        ['no rules', undefined],
+        ['rules that do not clean', { rules: { set: 'nope' } }]
+      ] as const)
+        it(`goes as it was queued, unrebuilt, when the server serves ${what}`, async function () {
+          let rebuilds = 0
+          const r = await rig(
+            {
+              rebuildEvents: async () => {
+                rebuilds++
+                return null
+              }
+            },
+            null
+          )
+          await r.save({ log: kept })
+          const queued = bodyOf(r.p.rows()[0])
+          r.reads['/games/g1'] = detailWith(served)
+          await r.go()
+          expect(rebuilds).equals(0)
+          expect(r.events().map(call => call.body)).deep.equals([queued])
+          expect(r.p.rows()).deep.equals([])
+        })
+
+      it('is rebuilt under the rules a refusal names, from Baseball, when it went as queued and the game folds otherwise now', async function () {
+        const asked: Array<GameRulesForGame | undefined> = []
+        // The phone's copy of the game folds like Baseball, so the save
+        // goes as it was queued; the game has taken iPride C since, and the
+        // server refuses a save with no rules with them.
+        const r = await rig(
+          {
+            rebuildEvents: async (_gameId, _log, _signal, rules) => {
+              asked.push(rules)
+              return rebuiltUnder(rules)
+            }
+          },
+          BASEBALL_GAME_RULES
+        )
+        await r.save({ log: kept })
+        const [key] = r.keys()
+        r.answers.push(rulesChanged(IPRIDE_C))
+        await r.go()
+        // Played again under Baseball, which it was folded with, and under
+        // the game's rules, which score it alike.
+        expect(asked).deep.equals([BASEBALL_GAME_RULES, IPRIDE_C])
+        const sent = r.events()
+        expect(sent).length(2)
+        expect(sent[0].body).not.to.have.property('rules')
+        expect(sent[1].key).not.equals(key)
+        expect(sent[1].body).deep.include({
+          rules: IPRIDE_C,
+          currentPlay: play(3)
+        })
+        expect(at(sent[1])).deep.equals([0, 1, 2])
+        expect(r.p.rows()).deep.equals([])
+      })
+
+      it('tries the read of its rules again later when the server cannot be read', async function () {
+        const asked: Array<GameRulesForGame | undefined> = []
+        const r = await rig(
+          {
+            rebuildEvents: async (_gameId, _log, _signal, rules) => {
+              asked.push(rules)
+              return rebuiltUnder(rules)
+            }
+          },
+          null
+        )
+        await r.save({ log: kept })
+        r.reads['/games/g1'] = detailWith(IPRIDE_C)
+        r.readsDown.value = true
+        await r.go()
+        expect(r.events()).length(0)
+        expect(r.p.rows().map(row => row.state)).deep.equals(['pending'])
+        r.readsDown.value = false
+        await r.go()
+        expect(asked).deep.equals([IPRIDE_C])
+        expect((r.events()[0].body as SaveChange).rules).deep.equals(IPRIDE_C)
+        expect(r.p.rows()).deep.equals([])
+      })
+
+      it('cuts off at the request deadline the read of its rules a give-up waits on', async function () {
+        const r = await rig({}, null)
+        await r.save({ log: kept })
+        r.readsStall.value = true
+        const handler = r.p.signals
+        const draining = r.go()
+        for (
+          let i = 0;
+          i < 2000 &&
+          !r.p.sent.some(
+            call => call.method === 'GET' && call.path === '/games/g1'
+          );
+          i++
+        )
+          await new Promise(resolve => setTimeout(resolve, 1))
+        const reading =
+          handler[
+            r.p.sent.findIndex(
+              call => call.method === 'GET' && call.path === '/games/g1'
+            )
+          ]
+        expect(reading?.aborted).equals(false)
+        // Only that read stalls: what the give-up reads after is answered.
+        r.readsStall.value = false
+        const given = r.p.client.giveUpGame('g1')
+        for (let i = 0; i < 20; i++)
+          await new Promise(resolve => setTimeout(resolve, 1))
+        r.p.timers
+          .find(
+            timer => timer.ms === REQUEST_DEADLINE_MS && timer.cleared !== true
+          )!
+          .run()
+        await given
+        await draining
+        expect(reading?.aborted).equals(true)
+        expect(r.p.rows()).deep.equals([])
+        expect(r.events()).length(0)
+      })
+
+      it('goes as it was queued for a game whose rules fold like Baseball, and a save that names rules is never judged so', async function () {
+        let rebuilds = 0
+        const rebuildEvents = async (): Promise<SaveChange | null> => {
+          rebuilds++
+          return null
+        }
+        const baseball = await rig({ rebuildEvents }, BASEBALL_GAME_RULES)
+        await baseball.save({ log: kept })
+        const queued = bodyOf(baseball.p.rows()[0])
+        await baseball.go()
+        expect(baseball.events().map(call => call.body)).deep.equals([queued])
+        const ruled = await rig({ rebuildEvents })
+        await ruled.save({ rules: IPRIDE_C, log: kept })
+        const named = bodyOf(ruled.p.rows()[0])
+        await ruled.go()
+        expect(ruled.events().map(call => call.body)).deep.equals([named])
+        expect(rebuilds).equals(0)
+      })
+
+      for (const [why, rebuildEvents] of [
+        ['its chain kept no log', async () => rebuiltUnder(IPRIDE_C)],
+        ['its rebuild cannot be played', async () => null]
+      ] as const)
+        it(`is held, parked as an older save, never sent as queued, where ${why}`, async function () {
+          let judged = 0
+          const r = await rig({
+            rebuildEvents,
+            olderSave: async () => {
+              judged++
+              return true
+            }
+          })
+          await r.save(why.includes('log') ? {} : { log: kept })
+          await r.go()
+          expect(r.events()).length(0)
+          expect(judged).equals(0)
+          expect(r.p.rows().map(row => [row.state, row.message])).deep.equals([
+            ['parked', OLDER_SAVE_HELD]
+          ])
+        })
+
+      it('never goes in one send with a save that names rules', async function () {
+        const r = await rig({
+          rebuildEvents: async (_gameId, _log, _signal, rules) =>
+            rebuiltUnder(rules)
+        })
+        await r.save({ rules: IPRIDE_C, scoringMutation: mutation(1) })
+        await r.save({
+          plays: [play(2)],
+          scoringBase: mutation(1),
+          scoringMutation: mutation(2),
+          log: kept
+        })
+        const [k1] = r.keys()
+        await r.go()
+        const sent = r.events()
+        expect(sent.map(call => call.key)).has.length(2)
+        expect(sent[0].key).equals(k1)
+        expect(at(sent[0])).deep.equals([1])
+        expect((sent[1].body as SaveChange).rules).deep.equals(IPRIDE_C)
+        expect(at(sent[1])).deep.equals([0, 1, 2])
+        expect(r.p.rows()).deep.equals([])
+      })
     })
   })
 })

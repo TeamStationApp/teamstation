@@ -13,6 +13,13 @@ import {
 import { asLiteral } from '../asLiteral'
 import { DEFAULT_FENCE_DISTANCE_FT } from '../fenceDistance'
 import {
+  asGameRulesForGame,
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../gameRules/forGame'
+import { fieldersOf } from '../gameRules/play'
+import type { GameRules } from '../gameRules/types'
+import {
   asPlayerNamePrivacy,
   type PlayerNamePrivacy
 } from '../playerNamePrivacy'
@@ -36,9 +43,27 @@ export const POSITIONS = [
   'CF',
   'RF'
 ] as const
-export type Position = (typeof POSITIONS)[number]
+/**
+ * Every position a game can field: the nine, then softball's short fielder,
+ * whom a game fields only when its rules say ten.
+ */
+export const ALL_POSITIONS = [...POSITIONS, 'SF'] as const
+export type Position = (typeof ALL_POSITIONS)[number]
 export function isPosition(raw: unknown): raw is Position {
-  return POSITIONS.includes(raw as Position)
+  return ALL_POSITIONS.includes(raw as Position)
+}
+/** The positions a game (or a team) fields under its rules. */
+export function positionsFor(rules: GameRules): readonly Position[] {
+  return ALL_POSITIONS.slice(0, fieldersOf(rules))
+}
+/**
+ * The positions a record holds: the nine, then SF where it has a key for
+ * it. A copy made through it keeps a baseball record's nine keys.
+ */
+export function positionsIn(defense: object): readonly Position[] {
+  return ALL_POSITIONS.filter(
+    (position, index) => index < POSITIONS.length || position in defense
+  )
 }
 export function asPosition(raw: unknown): Position {
   if (!isPosition(raw)) throw new TypeError('Expected a fielding position')
@@ -52,6 +77,24 @@ export function asSessionId(raw: unknown): number {
   if (!Number.isSafeInteger(id) || id < 0)
     throw new Error('Invalid local player id')
   return id
+}
+
+/**
+ * An empty spot in a batting order: a side short of a full lineup, under
+ * rules that take an automatic out each time the spot comes up. It stands
+ * only in an order, never among a side's players or its fielders, and an
+ * order may hold several.
+ */
+export const EMPTY_SPOT = -1
+export const isEmptySpot = (id: number | null | undefined): boolean =>
+  id === EMPTY_SPOT
+/** The last play somebody made: an empty spot's automatic out is nobody's. */
+export function lastPlayed(plays: readonly GamePlay[]): GamePlay | undefined {
+  return plays.findLast(play => play.result.eventType !== 'ts_automatic_out')
+}
+/** A place in a batting order: a player, or an empty spot. */
+export function asBattingSpot(raw: unknown): number {
+  return raw === EMPTY_SPOT ? EMPTY_SPOT : asSessionId(raw)
 }
 
 /**
@@ -106,6 +149,20 @@ const asAnsweredChoice = asObject({
 
 export const asPlayerRef = asObject({ id: asSessionId, fullName: asString })
 export type PlayerRef = ReturnType<typeof asPlayerRef>
+
+/**
+ * The stand-in for a team that pitches to itself: a reserved scoring id no
+ * real player has (saved setups take ids above 0). Only a game whose rules do
+ * not fold like Baseball may put it at P. Runners who reach against it are
+ * charged to the fielding team, not to a pitcher, and it has no pitch count
+ * and no pitching line.
+ */
+export const SELF_PITCH_ID = 0
+export const SELF_PITCH: PlayerRef = { id: SELF_PITCH_ID, fullName: 'Team' }
+
+/** Whether who a side's defense, or the field's copy of it, holds is the stand-in. */
+export const isSelfPitch = (id: number | null | undefined): boolean =>
+  id === SELF_PITCH_ID
 const asCount = asObject({ balls: asNumber, strikes: asNumber, outs: asNumber })
 type CreditKind =
   | 'f_assist'
@@ -276,14 +333,54 @@ const asPlayEvent = exactly(
   })
 ) as Cleaner<PlayEvent>
 
-const asDefense = asObject(
-  Object.fromEntries(
-    POSITIONS.map(position => [position, asNullable(asSessionId)])
-  ) as Record<Position, Cleaner<number | null>>
-)
+/**
+ * A defence keyed by position: the nine required, SF optional. An SF
+ * cleaned to `undefined` is left out (this level only), so a baseball
+ * record comes back with exactly its nine keys whether or not `exactly`
+ * wraps it.
+ */
+export function asDefenseOf<T>(
+  asHolder: Cleaner<T>
+): Cleaner<Partial<Record<Position, T>>> {
+  // Not `asOptional`, which reads an empty SF (`null`) as absent.
+  const asExtra = (raw: unknown): T | undefined =>
+    raw === undefined ? undefined : asHolder(raw)
+  const asHolders = asObject({
+    ...(Object.fromEntries(
+      POSITIONS.map(position => [position, asHolder])
+    ) as Record<(typeof POSITIONS)[number], Cleaner<T>>),
+    SF: asExtra
+  })
+  return raw => {
+    const { SF, ...nine } = asHolders(raw)
+    const defense: Partial<Record<Position, T>> = nine
+    if (SF !== undefined) defense.SF = SF
+    return defense
+  }
+}
+
+/**
+ * A copy of a setup's two sides whose defences keep only their keys in
+ * `positions`: a key outside them is dropped, none is added.
+ */
+export function defensesWithin<
+  S extends { defense: Partial<Record<Position, unknown>> }
+>(sides: Record<Side, S>, positions: readonly Position[]): Record<Side, S> {
+  const within = (side: S): S => ({
+    ...side,
+    defense: Object.fromEntries(
+      Object.entries(side.defense).filter(([position]) =>
+        positions.includes(position as Position)
+      )
+    )
+  })
+  return { away: within(sides.away), home: within(sides.home) }
+}
+
+const asDefense = asDefenseOf(asNullable(asSessionId))
 /** Each side's batting order and fielders at one moment of the game. */
 const asSideLineup = asObject({
-  battingOrder: asArray(asSessionId),
+  battingOrder: asArray(asBattingSpot),
   defense: asDefense
 })
 const asLineups = asObject({ away: asSideLineup, home: asSideLineup })
@@ -302,8 +399,8 @@ export function lineupsOf(state: GameState): Lineups {
 /** The result of an appearance filed as a runner’s out between pitches. */
 export const RUNNER_OUT_EVENT = 'Runner out'
 
-/** One play as the game holds it, in GUMBO's shape, with session ids. */
-export const asGamePlay = asObject({
+/** Every field of a play: `asGamePlay` below. */
+const asPlayFields = asObject({
   about: asObject({
     atBatIndex: asSessionId,
     inning: asNumber,
@@ -342,6 +439,11 @@ export const asGamePlay = asObject({
         movementReason: asString,
         /** The pitcher this runner is charged to (`earnedRuns.ts`). */
         responsiblePitcher: asOptional(asNullable(asPlayerRef)),
+        /**
+         * Charged to the fielding team rather than a pitcher: the runner
+         * reached against the self-pitch stand-in (`SELF_PITCH`).
+         */
+        chargedToTeam: asOptional(asBoolean),
         /** A run that is earned to the responsible pitcher. */
         earned: asOptional(asBoolean),
         /** A run that is unearned to the team, reconstructed over the whole half. */
@@ -461,6 +563,48 @@ export const asGamePlay = asObject({
     })
   })
 })
+/**
+ * The play details only a game's rules make. Each is cleaned and written only
+ * when the play has it, so a play without them keeps exactly the keys it had
+ * before they were declared, with no key written and then deleted (which
+ * would leave its detail a slow dictionary object for the rest of a fold).
+ */
+const RULE_DETAILS = {
+  /** Under the game's rules, a foul with two strikes struck the batter out. */
+  foulOut: asBoolean,
+  /** Under the game's rules, the batter struck out hit by his own batted ball. */
+  ownBall: asBoolean,
+  /** A bunt where the game's rules allow none: the batter is out. */
+  illegalBunt: asBoolean,
+  /** What ended the half by adding outs: a home run over the limit. */
+  halfEndedBy: asLiteral('homeRunLimit'),
+  /** How many of the half's 3 outs that limit added, which no runner made. */
+  outsAdded: asNumber
+}
+type RuleDetails = {
+  [K in keyof typeof RULE_DETAILS]?: ReturnType<(typeof RULE_DETAILS)[K]>
+}
+const RULE_DETAIL_KEYS = Object.keys(RULE_DETAILS) as Array<
+  keyof typeof RULE_DETAILS
+>
+type PlayFields = ReturnType<typeof asPlayFields>
+type GamePlayShape = Omit<PlayFields, 'source'> & {
+  source: Omit<PlayFields['source'], 'teamstation'> & {
+    teamstation: PlayFields['source']['teamstation'] & RuleDetails
+  }
+}
+/** One play as the game holds it, in GUMBO's shape, with session ids. */
+export const asGamePlay: Cleaner<GamePlayShape> = raw => {
+  const play: GamePlayShape = asPlayFields(raw)
+  const given = (raw as { source: { teamstation: Record<string, unknown> } })
+    .source.teamstation
+  const detail = play.source.teamstation as Record<string, unknown>
+  for (const key of RULE_DETAIL_KEYS) {
+    const value = given[key]
+    if (value !== undefined) detail[key] = RULE_DETAILS[key](value)
+  }
+  return play
+}
 export type GamePlay = ReturnType<typeof asGamePlay>
 
 export interface GamePlayer {
@@ -497,7 +641,7 @@ export interface GameSide {
   players: number[]
   battingOrder: number[]
   battingIndex: number
-  defense: Record<Position, number | null>
+  defense: Partial<Record<Position, number | null>>
   pitchCounts: Record<number, number>
 }
 
@@ -575,6 +719,7 @@ export type ResolutionOutcome =
   | 'Walk'
   | 'Strikeout'
   | 'Balk'
+  | 'Illegal Pitch'
   | 'Batter Out — Other'
   | 'Dropped Third Strike'
   | 'Manual placement'
@@ -591,7 +736,7 @@ export interface Resolution {
   automaticAward?: boolean
   errorPending?: boolean
   homeRunKind?: 'out-of-park' | 'in-park'
-  /** A balk moves runners without ending the appearance. */
+  /** A balk or an illegal pitch moves runners without ending the appearance. */
   sameAppearance?: boolean
   answeredChoice?: {
     route: ReturnType<typeof asChoiceRelay>
@@ -664,6 +809,11 @@ export interface GameState {
      * has none, and is played to the default.
      */
     venue?: { fieldInfo: FieldInfo }
+    /**
+     * The rules the game is played under. Nothing changes them once the game
+     * is made, so every copy of it holds the same object.
+     */
+    rules: GameRulesForGame
   }
   liveData: {
     linescore: {
@@ -685,9 +835,14 @@ export interface GameState {
         /** Each runner on base who reached on an error, as `RunnerCharge` says. */
         reachedOnError?: Record<BaseKey, boolean>
       }
-      defense: Record<Position, PlayerRef | null>
+      defense: Partial<Record<Position, PlayerRef | null>>
       /** Absent until the engine first sees the half. */
       errorlessOuts?: ErrorlessOuts
+      /**
+       * Free fouls with two strikes the batter at the plate has used; present
+       * only in a game whose rules give one.
+       */
+      courtesyFoulsUsed?: number
     }
     boxscore: { teams: Record<Side, GameSide> }
     plays: { allPlays: GamePlay[]; currentPlay: GamePlay | null }
@@ -779,6 +934,17 @@ function copyRecord(
 const finishedPlays = new WeakSet<object>()
 
 /**
+ * A deep copy of a whole state. Nothing changes a game's rules, so the copy
+ * holds the same ones instead of copying them each time an action applies.
+ */
+export function copyGameState(state: GameState): GameState {
+  if (!('rules' in state.gameData)) return copyState(state)
+  const { rules, ...gameData } = state.gameData
+  const copy = copyState({ ...state, gameData })
+  return { ...copy, gameData: { ...copy.gameData, rules } }
+}
+
+/**
  * A copy of a game, as `copyState` makes one, that shares the finished plays
  * an earlier copy made rather than copying them again. They are nearly the
  * whole of a game (97% of one 70 plate appearances long), so copying them for
@@ -786,9 +952,10 @@ const finishedPlays = new WeakSet<object>()
  */
 export function copyGame(game: GameState): GameState {
   const { plays } = game.liveData
-  const copy = copyState<GameState>({
+  const allPlays: GamePlay[] = []
+  const copy = copyGameState({
     ...game,
-    liveData: { ...game.liveData, plays: { ...plays, allPlays: [] } }
+    liveData: { ...game.liveData, plays: { ...plays, allPlays } }
   })
   copy.liveData.plays.allPlays = plays.allPlays.map(play => {
     if (finishedPlays.has(play)) return play
@@ -831,7 +998,7 @@ export function exactly<T>(cleaner: Cleaner<T>): Cleaner<T> {
 
 const asSide = asObject({
   players: asArray(asSessionId),
-  battingOrder: asArray(asSessionId),
+  battingOrder: asArray(asBattingSpot),
   battingIndex: asNumber,
   defense: asDefense,
   pitchCounts: asObject(asNumber)
@@ -905,12 +1072,12 @@ export const asGameSetup: Cleaner<GameSetup> = raw => {
       throw new Error('Invalid scoring player identity')
   }
   for (const side of Object.values(setup.sides)) {
-    for (const id of [
-      ...side.players,
-      ...side.battingOrder,
-      ...Object.values(side.defense)
-    ])
-      if (id != null) asGumboId(id)
+    for (const id of side.players) asGumboId(id)
+    for (const id of side.battingOrder) if (!isEmptySpot(id)) asGumboId(id)
+    // The self-pitch stand-in may hold P, and only P; it has no pitch count.
+    for (const [position, id] of Object.entries(side.defense))
+      if (id != null && !(position === 'P' && id === SELF_PITCH_ID))
+        asGumboId(id)
     for (const key of Object.keys(side.pitchCounts))
       if (String(asGumboId(Number(key))) !== key)
         throw new Error('Invalid pitch-count player identity')
@@ -926,7 +1093,8 @@ export const LINEUP_KINDS = [
   'substitute',
   'pinchRunner',
   'batterSide',
-  'runner'
+  'runner',
+  'vacate'
 ] as const
 export type LineupKind = (typeof LINEUP_KINDS)[number]
 
@@ -963,7 +1131,7 @@ export const asLineupAction = asObject({
   effectiveAtBat: asOptional(asNumber),
   effectiveSides: asOptional(asArray(asLiteral('away', 'home'))),
   nextBatter: asOptional(asSessionId),
-  order: asOptional(asArray(asSessionId)),
+  order: asOptional(asArray(asBattingSpot)),
   position: asOptional(asPosition),
   player: asOptional(asSessionId),
   replaces: asOptional(asSessionId),
@@ -1058,7 +1226,10 @@ export const asGameState: Cleaner<GameState> = exactly(
             rightLine: asNumber
           })
         })
-      )
+      ),
+      // A game a session kept before games carried rules is baseball.
+      rules: (raw: unknown): GameRulesForGame =>
+        asGameRulesForGame(raw) ?? BASEBALL_GAME_RULES
     }),
     liveData: asObject({
       linescore: asObject({
@@ -1085,12 +1256,9 @@ export const asGameState: Cleaner<GameState> = exactly(
             asObject({ first: asBoolean, second: asBoolean, third: asBoolean })
           )
         }),
-        defense: asObject(
-          Object.fromEntries(
-            POSITIONS.map(position => [position, asRef])
-          ) as Record<Position, Cleaner<PlayerRef | null>>
-        ),
-        errorlessOuts: asOptional(asErrorlessOuts)
+        defense: asDefenseOf(asRef),
+        errorlessOuts: asOptional(asErrorlessOuts),
+        courtesyFoulsUsed: asOptional(asNumber)
       }),
       boxscore: asObject({ teams: asObject({ away: asSide, home: asSide }) }),
       plays: asObject({

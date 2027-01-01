@@ -18,9 +18,13 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import type { GameRulesForGame } from '../../common/gameRules/forGame'
 import type { GameSocket } from '../../common/gameSocket'
 import type { StoredGame } from '../../common/scoring/session'
-import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
+import {
+  exchanged,
+  type SwapDocumentsEffect
+} from '../../common/scoring/swapDocuments'
 import {
   defaultsOf,
   olderSaveFoldsAlike,
@@ -46,6 +50,7 @@ import {
   fallbackKeyOf,
   foundWords,
   gameKey,
+  gameRulesKey,
   HOME_TEAMS,
   isProviderOutage,
   keepsPointThrough,
@@ -271,6 +276,30 @@ const asQueuedSwap: Cleaner<QueuedSwap> = raw => {
   }
 }
 
+/**
+ * When the document just stored under `key` is a game as the server has it,
+ * lets go of the phone's copy of the game's `/rules` answer if its rules are
+ * others: read with no signal, the older answer would hide a choice the game
+ * now waits for. One a queued write holds stays.
+ */
+async function dropOlderRules(
+  store: DocumentStore | undefined,
+  key: string,
+  body: string
+): Promise<void> {
+  const gameId = /^game\.(.+)$/.exec(key)?.[1]
+  if (store == null || gameId == null) return
+  const rulesKey = gameRulesKey(gameId)
+  const held = await store.read(rulesKey)
+  if (held == null) return
+  const rulesIn = (text: string): string =>
+    JSON.stringify((JSON.parse(text) as { rules?: unknown } | null)?.rules)
+  if (rulesIn(held.body) !== rulesIn(body))
+    await store.atomically(async tx => {
+      await tx.forget(rulesKey)
+    })
+}
+
 /** The digest a stored answer carries, for a queued write to build on. */
 function digestOf(raw: unknown): string | null {
   if (raw == null || typeof raw !== 'object') return null
@@ -453,13 +482,21 @@ export class CachingClient extends TeamStationClient {
         }),
       token: () => this.token,
       // A re-read is the server's copy, never the phone's pending one.
-      read: async path => {
-        await this.serverRead(path)
+      read: async (path, signal) => {
+        await this.serverRead(path, signal)
       },
       // The game and its rosters from the phone's copy; its plays from the
       // server, past this client, which answers the phone's copy while a save
-      // of them is queued.
-      rebuildEvents: async (gameId, log, signal) => {
+      // of them is queued. Folded with `rules` when the queue names them (the
+      // rules a game locked), else the copy's; on the copy turned back to
+      // `homeTeamId` at home when a queued swap has turned it round.
+      rebuildEvents: async (
+        gameId,
+        log,
+        signal,
+        rules?: GameRulesForGame,
+        homeTeamId?: string
+      ) => {
         const kept = async <T>(
           path: string,
           cleaner: Cleaner<T>
@@ -468,37 +505,54 @@ export class CachingClient extends TeamStationClient {
           return key == null ? undefined : await this.cached(key, cleaner)
         }
         const id = encodeURIComponent(gameId)
-        return await rebuildGameEvents(gameId, log, {
-          game: async () => await kept(`/games/${id}`, asGameDetail),
-          roster: async teamId => {
-            const path = `/teams/${encodeURIComponent(teamId)}/roster`
-            return (
-              (await kept(
-                `${path}?includeFullNames=true`,
-                asArray(asRosterEntry)
-              )) ?? (await kept(path, asArray(asRosterEntry)))
-            )
+        return await rebuildGameEvents(
+          gameId,
+          log,
+          {
+            game: async () => {
+              const game = await kept(`/games/${id}`, asGameDetail)
+              return game == null ||
+                homeTeamId == null ||
+                game.homeTeamId === homeTeamId
+                ? game
+                : asGameDetail(exchanged({ ...game }))
+            },
+            roster: async teamId => {
+              const path = `/teams/${encodeURIComponent(teamId)}/roster`
+              return (
+                (await kept(
+                  `${path}?includeFullNames=true`,
+                  asArray(asRosterEntry)
+                )) ?? (await kept(path, asArray(asRosterEntry)))
+              )
+            },
+            defaults: async game =>
+              await untilAborted(defaultsOf(this, game), signal),
+            server: async () =>
+              await super.request(
+                'GET',
+                `/games/${id}/events`,
+                asStoredGameAnswer,
+                undefined,
+                signal == null ? {} : { signal }
+              )
           },
-          defaults: async game =>
-            await untilAborted(defaultsOf(this, game), signal),
-          server: async () =>
-            await super.request(
-              'GET',
-              `/games/${id}/events`,
-              asStoredGameAnswer,
-              undefined,
-              signal == null ? {} : { signal }
-            )
-        })
+          rules
+        )
       },
       olderSave: async (gameId, foldVersion, signal) => {
         const id = encodeURIComponent(gameId)
         const key = documentKeyOf(`/games/${id}/events`)
+        const gameKey = documentKeyOf(`/games/${id}`)
         return await olderSaveFoldsAlike(foldVersion, {
           held: async () =>
             key == null
               ? undefined
               : await this.cached(key, asStoredGameAnswer),
+          game: async () =>
+            gameKey == null
+              ? undefined
+              : await this.cached(gameKey, asGameDetail),
           server: async () =>
             await super.request(
               'GET',
@@ -667,6 +721,12 @@ export class CachingClient extends TeamStationClient {
     side: 'away' | 'home'
   ): Promise<ReadonlyMap<number, number | null> | undefined> {
     return await this.outbox.heldLineup(gameId, side)
+  }
+
+  override async scoredRules(
+    gameId: string
+  ): Promise<GameRulesForGame | undefined> {
+    return await this.outbox.scoredRules(gameId)
   }
 
   /** Sends a game's held edits again, as they are, from the one refused. */
@@ -1153,14 +1213,20 @@ export class CachingClient extends TeamStationClient {
   /**
    * The outbox's read: always the server, whatever the phone holds. The
    * answer is recorded as the server's (`storeServer`), beside a body a
-   * queued write still holds, and returned.
+   * queued write still holds, and returned. `signal` aborts it.
    */
-  async serverRead(path: string): Promise<unknown> {
+  async serverRead(path: string, signal?: AbortSignal): Promise<unknown> {
     const opened = this.owned
     const key = documentKeyOf(path)
     let raw: unknown
     try {
-      raw = await super.request('GET', path, asRaw)
+      raw = await super.request(
+        'GET',
+        path,
+        asRaw,
+        undefined,
+        signal == null ? undefined : { signal }
+      )
     } catch (error: unknown) {
       if (isGone(error) && opened != null && key != null)
         await this.forgetIn(opened.store, key)
@@ -1883,7 +1949,10 @@ export class CachingClient extends TeamStationClient {
     document: Omit<StoredDocument, 'pending'>
   ): Promise<StoredDocument | undefined> {
     try {
-      return await (await store)?.store(key, document)
+      const opened = await store
+      const kept = await opened?.store(key, document)
+      await dropOlderRules(opened, key, document.body)
+      return kept
     } catch {
       return undefined
     }
@@ -1896,7 +1965,9 @@ export class CachingClient extends TeamStationClient {
     document: ServerDocument
   ): Promise<void> {
     try {
-      await (await store)?.storeServer(key, document)
+      const opened = await store
+      await opened?.storeServer(key, document)
+      await dropOlderRules(opened, key, document.body)
     } catch {
       // Kept as it was: the next answer from the server replaces it.
     }

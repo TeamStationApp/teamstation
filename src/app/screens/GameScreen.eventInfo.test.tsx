@@ -22,6 +22,7 @@ import {
 } from '../../test/fakeScreenScope'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { HeaderSlotProvider } from '../components/headerSlot'
+import { type PaneFrame, PaneFrameProvider } from '../components/useBreakpoint'
 import { ScreenScopeProvider } from '../hooks/useScreenScope'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -109,7 +110,8 @@ function fixture(): { client: TeamStationClient; game: GameDetail } {
   return { client, game }
 }
 async function render(
-  props: Omit<React.ComponentProps<typeof GameScreen>, 'signedIn'>
+  props: Omit<React.ComponentProps<typeof GameScreen>, 'signedIn'>,
+  frame: PaneFrame | null = null
 ): Promise<void> {
   const host = document.createElement('div')
   document.body.append(host)
@@ -119,7 +121,9 @@ async function render(
       <ThemeProvider>
         <NoticesProvider notices={notices}>
           <GestureHandlerRootView>
-            <GameScreen signedIn {...props} />
+            <PaneFrameProvider frame={frame}>
+              <GameScreen signedIn {...props} />
+            </PaneFrameProvider>
           </GestureHandlerRootView>
         </NoticesProvider>
       </ThemeProvider>
@@ -381,14 +385,24 @@ describe('the event page’s automatic and explicit sections', () => {
   // its inline live label (`GameScreen.replayButton.test.tsx` covers the
   // button standing in for it). The server's flag drives the label, through
   // the socket and on a notice.
+  /** Whether it is there to stay: a pill that gives way fades out for a moment. */
+  const stands = (node: Element): boolean =>
+    node.closest('[aria-hidden="true"]') == null
   const heroLive = (): boolean => {
     const hero = document.querySelector('[data-testid="event-hero"]')!
-    return hero.querySelector('[aria-label="Live now"]') != null
+    return [...hero.querySelectorAll('[aria-label="Live now"]')].some(stands)
   }
   const heroSays = (words: string): boolean =>
-    (
-      document.querySelector('[data-testid="event-hero"]')!.textContent ?? ''
-    ).includes(words)
+    [
+      ...document
+        .querySelector('[data-testid="event-hero"]')!
+        .querySelectorAll('*')
+    ].some(
+      node =>
+        node.children.length === 0 &&
+        stands(node) &&
+        (node.textContent ?? '').includes(words)
+    )
 
   it('follows the game’s live flag for scoring, undo and finalization through the socket', async () => {
     const { client, game } = fixture()
@@ -878,6 +892,65 @@ describe('the event page’s automatic and explicit sections', () => {
     expect(asks).equals(initial + 5)
   })
 
+  it('shows the Settings action to somebody who may only forfeit the game', async () => {
+    const { client, game } = fixture()
+    game.canScore = false
+    client.gameScheduling = async () => {
+      throw new Error('Not a scheduler')
+    }
+    let asked = 0
+    client.gameForfeit = async () => {
+      asked++
+      throw new Error('The game page never asks')
+    }
+    const gear = (): Element | null =>
+      document.querySelector('[aria-label="Event settings"][role="button"]')
+    await render({ client, gameId: 'g1', onSettings: () => undefined })
+    expect(gear(), 'nothing allowed').equals(null)
+    game.canForfeit = true
+    await notices.notify()
+    expect(gear(), 'allowed').not.equals(null)
+    expect(asked, 'asked what may be forfeited').equals(0)
+  })
+  it('cross-fades an event’s title on a phone as the gear comes beside it', async () => {
+    const { client, game } = fixture()
+    Object.assign(game, {
+      eventKind: 'event',
+      eventType: 'other',
+      title: 'Batting practice',
+      canScore: false
+    })
+    const info = await client.eventInfo('g1')
+    const answers: Array<(canManage: boolean) => void> = []
+    client.eventInfo = async () =>
+      await new Promise(resolve =>
+        answers.push(canManage => {
+          resolve({ ...info, canManage })
+        })
+      )
+    await render(
+      { client, gameId: 'g1', onSettings: () => undefined },
+      { x: 0, y: 0, width: 390, height: 844 }
+    )
+    const titles = (going: boolean): number =>
+      [
+        ...document.querySelectorAll(
+          '[data-testid="event-hero"] [role="heading"]'
+        )
+      ].filter(
+        title =>
+          title.textContent === 'Batting practice' &&
+          (title.closest('[aria-hidden="true"]') != null) === going
+      ).length
+    expect([titles(false), titles(true)]).deep.equals([1, 0])
+    await act(async () => {
+      for (const answer of answers) answer(true)
+    })
+    expect(
+      document.querySelector('[aria-label="Event settings"][role="button"]')
+    ).not.equals(null)
+    expect([titles(false), titles(true)]).deep.equals([1, 1])
+  })
   it('shows the Settings action to a scorekeeper with no scheduling rights (F9)', async () => {
     const { client, game } = fixture()
     expect(game.canScore).equals(true)

@@ -14,6 +14,7 @@ import { PlayerForm } from '../components/PlayerForm'
 import { useMovedTransition } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
 import { useSceneTop } from '../components/sceneTop'
+import { useOfferedPositions } from '../hooks/useOfferedPositions'
 import { useTessOverlay } from '../tess/TessOverlay'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -42,6 +43,7 @@ export function CreatePlayerScreen({
   const theme = useTheme()
   const styles = getStyles(theme)
   const [value, setValue] = useState(emptyPlayerForm)
+  const offered = useOfferedPositions(client, teamId)
   const [submitted, setSubmitted] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string>()
@@ -133,6 +135,7 @@ export function CreatePlayerScreen({
             onChange={setValue}
             disabled={busy}
             firstRef={first}
+            offeredPositions={offered}
             fields={{
               name: 'edit',
               hands: 'edit',

@@ -478,24 +478,26 @@ export default defineHarness({
         // One tap places the fielder. The next tap, with no vertical
         // travel, accepts the trajectory the play started at.
         await f.gesture([feet[2]])
+        // The five-second countdown can open and close between two reads of
+        // a phone's screen, so a single the server already holds closed,
+        // with Mookie on third, also shows it ran.
+        const ranOut = async (): Promise<boolean> => {
+          const proof = await f.proof()
+          return !proof.open && proof.bases[2] === f.runner
+        }
         await until(
           async () =>
             (await f.screenHas('Drag up and down for ball trajectory')) ||
-            (await f.screenHas('Time to edit play')),
+            (await f.screenHas('Time to edit play')) ||
+            (await ranOut()),
           'The single never offered a trajectory',
           20000
         )
         if (await f.screenHas('Drag up and down for ball trajectory'))
           await f.gesture([bodies[2]], 80)
-        // The five-second countdown can open and close between two reads of
-        // a phone's screen, so a single the server already holds closed,
-        // with Mookie on third, also shows it ran.
         await until(
-          async () => {
-            if (await f.screenHas('Time to edit play')) return true
-            const proof = await f.proof()
-            return !proof.open && proof.bases[2] === f.runner
-          },
+          async () =>
+            (await f.screenHas('Time to edit play')) || (await ranOut()),
           'The Done countdown never opened',
           30000
         )

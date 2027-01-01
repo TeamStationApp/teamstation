@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { markCloudPhone } from './cloudPhone'
+import { coverWithSheet } from './savedPasswordSheetFakes'
 import {
   EMAIL_FIELD,
   PASSWORD_FIELD,
@@ -603,6 +604,17 @@ describe('signing in on any surface', function () {
   it('puts away Safari\'s form toolbar before tapping "Use a password instead"', async function () {
     const { device, state } = fakeForm({ formToolbar: true })
     await signInOnAnySurface(device, ACCOUNT)
+    expect(state.view).equals('home')
+    expect(state.sent).deep.equals([
+      { email: ACCOUNT.email, password: ACCOUNT.password }
+    ])
+  })
+
+  it('closes iOS\'s saved-password sheet over "Use a password instead" before tapping it', async function () {
+    const { device, state } = fakeForm()
+    const closed = coverWithSheet(device, () => state.view === 'code')
+    await signInOnAnySurface(device, ACCOUNT)
+    expect(closed()).equals(1)
     expect(state.view).equals('home')
     expect(state.sent).deep.equals([
       { email: ACCOUNT.email, password: ACCOUNT.password }

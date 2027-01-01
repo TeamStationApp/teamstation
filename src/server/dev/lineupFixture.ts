@@ -2,10 +2,7 @@ import type { Kysely, Transaction } from 'kysely'
 
 import { makeId } from '../../common/ids'
 import type { Role } from '../../common/roles'
-import type {
-  StoredDefaultLineup,
-  StoredLineup
-} from '../../common/scoring/lineupHistory'
+import type { StoredDefaultLineup } from '../../common/scoring/lineupHistory'
 import { POSITIONS } from '../../common/scoring/state'
 import { type Database, makeDatabase } from '../db/database'
 import { serverConfig } from '../serverConfig'
@@ -167,7 +164,7 @@ export async function createLineupGame(
         batters: people,
         defense: Object.fromEntries(
           POSITIONS.map((position, i) => [position, people[i]])
-        ) as StoredLineup['defense']
+        )
       },
       fromGameId: null,
       setAt: new Date().toISOString()

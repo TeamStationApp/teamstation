@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { after, game } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
 import { defaultRadarSettings as settings } from '../nodeSettings'
 import type { ScoringAction } from './actions'
 import { comparablePlay } from './comparable'
@@ -401,5 +402,39 @@ describe('radar speed matching', () => {
     expect(saved.playEvents[0]).not.have.property('pitchData')
     expect(saved.playEvents[0]).not.have.property('hitData')
     expect(comparablePlay(p).playEvents[0]).not.have.property('hitData')
+  })
+})
+
+describe('softball’s illegal pitch', function () {
+  it('is a pitch of its own to the radar, so the pitch after it keeps its speed', function () {
+    const before = game()
+    before.gameData.rules = softballGame()
+    const actions: ScoringAction[] = [
+      { type: 'batteryEvent', kind: 'illegal_pitch' },
+      { type: 'pitch', call: 'S' }
+    ]
+    const state = after(before, ...actions)
+    const document = currentDocumentOf(
+      state,
+      state.liveData.plays.currentPlay,
+      {
+        setupBefore: setupOf(before),
+        actions,
+        actionTimes: actions.map((_, i) =>
+          new Date(at + i * 20000).toISOString()
+        )
+      }
+    ) as any
+    const saved: any = withRadarSpeeds(
+      document,
+      [reading(0, 41), reading(20000, 55)],
+      settings
+    )
+    expect(
+      saved.playEvents
+        .filter((event: any) => event.isPitch === true)
+        .map((event: any) => event.pitchData?.startSpeed)
+        .at(-1)
+    ).equals(55)
   })
 })

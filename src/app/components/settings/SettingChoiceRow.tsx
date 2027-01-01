@@ -20,13 +20,19 @@ export function SettingChoiceRow<Id extends string | number>({
   options,
   selected,
   onSelect,
-  disabled = false
+  disabled = false,
+  accessibilityLabel
 }: {
   label: string
   options: ReadonlyArray<{ id: Id; label: string }>
   selected: Id
   onSelect: (id: Id) => void
   disabled?: boolean
+  /**
+   * The row's name, where its label alone would repeat another row's; it is
+   * read with the choice it holds, as the row's own name is.
+   */
+  accessibilityLabel?: string
 }): React.ReactElement {
   const styles = getListRowStyles(useTheme())
   const [open, setOpen] = useState(false)
@@ -41,7 +47,9 @@ export function SettingChoiceRow<Id extends string | number>({
         // It is known by this as its name changes with the choice: the motion
         // check then follows the row, and judges the words that cross in it.
         testID="setting-choice"
-        accessibilityLabel={chosen == null ? label : `${label}, ${chosen}`}
+        accessibilityLabel={[accessibilityLabel ?? label, chosen]
+          .filter(part => part != null)
+          .join(', ')}
         detailContent={
           chosen != null && (
             <InPlaceFade id={chosen}>
@@ -55,7 +63,7 @@ export function SettingChoiceRow<Id extends string | number>({
         }}
       />
     ),
-    [label, chosen, disabled, styles]
+    [label, chosen, disabled, styles, accessibilityLabel]
   )
   return (
     <GatedView gated={disabled}>

@@ -4,12 +4,12 @@ import type { ErrorKind } from './actions'
 import { storedEventType } from './document'
 import { playerRef } from './lineup'
 import {
+  ALL_POSITIONS,
   type FielderRef,
   type GamePlay,
   type GameState,
   isPosition,
   type PlayerRef,
-  POSITIONS,
   type RunnerCredit
 } from './state'
 
@@ -29,7 +29,7 @@ import {
 export function positionOf(state: GameState, id: FielderRef): string {
   if (isPosition(id)) return id
   return (
-    POSITIONS.find(
+    ALL_POSITIONS.find(
       position => state.liveData.linescore.defense[position]?.id === id
     ) ?? ''
   )
@@ -122,7 +122,8 @@ const PLATE_APPEARANCE = new Set([
   'sac_fly',
   'sac_fly_double_play',
   'sac_bunt',
-  'sac_bunt_double_play'
+  'sac_bunt_double_play',
+  'ts_hr_over_limit'
 ])
 /** A plate appearance that does not count as an at-bat. */
 const NOT_AT_BAT = new Set([
@@ -187,10 +188,11 @@ export function battingCounts(type: string): {
 
 /**
  * Whom a play's strikeout is charged to (9.15(b)): a batter who left with
- * two strikes, when the pinch hitter who replaced him struck out. With more
- * than one pinch hitter, the man the first sent in at two strikes replaced.
- * Read from the play's offensive substitutions for its batter, each with the
- * count he came in at; otherwise the batter.
+ * two strikes (one short of an out), when the pinch
+ * hitter who replaced him struck out. With more than one pinch hitter, the
+ * man the first sent in at two strikes replaced. Read from the play's
+ * offensive substitutions for its batter, each with the count he came in at;
+ * otherwise the batter.
  */
 export function strikeoutBatter(play: {
   matchup: { batter: { id: number } }
@@ -221,7 +223,8 @@ export function strikeoutBatter(play: {
 /**
  * The hits and at-bats one finished plate appearance adds, and the batter
  * they count for. Nothing when the play is not a plate appearance, or names
- * no batter. A strikeout is charged the way `statLines` charges it.
+ * no batter. A strikeout, softball's foul-out among them, is charged the way
+ * `statLines` charges it: to whoever was up with two strikes.
  */
 export function finishedPlateLine(play: {
   result: { eventType: string }
@@ -246,7 +249,12 @@ export function finishedPlateLine(play: {
   return { id, hits: HITS.has(type) ? 1 : 0, atBats: counts.ab ? 1 : 0 }
 }
 
-/** Each batter's line and each pitcher's line, worked out from the plays. */
+/**
+ * Each batter's line and each pitcher's line, worked out from the plays,
+ * counted as the stats builder counts them: a foul-out is a K, a pinch
+ * hitter's strikeout is charged at one strike short of an out, and an
+ * automatic out is no pitcher's.
+ */
 export function statLines(plays: readonly GamePlay[]): {
   batting: Record<number, BattingLine>
   pitching: Record<number, PitchingLine>
@@ -270,8 +278,9 @@ export function statLines(plays: readonly GamePlay[]): {
       owner.pitches++
       owner.strikes = addStatCount(owner.strikes, pitchStrike(event.details))
     }
+    const automaticOut = type === 'ts_automatic_out'
     for (const runner of play.runners) {
-      if (runner.movement.isOut) pitcher.outs++
+      if (runner.movement.isOut && !automaticOut) pitcher.outs++
       if (runner.movement.runScored === true && !runner.movement.isOut) {
         bat(runner.details.runner.id).r++
         pitcher.r++
@@ -279,6 +288,7 @@ export function statLines(plays: readonly GamePlay[]): {
     }
     const counts = battingCounts(type)
     if (!play.about.isComplete || !counts.pa) continue
+    // A strikeout goes to the man a pinch hitter replaced.
     const line = bat(counts.k ? strikeoutBatter(play) : batter)
     line.pa++
     if (counts.ab) line.ab++

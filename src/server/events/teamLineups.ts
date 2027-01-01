@@ -17,6 +17,7 @@ import {
   placeholderSidesOf,
   readLineups,
   sameArrangement,
+  SELF_PITCHER,
   type SideLineups,
   type StoredDefaultLineup,
   type StoredLineup,
@@ -27,6 +28,8 @@ import type { Position, Side } from '../../common/scoring/state'
 import type { SideTeams } from '../../common/scoring/teamRecord'
 import { teamsOfRow } from '../../common/teamLists'
 import type { Database } from '../db/database'
+import { loadGameRules } from '../gameRules/loadGameRules'
+import { type LockColumns, lockedRulesOf } from '../gameRules/lockedRules'
 import { fenceDistanceFor } from '../games/fenceDistance'
 import { resolveGumboIds } from '../scoring/gumboIds'
 import { namesMergedAccounts, resolveScoringGame } from '../scoring/openRow'
@@ -37,10 +40,18 @@ import { readPlays } from './postPlays'
 
 type Trx = Kysely<Database>
 
-/** A game's teams, as the replay names them. */
+/**
+ * A game's teams, as the replay names them, and the rules it folds with. A
+ * caller of many games hands over each one's lock with its row, and only one
+ * not locked yet has its rules read.
+ */
 export async function lineupContext(
   db: Trx,
-  game: { id: string; home_team_id: string; away_team_id: string }
+  game: {
+    id: string
+    home_team_id: string
+    away_team_id: string
+  } & Partial<LockColumns>
 ): Promise<LineupContext> {
   const rows = await db
     .selectFrom('teams')
@@ -55,7 +66,12 @@ export async function lineupContext(
       away: { id: game.away_team_id, name: nameOf(game.away_team_id) },
       home: { id: game.home_team_id, name: nameOf(game.home_team_id) }
     },
-    fenceDistanceFt: await fenceDistanceFor(db, game.id)
+    fenceDistanceFt: await fenceDistanceFor(db, game.id),
+    rules:
+      lockedRulesOf(game.id, {
+        locked_rules: game.locked_rules ?? null,
+        locked_at: game.locked_at ?? null
+      }) ?? (await loadGameRules(db, game.id))
   }
 }
 
@@ -75,7 +91,7 @@ export async function gameLineups(
     away_team_id: string
     currentPlay: unknown
     pregame?: unknown
-  },
+  } & Partial<LockColumns>,
   options: { reader?: Reader } = {}
 ): Promise<Record<Side, TeamSideLineups>> {
   const context = await lineupContext(db, game)
@@ -116,7 +132,7 @@ export async function lineupsAnswer(
 }
 
 /** The game row's fields `lineupsAnswer` reads the lineups from. */
-export interface LineupsGame {
+export interface LineupsGame extends Partial<LockColumns> {
   id: string
   home_team_id: string
   away_team_id: string
@@ -335,22 +351,26 @@ export function defaultOf(raw: unknown): StoredDefaultLineup | null {
   }
 }
 
-/** Each person of a stored lineup, through `turn`. */
+/**
+ * Each person of a stored lineup, through `turn`. A position the lineup has
+ * no key for, or holds `undefined` at, stays absent.
+ */
 function mapLineup<From, To>(
   lineup: {
     batters: From[]
-    defense: Record<Position, From | null>
+    defense: Partial<Record<Position, From | null>>
   },
   turn: (person: From) => To
-): { batters: To[]; defense: Record<Position, To | null> } {
+): { batters: To[]; defense: Partial<Record<Position, To | null>> } {
   return {
     batters: lineup.batters.map(turn),
     defense: Object.fromEntries(
-      Object.entries(lineup.defense).map(([position, person]) => [
-        position,
-        person == null ? null : turn(person)
-      ])
-    ) as Record<Position, To | null>
+      Object.entries(lineup.defense).flatMap(([position, person]) =>
+        person === undefined
+          ? []
+          : [[position, person == null ? null : turn(person)]]
+      )
+    )
   }
 }
 
@@ -389,7 +409,15 @@ export async function resolvedDefaultOf(
  * and jersey, a placeholder with the name the team typed.
  */
 export function storedLineupOf(lineup: Lineup): StoredLineup {
-  return mapLineup(lineup, (person): StoredLineupPerson =>
+  // An empty spot is that game's, never the team's, and so is the team
+  // pitching to itself: its next game asks for a pitcher.
+  const batters = lineup.batters.filter(person => person.empty !== true)
+  const { P: pitcher } = lineup.defense
+  const defense =
+    pitcher?.gumboId === null && pitcher.name === SELF_PITCHER.name
+      ? { ...lineup.defense, P: null }
+      : lineup.defense
+  return mapLineup({ batters, defense }, (person): StoredLineupPerson =>
     person.gumboId == null
       ? { gumboId: null, name: person.name, jersey: person.jersey }
       : { gumboId: person.gumboId, jersey: person.jersey }

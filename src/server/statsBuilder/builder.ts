@@ -222,6 +222,10 @@ export async function buildNext(
           .deleteFrom('game_player_stats')
           .where('game_id', '=', gameId)
           .execute()
+        await trx
+          .deleteFrom('game_team_stats')
+          .where('game_id', '=', gameId)
+          .execute()
         await writePlateAppearances(trx, gameId, [])
         await updateState(trx, gameId, gen, {
           status: 'built',
@@ -239,6 +243,7 @@ export async function buildNext(
         charges.push(play)
       })
       if (result.kind === 'incomplete') {
+        // Still this counting's answer: a later post asks for the game again.
         await updateState(trx, gameId, gen, {
           status: 'incomplete',
           detail: result.detail,
@@ -252,6 +257,10 @@ export async function buildNext(
 
       await trx
         .deleteFrom('game_player_stats')
+        .where('game_id', '=', gameId)
+        .execute()
+      await trx
+        .deleteFrom('game_team_stats')
         .where('game_id', '=', gameId)
         .execute()
       for (const line of result.lines) {
@@ -293,6 +302,21 @@ export async function buildNext(
           })
           .execute()
       }
+      // A Team line has no gumbo id: it is the team's own row.
+      const teamLines = result.teamLines ?? []
+      for (const line of teamLines) {
+        await trx
+          .insertInto('game_team_stats')
+          .values({
+            game_id: gameId,
+            team_id: line.teamId,
+            pitch_r: line.pitch_r,
+            pitch_er: line.pitch_er,
+            extra: JSON.stringify(line.extra),
+            computed_at: now.toISOString()
+          })
+          .execute()
+      }
       await writePlateAppearances(trx, gameId, rowsOf(plays, charges))
       await updateState(trx, gameId, gen, {
         status: 'built',
@@ -300,7 +324,7 @@ export async function buildNext(
         builtAt: now
       })
       console.log(
-        `stats builder: game ${gameId} gen ${gen} built ${result.lines.length} rows in ${Date.now() - started} ms`
+        `stats builder: game ${gameId} gen ${gen} built ${result.lines.length} rows and ${teamLines.length} Team lines in ${Date.now() - started} ms`
       )
       return { kind: 'done' as const }
     })
