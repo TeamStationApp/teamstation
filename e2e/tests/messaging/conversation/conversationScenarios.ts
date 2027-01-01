@@ -9264,10 +9264,14 @@ export class Scenarios {
           await ui.present(this.controlId('attentionLoading'))
           await ui.replaceDraft('Keep a cold synthetic draft')
           if (ui.native) await ui.hideKeyboard()
+          // The page shows itself offline once the deferred request is 10 s
+          // old: the read receipts settle while its picture is taken.
+          const settling = this.stableReads(conversation)
+          settling.catch(() => undefined)
           // Discovery is still deferred: the loading control and the draft.
           await this.shot('attention-loading')
           const before = await this.visibleReaderAnchor()
-          const reads = await this.stableReads(conversation)
+          const reads = await settling
           await this.access.control(this.f, 'clear-fault')
           await this.classification()
           await this.visibleReaderAnchor(
