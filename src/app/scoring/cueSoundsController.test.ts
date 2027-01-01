@@ -17,6 +17,8 @@ class FakeCueSounds implements CueSoundsModule {
   category = 'AVAudioSessionCategorySoloAmbient'
   running = false
   throwing = false
+  stale = false
+  startFails = false
 
   private call(name: string): void {
     this.calls.push(name)
@@ -43,7 +45,7 @@ class FakeCueSounds implements CueSoundsModule {
 
   start(): void {
     this.call('start')
-    this.running = true
+    this.running = !this.startFails
   }
 
   sessionCategory(): string {
@@ -54,6 +56,16 @@ class FakeCueSounds implements CueSoundsModule {
   useAmbientSession(): void {
     this.call('useAmbientSession')
     this.category = 'AVAudioSessionCategoryAmbient'
+  }
+
+  needsRebuild(): boolean {
+    return this.stale
+  }
+
+  /** Leaves `running` alone: the module can still answer for the old engine. */
+  rebuild(): void {
+    this.call('rebuild')
+    this.stale = false
   }
 }
 
@@ -187,6 +199,85 @@ describe('field cues on a phone', function () {
       'sessionCategory',
       'play pop 0'
     ])
+  })
+
+  // After a reset the old engine can still say it runs; a new output stops it.
+  for (const [change, running, category] of [
+    ['a media services reset', true, 'AVAudioSessionCategorySoloAmbient'],
+    ['a change of the sound output', false, 'AVAudioSessionCategoryAmbient']
+  ] as const) {
+    it(`makes a new engine on the tap after ${change}, once, and loads nothing again`, function () {
+      const native = new FakeCueSounds()
+      const audio = makeNativeScoringAudio(native)
+      audio.unlock()
+      native.stale = true
+      native.running = running
+      native.category = category
+      native.calls = []
+      audio.unlock()
+      audio.cue('pop')
+      expect(native.calls).deep.equals([
+        'sessionCategory',
+        'useAmbientSession',
+        'rebuild',
+        'start',
+        'isRunning',
+        'sessionCategory',
+        'play pop 0'
+      ])
+      native.calls = []
+      audio.unlock()
+      expect(native.calls).deep.equals([
+        'isRunning',
+        'sessionCategory',
+        'useAmbientSession'
+      ])
+    })
+  }
+
+  it('makes a new engine for a cue with no tap before it', function () {
+    const native = new FakeCueSounds()
+    const audio = makeNativeScoringAudio(native)
+    audio.unlock()
+    native.stale = true
+    native.calls = []
+    audio.cue('pop')
+    expect(native.calls).deep.equals([
+      'sessionCategory',
+      'useAmbientSession',
+      'rebuild',
+      'start',
+      'play pop 0'
+    ])
+  })
+
+  it('makes a new engine during dictation and leaves its session alone', function () {
+    const native = new FakeCueSounds()
+    const audio = makeNativeScoringAudio(native)
+    audio.unlock()
+    native.stale = true
+    native.category = 'AVAudioSessionCategoryPlayAndRecord'
+    native.calls = []
+    audio.unlock()
+    expect(native.calls).deep.equals(['sessionCategory', 'rebuild', 'start'])
+  })
+
+  it('tries an engine that will not start once a tap and once a cue, making and loading nothing again', function () {
+    const native = new FakeCueSounds()
+    native.startFails = true
+    const audio = makeNativeScoringAudio(native)
+    for (let tap = 0; tap < 10; tap++) {
+      audio.unlock()
+      audio.cue('swish')
+      audio.cue('pop')
+    }
+    const count = (name: string): number =>
+      native.calls.filter(call => call === name).length
+    expect(count('rebuild')).equals(0)
+    expect(count('start')).equals(30)
+    expect(count('useAmbientSession')).equals(30)
+    for (const kind of ['swish', 'pop', 'bat'])
+      expect(count(`load ${kind}`)).equals(1)
   })
 
   it('leaves the session alone on a tap while a walk-up song sounds, during dictation and on Android', function () {

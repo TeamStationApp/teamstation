@@ -16,5 +16,8 @@ export interface Spec extends TurboModule {
   start: () => void
   sessionCategory: () => string
   useAmbientSession: () => void
+  /** iOS: its media services restarted, or the sound output changed. */
+  needsRebuild: () => boolean
+  rebuild: () => void
 }
 export default TurboModuleRegistry.get<Spec>('CueSounds')

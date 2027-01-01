@@ -47,6 +47,10 @@ class CueSoundsModule(context: ReactApplicationContext) : NativeCueSoundsSpec(co
 
   override fun useAmbientSession() = Unit
 
+  override fun needsRebuild(): Boolean = false
+
+  override fun rebuild() = Unit
+
   override fun invalidate() {
     tracks.values.flatten().forEach { it.release() }
     tracks.clear()

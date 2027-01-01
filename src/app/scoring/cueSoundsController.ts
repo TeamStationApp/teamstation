@@ -5,8 +5,9 @@ import { cueSamples, int16Of } from './scoringCueSamples'
  * The field cues on a phone. The native module only passes calls through;
  * every choice is made here, where a test can reach it: when to load, which
  * voice plays next, the audio session to ask for, restarting an engine an
- * interruption stopped, and swallowing every failure so sound never gets in
- * the way of scoring.
+ * interruption stopped, making a new one when iOS has made the old one
+ * useless, and swallowing every failure so sound never gets in the way of
+ * scoring.
  */
 
 export interface CueSoundsModule {
@@ -17,6 +18,8 @@ export interface CueSoundsModule {
   start: () => void
   sessionCategory: () => string
   useAmbientSession: () => void
+  needsRebuild: () => boolean
+  rebuild: () => void
 }
 
 export const SAMPLE_RATE = 44100
@@ -60,10 +63,16 @@ export function makeNativeScoringAudio(
       native.load(kind, int16Of(samples(kind, SAMPLE_RATE)), SAMPLE_RATE)
     loaded = true
   }
-  /** A tap retakes the session; a cue does when iOS stopped the engine. */
+  /** A tap retakes the session; a cue does when the engine is new or stopped. */
   const ready = (native: CueSoundsModule, tapped: boolean): void => {
-    const running = native.isRunning()
+    const renewed = native.needsRebuild()
+    // The new engine is made on the module's own queue: until then an answer
+    // would be the old engine's.
+    const running = !renewed && native.isRunning()
+    // The session first: taking it can change the sound output, which makes
+    // an engine made before it useless.
     ensureSession(native, tapped || !running)
+    if (renewed) native.rebuild()
     load(native)
     if (!running) native.start()
   }

@@ -560,6 +560,7 @@
 - fixed: The box score beside a game's video no longer jumps ahead and back where a lineup change or a steal made offline was sent later
 - fixed: In the Android app, the history over Undo stays open until it is closed
 - fixed: On an iPhone, the scoring sounds come back on the next tap after another player or a call switched the app's sound off
+- fixed: On an iPhone, the scoring sounds come back on the next tap after iOS restarts its audio or the sound output changes, without closing the app
 
 ## 1.6.2 (2026-12-18)
 
