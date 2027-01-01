@@ -4980,6 +4980,11 @@ describe('the stack control client', function () {
     retryNavigation(m, 1)
     await m.openLink({ link: 'https://s/games/g1' })
     expect(opened).deep.equals(['https://s/games/g1', 'https://s/games/g1'])
+    // What a mesh browser shows for an address it cannot reach.
+    opened.length = 0
+    failures = [new Error('net::ERR_SOCKS_CONNECTION_FAILED')]
+    await m.openLink({ link: 'https://s/games/g1' })
+    expect(opened).has.length(2)
     // A refused connection is retried too; a page that answered with an error is not.
     opened.length = 0
     failures = [
