@@ -32,6 +32,7 @@ import {
   runFrames
 } from '../../test/frameClock'
 import { drawExits } from '../../test/gameFormDom'
+import { layOutWide } from '../../test/revealDom'
 import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { LeavingCards } from '../scoring/RosterLists'
 import { ContentEase, type EaseContent } from './contentEase'
@@ -568,6 +569,91 @@ describe('Reveal, on a page laid out as it is drawn', function () {
     expect(parseFloat(heightOf()) - before).closeTo(30, 1)
     await wait(400)
     expect(heightOf()).equals('auto')
+  })
+
+  it('asked to follow its width, takes at once the height a render gives its children for a new one, and eases any other', async () => {
+    await prefer(false)
+    const heights: Record<string, number> = { r: 40 }
+    let width = 402
+    const putBack = layOutWide(() => width)
+    const restoreHeights = laidOutAsDrawn(heights)
+    restore = () => {
+      restoreHeights()
+      putBack()
+    }
+    const view = (label: string, followsWidth = true): React.ReactElement => (
+      <Reveal testID="r" followsWidth={followsWidth}>
+        <Text>{label}</Text>
+      </Reveal>
+    )
+    await render(view('Wide'))
+    for (const [to, height] of [
+      [390, 51],
+      [402, 40]
+    ]) {
+      width = to
+      heights.r = height
+      await render(view(`At ${to}`))
+      expect(heightOf()).equals('auto')
+    }
+    // At the width it has, a new height is eased to, from the one it took.
+    heights.r = 100
+    await render(view('Three lines'))
+    expect(parseFloat(heightOf())).within(40, 70)
+    await wait(400)
+    expect(heightOf()).equals('auto')
+    // Not asked to, it eases to the height a new width gives them too.
+    await render(view('Three lines', false))
+    width = 390
+    heights.r = 40
+    await render(view('Narrow', false))
+    expect(parseFloat(heightOf())).greaterThan(70)
+  })
+
+  it('asked to follow its width, eases a new height after its width changed between renders', async () => {
+    await prefer(false)
+    const page = globalThis as { ResizeObserver?: unknown }
+    const real = page.ResizeObserver
+    let seen: (entries: unknown[]) => void = () => undefined
+    const nodes: Element[] = []
+    page.ResizeObserver = class {
+      constructor(hear: typeof seen) {
+        seen = hear
+      }
+
+      observe(node: Element): void {
+        nodes.push(node)
+      }
+
+      unobserve(): void {}
+      disconnect(): void {}
+    }
+    const heights: Record<string, number> = { r: 40 }
+    let width = 402
+    const putBack = layOutWide(() => width)
+    const restoreHeights = laidOutAsDrawn(heights)
+    restore = () => {
+      restoreHeights()
+      putBack()
+      page.ResizeObserver = real
+    }
+    const view = (label: string): React.ReactElement => (
+      <Reveal testID="r" followsWidth>
+        <Text>{label}</Text>
+      </Reveal>
+    )
+    await render(view('Wide'))
+    width = 390
+    heights.r = 51
+    await act(async () => {
+      seen(
+        nodes.map(target => ({ target, borderBoxSize: [{ blockSize: 51 }] }))
+      )
+    })
+    expect(heightOf()).equals('auto')
+    heights.r = 120
+    await render(view('Read again'))
+    expect(parseFloat(heightOf())).within(51, 90)
   })
 
   it('drawn again while one in it moves with what grows there, stands at that one’s height and holds nothing back', async () => {

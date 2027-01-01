@@ -41,7 +41,7 @@ import {
   strutHeight,
   UNDER
 } from '../../test/peopleRows'
-import { boxIn, layOutEach } from '../../test/revealDom'
+import { boxIn, layOutEach, layOutWide } from '../../test/revealDom'
 import { LevelPeopleTab } from '../screens/LevelPeopleTab'
 import { getTheme } from '../theme/ThemeContext'
 import { CardDivider } from './Card'
@@ -433,6 +433,27 @@ describe('a people list read again while it shows', function () {
       await play(PLAYED_MS)
       expect(text()).not.includes('SPECTATORS')
       expect(text()).not.includes('Aaron Judge')
+    })
+
+    it('follows the window’s edge as it is dragged, easing nothing after it', async function () {
+      putBack()
+      let width = 402
+      // Narrower, his badge goes under his name: a taller row.
+      const wrapped = (node: Element): number =>
+        width < 402 && node.contains(boxOf('Babe Ruth')) ? 11 : 0
+      const heights = layOutEach(node => stackedHeight(node) + wrapped(node))
+      const widths = layOutWide(() => width)
+      putBack = () => {
+        heights()
+        widths()
+      }
+      await open([ruth, judge])
+      for (const to of [390, 402]) {
+        width = to
+        await redraw(list([ruth, judge]))
+        expect(rests(sectionBox('ADMINS'))).equals(true)
+        expect(rests(part('ADMINS', boxOf('Babe Ruth')))).equals(true)
+      }
     })
 
     it('exchanges its card for its add where it is kept, and back', async function () {

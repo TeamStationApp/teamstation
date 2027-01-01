@@ -199,6 +199,7 @@ function PublicStaff({
           testID="public-staff"
           shown={people.length > 0}
           gapBefore={gap}
+          followsWidth
           style={styles.section}
         >
           <SectionHeader

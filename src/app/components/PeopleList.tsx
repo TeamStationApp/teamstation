@@ -109,6 +109,7 @@ export function PeopleList({
             shown={shown}
             appear={joins}
             gapBefore={theme.rem(theme.spaceLgRem)}
+            followsWidth
             style={styles.section}
           >
             <SectionHeader
@@ -121,7 +122,7 @@ export function PeopleList({
                   : [{ ...add, testID }]
               }
             />
-            <Reveal shown={listed.length > 0} gapBefore={gap}>
+            <Reveal shown={listed.length > 0} gapBefore={gap} followsWidth>
               <PeopleCard people={listed} keyOf={userIdOf} onOpen={onOpen} />
             </Reveal>
             <Reveal shown={listed.length === 0 && add != null} gapBefore={gap}>

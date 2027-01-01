@@ -22,7 +22,7 @@ import { expectSpacedRows } from '../../test/listGaps'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { countsOf, pageOf } from '../../test/pageOf'
 import { moves, nameNode, stackedHeight } from '../../test/peopleRows'
-import { layOutEach } from '../../test/revealDom'
+import { layOutEach, layOutWide } from '../../test/revealDom'
 import { Screen } from '../components'
 import { RowMotion } from '../components/EasedRow'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -572,6 +572,33 @@ describe('a public team’s Admins and Staff, read again while they show', () =>
       expect(line()).equals(undefined)
     } finally {
       putBack()
+    }
+  })
+
+  it('follows the window’s edge as it is dragged, easing nothing after it', async () => {
+    let width = 402
+    let more = 0
+    const heights = layOutEach(node => stackedHeight(node) + more)
+    const widths = layOutWide(() => width)
+    try {
+      const boxes = (): string[] =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-testid="public-staff"]'
+          )
+        ].map(box => box.style.height)
+      await draw([admin('Babe R.')])
+      width = 390
+      more = 11
+      await draw([admin('Babe R.')])
+      expect(boxes()).deep.equals(['auto'])
+      // At that width, a new height is eased to.
+      more = 40
+      await draw([admin('Babe R.')])
+      expect(boxes()).not.deep.equals(['auto'])
+    } finally {
+      heights()
+      widths()
     }
   })
 
