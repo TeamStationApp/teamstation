@@ -3755,14 +3755,21 @@ describe('another device’s lineups under a coach’s staged change', function 
     expect(held.saved.map(({ base }) => base)).deep.equals(['seen'])
   })
 
-  for (const arranged of [true, undefined])
-    it(`${arranged ? 'says nothing of a first save that put the opponent in its roster order' : 'warns of a first save that shows in neither lineup'}`, async function () {
-      const { held, tell } = await open(frame('first', UNSAVED))
-      await stageLast()
-      await tell(frame('theirs', { away: { order: OWLS, arranged } }))
-      expect(warned()).equals(arranged !== true)
-      expect(await savedOn(held)).equals(arranged ? 'theirs' : 'first')
-    })
+  it('says nothing of a first save that put the opponent in its roster order', async function () {
+    const { held, tell } = await open(frame('first', UNSAVED))
+    await stageLast()
+    await tell(frame('theirs', { away: { order: OWLS, arranged: true } }))
+    expect(warned()).equals(false)
+    expect(await savedOn(held)).equals('theirs')
+  })
+
+  it('warns of a first save that shows in neither lineup', async function () {
+    const { held, tell } = await open(frame('first', UNSAVED))
+    await stageLast()
+    await tell(frame('bench'))
+    expect(warned()).equals(true)
+    expect(await savedOn(held)).equals('first')
+  })
 
   it('warns when his own save is undone to what he first opened, before the game is read again', async function () {
     const { held, tell } = await open(frame('first'))
