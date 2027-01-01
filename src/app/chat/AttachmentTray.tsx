@@ -26,6 +26,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
+import { EASE_OUT } from '../components/presenceMotion'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { lstrings, sprintf } from '../locales/strings'
@@ -33,7 +34,14 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import type { ChatFileOps } from './AttachmentView'
 import type { StagedFile } from './chatFileTypes'
 import { ChatMediaTile } from './ChatMediaTile'
-import { eased, SLIDE, SlideAlong, useSlide } from './chatMotion'
+import {
+  eased,
+  easedFrom,
+  SLIDE,
+  SLIDE_MS,
+  SlideAlong,
+  useSlide
+} from './chatMotion'
 import { ChatSlide } from './ChatSlide'
 import { isFinePointer } from './chatWebInteractions'
 import { mediaTileSide } from './mediaTileLayout'
@@ -257,6 +265,8 @@ function useEasedScroll(
   /** Whether a phone's scroll is on its way. */
   const going = useSharedValue(false)
   const next = useSharedValue<{ from: number; x: number } | null>(null)
+  /** When the tiles last began to slide, and whether a scroll went along. */
+  const slid = useSharedValue({ at: -Infinity, along: true })
   // The same list, as the UI thread scrolls it.
   const drawn = useAnimatedRef<typeof ScrollView>()
   const easing = useRef(false)
@@ -285,11 +295,24 @@ function useEasedScroll(
       const told = next.value
       if (told == null) return
       next.value = null
-      if (!going.value) offset.value = told.from
-      offset.value = withTiming(told.x, eased(220), finished => {
+      // Told after the tiles began, it joins them where they are.
+      const since = slid.value.along ? 0 : performance.now() - slid.value.at
+      const late = since < SLIDE_MS ? since : 0
+      slid.value = { ...slid.value, along: true }
+      if (!going.value)
+        offset.value =
+          told.from + (told.x - told.from) * EASE_OUT(late / SLIDE_MS)
+      offset.value = withTiming(told.x, easedFrom(SLIDE_MS, late), finished => {
         if (finished === true) going.value = false
       })
       going.value = true
+    }
+    const slides = (): void => {
+      'worklet'
+      const now = performance.now()
+      // Those of one change begin together.
+      if (now - slid.value.at > 50) slid.value = { at: now, along: false }
+      begin()
     }
     return {
       ease: x => {
@@ -300,9 +323,16 @@ function useEasedScroll(
         })
       },
       along: {
-        slide: new SlideAlong(begin),
+        slide: new SlideAlong(slides),
         to: (from, x) => {
-          next.value = { from, x }
+          scheduleOnUI(() => {
+            'worklet'
+            next.value = { from, x }
+            // Android begins the slide from within the commit, before this
+            // arrives; an iPhone begins it after.
+            const { at: began, along: went } = slid.value
+            if (!went && performance.now() - began < SLIDE_MS) begin()
+          })
         },
         anyway: () => {
           scheduleOnUI(() => {
@@ -323,7 +353,7 @@ function useEasedScroll(
         going.value = false
       }
     }
-  }, [list, at, offset, going, next, drawn, done])
+  }, [list, at, offset, going, next, slid, drawn, done])
 }
 
 export interface AttachmentTrayProps {

@@ -15,11 +15,14 @@ import {
 import { EASE_OUT, useMovedTransition } from '../components/presenceMotion'
 import { useMotionPreference } from '../components/useMotionPreference'
 
+/** How long a `SLIDE` takes. */
+export const SLIDE_MS = 220
+
 /**
  * Tiles, chips and words of a fixed size moving over as one beside them comes
  * or goes, on the phones.
  */
-export const SLIDE = LinearTransition.duration(220)
+export const SLIDE = LinearTransition.duration(SLIDE_MS)
   .easing(Easing.bezier(0.2, 0.9, 0.3, 1))
   .reduceMotion(ReduceMotion.Never)
 
@@ -46,6 +49,24 @@ export function eased(duration: number): WithTimingConfig {
   // A finger's own ease begins where it is followed, on a phone's UI thread.
   'worklet'
   return { duration, easing: EASE_OUT, reduceMotion: ReduceMotion.Never }
+}
+
+/**
+ * What is left of the same once `passed` of its `duration` has gone by, from
+ * where it is by then: `EASE_OUT(passed / duration)` of the way.
+ */
+export function easedFrom(duration: number, passed: number): WithTimingConfig {
+  'worklet'
+  const gone = passed / duration
+  const before = EASE_OUT(gone)
+  return {
+    duration: duration - passed,
+    easing: progress => {
+      'worklet'
+      return (EASE_OUT(gone + progress * (1 - gone)) - before) / (1 - before)
+    },
+    reduceMotion: ReduceMotion.Never
+  }
 }
 
 /**

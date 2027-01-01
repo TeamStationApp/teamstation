@@ -408,6 +408,29 @@ describe('the tray of a draft', () => {
       expect(asked, 'once').lengthOf(steps)
     })
 
+  it('joins tiles that slid over before it was told where to, as on Android', async () => {
+    platform('android')
+    const asked = watchTray()
+    const files = ['a', 'b', 'c', 'd'].map((name, at) =>
+      staged(`${name}.pdf`, `${at}:0`)
+    )
+    await render(<Drafting attachments={files} />)
+    await wide(get('chat-attachment-room'), 358)
+    await scrolledTo(682 - 358)
+    asked.length = 0
+    await act(async () => {
+      slideOf(get('chat-add-tile')).build()({})
+    })
+    await step(60)
+    await render(<Drafting attachments={files.slice(0, 3)} />)
+    await watch(() => undefined, 350)
+    expect(asked[0], 'most of the way, as the tiles are').lessThan(
+      682 - 358 - 138 / 2
+    )
+    expect(asked).deep.equals([...asked].sort((a, b) => b - a))
+    expect(asked.at(-1)).equals(544 - 358)
+  })
+
   it('does not scroll for a removal that leaves the tray filled', async () => {
     const asked = watchTray()
     const files = ['a', 'b', 'c', 'd'].map((name, at) =>
