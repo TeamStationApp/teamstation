@@ -1195,6 +1195,8 @@ function ChangeLine(
 /**
  * A live line's chevron: its room opens as the at-bat is stored, and can then
  * be opened. It is as large as `ButtonIcon` draws one at the phone's text size.
+ * Once open it is the chevron and no more, as on a stored line, until an Undo
+ * shuts it.
  */
 function ChevronRoom(props: {
   open: boolean
@@ -1203,9 +1205,21 @@ function ChevronRoom(props: {
 }): React.ReactElement {
   const { theme } = props
   const size = theme.rem(CHEVRON_REM) * useWindowDimensions().fontScale
+  const [stood, setStood] = useState(false)
+  const open = useRef(props.open)
+  useLayoutEffect(() => {
+    open.current = props.open
+    // The slot, drawn open again in this commit, shuts in the next.
+    if (!props.open) setStood(false)
+  }, [props.open])
+  const opened = useCallback(() => {
+    setStood(open.current)
+  }, [])
+  if (stood && props.open) return <>{props.children}</>
   return (
     <SlideSlot
-      shown={props.open}
+      shown={props.open || stood}
+      onOpened={opened}
       width={size + theme.rem(theme.cardContentInsetRem)}
     >
       {props.children}
