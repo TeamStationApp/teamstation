@@ -22,6 +22,12 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { layOutEach } from '../../test/revealDom'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import { changeTextSize, rowHeights } from '../../test/textSize'
 import { tapLabel } from '../../test/venueDom'
 import { fakeWindowSize } from '../../test/windowSize'
@@ -384,10 +390,18 @@ describe('grouping divisions for scheduling', () => {
     expect(isSelected('W1')).equals(false)
     await tap('W1', 'E1')
     expect(has('Group Divisions')).equals(true)
+    await withSecureSource(refusingSource, async () => {
+      await press('Group Divisions')
+      await settle(40)
+    })
+    expect(groupsNow(client)).deep.equals([taken])
+    expect(saves).deep.equals([])
+    expect(notices).deep.equals([[NO_SECURE_SOURCE_MESSAGE, 'error']])
     await press('Group Divisions')
     // With Reduce Motion on, the grid fades out before it takes the group in.
     await settle(300)
     const [, made] = groupsNow(client)
+    expect(made.id).match(uuidAfter('grp_'))
     expect(made).deep.include({
       name: 'Group 2',
       divisionIds: ['W1', 'E1'],

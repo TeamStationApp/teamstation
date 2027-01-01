@@ -530,6 +530,7 @@
 - fixed: Changes that could not be sent after swapping home and away stay on the phone when another scorer adds a pitch, instead of being deleted
 - fixed: A phone whose scoring was stuck behind a placeholder on the wrong side, after home and away were swapped, sends what it holds once the app is updated
 - fixed: After swapping home and away without a signal, scoring no longer stops with "Some saved plays could not be read back" when somebody else changed a lineup meanwhile, or when the game was being read as the swap was sent
+- fixed: Linking teams, promoting a placeholder team and inviting a guardian no longer stay busy when the device cannot make a secure random number; the form says so
 
 ## 1.6.2 (2026-12-18)
 

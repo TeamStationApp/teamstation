@@ -15,6 +15,7 @@ import {
   resetWarning,
   SWAP_SCORED_ELSEWHERE
 } from '../../common/scoring/playsLost'
+import { secureUuid } from '../../common/secureRandom'
 import { type FieldSize, fieldSizeLabel, placeLabel } from '../../common/venues'
 import { Button, Card, Screen, TextField } from '../components'
 import { CancelAction } from '../components/CancelAction'
@@ -78,8 +79,7 @@ function draftFields(value: GameDraft, loaded: LoadedGame): string | undefined {
  */
 const COUNTS_SHARED_NAME = 16
 
-const retryKey = (): string =>
-  `game-${Date.now()}-${Math.random().toString(36).slice(2)}`
+const retryKey = (): string => `game-${secureUuid()}`
 
 const titles: Record<EventType, string> = {
   game: 'Create Game',
@@ -179,6 +179,7 @@ export function GameFormScreen({
   const movedTo = useRef<GameDivision | undefined>(undefined)
   const begin = useLatestRequest()
   const submitted = useRef<{ body: string; key: string } | undefined>(undefined)
+  const placeholderKeys = useRef(new Map<string, string>())
   const createdPlaceholders = useRef(new Map<string, TeamChoice>())
   const sending = useRef(false)
   const mounted = useRef(true)
@@ -359,15 +360,22 @@ export function GameFormScreen({
   }
   const createPlaceholder = async (choice: TeamChoice): Promise<TeamChoice> => {
     if (choice.placeholder == null) return choice
-    const key = choice.placeholder.idempotencyKey
-    const held = createdPlaceholders.current.get(key)
+    const draftId = choice.group.id
+    const held = createdPlaceholders.current.get(draftId)
     if (held != null) return held
-    const created = await client.createGroup(choice.placeholder)
+    // One retry key for each placeholder, kept for when Save is pressed again.
+    const key =
+      placeholderKeys.current.get(draftId) ?? `placeholder-${secureUuid()}`
+    placeholderKeys.current.set(draftId, key)
+    const created = await client.createGroup({
+      ...choice.placeholder,
+      idempotencyKey: key
+    })
     const resolved: TeamChoice = {
       group: { ...choice.group, id: created.id, imageUrl: created.imageUrl },
       canManage: true
     }
-    createdPlaceholders.current.set(key, resolved)
+    createdPlaceholders.current.set(draftId, resolved)
     return resolved
   }
   /**

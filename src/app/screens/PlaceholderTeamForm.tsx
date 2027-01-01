@@ -17,8 +17,11 @@ import { LocationScreen } from './LocationScreen'
 export interface TeamChoice {
   group: PublicGroup
   canManage: boolean
-  /** Created when the game is saved; until then `group.id` is a draft id. */
-  placeholder?: CreateGroup
+  /**
+   * Created when the game is saved, which gives it a retry key; until then
+   * `group.id` is a draft id.
+   */
+  placeholder?: Omit<CreateGroup, 'idempotencyKey'>
 }
 
 /** What the custodian of a new placeholder is chosen around. */
@@ -56,9 +59,8 @@ export function orderCustodians(
     .map(({ group }) => group)
 }
 
+/** Counts the placeholders of this run of the app, to tell them apart. */
 let draftCount = 0
-const draftKey = (): string =>
-  `placeholder-${Date.now()}-${++draftCount}-${Math.random().toString(36).slice(2)}`
 
 type Step = 'name' | 'location' | 'logo'
 
@@ -89,7 +91,6 @@ export function PlaceholderTeamForm({
   const trimmed = name.trim()
   const named = trimmed.length > 0 && trimmed.length <= 120
   const use = (chosen: GroupPicture | undefined): void => {
-    const idempotencyKey = draftKey()
     onUse({
       canManage: true,
       placeholder: {
@@ -98,11 +99,10 @@ export function PlaceholderTeamForm({
         external: true,
         custodian: { kind: custodian.kind, id: custodian.id },
         ...(locality == null ? {} : { locality }),
-        picture: chosen ?? { initials: true },
-        idempotencyKey
+        picture: chosen ?? { initials: true }
       },
       group: {
-        id: `draft-${idempotencyKey}`,
+        id: `draft-placeholder-${++draftCount}`,
         kind: 'team',
         name: trimmed,
         imageUrl: null,

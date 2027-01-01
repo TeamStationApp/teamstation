@@ -16,6 +16,12 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import { AddPeopleScreen } from './AddPeopleScreen'
 import { GroupLinkScreen } from './GroupLinkScreen'
 import { GroupPeoplePage } from './GroupPeoplePage'
@@ -236,7 +242,10 @@ describe('direct action request forms', () => {
       />
     )
     await press('Choose Demo Visitors')
-    await press('Save')
+    // It takes no retry key, so it needs no source for one.
+    await withSecureSource(refusingSource, async () => {
+      await press('Save')
+    })
     expect(changes).equals(1)
     expect(completed).includes({ status: 'accepted' })
     expect((completed as { message: string }).message).includes(
@@ -327,6 +336,75 @@ describe('direct action request forms', () => {
     await press('Choose Demo Visitors')
     await press('Save')
     expect(notice).equals('Demo Visitors also plays in Demo Division.')
+  })
+  it('says why a link cannot be sent without a secure source, and sends it under one key until it is', async () => {
+    const api = fixture()
+    const keys: string[] = []
+    const done: string[] = []
+    api.inviteRelationship = async body => {
+      keys.push(body.idempotencyKey)
+      if (keys.length === 1) throw new Error('No answer')
+      return { id: 'request_demo', status: 'accepted' }
+    }
+    await mount(
+      <GroupLinkScreen
+        client={api}
+        choice={{
+          subject: source,
+          targetKind: 'team',
+          relationship: 'participation',
+          direction: 'children'
+        }}
+        onSent={id => {
+          done.push(id)
+        }}
+        onCancel={() => {}}
+      />
+    )
+    await press('Choose Demo Visitors')
+    await withSecureSource(refusingSource, async () => {
+      await press('Save')
+    })
+    expect(text()).includes(NO_SECURE_SOURCE_MESSAGE)
+    expect(keys).deep.equals([])
+    await press('Save')
+    expect(text()).includes('No answer')
+    await press('Save')
+    expect(keys[0]).match(uuidAfter('link-'))
+    expect(keys[1]).equals(keys[0])
+    expect(done).deep.equals(['request_demo'])
+  })
+  it('says why a promotion cannot be sent without a secure source, and sends each address under its own key', async () => {
+    const api = fixture()
+    const keys: string[] = []
+    api.inviteRelationship = async body => {
+      keys.push(body.idempotencyKey)
+      throw new Error('No answer')
+    }
+    await mount(
+      <PromoteExternalScreen
+        client={api}
+        teamId={target.id}
+        onSent={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await fill('Administrator email', 'other@example.test')
+    const send = async (): Promise<void> => {
+      await press('Send administrator invitation')
+    }
+    await withSecureSource(refusingSource, send)
+    expect(text()).includes(NO_SECURE_SOURCE_MESSAGE)
+    expect(keys).deep.equals([])
+    await send()
+    await send()
+    expect(text()).includes('No answer')
+    await fill('Administrator email', 'imported@example.test')
+    await send()
+    expect(keys[0]).match(uuidAfter('promote-'))
+    expect(keys[1]).equals(keys[0])
+    expect(keys[2]).match(uuidAfter('promote-'))
+    expect(keys[2]).not.equals(keys[0])
   })
   it('keeps Save retryable, suppresses duplicate submission and ignores completion after unmount', async () => {
     const api = fixture()

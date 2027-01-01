@@ -11,6 +11,7 @@ import {
 import { TESS_HIDDEN, TessTurnError } from '../../common/api'
 import { type ErrorCode, HttpError } from '../../common/errors'
 import type { UserTopicEvent } from '../../common/gameSocket'
+import { secureUuid } from '../../common/secureRandom'
 import { useUserTopicSocket } from '../hooks/useUserTopic'
 import { lstrings } from '../locales/strings'
 import type { TessChats, TessChatStream } from './tessChats'
@@ -204,7 +205,7 @@ function messageOf(error: unknown): string {
 
 /** A fresh id for a message the app sends, to find it by later. */
 function newClientId(): string {
-  return `m${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`
+  return `m${secureUuid()}`
 }
 
 /**
@@ -711,8 +712,14 @@ export function useTess(
       refused: (message: string) => void,
       unsure?: (clientId: string) => void
     ): Promise<boolean> => {
+      let clientId: string
+      try {
+        clientId = newClientId()
+      } catch (failure) {
+        refused(messageOf(failure))
+        return false
+      }
       begin()
-      const clientId = newClientId()
       store.running = clientId
       const optimistic: TessMessage = {
         id: `pending-${++pendingId.current}`,
@@ -982,8 +989,14 @@ export function useTess(
       const now = Date.now()
       changeIds = changeIds.filter(id => (waits.retryAt.get(id) ?? 0) <= now)
       if (changeIds.length === 0) return
+      let clientId: string
+      try {
+        clientId = newClientId()
+      } catch (failure) {
+        setError(messageOf(failure))
+        return
+      }
       begin()
-      const clientId = newClientId()
       store.running = clientId
       const ids = new Set(changeIds)
       const setStatuses = (status: TessChangeStatus): void => {

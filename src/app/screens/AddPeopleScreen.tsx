@@ -9,6 +9,7 @@ import type { TeamStationClient } from '../../common/api'
 import { parseEmailList } from '../../common/emailList'
 import type { GroupRef } from '../../common/groupCreation'
 import type { RoleFlag } from '../../common/roles'
+import { secureUuid } from '../../common/secureRandom'
 import { Button, Card, Screen, TextField } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { DisabledFade } from '../components/DisabledFade'
@@ -73,6 +74,12 @@ export function AddPeopleScreen({
   const unready =
     (parsed.valid.length === 0 && selected.length === 0) ||
     parsed.invalid.length > 0
+  /** One retry key for each add, kept for when it is sent again. */
+  const retryKey = (body: string): string => {
+    const key = keys.current.get(body) ?? `people-${secureUuid()}`
+    keys.current.set(body, key)
+    return key
+  }
   const send = async (): Promise<void> => {
     if (working.current || unready) return
     working.current = true
@@ -90,15 +97,10 @@ export function AddPeopleScreen({
       for (const account of selected) {
         if (!current()) return
         const body = JSON.stringify({ group, userId: account.userId, roles })
-        let key = keys.current.get(body)
-        if (key == null) {
-          key = `people-${Date.now()}-${Math.random().toString(36).slice(2)}`
-          keys.current.set(body, key)
-        }
         try {
           const result = await client.addPersonAccount(group, account.userId, {
             ...roles,
-            idempotencyKey: key
+            idempotencyKey: retryKey(body)
           })
           labels.set(account.userId, account.displayName)
           if (result.person != null) counted.add(result.person.userId)
@@ -119,15 +121,10 @@ export function AddPeopleScreen({
       for (const email of parsed.valid) {
         if (!current()) return
         const body = JSON.stringify({ group, email, roles })
-        let key = keys.current.get(body)
-        if (key == null) {
-          key = `people-${Date.now()}-${Math.random().toString(36).slice(2)}`
-          keys.current.set(body, key)
-        }
         try {
           const result = await client.addPerson(group.kind, group.id, email, {
             ...roles,
-            idempotencyKey: key
+            idempotencyKey: retryKey(body)
           })
           if (
             result.added &&

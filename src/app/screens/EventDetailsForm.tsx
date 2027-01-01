@@ -14,6 +14,7 @@ import {
   eventScheduleValue,
   newEventSchedule
 } from '../../common/eventSchedule'
+import { secureUuid } from '../../common/secureRandom'
 import { Button, Card, TextField } from '../components'
 import { EventArrivalField } from '../components/EventArrivalField'
 import { EventScheduleFields } from '../components/EventScheduleFields'
@@ -131,7 +132,7 @@ export function EventDetailsForm({
         if (retry.current?.body !== serialized)
           retry.current = {
             body: serialized,
-            key: `event-${Date.now()}-${Math.random().toString(36).slice(2)}`
+            key: `event-${secureUuid()}`
           }
         const body: TeamEventInput = {
           teamId: teamId!,
