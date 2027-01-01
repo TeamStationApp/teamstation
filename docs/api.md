@@ -208,7 +208,8 @@ retain their existing finalization rules.
 `POST /games/{gameId}/reopen` puts a final game back into scoring, for an
 account that may score either team. `GET /games/{gameId}/scheduling` offers it to
 that account as `reopen: { effect, atBats, innings }`, and only for a final game
-that was not withdrawn. `effect` says what the call does:
+that was not withdrawn. `atBats` and `innings` count turns at bat alone, not an
+import's lineup changes or corrected scores. `effect` says what the call does:
 
 - `undo`: TeamStation scored the game. End Game is taken off its plays.
 - `scoreOnly`: the game holds a score and no play. The score carries into
