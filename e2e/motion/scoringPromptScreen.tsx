@@ -124,7 +124,7 @@ function lineupOf(entries: RosterEntry[]): Lineup {
         position,
         batters[index]
       ])
-    ) as Lineup['defense']
+    )
   }
 }
 

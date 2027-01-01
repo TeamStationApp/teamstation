@@ -19,6 +19,7 @@ import {
   BaseballScreen,
   type BaseballScreenProps
 } from '../field/BaseballScreen'
+import { scoringFrame } from '../field/scoringFrame'
 import { cacheFileName, openCacheStore } from '../sync/cacheStore'
 import { CachingClient } from '../sync/cachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -257,6 +258,50 @@ describe('event tag UI', function () {
     }
   })
 
+  it('keeps the history open when Android lays its modal out again in the same orientation, and closes it on a rotation', async () => {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', {
+      configurable: true,
+      value: 'android'
+    })
+    let closed = false
+    try {
+      await mount(
+        <HistoryPopup
+          viewport={{ width: 411, height: 914 }}
+          fieldWidth={411}
+          bounds={{ x: 90, y: 600, width: 233, height: 56 }}
+          rows={targets}
+          onSelect={() => undefined}
+          onClose={() => {
+            closed = true
+          }}
+        />
+      )
+      const view = document.querySelector<HTMLElement>(
+        '[data-testid="scoring-history-viewport"]'
+      )! as HTMLElement & { __reactLayoutHandler: () => void }
+      let rectangle = new window.DOMRect(0, 0, 411, 914)
+      view.getBoundingClientRect = () => rectangle
+      const layout = async (): Promise<void> => {
+        await act(async () => {
+          view.__reactLayoutHandler()
+          await new Promise(resolve => setTimeout(resolve, 5))
+        })
+      }
+      await layout()
+      // The window less its status and navigation bars.
+      rectangle = new window.DOMRect(0, 24, 411, 866)
+      await layout()
+      expect(closed).equals(false)
+      rectangle = new window.DOMRect(0, 0, 914, 411)
+      await layout()
+      expect(closed).equals(true)
+    } finally {
+      Object.defineProperty(Platform, 'OS', os)
+    }
+  })
+
   it('shows six chronological pencil rows, selects the specific event and dismisses outside', async () => {
     let selected = ''
     let closed = false
@@ -296,6 +341,93 @@ describe('event tag UI', function () {
     expect(selected).equals('target_5')
     await click('Dismiss scoring history')
     expect(closed).equals(true)
+  })
+
+  it('ends at the field, clear of the box score beside it, and the whole window without one', async () => {
+    const popup = (fieldWidth: number): React.ReactElement => (
+      <HistoryPopup
+        viewport={{ width: 1280, height: 900 }}
+        fieldWidth={fieldWidth}
+        bounds={{ x: 100, y: 600, width: 300, height: 56 }}
+        rows={targets}
+        onSelect={() => undefined}
+        onClose={() => undefined}
+      />
+    )
+    const right = (): string =>
+      document.querySelector<HTMLElement>(
+        '[data-testid="scoring-history-frame"]'
+      )!.style.right
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
+    try {
+      // 360 of box score, and 12 inside the field's edge.
+      await mount(popup(920))
+      expect(right()).equals('372px')
+      await act(async () => {
+        root!.render(<ThemeProvider>{popup(1280)}</ThemeProvider>)
+      })
+      expect(right()).equals('12px')
+    } finally {
+      Object.defineProperty(Platform, 'OS', os)
+    }
+  })
+
+  it('grows out of the middle of the Undo button, at the list’s foot', async () => {
+    await mount(
+      <HistoryPopup
+        viewport={{ width: 402, height: 874 }}
+        fieldWidth={402}
+        bounds={{ x: 20, y: 300, width: 220, height: 60 }}
+        rows={targets}
+        onSelect={() => undefined}
+        onClose={() => undefined}
+      />
+    )
+    const frame = document.querySelector<HTMLElement>(
+      '[data-testid="scoring-history-frame"]'
+    )!
+    // Undo's middle stands 130 points in; the list begins at 12.
+    expect(
+      (frame.firstElementChild as HTMLElement).style.transformOrigin
+    ).equals('118px 100% 0px')
+  })
+
+  it('stays drawn as it goes back into the button, taking no touch', async () => {
+    let closed = 0
+    const popup = (open: boolean): React.ReactElement => (
+      <HistoryPopup
+        open={open}
+        viewport={{ width: 402, height: 874 }}
+        fieldWidth={402}
+        bounds={{ x: 20, y: 300, width: 220, height: 60 }}
+        rows={targets}
+        onSelect={() => undefined}
+        onClose={() => {
+          closed++
+        }}
+      />
+    )
+    /** The two parts of it: the dim, and the list over it. */
+    const hidden = (): boolean[] =>
+      [
+        '[aria-label="Dismiss scoring history"]',
+        '[data-testid="scoring-tag-history"]'
+      ].map(
+        part =>
+          document.querySelector(part)!.closest('[aria-hidden="true"]') != null
+      )
+    await mount(popup(true))
+    expect(hidden()).deep.equals([false, false])
+    // React's own, which does not wait for the motion to end.
+    await React.act(async () => {
+      root!.render(<ThemeProvider>{popup(false)}</ThemeProvider>)
+    })
+    expect(document.body.textContent).includes('Tap event to assign a tag.')
+    expect(hidden()).deep.equals([true, true])
+    await act(async () => undefined)
+    expect(document.body.textContent).equals('')
+    expect(closed).equals(0)
   })
 
   it('keeps event wording separate from Undo and puts tiny tags beside the title above the description', async () => {
@@ -410,6 +542,61 @@ describe('event tag UI', function () {
     expect(input.selectionStart).equals(0)
     expect(input.selectionEnd).equals(11)
     input.remove()
+  })
+
+  it('ends the list inside the field beside a side column', async () => {
+    const { width, height } = Dimensions.get('window')
+    const frame = {
+      ...scoringFrame({
+        width,
+        height,
+        platform: 'web',
+        insets: { top: 0, bottom: 0, left: 0, right: 0 }
+      }),
+      fieldWidth: width - 300
+    }
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const canvas = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = (() => null) as typeof canvas
+    try {
+      await mount(
+        <BaseballScreen
+          field={{
+            players: [],
+            selected: '',
+            onSelect: () => undefined,
+            view: 'home',
+            zoom: 1
+          }}
+          frame={frame}
+          onMenu={() => undefined}
+          onUndo={() => undefined}
+          onPitch={() => undefined}
+          canPitch
+          summary="Game"
+          historyLabel="Ball"
+          historyRows={targets}
+          onHistoryOpen={() => undefined}
+          onTagSelect={() => undefined}
+        />
+      )
+      const undo = document.querySelector<HTMLElement>(
+        '[aria-label="Undo Ball"]'
+      )!
+      await act(async () => {
+        undo.dispatchEvent(
+          new window.MouseEvent('mousedown', { bubbles: true, button: 0 })
+        )
+        await new Promise(resolve => setTimeout(resolve, 900))
+      })
+      const list = document.querySelector<HTMLElement>(
+        '[data-testid="scoring-history-frame"]'
+      )!
+      // The column's 300 points, and a gap inside the field.
+      expect(list.style.right).equals('calc(312px)')
+    } finally {
+      HTMLCanvasElement.prototype.getContext = canvas
+    }
   })
 
   it('opens history after a long hold without undoing and retains short press Undo', async () => {

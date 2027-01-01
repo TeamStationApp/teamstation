@@ -3064,7 +3064,8 @@ function ScoringPanel(props: {
         following: !oldUnresolved && !keepHistory,
         session: refreshed.session,
         log: refreshed.log,
-        ...(keepHistory ? { keepHistory } : {})
+        ...(keepHistory ? { keepHistory } : {}),
+        ...(rulesMoved ? { rulesMoved } : {})
       })
       // What was heard of the rules before this read is in it.
       if (rulesMoved) setRulesAnswer(undefined)

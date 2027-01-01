@@ -14,6 +14,7 @@ import Animated, {
 
 import { DisabledFade } from '../components/DisabledFade'
 import { useFade } from '../components/FadeLayers'
+import { FadeOnChange } from '../components/FadeOnChange'
 import { Reveal } from '../components/Reveal'
 import { useStateMotion } from '../components/stateMotion'
 import { CrossFade, useSwappedOut } from '../components/Swapped'
@@ -201,7 +202,7 @@ const Guidance = memo(function Guidance({
     <>
       <Words words={words} />
       <Lineup setup={setup} gap={gap} leaving={leaving} />
-      <Detail label="Home run type" value={status} gap={gap} />
+      <Detail label="Home run type" value={status} gap={gap} swaps />
       <Detail label="Ball trajectory" value={detail} gap={gap} />
     </>
   )
@@ -248,7 +249,7 @@ const Lineup = memo(function Lineup({
     <PartLeaves.Provider value={leaves}>
       <Reveal shown={warns} resizes eases gapBefore={gap} letsThrough={!leaves}>
         <CrossFade
-          swapKey={setup?.message ?? ''}
+          swapKey={`${setup?.message ?? ''}\n${setup?.actionLabel ?? ''}`}
           style={{ gap }}
           letsThrough={!leaves}
         >
@@ -262,15 +263,23 @@ const Lineup = memo(function Lineup({
 const Detail = memo(function Detail({
   label,
   value,
-  gap
+  gap,
+  swaps = false
 }: {
   label: string
   value?: string
   gap: number
+  /**
+   * On for a word that changes as the ball is dropped ("In-the-park Home
+   * Run", then "Home Run"): it cross-fades. The trajectory follows the drag
+   * degree by degree, and changes in place.
+   */
+  swaps?: boolean
 }): React.ReactElement {
+  const said = <GuidanceDetail label={label} value={value ?? ''} />
   return (
     <Reveal shown={value != null} eases gapBefore={gap} boxStyle={UNTOUCHED}>
-      <GuidanceDetail label={label} value={value ?? ''} />
+      {swaps ? <FadeOnChange value={value ?? ''}>{said}</FadeOnChange> : said}
     </Reveal>
   )
 })
@@ -279,7 +288,8 @@ const Detail = memo(function Detail({
 function LineupMessage({
   message,
   onSetLineup,
-  onAcceptLineup
+  onAcceptLineup,
+  actionLabel = 'Set Lineup'
 }: SetupToast): React.ReactElement {
   const theme = useTheme()
   const leaves = useLeaves()
@@ -331,7 +341,7 @@ function LineupMessage({
           )}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Set Lineup"
+            accessibilityLabel={actionLabel}
             disabled={leaves}
             onPress={onSetLineup}
             style={[
@@ -351,7 +361,7 @@ function LineupMessage({
                 fontFamily: theme.semiBoldTextFont
               }}
             >
-              Set Lineup
+              {actionLabel}
             </Text>
           </Pressable>
         </View>
