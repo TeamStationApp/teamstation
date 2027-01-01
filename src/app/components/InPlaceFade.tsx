@@ -110,13 +110,15 @@ const FadingCopy = React.memo(function FadingCopy({
   leaving,
   anchor,
   fill,
-  onGone
+  onGone,
+  onStood
 }: {
   copy: Copy
   leaving: boolean
   anchor: Anchor
   fill: boolean
   onGone: (id: string) => void
+  onStood?: (id: string) => void
 }): React.ReactElement {
   const { id, enters } = copy
   // Until it first fades it has no style of Reanimated's, which would be
@@ -143,11 +145,13 @@ const FadingCopy = React.memo(function FadingCopy({
           reduceMotion: ReduceMotion.Never
         },
         finished => {
-          if (finished === true && leaving) scheduleOnRN(onGone, id)
+          if (finished !== true) return
+          if (leaving) scheduleOnRN(onGone, id)
+          else if (onStood != null) scheduleOnRN(onStood, id)
         }
       )
     )
-  }, [leaving, opacity, onGone, id])
+  }, [leaving, opacity, onGone, onStood, id])
   const fade = useAnimatedStyle(() => ({ opacity: opacity.value }))
   const outOfReach = useLeavingCopy(leaving)
   return (
@@ -198,6 +202,7 @@ export function InPlaceFade({
   fill = false,
   glass = false,
   stays = false,
+  onStood,
   style,
   children
 }: {
@@ -239,6 +244,11 @@ export function InPlaceFade({
    * the box moves it in the same render. Not for one that `fill`s it.
    */
   stays?: boolean
+  /**
+   * Told, with its `id`, that a copy has faded in, which takes longer than any
+   * it took the place of needs to go. Give one that does not change.
+   */
+  onStood?: (id: string) => void
   style?: StyleProp<ViewStyle>
   children: React.ReactNode
 }): React.ReactElement {
@@ -377,6 +387,7 @@ export function InPlaceFade({
             anchor={anchor}
             fill={fill}
             onGone={gone}
+            onStood={onStood}
           />
         </CopyNode.Provider>
       ))}

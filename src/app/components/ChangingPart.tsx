@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { type StyleProp, View, type ViewStyle } from 'react-native'
 
 import { InPlaceFade } from './InPlaceFade'
@@ -15,8 +15,8 @@ export interface ChangingPartProps {
   /** Of the box around it, which it has at rest too, unless `atRest` is given. */
   style?: StyleProp<ViewStyle>
   /**
-   * Drawn in its place, with no box, until what it shows first changes: as the
-   * children look in theirs.
+   * Drawn in its place, with no box, while it is not changing: as the children
+   * look in theirs.
    */
   atRest?: React.ReactElement
   children?: React.ReactNode
@@ -24,9 +24,9 @@ export interface ChangingPartProps {
 
 /**
  * A part of a line, or a cell of a table, that fades in place as what it shows
- * changes (`InPlaceFade`), and is its children and no more until it first
- * does, in a view only where it has a `style`: a long list can hold one for
- * each thing that may change. It takes the size of what it shows at once, for
+ * changes (`InPlaceFade`), and is its children and no more before and after,
+ * in a view only where it has a `style`: a long list can hold one for each
+ * thing that may change, and what has faded keeps nothing that moves. It takes the size of what it shows at once, for
  * what holds it to ease.
  */
 export function ChangingPart({
@@ -36,7 +36,7 @@ export function ChangingPart({
   children
 }: ChangingPartProps): React.ReactElement {
   const now = { id: id ?? NOTHING, node: id == null ? null : children }
-  // What it showed as last drawn, and that as it first changed.
+  // What it showed as last drawn, and that as it began to change.
   const last = useRef(now)
   const [from, setFrom] = useState<typeof now>()
   let left = from
@@ -47,6 +47,9 @@ export function ChangingPart({
   useLayoutEffect(() => {
     last.current = now
   })
+  const rest = useCallback((id: string) => {
+    if (last.current.id === id) setFrom(undefined)
+  }, [])
   if (left == null) {
     if (atRest != null) return atRest
     return style == null ? (
@@ -56,7 +59,7 @@ export function ChangingPart({
     )
   }
   return (
-    <InPlaceFade id={now.id} from={left} style={style}>
+    <InPlaceFade id={now.id} from={left} onStood={rest} style={style}>
       {now.node}
     </InPlaceFade>
   )
