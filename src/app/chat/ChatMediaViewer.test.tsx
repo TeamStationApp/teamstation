@@ -296,6 +296,12 @@ describe('a photo or video full screen', () => {
     // Its tile stands empty meanwhile.
     expect(tileOf('field.jpg').parentElement!.style.opacity).equals('0')
     expect(document.activeElement).equals(get('chat-viewer-back'))
+    expect(
+      [...get('chat-viewer-back').querySelectorAll<HTMLElement>('*')].map(
+        node => getComputedStyle(node).fontSize
+      ),
+      'the chevron of a header'
+    ).includes('40px')
 
     const back = await frames(
       () => (viewer() == null ? undefined : frame()),

@@ -963,7 +963,7 @@ function Viewer(props: ChatMediaViewerProps): React.ReactElement {
         >
           <ButtonIcon
             name="chevron_left"
-            size={1.75}
+            size={2.5}
             color={theme.primaryTextColor}
           />
         </ChatGlassButton>
