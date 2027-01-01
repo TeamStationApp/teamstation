@@ -48,6 +48,57 @@ describe('ChangingPart', function () {
     expect(going()).deep.equals([])
   })
 
+  it('is its children alone without a style, and nothing for nothing, until it changes', async () => {
+    const bare = async (words: string | null): Promise<void> => {
+      await act(async () => {
+        root.render(
+          <ChangingPart id={words}>
+            <Text testID="words">{words}</Text>
+          </ChangingPart>
+        )
+      })
+    }
+    await bare(null)
+    expect(host.childElementCount).equals(0)
+    await bare('live')
+    expect(host.textContent).equals('live')
+    await settle()
+    await act(async () => {
+      root.unmount()
+    })
+    root = createRoot(host)
+    await bare('3')
+    expect(box().dataset.testid).equals('words')
+    await bare('4')
+    expect(going()).deep.equals(['3'])
+    await settle()
+    expect(host.textContent).equals('4')
+  })
+
+  it('stands as `atRest` until it changes, and fades its children after', async () => {
+    const figure = async (words: string): Promise<void> => {
+      await act(async () => {
+        root.render(
+          <ChangingPart
+            id={words}
+            style={{ width: 40 }}
+            atRest={<Text testID="rest">{words}</Text>}
+          >
+            <Text testID="figure">{words}</Text>
+          </ChangingPart>
+        )
+      })
+    }
+    await figure('3')
+    expect(box().dataset.testid).equals('rest')
+    await figure('4')
+    expect(host.querySelector('[data-testid="rest"]')).equals(null)
+    expect(going()).deep.equals(['3'])
+    expect(getComputedStyle(box()).width).equals('40px')
+    await settle()
+    expect(host.textContent).equals('4')
+  })
+
   it('fades what it first showed out over what comes, and every later one, in a box of the same style', async () => {
     await show('3')
     const { width } = getComputedStyle(box())

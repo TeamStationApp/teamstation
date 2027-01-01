@@ -133,13 +133,13 @@ export function FrozenNameTable<T>({
   ): React.ReactElement[] =>
     columns.map((column, index) => {
       const value = column.value(row)
-      const cell = (
+      const figure = (sized: boolean): React.ReactElement => (
         <Text
           key={column.label}
           style={[
             compact ? styles.compactValue : styles.value,
             styles.cell,
-            !eases && size(index),
+            sized && size(index),
             (strong || column.strong === true) && styles.strong
           ]}
           numberOfLines={1}
@@ -148,14 +148,15 @@ export function FrozenNameTable<T>({
           {value}
         </Text>
       )
-      if (!eases) return cell
+      if (!eases) return figure(true)
       return (
         <ChangingPart
           key={column.label}
           id={value}
+          atRest={figure(true)}
           style={[styles.easedCell, size(index)]}
         >
-          {cell}
+          {figure(false)}
         </ChangingPart>
       )
     })
