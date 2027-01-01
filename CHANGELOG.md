@@ -32,6 +32,7 @@
 - fixed: on an iPhone, Coach Game's notice that a player was added no longer touches the line over the buttons
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
 - fixed: The ids the app makes for new players, waiting changes and city searches come from the system's secure random source
+- fixed: On a phone where chat is not available because its encryption does not pass the check at the app's start, plays, lineups and new players are still saved and sent
 - fixed: In the Android app, the names on the field's nameplates draw whole, instead of losing the bottom of letters such as g and y
 - fixed: Tests: the people search test passes in any year, instead of failing once 2026 is over
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit
