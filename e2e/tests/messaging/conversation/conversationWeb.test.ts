@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
-import { after, describe, it } from 'mocha'
+import { after, afterEach, beforeEach, describe, it } from 'mocha'
 import { PNG } from 'pngjs'
 
 import type { MaestroDevice } from '../../../core/maestro'
@@ -21,6 +21,7 @@ import {
   signInInPage,
   submitWhileBusy,
   textPoint,
+  textPointInPage,
   type WebFrame,
   type WebSteps,
   webSteps,
@@ -459,6 +460,77 @@ describe('conversationWeb: a browser page through Mason', function () {
     expect(
       (await failure(textPoint({ dom: async () => ({}) }))).message
     ).contains('under no button required')
+  })
+
+  describe('textPointInPage', function () {
+    const original = Object.getOwnPropertyDescriptor(
+      document,
+      'elementFromPoint'
+    )
+    beforeEach(function () {
+      document.body.innerHTML =
+        '<div data-testid="chat-message-history">' +
+        '<p id="day">Today</p>' +
+        '<div data-testid="chat-bubble-msg_a"><span id="text">Rain plan</span>' +
+        '<button><b id="inside">Reply</b></button></div></div>' +
+        '<div data-testid="chat-bubble-msg_b"><i id="outside">Preview</i></div>'
+    })
+    afterEach(function () {
+      document.body.innerHTML = ''
+      if (original == null)
+        delete (document as unknown as Json).elementFromPoint
+      else Object.defineProperty(document, 'elementFromPoint', original)
+    })
+
+    /** What the page answers when `at` names the element under each point. */
+    const read = (
+      at: (x: number, y: number) => string | undefined
+    ): { found: Json; asked: Array<[number, number]> } => {
+      const asked: Array<[number, number]> = []
+      Object.defineProperty(document, 'elementFromPoint', {
+        configurable: true,
+        value: (x: number, y: number) => {
+          asked.push([x, y])
+          const id = at(x, y)
+          return id == null ? null : document.getElementById(id)
+        }
+      })
+      return { found: textPointInPage(), asked }
+    }
+    const top = Math.round(window.innerHeight * 0.2)
+    const middle = Math.round(window.innerWidth * 0.5)
+    const left = Math.round(window.innerWidth * 0.3)
+
+    it('answers the first point on a message’s text', function () {
+      expect(read(() => 'text').found).deep.equals({ x: middle, y: top })
+    })
+
+    it('passes over a button in a message, other rows and what is outside the list', function () {
+      for (const other of ['inside', 'day', 'outside', undefined])
+        expect(
+          read((x, y) => (x === left && y === top + 20 ? 'text' : other)).found,
+          String(other)
+        ).deep.equals({ x: left, y: top + 20 })
+    })
+
+    it('looks only between the page’s bars and its middle, and answers none when there is none', function () {
+      const { found, asked } = read(() => 'inside')
+      expect(found).deep.equals({})
+      const ys = asked.map(([, y]) => y)
+      expect(Math.min(...ys)).equals(top)
+      expect(Math.max(...ys)).lessThan(window.innerHeight * 0.5)
+    })
+
+    it('is what the page is sent', async function () {
+      let sent = ''
+      await textPoint({
+        dom: async script => {
+          sent = script
+          return { x: 1, y: 2 }
+        }
+      })
+      expect(sent).contains(textPointInPage.toString())
+    })
   })
 
   it('submits a sign-in again only while the API refuses it as busy', async function () {

@@ -242,18 +242,33 @@ export async function fingerSwipe(
   await m.pointerUp({ pointerType: 'touch' })
 }
 
-/** A point on a message's own text in the page's upper half, under no button. */
-const READ_TEXT_POINT = `
+/**
+ * Page code, sent as source: it closes over nothing and uses no `?.` or `??`.
+ * A point on a message's own text in the page's upper half, under no button;
+ * none when the page shows none there.
+ */
+export function textPointInPage(): { x?: number; y?: number } {
   const list = document.querySelector('[data-testid="chat-message-history"]')
-  for (let y = Math.round(innerHeight * 0.2); y < innerHeight * 0.5; y += 10)
-    for (const x of [0.5, 0.3, 0.65].map(part => Math.round(innerWidth * part))) {
+  for (
+    let y = Math.round(window.innerHeight * 0.2);
+    y < window.innerHeight * 0.5;
+    y += 10
+  ) {
+    for (const part of [0.5, 0.3, 0.65]) {
+      const x = Math.round(window.innerWidth * part)
       const hit = document.elementFromPoint(x, y)
-      if (hit !== null && list !== null && list.contains(hit) &&
+      if (
+        hit !== null &&
+        list !== null &&
+        list.contains(hit) &&
         hit.closest('[data-testid^="chat-bubble-"]') !== null &&
-        hit.closest('button') === null)
+        hit.closest('button') === null
+      )
         return { x, y }
     }
-  return {}`
+  }
+  return {}
+}
 
 /**
  * Where a finger lands on a message's text. A stroke that starts on a button
@@ -263,7 +278,10 @@ const READ_TEXT_POINT = `
 export async function textPoint(
   ui: Pick<Chat2UI, 'dom'>
 ): Promise<{ x: number; y: number }> {
-  const { x, y } = await ui.dom(READ_TEXT_POINT)
+  const { x, y } = await ui.dom(
+    // A bundler's keep-names transform wraps names in `__name(…)`; the page has no such helper.
+    `const __name=target=>target;return (${textPointInPage.toString()})()`
+  )
   assert(
     typeof x === 'number' && typeof y === 'number',
     'Message text under no button required for the stroke'
