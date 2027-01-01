@@ -44,7 +44,7 @@ import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { GlassView } from '../components/GlassView'
 import { useBackOverride } from '../components/headerSlot'
-import { PlayDisc } from '../components/PlayDisc'
+import { DarkDisc, PlayDisc } from '../components/PlayDisc'
 import { afterDrawn } from '../components/presenceMotion'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { useBreakpoint } from '../components/useBreakpoint'
@@ -1691,16 +1691,14 @@ function MediaPage(props: MediaPageProps): React.ReactElement {
             accessibilityLabel={
               photo ? lstrings.common_loading : lstrings.chat_video_loading
             }
-            style={
-              !photo && [
-                styles.disc,
-                { width: discSide, height: discSide, borderRadius: discSide }
-              ]
-            }
           >
-            <ActivityIndicator
-              color={photo ? theme.primaryTextColor : '#ffffff'}
-            />
+            {photo ? (
+              <ActivityIndicator color={theme.primaryTextColor} />
+            ) : (
+              <DarkDisc size={discSide}>
+                <ActivityIndicator color="#ffffff" />
+              </DarkDisc>
+            )}
           </View>
         </ChatScale>
         <ChatScale
@@ -1807,11 +1805,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   grey: { backgroundColor: theme.inactiveBackgroundColor },
   middle: { alignItems: 'center', justifyContent: 'center' },
   passes: { pointerEvents: 'none' },
-  disc: {
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
   failure: {
     alignItems: 'center',
     maxWidth: theme.rem(20),

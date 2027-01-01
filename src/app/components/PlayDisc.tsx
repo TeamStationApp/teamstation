@@ -3,6 +3,23 @@ import { View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
+/**
+ * A dark translucent disc, which reads over any frame, with a mark in white
+ * on it.
+ */
+export function DarkDisc(props: {
+  /** Its side, in points. */
+  size: number
+  children: React.ReactNode
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <View style={[styles.disc, { width: props.size, height: props.size }]}>
+      {props.children}
+    </View>
+  )
+}
+
 interface PlayDiscProps {
   /** A list row's, a card's, or a side in points. */
   size: 'thumb' | 'hero' | number
@@ -25,7 +42,7 @@ export function PlayDisc({ size }: PlayDiscProps): React.ReactElement {
   // The card's, larger or smaller.
   const scale = size / theme.rem(2.75)
   return (
-    <View style={[styles.disc, { width: size, height: size }]}>
+    <DarkDisc size={size}>
       <View
         style={[
           styles.triangle,
@@ -37,7 +54,7 @@ export function PlayDisc({ size }: PlayDiscProps): React.ReactElement {
           }
         ]}
       />
-    </View>
+    </DarkDisc>
   )
 }
 

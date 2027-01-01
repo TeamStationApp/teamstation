@@ -14,7 +14,7 @@ import {
 
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
-import { PlayDisc } from '../components/PlayDisc'
+import { DarkDisc, PlayDisc } from '../components/PlayDisc'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import type { MessagePressGesture } from './chatInteractionModel'
@@ -136,9 +136,9 @@ export function ChatMediaTile(props: ChatMediaTileProps): React.ReactElement {
       <ChatScale plain shown={busy} from={1} fadesIn style={styles.layer}>
         {kind === 'video' ? (
           // Over any frame, as the mark it takes the place of.
-          <View style={[styles.disc, { width: disc, height: disc }]}>
+          <DarkDisc size={disc}>
             <ActivityIndicator color="#ffffff" />
-          </View>
+          </DarkDisc>
         ) : (
           <ActivityIndicator color={theme.secondaryTextColor} />
         )}
@@ -200,14 +200,14 @@ export function ChatMediaTile(props: ChatMediaTileProps): React.ReactElement {
           }}
           style={({ pressed }) => [styles.remove, pressed && styles.pressed]}
         >
-          <View style={[styles.disc, styles.removeDisc]}>
+          <DarkDisc size={theme.rem(1.5)}>
             <ButtonIcon
               name="close"
               size={1}
               maxArtworkSize={theme.rem(1.125)}
               color="#ffffff"
             />
-          </View>
+          </DarkDisc>
         </Pressable>
       )}
     </>
@@ -241,10 +241,10 @@ export function ChatMediaTile(props: ChatMediaTileProps): React.ReactElement {
 function NameLine(props: {
   name: string | undefined
   said: boolean
+  fill: boolean
 }): React.ReactElement {
   const { name, said, fill } = props
   const styles = getStyles(useTheme())
-  fill: boolean
   const unknown = useRef(name == null)
   const line = (words: string, hidden: boolean): React.ReactElement => (
     <Text
@@ -374,26 +374,19 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'flex-end',
     padding: theme.rem(theme.spaceXsRem)
   },
-  removeDisc: { width: theme.rem(1.5), height: theme.rem(1.5) },
-  disc: {
-    borderRadius: theme.radiusPill,
-    backgroundColor: 'rgba(0,0,0,0.55)',
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
   pressed: { opacity: 0.6 },
   name: {
     paddingTop: theme.rem(0.125),
     // Clear of the name beside it.
     paddingRight: theme.rem(theme.spaceXsRem),
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.75),
+    color: theme.primaryTextColor
   },
   nameFill: {
     paddingLeft: theme.rem(theme.spaceXsRem),
     borderRadius: theme.rem(0.375),
     backgroundColor: theme.containerBackgroundColor,
     overflow: 'hidden'
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.75),
-    color: theme.primaryTextColor
   }
 }))
