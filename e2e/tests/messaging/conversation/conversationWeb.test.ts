@@ -420,6 +420,46 @@ describe('conversationWeb: a browser page through Mason', function () {
       )
     })
 
+    it('answers none from a mark the log still holds, whatever it let go of before it', async function () {
+      const urls = [APP + '/chat']
+      const held = log(urls)
+      let gone = 0
+      const requests = pageRequests(APP)
+      requests.observe({
+        mark: held.mark,
+        exchanges: async (match, options) => {
+          if ((options?.since ?? 0) < gone)
+            throw new Error('let go of entries since the mark')
+          return await held.exchanges(match, options)
+        }
+      })
+      await requests.mark()
+      urls.push(APP + '/api/v1/chat')
+      const mark = await requests.mark()
+      gone = 1
+      expect(await requests.since(mark)).deep.equals([])
+      // The window itself has to be whole.
+      expect((await failure(requests.since(0))).message).contains('let go of')
+      urls.push('https://media.example.test/late')
+      expect(await requests.since(mark)).deep.equals([
+        { method: 'GET', path: '/late' }
+      ])
+    })
+
+    it('never takes a log that had let go before it was first read as one that records', async function () {
+      const requests = pageRequests(APP)
+      requests.observe({
+        mark: async () => 5,
+        exchanges: async (match, options) => {
+          if ((options?.since ?? 0) < 5)
+            throw new Error('let go of entries since the mark')
+          return []
+        }
+      })
+      expect(await requests.mark()).equals(5)
+      expect((await failure(requests.since(5))).message).contains('let go of')
+    })
+
     it('has none in a run with no browser', async function () {
       const requests = pageRequests(APP)
       expect(await requests.mark()).equals(0)

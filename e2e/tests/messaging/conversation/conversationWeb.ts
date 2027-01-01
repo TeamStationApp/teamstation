@@ -79,18 +79,32 @@ type Log = Pick<NetworkLog, 'mark' | 'exchanges'>
  * The page's own requests to other hosts than the app's at `origin`, such as
  * a photo's, read from the network log of the browser `observe` is given. A
  * run with no browser has none. An answer of none is one the log can show:
- * it must have seen the page ask the app for something.
+ * it must have seen the page ask the app for something. The first `mark` that
+ * finds such a request notes it for good, since a long row's log lets its
+ * oldest entries go.
  */
 export function pageRequests(
   origin: string
 ): PageRequests & { observe: (log: Log) => void } {
   const app = new URL(origin).host
   let log: Log | undefined
+  let recorded = false
   return {
     observe: opened => {
       log = opened
+      recorded = false
     },
-    mark: async () => (await log?.mark()) ?? 0,
+    mark: async () => {
+      if (log == null) return 0
+      if (!recorded) {
+        // A log that cannot show it here is asked again by `since`, which throws.
+        const seen = await log
+          .exchanges({ url: app }, { since: 0, need: 'sent' })
+          .catch(() => [])
+        recorded = seen.length > 0
+      }
+      return await log.mark()
+    },
     since: async mark => {
       if (log == null) return []
       const elsewhere = {
@@ -101,7 +115,10 @@ export function pageRequests(
         }
       }
       const sent = await log.exchanges(elsewhere, { since: mark, need: 'sent' })
-      if (sent.length === 0) await sentAmong(log, elsewhere, app, { since: 0 })
+      if (sent.length === 0 && !recorded) {
+        await sentAmong(log, elsewhere, app, { since: 0 })
+        recorded = true
+      }
       return sent.map(({ method, path }) => ({ method, path }))
     }
   }
