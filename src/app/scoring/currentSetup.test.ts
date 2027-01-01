@@ -30,6 +30,7 @@ import {
   shortPlayerNames,
   sideChangedSince,
   withRosterDetails,
+  withScannedSide,
   withUnchangedSidesFrom
 } from './currentSetup'
 import { gameFixture } from './isUnscoredGame.test'
@@ -711,6 +712,65 @@ describe('the sides an open roster edit holds', function () {
       undefined
     )
     expect(followedSides(draft, base, now, ['away', 'home'])).equals(undefined)
+  })
+
+  it('takes a pitch for no lineup, and the next batter’s place for one, the same for the draft and its base', function () {
+    const base = game()
+    const draft = game()
+    draft.liveData.boxscore.teams.away.battingOrder.reverse()
+    const now = game()
+    const hosts = now.liveData.boxscore.teams.home
+    const pitcher = hosts.defense.P!
+    hosts.pitchCounts[pitcher] = 1
+    expect(followedSides(draft, base, now, ['away'])).equals(undefined)
+    hosts.battingIndex = 1
+    const next = followedSides(draft, base, now, ['away'])!
+    for (const session of [next.draft, next.base])
+      expect(session.liveData.boxscore.teams.home).deep.equals(hosts)
+    expect(changedSides(next.base, next.draft)).deep.equals(['away'])
+    // One of them at the game's lineup already, they still take one count.
+    hosts.pitchCounts[pitcher] = 2
+    hosts.battingOrder.reverse()
+    const ahead = copyState(next.draft)
+    ahead.liveData.boxscore.teams.home.battingOrder.reverse()
+    const both = followedSides(ahead, next.base, now, ['away'])!
+    for (const session of [both.draft, both.base])
+      expect(session.liveData.boxscore.teams.home).deep.equals(hosts)
+  })
+
+  it('copies none of the plays to follow a side', function () {
+    const base = game()
+    const draft = game()
+    const now = game()
+    now.liveData.boxscore.teams.home.battingOrder.reverse()
+    const next = followedSides(draft, base, now, ['away'])!
+    expect(next.draft.liveData.plays).equals(draft.liveData.plays)
+    expect(next.base.liveData.plays).equals(base.liveData.plays)
+    expect(next.draft.liveData.boxscore.teams.home.battingOrder).not.equals(
+      now.liveData.boxscore.teams.home.battingOrder
+    )
+  })
+
+  it('puts only the scanned side of a scan into the draft, beside who joined it meanwhile', function () {
+    const scanned = game()
+    scanned.liveData.boxscore.teams.away.battingOrder.reverse()
+    const draft = game()
+    draft.liveData.boxscore.teams.home.battingOrder.reverse()
+    draft.gameData.players[701] = {
+      ...draft.gameData.players[draft.liveData.boxscore.teams.away.players[0]],
+      id: 701
+    }
+    draft.liveData.boxscore.teams.away.players.push(701)
+    draft.meta.tagOrder.push(701)
+    const next = withScannedSide(draft, scanned, 'away')
+    const { away, home } = next.liveData.boxscore.teams
+    expect(away.battingOrder).deep.equals(
+      scanned.liveData.boxscore.teams.away.battingOrder
+    )
+    expect(away.players).includes(701)
+    expect(next.gameData.players[701].id).equals(701)
+    expect(next.meta.tagOrder).includes(701)
+    expect(home).deep.equals(draft.liveData.boxscore.teams.home)
   })
 })
 

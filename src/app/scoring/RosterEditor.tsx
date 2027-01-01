@@ -76,7 +76,8 @@ import {
   followedSides,
   heldSides,
   shortPlayerNames,
-  withRosterDetails
+  withRosterDetails,
+  withScannedSide
 } from './currentSetup'
 import { EasedMessage } from './EasedMessage'
 import { EditRosterList } from './EditRosterList'
@@ -1118,9 +1119,12 @@ export function RosterEditor({
   // Nor while a card is held, whose drop lands on the order he sees.
   const cardHeld = useRef(false)
   const [letGo, setLetGo] = useState(0)
+  const behindNow = useRef(behind)
+  behindNow.current = behind
   const onCardHeld = useCallback((held: boolean): void => {
     cardHeld.current = held
-    if (!held) setLetGo(count => count + 1)
+    // With nothing waiting for the card, its release draws nothing again.
+    if (!held && behindNow.current != null) setLetGo(count => count + 1)
   }, [])
   // Asked for once what it follows is drawn, so a drop has settled in its
   // place first, and made in the next render, over any edit made meanwhile.
@@ -1167,12 +1171,15 @@ export function RosterEditor({
     [teamRoster, readable, side]
   )
   // A scan can answer after its sheet was closed, and the draft it was read
-  // into cancelled or drawn again.
+  // into cancelled or drawn again, or its other team have followed the game.
   const scannedInto = drafts.current
+  const draftNow = useRef(draft)
+  draftNow.current = draft
   const imported = (result: LineupQrResult): void => {
     if (scannedInto !== drafts.current) return
     const count = result.added.length + result.reused.length
-    setDraft(result.draft)
+    const scanned = withScannedSide(draftNow.current, result.draft, side)
+    setDraft(scanned)
     // As Cancel does: a chosen next batter or a staged runner may name a
     // player the import benched; the scorer chooses again on the new lineup.
     setNextBatter(undefined)
@@ -1180,7 +1187,7 @@ export function RosterEditor({
     setMode('lineup')
     setSharing(false)
     setImportNote({
-      draft: result.draft,
+      draft: scanned,
       side,
       text:
         plural(
