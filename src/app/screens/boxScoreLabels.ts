@@ -17,6 +17,7 @@ export const replayPitchingLabels = [
   'SO',
   'HBP',
   '#P',
+  'LBFP',
   'S'
 ]
 export const replayBoxLabels = [
@@ -26,7 +27,10 @@ export const replayBoxLabels = [
 ]
 
 /** A pitching line's figures, a pitcher's or a side's totals. */
-type PitchingFigures = Omit<ReplayPitchingTotals, 'outs'>
+type PitchingFigures = Omit<ReplayPitchingTotals, 'outs'> & {
+  /** A pitcher's alone: one count at his last batter does not add up. */
+  lbfp?: number | null
+}
 
 /** The figures a side's Team line has; the others are nobody's. */
 const TEAM_FIGURES = ['R', 'ER']
@@ -43,6 +47,7 @@ const PITCHING_FIGURES: Record<
   SO: line => line.k,
   HBP: line => line.hbp ?? '—',
   '#P': line => line.pc ?? '—',
+  LBFP: line => line.lbfp ?? '—',
   S: line => line.strikes ?? '—'
 }
 

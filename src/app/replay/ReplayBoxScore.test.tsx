@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { Dimensions, View } from 'react-native'
+import { FadeOut } from 'react-native-reanimated'
 
 import {
   type ReplayBoxScore as Box,
@@ -14,9 +16,14 @@ import {
   pass,
   topByContent
 } from '../../test/easedIn'
+import { copyOf } from '../../test/fadingCopy'
+import { layoutAbove, motionAbove } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
 import { steadily } from '../../test/steadyClock'
 import { render, rerender, unmount } from '../../test/tessTestKit'
+import { FADE_IN } from '../components/presenceMotion'
+import { textWidth } from '../screens/statColumns'
+import { scoringSurface } from '../theme/scoringSurface'
 import { openablePlayers } from './GameReplayScreen'
 import { ReplayBoxScore } from './ReplayBoxScore'
 
@@ -119,22 +126,36 @@ describe('the replay box score', () => {
     expect(new Set(heights).size).equals(1)
   })
 
-  it('is not drawn again for the same box', async () => {
-    let read = 0
-    const box: Box = {
-      ...nine,
+  it('draws none of it again as its host is drawn, only for a new box', async () => {
+    let reads = 0
+    const counted = (box: Box): Box => ({
+      ...box,
       get away() {
-        read++
-        return nine.away
+        reads++
+        return box.away
       }
-    }
-    await render(<ReplayBoxScore box={box} bottomInset={0} />)
-    const drawn = read
+    })
+    const [first, next] = [counted(nine), counted(nine)]
+    const players = new Map<number, string>()
+    const onOpenPlayer = (): void => undefined
+    const host = (box: Box, tick: number): React.ReactElement => (
+      <View testID={`tick-${tick}`}>
+        <ReplayBoxScore
+          box={box}
+          bottomInset={0}
+          players={players}
+          onOpenPlayer={onOpenPlayer}
+        />
+      </View>
+    )
+    await render(host(first, 0))
+    const drawn = reads
     expect(drawn).greaterThan(0)
-    await rerender(<ReplayBoxScore box={box} bottomInset={0} />)
-    expect(read).equals(drawn)
-    await rerender(<ReplayBoxScore box={{ ...nine }} bottomInset={0} />)
-    expect(document.body.textContent).includes('Harbor Hawks')
+    for (const tick of [1, 2, 3]) await rerender(host(first, tick))
+    expect(document.querySelector('[data-testid="tick-3"]')).not.equals(null)
+    expect(reads).equals(drawn)
+    await rerender(host(next, 4))
+    expect(reads).greaterThan(drawn)
   })
 
   it('ends each side’s batting and pitching with its totals, never the current line', async () => {
@@ -162,10 +183,10 @@ describe('the replay box score', () => {
     expect(rows.map(row => row.textContent)).deep.equals([
       // AB R H RBI BB K
       'Totals523202',
-      // IP H R ER BB K PC
-      'Totals3.08224180510',
+      // IP H R ER BB K HBP PC LBFP S
+      'Totals3.0822418051—0',
       'Totals412101',
-      'Totals9.04112901010'
+      'Totals9.0411290101—0'
     ])
     for (const row of rows) {
       expect(row.getAttribute('data-testid')).equals(null)
@@ -207,12 +228,12 @@ describe('the replay box score', () => {
     const all = leaves(document.body).map(node => node.textContent)
     expect(all).not.includes('HBP')
     expect(document.body.textContent).not.include('Hit by pitch')
-    // IP H R ER BB SO #P S: the column, its figure and its total all gone.
+    // IP H R ER BB SO #P LBFP S: the column, its figure and its total all gone.
     expect(pitchingRows()).deep.equals([
-      'Harbor Hawks Pitcher9.0411291010',
-      'Totals9.0411291010',
-      'Valley Pines Pitcher9.0411291010',
-      'Totals9.0411291010'
+      'Harbor Hawks Pitcher9.041129101970',
+      'Totals9.041129101—0',
+      'Valley Pines Pitcher9.041129101970',
+      'Totals9.041129101—0'
     ])
   })
 
@@ -229,10 +250,10 @@ describe('the replay box score', () => {
       />
     )
     const text = document.body.textContent ?? ''
-    // IP H R ER BB SO #P S, and the same dashes under its Totals.
-    expect(text).includes('Team——21————Totals——21————')
+    // IP H R ER BB SO #P LBFP S, and the same dashes under its Totals.
+    expect(text).includes('Team——21—————Totals——21—————')
     expect(text).includes(
-      'Valley Pines Pitcher9.0411291010Team——21————Totals9.0432291010'
+      'Valley Pines Pitcher9.041129101970Team——21—————Totals9.043229101—0'
     )
   })
 
@@ -241,12 +262,12 @@ describe('the replay box score', () => {
       await render(<ReplayBoxScore box={box} />)
       const all = leaves(document.body).map(node => node.textContent)
       expect(all).includes('HBP')
-      // IP H R ER BB SO HBP #P S.
+      // IP H R ER BB SO HBP #P LBFP S.
       expect(pitchingRows()).deep.equals([
-        'Harbor Hawks Pitcher9.04112901010',
-        'Totals9.04112901010',
-        'Valley Pines Pitcher9.04112901010',
-        'Totals9.04112901010'
+        'Harbor Hawks Pitcher9.0411290101970',
+        'Totals9.0411290101—0',
+        'Valley Pines Pitcher9.0411290101970',
+        'Totals9.0411290101—0'
       ])
       await unmount()
     }
@@ -285,7 +306,8 @@ describe('the replay box score', () => {
     expect(text).includes('Harbor Hawks batting')
     expect(text).includes('Valley Pines pitching')
     expect(text).includes('Harbor Hawks Batter412101')
-    expect(text).includes('Valley Pines Pitcher9.04112901010')
+    expect(text).includes('HBP#PLBFPS')
+    expect(text).includes('Valley Pines Pitcher9.0411290101970')
     const tables = document.querySelector<HTMLElement>(
       '[data-testid="replay-box-score-tables"]'
     )!
@@ -294,7 +316,9 @@ describe('the replay box score', () => {
     expect(getComputedStyle(tables).maxWidth).equals('100%')
     const key = document.querySelector('[data-testid="box-stats-key"]')!
     expect(tables.contains(key)).equals(false)
-    expect(key.textContent).includes('#P - Number of pitchesS - Strikes')
+    expect(key.textContent).includes(
+      '#P - Number of pitchesLBFP - Pitch count at the first pitch to the last batter facedS - Strikes'
+    )
     expect(
       document.querySelectorAll('[data-testid="box-stats-key"]')
     ).has.length(1)
@@ -476,6 +500,200 @@ describe('the lines of a side that had none', function () {
       expect(HEADINGS.map(topOf)).deep.equals(start)
     })
   )
+})
+
+describe('the replay box score as the game moves on', () => {
+  const undo: Array<() => void> = []
+  afterEach(async () => {
+    await unmount()
+    while (undo.length > 0) undo.pop()!()
+  })
+  const el = (id: string): HTMLElement =>
+    document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!
+  /** The leaf reading exactly `words`. */
+  const cell = (words: string): HTMLElement | undefined =>
+    leaves(document.body).find(node => node.textContent === words)
+  /** The table's row whose name is `words`. */
+  const row = (words: string): HTMLElement =>
+    [
+      ...el('replay-box-score-column').querySelectorAll<HTMLElement>('div')
+    ].find(node => node.firstElementChild?.textContent === words)!
+  const colour = (node: HTMLElement): string =>
+    getComputedStyle(node).backgroundColor.replaceAll(' ', '')
+  const rgb = (hex: string): RegExp => {
+    const at = (from: number): number => parseInt(hex.slice(from, from + 2), 16)
+    return new RegExp(`^rgba?\\(${at(1)},${at(3)},${at(5)}(,1)?\\)$`)
+  }
+  const ACTIVE = rgb(scoringSurface.active)
+
+  /** The box with a reliever on the home side's mound. */
+  const relieved: Box = {
+    ...nine,
+    home: {
+      ...nine.home,
+      pitching: [
+        nine.home.pitching[0],
+        { ...nine.home.pitching[0], id: 900, name: 'Reliever', lbfp: null }
+      ]
+    }
+  }
+  /** One more inning, or a run more in the last. */
+  const innings = (away: number[]): Box => ({
+    ...nine,
+    away: { ...nine.away, innings: away }
+  })
+
+  /** A test on a steady clock, with motion on and the lines laid out. */
+  const moving = (run: () => Promise<void>): (() => Promise<void>) =>
+    steadily(async () => {
+      undo.push(preferMotion(false), layOutByContent())
+      await run()
+    })
+
+  it(
+    'eases a reliever’s row in and out inside his table, the others not drawn anew',
+    moving(async () => {
+      await render(<ReplayBoxScore box={nine} />)
+      const batter = row('Harbor Hawks Batter')
+      const starter = row('Valley Pines Pitcher')
+      const line = el('replay-box-score-line')
+      const column = el('replay-box-score-column')
+      const tall = heightByContent(column)
+      const same = (): void => {
+        expect(el('replay-box-score-column')).equals(column)
+        expect(row('Harbor Hawks Batter')).equals(batter)
+        expect(row('Valley Pines Pitcher')).equals(starter)
+        expect(el('replay-box-score-line')).equals(line)
+      }
+      await rerender(<ReplayBoxScore box={relieved} />)
+      same()
+      // His pitches are not all known: a dash for LBFP.
+      expect(row('Reliever').children[9].textContent).equals('—')
+      // He fades in where he joins, as he would out, and the rows below slide.
+      const joined = motionAbove(cell('Reliever')!).props
+      expect(joined.entering).equals(FADE_IN)
+      expect(joined.exiting).instanceOf(FadeOut)
+      expect(layoutAbove(starter)).not.equals(undefined)
+      // Those of another table are moved by the page alone.
+      expect(layoutAbove(batter)).equals(undefined)
+      // The table grows to him, rather than jumping.
+      expect(heightByContent(column)).lessThan(tall + 28)
+      await pass(400)
+      expect(heightByContent(column)).equals(tall + 28)
+      // Stepped back, he goes again.
+      await rerender(<ReplayBoxScore box={nine} />)
+      same()
+      expect(heightByContent(column)).greaterThan(tall)
+      await pass(400)
+      expect(heightByContent(column)).equals(tall)
+      // A pitch that changes no row slides none.
+      await rerender(
+        <ReplayBoxScore box={{ ...nine, home: { ...nine.home, hits: 5 } }} />
+      )
+      expect(layoutAbove(starter)).equals(undefined)
+    })
+  )
+
+  it('lights a row that joins as the current one from its first draw', async () => {
+    await render(<ReplayBoxScore box={nine} />)
+    const [starter, reliever] = relieved.home.pitching
+    await rerender(
+      <ReplayBoxScore
+        box={{
+          ...relieved,
+          home: {
+            ...relieved.home,
+            pitching: [starter, { ...reliever, current: true }]
+          }
+        }}
+      />
+    )
+    expect(colour(row('Reliever'))).matches(ACTIVE)
+  })
+
+  it(
+    'cross-fades the line score as an inning begins and is stepped back, and only then, scrolled to its end',
+    moving(async () => {
+      const scrolled: Array<{ node: Element; left: number }> = []
+      const scroll = Object.getOwnPropertyDescriptor(
+        window.HTMLElement.prototype,
+        'scroll'
+      )
+      undo.push(() => {
+        if (scroll == null)
+          delete (window.HTMLElement.prototype as { scroll?: unknown }).scroll
+        else
+          Object.defineProperty(window.HTMLElement.prototype, 'scroll', scroll)
+      })
+      window.HTMLElement.prototype.scroll = function (options?: any) {
+        scrolled.push({ node: this, left: options.left })
+      }
+      /** Lays the innings out at `width`, as a browser would. */
+      const layOut = async (width: number): Promise<void> => {
+        const figures = el('replay-box-score-line-figures')
+        Object.defineProperty(figures, 'scrollWidth', {
+          configurable: true,
+          value: width
+        })
+        await act(async () => {
+          ;(
+            figures.firstElementChild as unknown as {
+              __reactLayoutHandler: (event: unknown) => void
+            }
+          ).__reactLayoutHandler({
+            nativeEvent: { layout: { x: 0, y: 0, width, height: 66 } }
+          })
+        })
+      }
+      await render(<ReplayBoxScore box={innings([0, 1])} />)
+      const line = el('replay-box-score-line')
+      const tables = el('replay-box-score-tables')
+      // A run in an inning under way changes its figure alone.
+      await rerender(<ReplayBoxScore box={innings([0, 2])} />)
+      expect(el('replay-box-score-line')).equals(line)
+      const ten = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1]
+      await rerender(<ReplayBoxScore box={innings(ten)} />)
+      const tenth = el('replay-box-score-line')
+      expect(tenth).not.equals(line)
+      expect(copyOf(line).leaving).equals(true)
+      expect(copyOf(tenth).opacity).lessThan(1)
+      await layOut(390)
+      expect(scrolled.at(-1)).deep.equals({
+        node: el('replay-box-score-line-figures'),
+        left: 390
+      })
+      await pass(400)
+      expect(line.isConnected).equals(false)
+      expect(copyOf(tenth).opacity).equals(1)
+      await rerender(<ReplayBoxScore box={innings([0, 2])} />)
+      expect(el('replay-box-score-line')).not.equals(tenth)
+      expect(copyOf(tenth).leaving).equals(true)
+      expect(el('replay-box-score-tables')).equals(tables)
+    })
+  )
+
+  it('gives LBFP the room its head takes, at any text size', async () => {
+    const get = Dimensions.get.bind(Dimensions)
+    try {
+      for (const fontScale of [1, 2]) {
+        Dimensions.get = dimension => ({ ...get(dimension), fontScale })
+        await render(<ReplayBoxScore box={nine} />)
+        const head = leaves(el('replay-box-score-column')).find(
+          node => node.textContent === 'LBFP'
+        )!
+        const width = parseFloat(getComputedStyle(head).width)
+        expect(width).least(textWidth('LBFP', 12 * fontScale))
+        // Its figures stand under it.
+        for (const name of ['Harbor Hawks Pitcher', 'Valley Pines Pitcher'])
+          expect(
+            parseFloat(getComputedStyle(row(name).children[9]).width)
+          ).equals(width)
+        await unmount()
+      }
+    } finally {
+      Dimensions.get = get
+    }
+  })
 })
 
 describe('who a replay may open', () => {

@@ -328,7 +328,15 @@ export interface PinnedHead {
     onLayout?: (event: LayoutChangeEvent) => void
   }
   /** The band holding the card, and the band holding the pills. */
-  cardBand: Part & { style: BandStyle }
+  cardBand: Part & {
+    style: BandStyle
+    /**
+     * Told as a box in the card starts to ease its height, which moves the
+     * pills and all below them on every frame: the head then measures and
+     * sizes the page once, at the end.
+     */
+    ease?: EaseContent
+  }
   /**
    * `glassKey`: the band's key in `pinnedGlass`, where the head reports
    * whether its glass has started to grow (and its scene is the stack's

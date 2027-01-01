@@ -10,7 +10,8 @@ import {
   pitchingColumns,
   pitchingColumnsFor,
   type StatColumn,
-  statColumnWidths
+  statColumnWidths,
+  textWidth
 } from './statColumns'
 
 /** Each column's label and its figure for `row`, as a table cell draws it. */
@@ -154,6 +155,31 @@ describe('expanded statistics columns', function () {
       '1',
       '.182'
     ])
+  })
+  it('has LBFP straight after #P where each row is one game, and nowhere else', function () {
+    const single = pitchingColumnsFor(BASEBALL_STAT_FLAGS, { singleGame: true })
+    expect(single.map(c => c.label).join(' ')).equals(
+      pitchingColumns
+        .map(c => c.label)
+        .join(' ')
+        .replace('#P S', '#P LBFP S')
+    )
+    const lbfp = single.find(c => c.label === 'LBFP')!
+    expect(lbfp.value({ ...pitchingFixture, lbfp: 71 })).equals('71')
+    expect(lbfp.value({ ...pitchingFixture, lbfp: 0 })).equals('0')
+    // A total, and a game whose pitches are not all known, have none.
+    expect(lbfp.value({ ...pitchingFixture, lbfp: null })).equals('—')
+    expect(lbfp.value({ ...pitchingFixture, lbfp: undefined })).equals('—')
+    for (const columns of [
+      pitchingColumns,
+      pitchingColumnsFor(BASEBALL_STAT_FLAGS, {}),
+      pitchingColumnsFor(BASEBALL_STAT_FLAGS, { singleGame: false })
+    ])
+      expect(columns.map(c => c.label)).not.includes('LBFP')
+  })
+  it('allows a head at least the width of its letters', function () {
+    expect(textWidth('LBFP', 12)).equals(36)
+    expect(textWidth('LBFP', 12, 1)).equals(39)
   })
   it('distinguishes missing detail and denominators from recorded zero', function () {
     const batting = formatted(

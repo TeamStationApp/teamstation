@@ -217,6 +217,14 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
       </View>
     )
 
+  // The game goes live, and ends, with its page on show: each part comes and
+  // goes eased, moving what is under it.
+  const part = (content: React.ReactNode): React.ReactElement => (
+    <Reveal resizes shown={content != null}>
+      {content}
+    </Reveal>
+  )
+
   const plain = compact || posterUrl == null || posterUrl === ''
   // The score rows, the stats line and the actions row each end in the card's
   // inset, so the row takes one above only straight under the poster.
@@ -229,7 +237,9 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
           !plain && line == null && actions == null && styles.replayRowAlone
         ]}
       >
-        <HeroReplayButton {...replay} />
+        <InPlaceFade id={replay.kind} anchor="center">
+          <HeroReplayButton {...replay} />
+        </InPlaceFade>
       </View>
     )
 
@@ -337,9 +347,9 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
             onPress={onOpenHomeTeam}
           />
         </View>
-        {line}
-        {actions}
-        {replayRow}
+        {part(line)}
+        {part(actions)}
+        {part(replayRow)}
       </View>
     )
   }
@@ -368,9 +378,9 @@ export function GameHeroCard(props: GameHeroCardProps): React.ReactElement {
           <Text style={styles.statusChipText}>{status}</Text>
         </View>
       )}
-      {line}
-      {actions}
-      {replayRow}
+      {part(line)}
+      {part(actions)}
+      {part(replayRow)}
     </View>
   )
 }

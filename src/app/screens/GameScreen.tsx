@@ -19,7 +19,6 @@ import {
 
 import {
   asGameDetail,
-  type BoxScore as BoxScoreData,
   type GameDetail,
   type Highlight,
   type LineScoreSide,
@@ -74,7 +73,7 @@ import {
 import type { PinnedHead } from '../components/pinnedHead'
 import { SHOW_MOTION } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
-import { useSceneReveals, useSceneShown } from '../components/sceneShown'
+import { useSceneShown } from '../components/sceneShown'
 import { useColumnSide, useScreenBottom } from '../components/Screen'
 import { TabPages } from '../components/TabPages'
 import { useBreakpoint } from '../components/useBreakpoint'
@@ -172,6 +171,7 @@ import { showVideoLivePill } from './livePillPolicy'
 import { MembershipAccess } from './MembershipAccess'
 import { openableTeams as teamsWithAPage } from './openableTeams'
 import { recapPlayerSize, RecapSidePlayer, RecapSlot } from './RecapPlayer'
+import { useGameBox } from './useGameBox'
 import { useGameRecap } from './useGameRecap'
 import { VideoMembershipSheet } from './VideoMembershipSheet'
 
@@ -824,6 +824,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // taking it again would leave a gap no frame covers, and a post in it would be
   // skipped once the subscription is held again.
   const isEvent = game?.eventKind === 'event'
+  // The box is read further down, once the section on show is known.
+  const hearBox = useRef<() => void>(() => undefined)
   useEffect(() => {
     if (props.socket == null || isEvent) return
     gameHeld.current = 'asked'
@@ -860,7 +862,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
               await refreshGame(event.type === 'resync')
             })
             .catch(() => undefined)
-          setBox(undefined)
+          hearBox.current()
         }
       })
     } catch {
@@ -940,7 +942,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [highlightsFor, setHighlightsFor] = useState<string>()
   const [withheld, setWithheld] = useState<string | null>(null)
   const [dropped, setDropped] = useState(0)
-  const [box, setBox] = useState<BoxScoreData | undefined>(undefined)
   // A coach of both teams, choosing which to coach.
   const [choosingCoach, setChoosingCoach] = useState(false)
   /**
@@ -1126,6 +1127,18 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       (heldTab === 'recap' &&
         (!hasRecapPill(game) || recap.state === 'absent')))
   const tab: Tab = sectionGone ? defaultEventTab(game, clockNow) : heldTab
+  // A non-member's tables are kept for members.
+  const { box, hear } = useGameBox({
+    client,
+    gameId,
+    game: refreshGame,
+    wanted:
+      tab === 'boxScore' &&
+      game != null &&
+      !game.nonMemberView &&
+      props.signedIn === true
+  })
+  hearBox.current = hear
   // The pills as last drawn: one that goes still counts in which way the
   // section that takes over from it slides in.
   const pillsNow = useRef<GameTabPill[]>([])
@@ -1304,7 +1317,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   useEffect(() => {
     setGame(undefined)
     setVideo(undefined)
-    setBox(undefined)
     setError(undefined)
     startedFromLink.current = false
     shown.current = false
@@ -1566,47 +1578,6 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     playbackAsks,
     props.signedIn,
     nonMemberView
-  ])
-
-  // Fetched when the tab is first opened, not with the game: most people come
-  // here to watch, and the box score is a second query against every play.
-  // After the game, too, which says whether this is a non-member's, whose
-  // tables are kept for members.
-  const gameLoaded = game != null
-  const reveals = useSceneReveals()
-  const boxRead = useRef(reveals)
-  useEffect(() => {
-    if (
-      tab !== 'boxScore' ||
-      !gameLoaded ||
-      nonMemberView ||
-      props.signedIn !== true
-    )
-      return
-    // Kept, but for a name corrected on a screen pushed over this one.
-    if (box != null && boxRead.current === reveals) return
-    boxRead.current = reveals
-    let live = true
-    client
-      .boxScore(gameId)
-      .then(rows => {
-        if (live) setBox(rows)
-      })
-      .catch(() => {
-        if (live) setBox({ batting: [], pitching: [], stats: undefined })
-      })
-    return () => {
-      live = false
-    }
-  }, [
-    box,
-    client,
-    nonMemberView,
-    gameId,
-    gameLoaded,
-    tab,
-    reveals,
-    props.signedIn
   ])
 
   const playbackUrl = playback?.url ?? null

@@ -49,6 +49,9 @@ function drawnBelow(node: Node): number {
   return down == null ? 0 : Number(down)
 }
 
+/** How long past a card's ease its last frame may still be to come. */
+const EASE_SETTLE_MS = 32
+
 /**
  * A card that scrolls away under the header and pills that stay pinned under
  * it, with a selected tab scrolled to where it should start without moving
@@ -82,6 +85,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const pinAt = useRef(0)
   /** The pills that was read of. */
   const read = useRef<Node>(null)
+  /** How tall the card was when `pinAt` was read. */
+  const cardHeight = useRef<number | undefined>(undefined)
   const card = useRef<Node>(null)
   const pills = useRef<Node>(null)
   /** The pills' own height, where something is pinned below them. */
@@ -190,9 +195,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    * Every distance the anchor needs, read with sticky lifted. `light` is for
    * a resize of the content or the pills alone (a line below the pills or a
    * row of them growing, or what is pinned under them opening, frame by frame
-   * as it eases): the pills' top cannot have moved, so where they pin is kept
-   * and nothing is lifted, and the reads cost no layout of their own. Pills
-   * not read before are read in full.
+   * as it eases), or of a card that eases: where the pills pin is known
+   * without them, so nothing is lifted, and the reads cost no layout of their
+   * own. Pills not read before are read in full.
    */
   const measure = useCallback(
     (light = false) => {
@@ -201,7 +206,12 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         const pageTop = page?.getBoundingClientRect().top ?? 0
         return {
           pinAt: pinAt.current,
-          rowOffset: 0,
+          // Neither the row nor the content is ever stuck.
+          rowOffset:
+            rowHold.current == null || row.current == null
+              ? 0
+              : row.current.getBoundingClientRect().top -
+                (content.current?.getBoundingClientRect().top ?? 0),
           contentBottom:
             (content.current?.getBoundingClientRect().bottom ?? 0) -
             pageTop +
@@ -232,54 +242,62 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         viewport: page?.clientHeight ?? 0
       }
       read.current = pills.current
+      cardHeight.current = card.current?.getBoundingClientRect().height
       paint()
       return measured
     },
     [paint, scroller]
   )
 
-  /** Scrolls the selected tab to where it starts, holding the head still. */
-  const anchor = useCallback((): void => {
-    const from = pending.current
-    const page = scroller()
-    if (from == null || page == null) return
-    const { pinAt: pin, rowOffset, contentBottom, viewport } = measure()
-    pinAt.current = pin
-    const bottom = contentBottom + latest.current.tail
-    // A kept page's first time in is a spinner, with no rows to anchor on:
-    // it stands at its top until they are drawn, and is anchored again then,
-    // since drawing a long list can take the page's height away for a moment.
-    const drawing = content.current == null
-    const onRow = latest.current.anchorOnRow && !drawing
-    const target = onRow
-      ? rowAnchored(from, rowOffset, pin, bottom, viewport)
-      : anchored(from, 0, pin)
-    // A tab at its top keeps room to drag up until the pills pin; a row
-    // anchor keeps none past where it lands.
-    const reach = onRow ? target.y : pin
-    lastOffset.current = reach - pin
-    contentEnd.current = Math.max(reach, bottom - viewport)
-    const space = spacerFor(reach, bottom, viewport)
-    // Room for the jump first, then the jump, then only the room the tab
-    // needs: shrinking before the jump could clamp the page and move the head.
-    if (spacer.current != null) {
-      const now = spacer.current.getBoundingClientRect().height
-      spacer.current.style.height = `${Math.max(now, space)}px`
-    }
-    page.scrollTop = target.y
-    if (spacer.current != null) spacer.current.style.height = `${space}px`
-    const y = page.scrollTop
-    rowHold.current = onRow ? { from, at: y } : undefined
-    state.current = { y, collapse: Math.min(target.collapse, y) }
-    pending.current = drawing ? from : undefined
-    paint()
-    latest.current.onScroll()
-    const toEnd = endAfterAnchor.current
-    if (!drawing && toEnd != null) {
-      endAfterAnchor.current = undefined
-      releaseRef.current(toEnd)
-    }
-  }, [measure, paint, scroller])
+  /**
+   * Scrolls the selected tab to where it starts, holding the head still.
+   * `light`, the page is anchored already and only keeps to its row.
+   */
+  const anchor = useCallback(
+    (light = false): void => {
+      const from = pending.current
+      const page = scroller()
+      if (from == null || page == null) return
+      const { pinAt: pin, rowOffset, contentBottom, viewport } = measure(light)
+      pinAt.current = pin
+      const bottom = contentBottom + latest.current.tail
+      // A kept page's first time in is a spinner, with no rows to anchor on:
+      // it stands at its top until they are drawn, and is anchored again then,
+      // since drawing a long list can take the page's height away for a moment.
+      const drawing = content.current == null
+      const onRow = latest.current.anchorOnRow && !drawing
+      const target = onRow
+        ? rowAnchored(from, rowOffset, pin, bottom, viewport)
+        : anchored(from, 0, pin)
+      // A tab at its top keeps room to drag up until the pills pin; a row
+      // anchor keeps none past where it lands.
+      const reach = onRow ? target.y : pin
+      lastOffset.current = reach - pin
+      contentEnd.current = Math.max(reach, bottom - viewport)
+      const space = spacerFor(reach, bottom, viewport)
+      // Room for the jump first, then the jump, then only the room the tab
+      // needs: shrinking before the jump could clamp the page and move the head.
+      if (spacer.current != null) {
+        const now = spacer.current.getBoundingClientRect().height
+        spacer.current.style.height = `${Math.max(now, space)}px`
+      }
+      page.scrollTop = target.y
+      if (spacer.current != null) spacer.current.style.height = `${space}px`
+      const y = page.scrollTop
+      const moved = Math.abs(y - state.current.y) >= 1
+      rowHold.current = onRow ? { from, at: y } : undefined
+      state.current = { y, collapse: Math.min(target.collapse, y) }
+      pending.current = drawing ? from : undefined
+      paint()
+      if (!light || moved) latest.current.onScroll()
+      const toEnd = endAfterAnchor.current
+      if (!drawing && toEnd != null) {
+        endAfterAnchor.current = undefined
+        releaseRef.current(toEnd)
+      }
+    },
+    [measure, paint, scroller]
+  )
 
   const anchorRef = useRef(anchor)
   anchorRef.current = anchor
@@ -429,7 +447,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       const page = scroller()
       if (hold != null && page != null) {
         pending.current = hold.from
-        anchorRef.current()
+        anchorRef.current(light)
         return
       }
       // Following its end: the page goes to the new end, with no room kept.
@@ -470,6 +488,42 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     node.style.height = `${(Number.isNaN(now) ? 0 : now) + by}px`
     remeasureRef.current(true)
   }, [])
+  /** When the last ease told by the card ends, and the timer for it. */
+  const easingUntil = useRef(0)
+  const easeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(
+    () => () => {
+      if (easeTimer.current != null) clearTimeout(easeTimer.current)
+    },
+    []
+  )
+  /**
+   * A box in the card starts to ease its height over `ms`. Until it is done
+   * each frame only takes the pills as far as the card has grown, with
+   * nothing lifted; the page is then measured once, in full. No ease holds a
+   * browser's head longer.
+   */
+  const easeCard = useCallback((_change: number, ms: number): undefined => {
+    easingUntil.current = Math.max(easingUntil.current, Date.now() + ms)
+    if (easeTimer.current != null) return
+    const settle = (): void => {
+      const left = easingUntil.current - Date.now()
+      if (left > 0) {
+        easeTimer.current = setTimeout(settle, left + EASE_SETTLE_MS)
+        return
+      }
+      easeTimer.current = undefined
+      remeasureRef.current()
+    }
+    easeTimer.current = setTimeout(settle, ms + EASE_SETTLE_MS)
+  }, [])
+  /** The pills moved with the card, by as much as its height has changed. */
+  const followCard = useCallback((): void => {
+    const height = card.current?.getBoundingClientRect().height
+    if (height == null) return
+    pinAt.current += height - (cardHeight.current ?? height)
+    cardHeight.current = height
+  }, [])
   // Made on the first commit that can use it, so the bands, the tab and the
   // page are watched from the start; a node that has left the page (each tab
   // is a new view) is let go of, so it is not kept alive by the watching.
@@ -479,14 +533,19 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     if (typeof ResizeObserver === 'undefined') return
     observer.current ??= new ResizeObserver(
       (entries: readonly ResizeObserverEntry[] | undefined) => {
-        // Only the content or the pills resized (not the card above them, the
-        // page or the window): the light read, with nothing lifted.
+        // Only the content or the pills resized (not the page or the window,
+        // and the card above them only as it eases): the light read, with
+        // nothing lifted.
         const resized = entries ?? []
+        const eases = easeTimer.current != null
+        if (eases) followCard()
         const light =
           resized.length > 0 &&
           resized.every(
             ({ target }) =>
-              target === content.current || target === pills.current
+              target === content.current ||
+              target === pills.current ||
+              (eases && target === card.current)
           )
         remeasureRef.current(light)
       }
@@ -610,7 +669,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   return useMemo(
     () => ({
       screen: { onScroll },
-      cardBand: { ref: cardRef, style: NO_STYLE },
+      cardBand: { ref: cardRef, style: NO_STYLE, ease: easeCard },
       pillBand: {
         ref: (node: unknown) => {
           pills.current = node as Node
@@ -663,6 +722,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     }),
     [
       cardRef,
+      easeCard,
       glassKey,
       onScroll,
       paint,

@@ -25,7 +25,7 @@ import {
   pitchingColumnsFor,
   type StatColumn
 } from './statColumns'
-import { StatsKey } from './StatsKey'
+import { StatsKey, statsKeyId } from './StatsKey'
 
 /** A row's label in a player's tables: two lines at most, in the body font. */
 function SplitLabel({ text }: { text: string }): React.ReactElement {
@@ -121,6 +121,8 @@ interface SplitRow<T> {
  * each ease told to the pinned head through `ContentEase`). A table of more than
  * `REDRAWN_ROWS` rows fades anew only when its columns or what its rows are
  * change; otherwise it changes in place as its height eases.
+ * Rows that are a game each have the pitcher's LBFP too, with a dash in the
+ * total, and the key its meaning.
  */
 export function PlayerStatsTable(props: {
   stats: PlayerStats
@@ -142,12 +144,11 @@ export function PlayerStatsTable(props: {
     )
   )
   const flags = stats.statFlags ?? BASEBALL_STAT_FLAGS
-  const columns = (
-    kind === 'batting' ? battingColumnsFor(flags) : pitchingColumnsFor(flags)
-  ) as Array<StatColumn<BattingRow | PitchingRow>>
+  const columns = columnsOf(stats, kind)
+  const drawnLabels = columns.map(column => column.label)
   const shows =
     rows.length > REDRAWN_ROWS
-      ? `${by}|${columns.map(column => column.label).join(' ')}`
+      ? `${by}|${drawnLabels.join(' ')}`
       : shownKey(stats, kind)
   return (
     <>
@@ -199,9 +200,9 @@ export function PlayerStatsTable(props: {
         {kind === 'batting' && <OpponentDivisionTable stats={stats} />}
       </View>
       <Reveal resizes testID={`${kind}-stats-key-reveal`}>
-        {/* Its labels and AVG's meaning follow the flags alone. */}
-        <Redrawn shows={JSON.stringify(flags)}>
-          <StatsKey kind={kind} flags={flags} />
+        {/* A label that comes or goes moves the split between its columns. */}
+        <Redrawn shows={statsKeyId(drawnLabels, flags)}>
+          <StatsKey kind={kind} flags={flags} columns={drawnLabels} />
         </Redrawn>
       </Reveal>
     </>
@@ -300,9 +301,7 @@ export function shownKey(
   kind: 'batting' | 'pitching'
 ): string {
   const { divisionId, teamId, year } = stats.filter
-  const flags = stats.statFlags ?? BASEBALL_STAT_FLAGS
-  const columns =
-    kind === 'batting' ? battingColumnsFor(flags) : pitchingColumnsFor(flags)
+  const columns = columnsOf(stats, kind)
   const rows = stats.splits?.[kind] ?? []
   return [
     `${divisionId ?? ''}:${teamId ?? ''}:${year ?? ''}`,
@@ -310,6 +309,19 @@ export function shownKey(
     columns.map(column => column.label).join(' '),
     rows.map((row, index) => splitKey(row.split, index)).join(' ')
   ].join('|')
+}
+
+/** The columns a player's table draws: its rules', and LBFP on game rows. */
+function columnsOf(
+  stats: PlayerStats,
+  kind: 'batting' | 'pitching'
+): Array<StatColumn<BattingRow | PitchingRow>> {
+  const flags = stats.statFlags ?? BASEBALL_STAT_FLAGS
+  return (
+    kind === 'batting'
+      ? battingColumnsFor(flags)
+      : pitchingColumnsFor(flags, { singleGame: stats.splits?.by === 'game' })
+  ) as Array<StatColumn<BattingRow | PitchingRow>>
 }
 
 /** A row's key: its game, or its team. */

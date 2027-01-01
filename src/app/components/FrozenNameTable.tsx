@@ -1,5 +1,13 @@
-import React from 'react'
-import { ScrollView, Text, useWindowDimensions, View } from 'react-native'
+import React, { useRef } from 'react'
+import {
+  ScrollView,
+  type StyleProp,
+  Text,
+  useWindowDimensions,
+  View,
+  type ViewStyle
+} from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   COMPACT_COLUMN_GAP_REM,
@@ -8,6 +16,7 @@ import {
   statColumnWidths
 } from '../screens/statColumns'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import type { RowMotion } from './presenceMotion'
 import { usePaneWidth } from './useBreakpoint'
 
 /** Every stat table's row, the height of the team page's tables. */
@@ -41,7 +50,9 @@ export function FrozenNameTable<T>({
   compact = false,
   namesGrow = true,
   nameMaxWidth,
-  columnWidth
+  columnWidth,
+  sideways,
+  motion
 }: {
   rows: T[]
   columns: Array<StatColumn<T>>
@@ -77,11 +88,25 @@ export function FrozenNameTable<T>({
   nameMaxWidth?: number
   /** Every figure's width in rem, for columns that line up; measured otherwise. */
   columnWidth?: number
+  /**
+   * How far across its figures are scrolled, in points, kept here by the
+   * table: another given the same ref opens where this one stood. A table
+   * given none opens at its first column.
+   */
+  sideways?: React.RefObject<number>
+  /**
+   * How its rows, its head's among them, come, go and move as rows join and
+   * leave (`useRowMotion`). A table given none draws each change at once.
+   */
+  motion?: RowMotion
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const { fontScale } = useWindowDimensions()
   const width = usePaneWidth()
+  const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  /** Whether its figures have been laid out, and put where `sideways` says. */
+  const placed = useRef(false)
   const measured = total == null ? rows : [...rows, total.row]
   const widths = compact
     ? fittedColumnWidths(columns, measured, 0.8125, fontScale)
@@ -161,28 +186,57 @@ export function FrozenNameTable<T>({
               }
         }
       >
-        <View style={[nameRow, ...head]}>
+        <Row motion={motion} style={[nameRow, ...head]}>
           <Text style={headingStyle}>{heading}</Text>
-        </View>
+        </Row>
         {rows.map((row, index) => (
-          <View key={rowKey(row, index)} style={[nameRow, height, names]}>
+          <Row
+            key={rowKey(row, index)}
+            motion={motion}
+            style={[nameRow, height, names]}
+          >
             {name(row, index)}
-          </View>
+          </Row>
         ))}
         {total != null && (
-          <View style={[nameRow, height, styles.totalRow, names]}>
+          <Row
+            motion={motion}
+            style={[nameRow, height, styles.totalRow, names]}
+          >
             {total.name}
-          </View>
+          </Row>
         )}
       </View>
       <ScrollView
+        ref={scroller}
         testID="frozen-figures"
         horizontal
         showsHorizontalScrollIndicator
+        scrollEventThrottle={sideways == null ? undefined : 16}
+        onScroll={
+          sideways == null
+            ? undefined
+            : event => {
+                sideways.current = event.nativeEvent.contentOffset.x
+              }
+        }
+        onContentSizeChange={
+          sideways == null
+            ? undefined
+            : () => {
+                if (placed.current) return
+                placed.current = true
+                if (sideways.current > 0)
+                  scroller.current?.scrollTo({
+                    x: sideways.current,
+                    animated: false
+                  })
+              }
+        }
         style={compact ? styles.compactFigures : styles.figures}
       >
         <View>
-          <View style={[figureRow, ...head]}>
+          <Row motion={motion} style={[figureRow, ...head]}>
             {columns.map((column, index) => (
               <Text
                 key={column.label}
@@ -191,20 +245,39 @@ export function FrozenNameTable<T>({
                 {column.label}
               </Text>
             ))}
-          </View>
+          </Row>
           {rows.map((row, index) => (
-            <View key={rowKey(row, index)} style={[figureRow, height]}>
+            <Row
+              key={rowKey(row, index)}
+              motion={motion}
+              style={[figureRow, height]}
+            >
               {figures(row, false, rowLabel?.(row, index))}
-            </View>
+            </Row>
           ))}
           {total != null && (
-            <View style={[figureRow, height, styles.totalRow]}>
+            <Row motion={motion} style={[figureRow, height, styles.totalRow]}>
               {figures(total.row, true, total.label)}
-            </View>
+            </Row>
           )}
         </View>
       </ScrollView>
     </View>
+  )
+}
+
+/** Half a row: a plain view in a table that does not move its rows. */
+function Row(props: {
+  motion?: RowMotion
+  style: StyleProp<ViewStyle>
+  children: React.ReactNode
+}): React.ReactElement {
+  const { motion, style, children } = props
+  if (motion == null) return <View style={style}>{children}</View>
+  return (
+    <Animated.View {...motion} style={style}>
+      {children}
+    </Animated.View>
   )
 }
 

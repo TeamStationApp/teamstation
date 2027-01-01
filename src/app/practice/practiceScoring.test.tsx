@@ -234,7 +234,8 @@ describe('Practice Scoring on the scoring screen', function () {
       expect(boxScore()).includes(
         `${PLACEHOLDER_AWAY.roster[0].shortName}000010`
       )
-      expect(boxScore()).includes(`${pitcher.shortName}0.000010050`)
+      // Five pitches, the last batter's first the fifth, and no strike.
+      expect(boxScore()).includes(`${pitcher.shortName}0.0000100550`)
 
       await click('Open scoring menu')
       await click('Exit Current Game')
@@ -267,10 +268,11 @@ describe('Practice Scoring on the scoring screen', function () {
     }
     expect(state().liveData.linescore.isTopInning).equals(false)
 
-    const line = '1.0011430259'
-    // IP, H, R, ER, BB, SO, HBP, pitches and strikes; then the same, added up.
+    // IP, H, R, ER, BB, SO, HBP, pitches, the last batter's first and strikes;
+    // then the same, added up but for that first pitch, which does not add.
+    const line = (first: string): string => `1.001143025${first}9`
     expect(boxScore().split(`${PLACEHOLDER_HOME.name} pitching`)[1]).includes(
-      `${pitcher.shortName}${line}Totals${line}`
+      `${pitcher.shortName}${line('23')}Totals${line('—')}`
     )
     // The visitors have pitched to nobody.
     expect(

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: A game's box score, its replay's, the Apple TV's and a player's own game rows show LBFP beside a pitcher's pitch count: his count at the first pitch to the last batter he faced. Season and career tables leave it out, since it does not add up
 - added: Tests: recorded softball sentences go through the whole dictation engine, from the sound to the scored play, with the other real-model tests (`npm run test.models`)
 - added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
 - added: Test infrastructure: a browser test sets the page's clock, or runs a script before the page loads, on shared browsers too, so the tests that need it run there instead of being skipped
@@ -14,6 +15,7 @@
 - changed: While scoring, Done eases between dim and lit; on the phones so do the pitch, More and Ball in Play buttons
 - changed: While scoring, Done over the pitch buttons fades in and out; on the phones so does the walk-up song button
 - changed: The box score beside the field grows as a team's lineup arrives late
+- changed: A game's Box Score tab keeps the box on show while it is read again as plays arrive, and a new inning, a pitcher's row, the first play's line score and the replay's current batter ease in, in the app, in the replay and on Apple TV. The game page's header card and pills ease too as its game goes live and as it ends
 - changed: Stats queries split by outs or by runners on base count each plate appearance by the outs and runners just before its result, and a pitcher's pitches by those as each was thrown, as MLB does; pitches after a pitching change nobody recorded are the new pitcher's
 - changed: Tests: the conversation's light, dark and large text checks run on an iPhone, set through Mason, instead of being Blocked; all but the text size, which no command reads, are read back from the phone
 - changed: Tests: the paused game video is checked by its state, controls hidden and playhead still, and no longer against a picture
