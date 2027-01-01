@@ -12,6 +12,7 @@ import {
   isButton,
   isTextField,
   keyboardAwayStep,
+  leavesOffMiddle,
   middleOf,
   named,
   type Node,
@@ -79,6 +80,40 @@ describe('restored team page phone steps', () => {
         'League admin'
       )
     ).equals(undefined)
+  })
+
+  it('measures each Leave from the middle of its row, by the tile', () => {
+    const tile = (text: string, y: number): Node => ({
+      type: 'StaticText',
+      text,
+      bounds: { x: 34, y, width: 40, height: 40 }
+    })
+    const leave = (accessibilityText: string, y: number): Node => ({
+      type: 'Button',
+      accessibilityText,
+      bounds: { x: 320, y, width: 48, height: 48 }
+    })
+    const header = tile('BR', 64)
+    expect(
+      leavesOffMiddle(
+        screen(
+          header,
+          tile('FB', 664),
+          leave('Leave division Fall Ball', 660),
+          tile('RL', 811),
+          // At the top of its row, not on its middle.
+          leave('Leave Ridgeview League', 793),
+          { type: 'StaticText', text: 'Leave ', bounds: SCREEN }
+        )
+      )
+    ).deep.equals([
+      { label: 'Leave division Fall Ball', off: 0 },
+      { label: 'Leave Ridgeview League', off: -14 }
+    ])
+    // Without a tile nothing says where the row's middle is.
+    expect(leavesOffMiddle(screen(leave('Leave Owls', 660)))).deep.equals([
+      { label: 'Leave Owls', off: Infinity }
+    ])
   })
 
   it('names points and percentages as maestro-d takes them', () => {
