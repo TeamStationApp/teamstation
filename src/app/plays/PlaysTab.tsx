@@ -11,6 +11,7 @@ import React, {
 import {
   ActivityIndicator,
   type LayoutChangeEvent,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -36,6 +37,7 @@ import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { ContentEase } from '../components/contentEase'
 import { Emblem } from '../components/Emblem'
+import { clippingOn, leastHeightOn } from '../components/Expanding'
 import { PersonEmblem } from '../components/PersonEmblem'
 import { lstrings, plural, sprintf } from '../locales/strings'
 import { MembershipAccess } from '../screens/MembershipAccess'
@@ -350,13 +352,17 @@ function Smooth(props: {
     // taken as it is, from whatever the box drew while it was let go.
     if (!props.still) height.to.value = -1
   }, [props.still, still, height])
+  // Cut as a `Reveal` cuts: the phones measure what stands in a hidden box of
+  // no height as nothing, and it would never open.
+  const { overflow } = clippingOn(Platform.OS)
+  const least = leastHeightOn(Platform.OS)
   const style = useAnimatedStyle(() =>
     height.to.value < 0 ||
     (still.value && height.to.value > 0 && height.done.value >= 1)
       ? { height: 'auto', overflow: 'visible', opacity: unit(fade.value) }
       : {
-          height: heightOf(height),
-          overflow: 'hidden',
+          height: Math.max(heightOf(height), least),
+          overflow,
           opacity: unit(fade.value)
         }
   )
