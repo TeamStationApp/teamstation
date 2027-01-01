@@ -96,6 +96,7 @@
 - changed: Test infrastructure: a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation
 - changed: A single notice eases as it changes: from loading to its words, an answer's buttons going, an error opening and closing, its status word and a device approval's code and buttons; a button on its way out takes no press
 - changed: Notifications fades from one list to another, and from Loading to the first page, and eases a device approval's actions and the pressed Pending, Sent or History pill; a card's pressed button keeps its width while it works, so the one beside it stays where it was
+- changed: In a team's and a division's settings, Leave, End and Cancel dim and brighten smoothly while a request is out, the button that confirms it fades to its spinner and back, and a row on its way out takes no press
 - fixed: Notifications says its title once: on the page, and in the header only after the page has scrolled past it
 - fixed: Notifications stays where it is scrolled to when Pending, Sent or History is pressed, and eases to its place when the new list is too short for it, instead of jumping to the top
 - fixed: Notifications keeps saying why an answer was refused until another answer is taken or the list is asked for again, instead of losing it a moment later
@@ -112,6 +113,7 @@
 - fixed: The dialogs that pick Player Name Privacy, and an event's date and time, fade out when closed instead of vanishing
 - fixed: An event's time zone list slides back down when closed, or fades with Reduce Motion on, instead of vanishing
 - fixed: The page below Player Name Privacy eases to its new place when the setting's second line comes or goes, instead of jumping
+- fixed: In a browser, the button that confirms a change, such as leaving a league or a division, keeps the keyboard's focus when the change is refused, so Enter tries again
 - fixed: Leave in a team's settings, and the other actions at the end of a row such as Unblock, stand on the middle of their row instead of at its top; Remove beside a date window or a blackout date stays at the top, where it holds still as its row grows
 - fixed: Team, League and Division management in settings have a line between their rows
 - fixed: A badge in a list row, such as League admin in a division's People, sits on the middle of its row instead of at the top

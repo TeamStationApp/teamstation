@@ -6,20 +6,27 @@ import { asInvite, asManagePage, TeamStationClient } from '../../common/api'
 import { parseEmailList } from '../../common/emailList'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import {
   animationsEnd,
   fill,
   find,
+  layOutAll,
   mount,
+  preferMotion,
   press,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { BreakParentSheet } from '../components/BreakParentSheet'
+import { Expanding } from '../components/Expanding'
+import { type AppModalProps, Modal } from '../components/Modal'
 import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
+import { Reveal, type RevealProps } from '../components/Reveal'
 import { AddPeopleScreen } from './AddPeopleScreen'
 import { GroupLocationPage } from './GroupLocationPage'
 import { GroupPeoplePage } from './GroupPeoplePage'
@@ -595,6 +602,266 @@ describe('settings people flows', function () {
     await confirm('Leave Harbor League')
     expect(writes).equals(1)
     expect(left).equals(1)
+  })
+})
+
+describe('the parents a team leaves', () => {
+  afterEach(unmount)
+  // Two kinds of one id: two rows.
+  const both = (['league', 'division'] as const).map(kind =>
+    asPublicGroup({
+      kind,
+      id: 'harbor',
+      name: `Harbor ${kind}`,
+      imageUrl: null,
+      locality: null
+    })
+  )
+  function reviewed(): TeamStationClient {
+    const api = client()
+    api.parentPreview = async actions => ({
+      actions,
+      effects: actions,
+      expected: {},
+      explanation: ['Remove the Bluebirds']
+    })
+    api.changeParents = async () => {}
+    return api
+  }
+  /**
+   * The section on a page that can read its parents again: once one is left,
+   * they are what `after` says.
+   */
+  async function page(
+    api: TeamStationClient,
+    after: () => typeof both = () => both
+  ): Promise<void> {
+    function Host(): React.ReactElement {
+      const [parents, setParents] = React.useState(both)
+      return (
+        <ParentOrganizations
+          client={api}
+          teamId={group.id}
+          teamName="Bluebirds"
+          parents={parents}
+          onLeft={() => {
+            setParents(after())
+          }}
+        />
+      )
+    }
+    await mount(
+      <ModalPresenceProvider presence={createModalPresence(60000)}>
+        <Host />
+      </ModalPresenceProvider>
+    )
+  }
+  const section = (): RevealProps =>
+    propsOf<RevealProps>(Reveal).find(
+      ({ testID }) => testID === 'parent-organizations'
+    )!
+  const alert = (): Element | null => document.querySelector('[role="alert"]')
+
+  it('collapses the row left, and the section with the last, as the sheet leaves the way it came', async () => {
+    const putBack = preferMotion(false)
+    try {
+      let parents = both
+      await page(reviewed(), () => parents)
+      await layOutAll()
+      for (const [index, { name }] of both.entries()) {
+        const row = find(`Leave ${name}`)!
+        expect(row.closest('[inert]')).equals(null)
+        await press(`Leave ${name}`)
+        await settle()
+        const sheet = (): AppModalProps | undefined => {
+          const [drawn] = propsOf<AppModalProps>(Modal)
+          return propsOf(BreakParentSheet).length === 0 ? undefined : drawn
+        }
+        expect(sheet()).not.equals(undefined)
+        parents = both.slice(index + 1)
+        await confirm(`Leave ${name}`)
+        // The same sheet is drawn still, and so is the row, out of reach.
+        expect(text()).includes('will no longer manage Bluebirds')
+        // The last one goes with its section.
+        expect(
+          propsAbove<{ open: boolean }>(row, Expanding).some(
+            ({ open }) => !open
+          ) || propsAbove<RevealProps>(row, Reveal).some(({ shown }) => !shown!)
+        ).equals(true)
+        expect(row.closest('[inert]')).not.equals(null)
+        expect(section().shown).equals(index === 0)
+        await animationsEnd()
+        await settle(500)
+        expect(propsOf(BreakParentSheet)).lengthOf(0)
+        expect(document.contains(row)).equals(false)
+      }
+      expect(text()).equals('')
+    } finally {
+      putBack()
+    }
+  })
+
+  it('sends one change for two presses of the confirmation, and ends as a success', async () => {
+    const putBack = preferMotion(false)
+    try {
+      const api = reviewed()
+      const answers: Array<(failure?: Error) => void> = []
+      api.changeParents = async () => {
+        await new Promise<void>((resolve, reject) => {
+          answers.push(failure => {
+            if (failure == null) resolve()
+            else reject(failure)
+          })
+        })
+      }
+      let left = 0
+      await page(api, () => {
+        left++
+        return both.slice(1)
+      })
+      await press('Leave Harbor league')
+      await settle()
+      const ready = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"]')
+      ].findLast(node => node.textContent === 'Leave Harbor league')!
+      const again = async (): Promise<void> => {
+        await act(async () => {
+          ready.click()
+        })
+      }
+      await again()
+      // It fades out, still drawn, as the busy one takes its place.
+      expect(document.contains(ready)).equals(true)
+      const [behind] = document.querySelectorAll(
+        '[aria-label="Keep relationship"]'
+      )
+      expect(behind.getAttribute('aria-disabled')).equals('true')
+      await again()
+      expect(answers).lengthOf(1)
+      // Nor does closing the sheet meanwhile lose the answer.
+      await act(async () => {
+        propsOf<{ onKeep: () => void }>(BreakParentSheet)[0].onKeep()
+      })
+      await act(async () => {
+        answers[0]()
+      })
+      expect(left).equals(1)
+      expect(alert()).equals(null)
+      // Answered, its sheet is on its way out and takes no other.
+      await act(async () => {
+        propsOf<{ onBreak: () => void }>(BreakParentSheet)[0].onBreak()
+      })
+      expect(answers).lengthOf(1)
+      await animationsEnd()
+      await settle(500)
+      expect(propsOf(BreakParentSheet)).lengthOf(0)
+    } finally {
+      putBack()
+    }
+  })
+
+  it('reviews the next parent, though the last sheet is cancelled again on its way out', async () => {
+    const api = reviewed()
+    await page(api)
+    await press('Leave Harbor league')
+    await settle()
+    const [last] = propsOf<{ onKeep: () => void }>(BreakParentSheet)
+    await press('Cancel')
+    let answer: () => void = () => undefined
+    const answers = reviewed()
+    api.parentPreview = async actions => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return await answers.parentPreview(actions)
+    }
+    await press('Leave Harbor division')
+    await act(async () => {
+      last.onKeep()
+    })
+    await act(async () => {
+      answer()
+    })
+    await animationsEnd()
+    expect(
+      propsOf<{ title?: string }>(BreakParentSheet).map(({ title }) => title)
+    ).deep.equals(['Leave Harbor division?'])
+  })
+
+  it('takes another press once the change was refused', async () => {
+    const api = reviewed()
+    let asked = 0
+    api.changeParents = async () => {
+      if (++asked === 1) throw new Error('Relationship changed. Retry.')
+    }
+    let left = 0
+    await page(api, () => {
+      left++
+      return both.slice(1)
+    })
+    await press('Leave Harbor league')
+    await settle()
+    await confirm('Leave Harbor league')
+    await settle(500)
+    expect(alert()?.textContent).equals('Relationship changed. Retry.')
+    expect(left).equals(0)
+    await confirm('Leave Harbor league')
+    expect(asked).equals(2)
+    expect(left).equals(1)
+  })
+
+  it('eases every Leave to faint and back while a review is read', async () => {
+    const api = reviewed()
+    let refuse: (failure: Error) => void = () => undefined
+    api.parentPreview = async () =>
+      await new Promise((resolve, reject) => {
+        refuse = reject
+      })
+    await page(api)
+    const opacities = (): number[] =>
+      both.map(({ name }) =>
+        Number(getComputedStyle(find(`Leave ${name}`)!).opacity)
+      )
+    await press('Leave Harbor league')
+    await settle(50)
+    for (const opacity of opacities()) expect(opacity).within(0.51, 0.99)
+    await settle(250)
+    for (const opacity of opacities()) expect(opacity).closeTo(0.5, 0.001)
+    await act(async () => {
+      refuse(new Error('Review unavailable'))
+    })
+    await settle(250)
+    for (const opacity of opacities()) expect(opacity).closeTo(1, 0.001)
+  })
+
+  it('eases in the line of a review that could not be read, and out as it is asked for again', async () => {
+    const putBack = preferMotion(false)
+    try {
+      const api = reviewed()
+      api.parentPreview = async () => {
+        throw new Error('Review unavailable')
+      }
+      await page(api)
+      await press('Leave Harbor league')
+      await settle()
+      const line = alert()!
+      const held = (): RevealProps => propsAbove<RevealProps>(line, Reveal)[0]
+      expect(line.textContent).equals('Review unavailable')
+      expect(held()).includes({ shown: true, gapBefore: 12 })
+      await layOutAll()
+      await settle(500)
+      const answers = reviewed()
+      api.parentPreview = async actions => await answers.parentPreview(actions)
+      await press('Leave Harbor league')
+      expect(document.contains(line)).equals(true)
+      expect(line.textContent).equals('Review unavailable')
+      expect(line.closest('[inert]')).not.equals(null)
+      await settle(500)
+      expect(alert()).equals(null)
+      expect(text()).includes('will no longer manage Bluebirds')
+    } finally {
+      putBack()
+    }
   })
 })
 
