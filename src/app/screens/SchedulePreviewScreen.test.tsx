@@ -2880,7 +2880,7 @@ describe('the rows of a calendar near the screen', () => {
       rows,
       scrollTo: to => {
         at = to
-        rows.refresh()
+        rows.scrolled()
       },
       parts: () =>
         WEEKS.flatMap(({ monday, mark }, index) => {
@@ -2968,9 +2968,11 @@ describe('the rows of a calendar near the screen', () => {
     })
   })
 
-  it('takes the place of another on a page scrolled down with the rows in sight, and fills in after', () => {
+  it('takes the place of another on a page scrolled down with the rows in sight, and fills in after', async () => {
     const was = calendar()
     was.scrollTo(15_500)
+    for (let row = 0; row < 10; row++)
+      was.rows.rowLaidOut('week 5', 'as built', row, 90)
     // Its own place is not known until it is laid out.
     const { rows, scrollTo, parts } = calendar('sight', was.rows)
     // The sixth week begins at the screen's top: half a screen is ready over
@@ -2996,7 +2998,17 @@ describe('the rows of a calendar near the screen', () => {
     expect(parts()).deep.equals(['5: 9-29'])
     scrollTo(15_500)
     rows.fill()
-    expect(parts()).deep.equals(was.parts())
+    // Those above wait until the page moves up, so that none moves it.
+    const whole = was.parts()
+    expect(whole[0]).equals('4: 5-30')
+    expect(parts()).deep.equals(['4: 25-30', ...whole.slice(1)])
+    rows.rowLaidOut('week 4', 'as built', 25, 120)
+    await Promise.resolve()
+    expect(parts()[0]).equals('4: 25-30')
+    scrollTo(15_600)
+    expect(parts()[0]).equals('4: 25-30')
+    scrollTo(15_499)
+    expect(parts()[0]).equals('4: 5-30')
   })
 
   it('keeps the few rows too many it drew before it was laid out', () => {
