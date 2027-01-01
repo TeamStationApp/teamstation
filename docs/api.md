@@ -203,6 +203,11 @@ too, for the status and for `isGameLive`, so a reopened game that carries its
 score is under way before anything more is scored. Final and cancelled games
 retain their existing finalization rules.
 
+Clients display this flag directly and refresh it through their normal visible
+screen refresh. They must not derive it from `status`, scoring fields or the
+device clock. Missing flags from older servers are treated as false. The existing
+`isLive` field describes a video stream, not game scoring.
+
 ## Reopening a finished game
 
 `POST /games/{gameId}/reopen` puts a final game back into scoring, for an
@@ -223,11 +228,6 @@ is `{ status, generation, reopened }`; `reopened` is false for a game that was
 not final, which the call leaves as it was. Carrying a score raises the
 generation, so a post made on the old plays is refused. The game leaves the
 standings until it is final again. Send an `Idempotency-Key` to retry safely.
-
-Clients display this flag directly and refresh it through their normal visible
-screen refresh. They must not derive it from `status`, scoring fields or the
-device clock. Missing flags from older servers are treated as false. The existing
-`isLive` field describes a video stream, not game scoring.
 
 ## Scoring a game a play at a time
 
