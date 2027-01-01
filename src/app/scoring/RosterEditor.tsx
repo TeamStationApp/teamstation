@@ -1,4 +1,5 @@
 import React, {
+  memo,
   type ReactNode,
   useCallback,
   useContext,
@@ -15,7 +16,6 @@ import {
   Pressable,
   ScrollView,
   Text,
-  type TextStyle,
   useWindowDimensions,
   View
 } from 'react-native'
@@ -924,6 +924,7 @@ export function RosterEditor({
         : withRosterDetails(readable, rosters).gameData.players,
     [readable, rosters]
   )
+  const onBase = useMemo(() => baseIds(draft), [draft])
   // The field's cards name each player as the scoring screen's field does.
   const fieldNames = useMemo(
     () => shortPlayerNames(Object.values(names)),
@@ -1102,19 +1103,26 @@ export function RosterEditor({
   // edit of it starts from there. Not while a sheet of the editor's or a
   // sentence creating players works from the draft as it stood.
   const waits = coach || sheetOpen || spoken.busy
+  // Nor the team of a scan that has outlived its sheet: its lineup was built
+  // on the draft as the scan began, so it is compared with the game as it was
+  // then, and a change made since is warned of and not overwritten unseen.
+  const [scans, setScans] = useState<
+    ReadonlyArray<{ into: object; side: Side }>
+  >([])
   const behind = useMemo(
     () =>
       // Clean, it is the screen that draws it over, but for a change just
       // put back by hand: the screen has read the game by then.
       waits || !(dirty || strayed.current)
         ? undefined
-        : followedSides(
-            draft,
-            base,
-            state.session,
-            heldSides(base, draft, runners, nextBatter)
-          ),
-    [waits, dirty, draft, base, state.session, runners, nextBatter]
+        : followedSides(draft, base, state.session, [
+            ...heldSides(base, draft, runners, nextBatter),
+            // A scan into a draft since dropped lands nowhere.
+            ...scans
+              .filter(({ into }) => into === drafts.current)
+              .map(({ side }) => side)
+          ]),
+    [waits, dirty, draft, base, state.session, runners, nextBatter, scans]
   )
   // Nor while a card is held, whose drop lands on the order he sees.
   const cardHeld = useRef(false)
@@ -1175,6 +1183,13 @@ export function RosterEditor({
   const scannedInto = drafts.current
   const draftNow = useRef(draft)
   draftNow.current = draft
+  const reading = (): (() => void) => {
+    const scan = { into: scannedInto, side }
+    setScans(out => [...out, scan])
+    return () => {
+      setScans(out => out.filter(each => each !== scan))
+    }
+  }
   const imported = (result: LineupQrResult): void => {
     if (scannedInto !== drafts.current) return
     const count = result.added.length + result.reused.length
@@ -1447,10 +1462,9 @@ export function RosterEditor({
                           draft.liveData.boxscore.teams[battingSide(draft)]
                             .battingOrder
                         }
-                        onBase={baseIds(draft)}
+                        onBase={onBase}
                         names={names}
                         chosen={nextBatter}
-                        text={text}
                         onChoose={setNextBatter}
                       />
                     </Reveal>
@@ -1763,6 +1777,7 @@ export function RosterEditor({
                   devBuild: lineupScanner.devBuild
                 })}
             {...(onCreateGuest == null ? {} : { onCreateGuest })}
+            onReading={reading}
             onImport={imported}
             onClose={() => {
               setSharing(false)
@@ -2143,27 +2158,35 @@ function BoxScorePill({
 
 /**
  * The batters the next at bat may be given to, over the lists while the
- * game waits for one.
+ * game waits for one. Its props hold while nothing of it changes, so a list
+ * that scrolls, which draws the editor again, draws none of these cards.
  */
-function NextBatter({
+const NextBatter = memo(function NextBatter({
   order,
   onBase,
   names,
   chosen,
-  text,
   onChoose
 }: {
   order: readonly number[]
   onBase: ReadonlyArray<number | null>
   names: ScoringSessionState['gameData']['players']
   chosen: number | undefined
-  text: TextStyle
   onChoose: (id: number) => void
 }): React.ReactElement {
+  const theme = useTheme()
   const words = scoringPlayerCardText(useScoringSheetTheme())
   return (
     <View style={{ gap: 6 }}>
-      <Text style={text}>Choose Next Batter</Text>
+      <Text
+        style={{
+          color: theme.primaryTextColor,
+          fontFamily: theme.regularTextFont,
+          fontSize: 14
+        }}
+      >
+        Choose Next Batter
+      </Text>
       {/* A drop eases here too: the card dropped is one of the Lineup tab's. */}
       <SettledList>
         <LeavingCards ids={order} atOnce={false} gap={6}>
@@ -2189,7 +2212,7 @@ function NextBatter({
       </SettledList>
     </View>
   )
-}
+})
 
 /**
  * The scoring microphone's glyph, round, for a screen whose dictation is not

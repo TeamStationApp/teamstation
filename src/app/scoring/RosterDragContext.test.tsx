@@ -510,6 +510,45 @@ describe('a drag group that tells of a held card', function () {
     expect(heard()).deep.equals([true, false])
   })
 
+  it('lets a card grabbed from the keyboard go as the focus leaves it, and not for a button of its own', async function () {
+    const told: boolean[] = []
+    close = await mountAssessment(
+      <Group onBusyChange={busy => told.push(busy)} />
+    )
+    const card = document.querySelector<HTMLElement>(
+      '[aria-label="Reorder 1"]'
+    )!
+    const inside = document.createElement('button')
+    card.append(inside)
+    const focus = async (to: HTMLElement): Promise<void> => {
+      await act(async () => {
+        to.focus()
+      })
+      expect(document.activeElement).equals(to)
+    }
+    await focus(card)
+    await press('Enter')
+    await press('ArrowDown')
+    await focus(inside)
+    await focus(card)
+    expect(told.splice(0)).deep.equals([true])
+    await focus(
+      document.querySelector<HTMLElement>('[aria-label="Reorder 2"]')!
+    )
+    expect(told.splice(0)).deep.equals([false])
+    expect(card.getAttribute('aria-description')).not.equals(
+      'Grabbed. Arrow keys move; Enter drops; Escape cancels.'
+    )
+    // Focused again, it is grabbed anew.
+    await focus(card)
+    await press('Enter')
+    await act(async () => {
+      card.blur()
+    })
+    expect(told).deep.equals([true, false])
+    inside.remove()
+  })
+
   it('works the same with nobody to tell', async function () {
     close = await mountAssessment(<Group />)
     await drag()

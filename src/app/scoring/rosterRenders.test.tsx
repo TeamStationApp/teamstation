@@ -267,6 +267,48 @@ describe('what draws the roster editor again', function () {
     expect(drawn).equals(0)
   })
 
+  it('draws no card of Choose Next Batter as the Roster tab scrolls, and draws them as one is chosen', async function () {
+    const session = scoringSession(gameFixture)
+    const scrolled: Array<number | undefined> = []
+    await open({
+      state: { ...initialScoringState(session), phase: 'awaitingBatter' },
+      onDraftChange: ({ scrollOffsets }) => {
+        scrolled.push(scrollOffsets?.away)
+      }
+    })
+    /** What each card was last drawn with: another object at each drawing. */
+    const drawnWith = (): unknown[] =>
+      [...document.querySelectorAll('[aria-label^="Next batter "]')].map(
+        card =>
+          Object.entries(card).find(([key]) =>
+            key.startsWith('__reactProps$')
+          )![1]
+      )
+    const before = drawnWith()
+    expect(before.length).greaterThan(1)
+    const list = byId('Edit roster players')
+    for (const top of [40, 80]) {
+      await act(async () => {
+        list.scrollTop = top
+        list.dispatchEvent(new window.Event('scroll'))
+      })
+      await settle(150)
+    }
+    expect(scrolled.at(-1)).equals(80)
+    const after = drawnWith()
+    expect(after).has.length(before.length)
+    after.forEach((props, at) => {
+      expect(props === before[at], `card ${at} as it was`).equals(true)
+    })
+    const [, second] = document.querySelectorAll<HTMLElement>(
+      '[aria-label^="Next batter "]'
+    )
+    await act(async () => {
+      second.click()
+    })
+    expect(drawnWith()[1]).not.equals(after[1])
+  })
+
   it('tells one height from another only where it is laid out otherwise', function () {
     expect(sameRosterRoom(700, 520)).equals(true)
     expect(sameRosterRoom(440, 439)).equals(false)

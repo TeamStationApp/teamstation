@@ -625,6 +625,12 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
         if (!moved.current && props.disabled !== true) props.onTap?.()
         moved.current = false
       }}
+      onBlur={event => {
+        // Left, the card is no longer held: the keys that would drop it or
+        // put it back no longer reach it. Its own buttons are still the card.
+        if (!event.currentTarget.contains(event.relatedTarget))
+          setGrab(undefined)
+      }}
       onKeyUp={event => {
         // React Native Web's Modal also dismisses on keyup, after our keydown.
         if (event.key !== 'Escape' || !cancelledGrabEscape.current) return

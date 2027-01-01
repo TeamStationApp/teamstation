@@ -10,6 +10,7 @@ import { scoringSession } from '../../test/scoringSession'
 import { onSteadyClock } from '../../test/steadyClock'
 import { fittedTextScale } from '../components/fittedText'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { sideChangedSince } from './currentSetup'
 import { gameFixture } from './isUnscoredGame.test'
 import { lineupQrFixture4 } from './lineupQr.fixtures'
 import { encodeLineupQr } from './lineupQrCodec'
@@ -19,6 +20,7 @@ import {
   ROSTER_MODE_LABELS,
   rosterBandGap,
   RosterEditor,
+  type RosterEditorDraft,
   rosterFooterDrop,
   rosterFooterSizes,
   rosterModes,
@@ -1119,6 +1121,77 @@ describe('roster screen Share Lineup', function () {
       state.session.liveData.boxscore.teams.away.battingOrder
     )
   })
+
+  for (const end of ['lands', 'fails', 'is cancelled'] as const)
+    it(`keeps a team still being scanned as the scan found it once its sheet is closed, until the scan ${end}`, async function () {
+      let answer: () => void = () => undefined
+      const until = new Promise<void>(resolve => {
+        answer = resolve
+      })
+      let edit: RosterEditorDraft | undefined
+      const editor = (state: ReturnType<typeof fresh>): React.ReactElement => (
+        <RosterEditor
+          state={state}
+          lineupScanner={scanner}
+          onCreateGuest={async (side, player) => {
+            await until
+            if (end === 'fails') throw new Error('Temporary connection loss')
+            return await createGuest(side, player)
+          }}
+          onDraftChange={next => {
+            edit = next
+          }}
+          onSave={() => undefined}
+        />
+      )
+      const state = fresh()
+      await render(editor(state))
+      // His change is to the home team; the scan is of the visitors.
+      await click('Lineup')
+      await click('Home Team')
+      await click(
+        host
+          .querySelector('[aria-label^="Remove "]')!
+          .getAttribute('aria-label')!
+      )
+      await click('Away Team')
+      await openShare()
+      await tap('Scan QR code to import lineup')
+      await act(async () => {
+        camera.props!.onCode(lineupQrFixture4.text)
+      })
+      await tap('Cancel')
+      await pass(400)
+      // Another device saves the visitors meanwhile.
+      const session = copyState(state.session)
+      const visitors = (from: ScoringSessionState): number[] =>
+        from.liveData.boxscore.teams.away.battingOrder
+      const was = visitors(state.session)
+      const theirs = visitors(session).reverse()
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>{editor({ ...state, session })}</ThemeProvider>
+        )
+      })
+      await pass(400)
+      expect(visitors(edit!.base!)).deep.equals(was)
+      expect(visitors(edit!.draft)).deep.equals(was)
+      if (end === 'is cancelled') await click('Cancel')
+      else {
+        await act(async () => {
+          answer()
+        })
+        await pass(400)
+      }
+      expect(host.textContent!.includes('Imported')).equals(end === 'lands')
+      // What warns him that saving the scan replaces their change.
+      expect(sideChangedSince(edit!.base!, session, 'away')).equals(
+        end === 'lands'
+      )
+      if (end !== 'lands') expect(visitors(edit!.draft)).deep.equals(theirs)
+      answer()
+      await pass(50)
+    })
 
   it('puts a dense Defense tab’s problem on a line of its own above the footer bar', async function () {
     const state = fresh()
