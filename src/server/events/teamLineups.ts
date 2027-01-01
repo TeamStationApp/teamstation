@@ -179,7 +179,7 @@ export async function namedLineups(
 
 /** A digest in place of what it is of: a change shows, and not what changed. */
 const digested = (text: string | null): string | null =>
-  text && createHash('sha256').update(text).digest('hex')
+  text == null ? null : createHash('sha256').update(text).digest('hex')
 
 /**
  * The digest a game keeps of its lineups, as `lineupsAnswer` gives it, without

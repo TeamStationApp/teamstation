@@ -96,7 +96,10 @@ describe('whose lineup another device changed, as it was heard', function () {
     const now = lineups(swapped('home'))
     const unknown = [undefined, undefined]
     expect(said(undefined, now)).deep.equals(unknown)
-    expect(said(lineups(game()), { digest: 'd' } as never)).deep.equals(unknown)
+    const named: Partial<RosterLineups> = lineups(swapped('home'))
+    delete named.away
+    delete named.home
+    expect(said(lineups(game()), named as RosterLineups)).deep.equals(unknown)
     expect(said(lineups(game()), lineups(null))).deep.equals(unknown)
     const other = lineups(game(), { unshown: 'other' })
     expect(said(lineups(game()), other)).deep.equals(unknown)

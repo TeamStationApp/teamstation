@@ -17,6 +17,7 @@ import type { PlanCell } from '../../common/gamePlan'
 import type { GameChangeData, GameSocketEvent } from '../../common/gameSocket'
 import { cleanAction, type ScoringAction } from '../../common/scoring/actions'
 import {} from '../../common/scoring/gumbo'
+import { readLineups } from '../../common/scoring/lineupHistory'
 import { overrideOf } from '../../common/scoring/rules'
 import {
   sameScoringMutation,
@@ -31,7 +32,6 @@ import {
 } from '../../common/scoring/session'
 import { appearedIn, reconcileRoster } from '../../common/scoring/startingSetup'
 import { setupOf, type Side } from '../../common/scoring/state'
-import { readLineups } from '../../common/scoring/lineupHistory'
 import {
   namesIn,
   withNames,

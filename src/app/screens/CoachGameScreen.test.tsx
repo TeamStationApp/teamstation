@@ -3653,6 +3653,24 @@ describe('another device’s lineups under a coach’s staged change', function 
       expect(await savedOn(held)).equals(warns ? 'first' : 'theirs')
     })
 
+  it('still warns when a change no lineup shows, to the opponent, comes alone', async function () {
+    const { held, tell } = await open(
+      frame('first', {
+        away: { order: OWLS, unshown: null },
+        home: { order: HAWKS, unshown: null }
+      })
+    )
+    await stageLast()
+    await tell(
+      frame('theirs', {
+        away: { order: OWLS, unshown: 'u' },
+        home: { order: HAWKS, unshown: null }
+      })
+    )
+    expect(warned()).equals(true)
+    expect(await savedOn(held)).equals('first')
+  })
+
   it('leaves players out of a side without copying the plays', function () {
     const game = createDevelopmentSession(
       gameFixture,

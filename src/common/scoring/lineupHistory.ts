@@ -785,7 +785,7 @@ function unshownOf(
 ): string | null {
   const { players, teams } = state.gameData
   const key = (person: LineupPerson | null): unknown =>
-    person && [person.gumboId ?? person.name, person.jersey]
+    person == null ? null : [person.gumboId ?? person.name, person.jersey]
   const isHis = ({ gumboId }: LineupPerson): boolean =>
     gumboId != null && players[gumboId]?.teamId === teams[side].id
   const listed = (
