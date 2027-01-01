@@ -85474,6 +85474,80 @@
       "file": "e2e/tests/scoring/practice/ipad.e2e.ts"
     },
     {
+      "id": "scoring/practice/markers-in-place#desktop-width",
+      "title": "As a practice game opens, every empty position’s marker stands in its place from the first frame that draws it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/field/FieldScene.tsx",
+        "src/app/field/FieldCanvas.tsx",
+        "src/app/field/fieldNameplates.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/practice/markers-in-place",
+      "file": "e2e/tests/scoring/practice/markers-in-place.e2e.ts"
+    },
+    {
+      "id": "scoring/practice/markers-in-place#phone-width",
+      "title": "As a practice game opens, every empty position’s marker stands in its place from the first frame that draws it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/field/FieldScene.tsx",
+        "src/app/field/FieldCanvas.tsx",
+        "src/app/field/fieldNameplates.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "league-pair"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/practice/markers-in-place",
+      "file": "e2e/tests/scoring/practice/markers-in-place.e2e.ts"
+    },
+    {
       "id": "scoring/practice/member-team#pick-and-change",
       "title": "A practice game with a real team changes its copy only, and every sheet and menu eases",
       "kind": "e2e",

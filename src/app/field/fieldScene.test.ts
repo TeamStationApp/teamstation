@@ -1,20 +1,24 @@
+import { useThree } from '@react-three/fiber'
 import { create } from '@react-three/test-renderer'
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useLayoutEffect } from 'react'
 import { type Camera, PerspectiveCamera, Ray, Vector2, Vector3 } from 'three'
 
 import type { BallArcState } from './ballArcModel'
 import { projectBases } from './baseProjection'
+import { SCORING_BOTTOM_EXTENSION, SCORING_CAMERA } from './cameraModel'
 import { fieldingLocation } from './fieldingLocation'
 import { BASES, createPlayers, TAG_RADIUS } from './fieldModel'
 import { FieldScene, whenDrawn } from './FieldScene'
 import type { BaseProjection, FieldPlacement } from './fieldTypes'
 import {
   figureKeys,
+  type NameplatePlacement,
   nameplateSize,
   projectPlayerLabel
 } from './playerPresentation'
+import { type ScoringFrame, scoringFrame } from './scoringFrame'
 import { TERRAIN } from './terrain'
 
 describe('where the field says the catcher is', function () {
@@ -998,5 +1002,151 @@ describe('the key a player’s figure is drawn under', function () {
         as('e', 'runner', '1B')
       ])
     ).deep.equals(['defense:P', 'defense:C', 'c', 'd', 'e'])
+  })
+})
+
+describe('the first frame drawn after the scene changes', function () {
+  const markers = createPlayers()
+    .filter(player => player.team === 'defense')
+    .map(player => ({
+      ...player,
+      id: `empty-${player.id}`,
+      displayName: player.id,
+      name: `Assign ${player.id}`,
+      jersey: '',
+      emptyPosition: true
+    }))
+  const framed = (width: number, height: number): ScoringFrame =>
+    scoringFrame({
+      width,
+      height,
+      insets: { top: 0, bottom: 0, left: 0, right: 0 },
+      platform: 'web'
+    })
+  const phone = framed(402, 874).camera
+
+  /** What a marker's place is judged by. */
+  const placed = (plates: NameplatePlacement[]): object[] =>
+    plates.map(({ id, x, y, fitted, opacity, leaving }) => ({
+      id,
+      x: Math.round(x * 100) / 100,
+      y: Math.round(y * 100) / 100,
+      fitted,
+      opacity: opacity ?? 1,
+      leaving: leaving === true
+    }))
+
+  /**
+   * Draws a frame from its own layout effect, in the commit that mounted the
+   * scene or brought it a new size or zoom: after the scene's layout effects
+   * and before its passive ones, as a browser may.
+   */
+  function FrameInCommit(props: {
+    zoom: number
+    frame: ScoringFrame['camera']
+    onPlates: (plates: NameplatePlacement[]) => void
+  }): React.ReactElement {
+    const advance = useThree(state => state.advance)
+    const size = useThree(state => state.size)
+    useLayoutEffect(() => {
+      advance(0)
+    }, [advance, size.width, size.height, props.zoom])
+    return React.createElement(FieldScene, {
+      ...SCORING_CAMERA,
+      players: markers,
+      selected: '',
+      onSelect: () => undefined,
+      view: 'home',
+      zoom: props.zoom,
+      bottomExtension: SCORING_BOTTOM_EXTENSION,
+      frame: props.frame,
+      onNameplates: props.onPlates
+    })
+  }
+
+  for (const [window, frame, width, height] of [
+    ['phone', phone, 402, 874],
+    ['desktop', framed(1280, 860).camera, 920, 860]
+  ] as const)
+    it(`is drawn through the fitted camera in a ${window} window`, async function () {
+      const reports: NameplatePlacement[][] = []
+      const renderer = await create(
+        React.createElement(FrameInCommit, {
+          zoom: SCORING_CAMERA.zoom,
+          frame,
+          onPlates: plates => reports.push(plates)
+        }),
+        { width, height }
+      )
+      try {
+        expect(reports).length(1)
+        await renderer.advanceFrames(3, 1 / 60)
+        const first = placed(reports[0])
+        expect(first).length(9)
+        expect(first).deep.equals(placed(reports.at(-1)!))
+        for (const plate of first)
+          expect(plate).deep.include({ opacity: 1, leaving: false })
+      } finally {
+        await renderer.unmount()
+      }
+    })
+
+  it('is drawn with a new zoom’s fit', async function () {
+    const reports: NameplatePlacement[][] = []
+    const at = (zoom: number): React.ReactElement =>
+      React.createElement(FrameInCommit, {
+        zoom,
+        frame: phone,
+        onPlates: plates => reports.push(plates)
+      })
+    const renderer = await create(at(1.25), { width: 402, height: 874 })
+    try {
+      await renderer.advanceFrames(3, 1 / 60)
+      const before = placed(reports.at(-1)!)
+      reports.length = 0
+      await renderer.update(at(0.9))
+      expect(reports).length(1)
+      await renderer.advanceFrames(3, 1 / 60)
+      expect(placed(reports[0])).deep.equals(placed(reports.at(-1)!))
+      expect(placed(reports[0])).not.deep.equals(before)
+    } finally {
+      await renderer.unmount()
+    }
+  })
+
+  it('is drawn with a new size’s fit', async function () {
+    const reports: NameplatePlacement[][] = []
+    let resize: ((width: number, height: number) => void) | undefined
+    const renderer = await create(
+      React.createElement(FrameInCommit, {
+        zoom: SCORING_CAMERA.zoom,
+        frame: phone,
+        onPlates: plates => reports.push(plates)
+      }),
+      {
+        width: 402,
+        height: 874,
+        onCreated: state => {
+          resize = (width, height) => {
+            state.setSize(width, height)
+          }
+        }
+      }
+    )
+    try {
+      await renderer.advanceFrames(3, 1 / 60)
+      const before = placed(reports.at(-1)!)
+      reports.length = 0
+      await act(async () => {
+        resize?.(440, 956)
+      })
+      expect(reports.length).greaterThan(0)
+      const first = placed(reports[0])
+      await renderer.advanceFrames(3, 1 / 60)
+      expect(first).deep.equals(placed(reports.at(-1)!))
+      expect(first).not.deep.equals(before)
+    } finally {
+      await renderer.unmount()
+    }
   })
 })
