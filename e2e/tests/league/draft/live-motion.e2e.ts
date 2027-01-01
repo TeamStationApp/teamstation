@@ -280,6 +280,9 @@ function straight(
   }
 }
 
+/** A wide window low enough for its page to end well below what is looked at. */
+const LOW_WIDE = { ...WIDE, height: 600 }
+
 /** How far what a change leaves in place may be from it in a frame, in px. */
 const MOST_OFF = 1
 /**
@@ -2645,11 +2648,10 @@ export default defineHarness({
     'top-edge-1440': topEdge(WIDE),
     'place-kept-320': placeKept(SMALLEST),
     'place-kept-390': placeKept(NARROW),
-    'place-kept-1440': placeKept(WIDE),
+    'place-kept-1440': placeKept(LOW_WIDE),
     'history-kept-320': historyKept(SMALLEST),
     'history-kept-390': historyKept(NARROW),
-    // Low enough a window for a page this wide to scroll the pool past its edge.
-    'history-kept-1440': historyKept({ ...WIDE, height: 600 }),
+    'history-kept-1440': historyKept(LOW_WIDE),
     'rows-kept-320': rowsKept(SMALLEST),
     'rows-kept-390': rowsKept(NARROW),
     'rows-kept-1440': rowsKept(WIDE),
