@@ -83,7 +83,7 @@ function page(
     },
     evalBrowserScript: async ({ script }: { script: string }) =>
       script.includes('innerWidth')
-        ? { data: JSON.stringify([sizeOf('width'), sizeOf('height')]) }
+        ? { data: JSON.stringify([read.width, read.height]) }
         : {
             data: JSON.stringify(
               options.ignores?.(
@@ -95,9 +95,6 @@ function page(
           },
     screenshot: async () => (options.shot ?? (() => picture(780, 1688)))()
   }
-  // `resizePage` reads the size back itself; the faults here are the steps' own to find.
-  const sizeOf = (side: 'width' | 'height'): unknown =>
-    (sent.filter(value => (value as Json).width != null).at(-1) as Json)?.[side]
   const ui = {
     surface: 'web-touch',
     deadline: AbortSignal.timeout(60_000),
@@ -178,6 +175,7 @@ describe('conversationWeb: a browser page through Mason', function () {
 
     for (const [what, wrong] of Object.entries({
       width: { width: 561 },
+      height: { height: 701 },
       'pixel scale': { dpr: 1 },
       pointer: { coarse: false },
       zoom: { scale: 0.7 }
@@ -192,9 +190,21 @@ describe('conversationWeb: a browser page through Mason', function () {
         expect(error.message).contains(
           'Actual resized viewport/pointer/pixel scale differs'
         )
+        expect(error).not.instanceOf(BlockedError)
         expect(ui.steps.at(-1)?.outcome).equals('failed')
+        expect(ui.steps.at(-1)?.actual).deep.includes(wrong)
         expect(frames).deep.equals([])
       })
+
+    it('is Blocked in a browser without the step', async function () {
+      const { steps, ui } = page({
+        takes: () => {
+          throw new BlockedError('mason-gap:browser-resize: no such step')
+        }
+      })
+      expect(await failure(steps.resize(390, 600))).instanceOf(BlockedError)
+      expect(ui.steps).deep.equals([])
+    })
 
     it('passes on a read that failed', async function () {
       const { steps } = page({

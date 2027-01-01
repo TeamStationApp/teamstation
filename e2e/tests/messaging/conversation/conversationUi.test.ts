@@ -6,6 +6,7 @@ import { expect } from 'chai'
 import { after, describe, it } from 'mocha'
 
 import { APP_STARTED_BY_LINK } from '../../../../src/test/chat2Ui'
+import { BlockedError } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
 import type { Chat2Fixture } from '../../../fixtures/chat2Fixture'
 import type { AndroidCaptureIme } from '../../../rigs/chat2Maestro'
@@ -200,7 +201,10 @@ describe('conversationUi: the page of a Mason browser', function () {
       },
       evalBrowserScript: async ({ script }: { script: string }) => ({
         data: script.startsWith('return JSON.stringify([innerWidth')
-          ? JSON.stringify([frame.width, frame.height])
+          ? JSON.stringify([
+              wrong.width ?? frame.width,
+              wrong.height ?? frame.height
+            ])
           : JSON.stringify({
               width: frame.width,
               height: frame.height,
@@ -261,11 +265,17 @@ describe('conversationUi: the page of a Mason browser', function () {
       expect(ui.metrics()).deep.equals({ width, height: 600, coarse, dpr: 2 })
     })
 
-  for (const wrong of [{ width: 561 }, { dpr: 1 }, { coarse: false }])
+  for (const wrong of [
+    { width: 561 },
+    { height: 701 },
+    { dpr: 1 },
+    { coarse: false }
+  ])
     it(`fails a page that reads ${JSON.stringify(wrong)}`, async function () {
       const error = await openPage('web-touch', wrong).catch(
         (caught: unknown) => caught
       )
       expect(String(error)).contains('differs from requested surface')
+      expect(error).not.instanceOf(BlockedError)
     })
 })

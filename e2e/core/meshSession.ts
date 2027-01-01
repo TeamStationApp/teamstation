@@ -381,6 +381,13 @@ function resizeGap(why: string): string {
 }
 
 /**
+ * The Blocked reason of a page that answered a size other than the one
+ * `resizePage` gave it, apart from a browser without the step: a check of the
+ * page's own size takes this one as its failure.
+ */
+export class PageSizeKept extends BlockedError {}
+
+/**
  * Sizes a Mason browser's page through Mason's `setViewport`, which returns
  * once the page has the size: its layout, points, screenshots and media
  * queries follow. What `setDeviceEmulation` set (touch, zone, motion) stays,
@@ -438,7 +445,7 @@ export async function resizePage(
           ? await viewportOf(m, keptReadMs).catch(() => undefined)
           : undefined
         if (now == null || sameSize(now, size)) throw brokenResize(error)
-        throw new BlockedError(resizeGap(said))
+        throw new PageSizeKept(resizeGap(said))
       }
       await pause()
     }
@@ -447,7 +454,7 @@ export async function resizePage(
     throw brokenResize(error)
   })
   if (drawn != null && !sameSize(drawn, size)) {
-    throw new BlockedError(
+    throw new PageSizeKept(
       resizeGap(
         `asked ${size.width}x${size.height}, the page is ${drawn.width}x${drawn.height}`
       )

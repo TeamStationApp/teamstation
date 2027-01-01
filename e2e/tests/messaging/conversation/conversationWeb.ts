@@ -10,7 +10,11 @@ import { writeFileSync } from 'node:fs'
 import type { Chat2UI } from '../../../../src/test/chat2Ui'
 import type { MaestroDevice } from '../../../core/maestro'
 import { INIT_SCRIPT_GAP } from '../../../core/masonGap'
-import { emulateMedia, resizePage } from '../../../core/meshSession'
+import {
+  emulateMedia,
+  PageSizeKept,
+  resizePage
+} from '../../../core/meshSession'
 import { type NetworkLog, sentAmong } from '../../../core/networkLog'
 import { BlockedError } from '../../../core/result'
 import { digest } from '../../../fixtures/chat2Fixture'
@@ -60,17 +64,26 @@ function isFrame(read: Json, frame: WebFrame): boolean {
   )
 }
 
-/** Gives the page `frame`'s size and pixel scale; a touch frame is laid out as a phone's. Touch itself is `ctx.browser`'s. */
+/**
+ * Gives the page `frame`'s size and pixel scale; a touch frame is laid out as
+ * a phone's. Touch itself is `ctx.browser`'s. A page that keeps another size,
+ * as one whose content is wider than a phone may, is left for the caller's
+ * own read to fail: that is the app's fault, not a missing step.
+ */
 export async function framePage(
   m: MaestroDevice,
   frame: WebFrame
 ): Promise<void> {
-  await resizePage(m, {
-    width: frame.width,
-    height: frame.height,
-    deviceScaleFactor: frame.dpr,
-    mobile: frame.coarse
-  })
+  try {
+    await resizePage(m, {
+      width: frame.width,
+      height: frame.height,
+      deviceScaleFactor: frame.dpr,
+      mobile: frame.coarse
+    })
+  } catch (error) {
+    if (!(error instanceof PageSizeKept)) throw error
+  }
 }
 
 type Log = Pick<NetworkLog, 'mark' | 'exchanges'>
