@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import {
   type LayoutChangeEvent,
   Platform,
@@ -8,12 +15,16 @@ import {
   View
 } from 'react-native'
 import Animated, {
+  type BaseAnimationBuilder,
+  cancelAnimation,
+  scrollTo as scrollOnUI,
   useAnimatedReaction,
+  useAnimatedRef,
   useAnimatedStyle,
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
-import { scheduleOnRN } from 'react-native-worklets'
+import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 
 import { Reveal, useLeaving } from '../components/Reveal'
 import { useMotionPreference } from '../components/useMotionPreference'
@@ -22,7 +33,7 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import type { ChatFileOps } from './AttachmentView'
 import type { StagedFile } from './chatFileTypes'
 import { ChatMediaTile } from './ChatMediaTile'
-import { eased, useSlide } from './chatMotion'
+import { eased, SLIDE, SlideAlong, useSlide } from './chatMotion'
 import { ChatSlide } from './ChatSlide'
 import { isFinePointer } from './chatWebInteractions'
 import { mediaTileSide } from './mediaTileLayout'
@@ -67,8 +78,9 @@ const MOVED_MS = 300
 /**
  * Where an overflowing tray is scrolled to. A tile that comes brings the end
  * into sight. As one goes there, the content keeps its width until the offset
- * has eased back to where the shorter content ends. With Reduce Motion on, the
- * tiles fade out where they are and in at their new place.
+ * has eased back to where the shorter content ends, in step with the tiles that
+ * slide over. With Reduce Motion on, the tiles fade out where they are and in
+ * at their new place.
  */
 function useTrayScroll(tray: {
   /** Its tiles, and whether the add tile is one of them. */
@@ -76,8 +88,14 @@ function useTrayScroll(tray: {
   adds: boolean
   side: number
   gap: number
+  /** What its tiles slide over by. */
+  slide: BaseAnimationBuilder | undefined
 }): {
-  props: React.ComponentProps<typeof ScrollView>
+  props: React.ComponentProps<typeof ScrollView> & {
+    ref: React.Ref<React.ComponentRef<typeof ScrollView>>
+  }
+  /** The `layout` of its tiles. */
+  slide: BaseAnimationBuilder | undefined
   /** For the view that is as wide as there is room. */
   handleRoom: (event: LayoutChangeEvent) => void
   /** How wide the tiles are, those on their way out included. */
@@ -89,7 +107,7 @@ function useTrayScroll(tray: {
 } {
   const { keys, adds, side, gap } = tray
   const reduced = useMotionPreference(true)
-  const list = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const list = useRef<React.ComponentRef<typeof ScrollView> | null>(null)
   const at = useRef({ offset: 0, room: 0 })
   const count = keys.length + (adds ? 1 : 0)
   const width = Math.max(0, count * (side + gap) - gap)
@@ -114,7 +132,18 @@ function useTrayScroll(tray: {
       clearTimeout(timer)
     }
   }, [wider, was])
-  const ease = useEasedScroll(list, at)
+  const { ease, along, attach, stop } = useEasedScroll(list, at)
+  // A phone's scroll begins with the tiles' slide, on the UI thread: it is
+  // told where to before they are laid out.
+  const rides = Platform.OS !== 'web' && !reduced
+  const laid = useRef(width)
+  useInsertionEffect(() => {
+    const before = laid.current
+    laid.current = width
+    const { offset, room } = at.current
+    if (rides && width < before && room > 0 && offset + room > width + 0.5)
+      along.to(offset, Math.max(0, width - room))
+  }, [width, rides, along])
   const seen = useSharedValue(1)
   const style = useAnimatedStyle(() => ({ opacity: seen.value }))
   const place = useCallback(
@@ -127,6 +156,10 @@ function useTrayScroll(tray: {
   )
   const scrollTo = useCallback(
     (x: number): void => {
+      if (rides) {
+        list.current?.scrollTo({ x, animated: true })
+        return
+      }
       if (!reduced) {
         ease(x)
         return
@@ -135,7 +168,7 @@ function useTrayScroll(tray: {
         if (done === true) scheduleOnRN(place, x)
       })
     },
-    [reduced, ease, seen, place]
+    [rides, reduced, ease, seen, place]
   )
   const last = useRef({ keys, width })
   const ends = useRef(false)
@@ -148,10 +181,15 @@ function useTrayScroll(tray: {
     if (came && before.keys.length > 0) {
       if (room <= 0 || width <= room) return
       // A phone may only be told of the content's new width after this.
-      ends.current = Platform.OS !== 'web' && !reduced
+      ends.current = rides
+      stop()
       scrollTo(width - room)
-    } else if (offset + room > width + 0.5) scrollTo(Math.max(0, width - room))
-  }, [keys, width, reduced, scrollTo])
+    } else if (offset + room > width + 0.5) {
+      // For tiles that go with nothing after them to slide.
+      if (rides) along.anyway()
+      else scrollTo(Math.max(0, width - room))
+    }
+  }, [keys, width, rides, along, stop, scrollTo])
   useEffect(() => {
     if (held == null) return
     const timer = setTimeout(() => {
@@ -163,13 +201,14 @@ function useTrayScroll(tray: {
   }, [held])
   return {
     held,
+    slide: tray.slide === SLIDE ? along.slide : tray.slide,
     filled: Math.max(width, was),
     style,
     handleRoom: event => {
       at.current.room = event.nativeEvent.layout.width
     },
     props: {
-      ref: list,
+      ref: attach,
       onContentSizeChange: () => {
         if (!ends.current) return
         ends.current = false
@@ -178,6 +217,7 @@ function useTrayScroll(tray: {
       scrollEventThrottle: 16,
       onScrollBeginDrag: () => {
         ends.current = false
+        stop()
       },
       onScroll: event => {
         const { x } = event.nativeEvent.contentOffset
@@ -189,15 +229,36 @@ function useTrayScroll(tray: {
   }
 }
 
+/** A phone's scroll that begins as the tiles of its row slide over. */
+interface ScrollAlong {
+  /** The `layout` of the tiles. */
+  slide: BaseAnimationBuilder
+  /** Where the next slide takes the row, and where from. */
+  to: (from: number, x: number) => void
+  /** Begins it soon even if no tile slides. */
+  anyway: () => void
+}
+
 /**
- * Scrolls a row to a place, at the pace of the tiles that slide in it. The
- * phones ease a scroll themselves; a browser may be set to jump.
+ * Scrolls a row to a place, at the pace of the tiles that slide in it: a
+ * phone from its UI thread, a browser, which may be set to jump, step by step.
  */
 function useEasedScroll(
   list: React.RefObject<React.ComponentRef<typeof ScrollView> | null>,
   at: React.RefObject<{ offset: number }>
-): (x: number) => void {
+): {
+  ease: (x: number) => void
+  along: ScrollAlong
+  /** The row's `ref`. */
+  attach: (node: React.ComponentRef<typeof ScrollView> | null) => void
+  stop: () => void
+} {
   const offset = useSharedValue(0)
+  /** Whether a phone's scroll is on its way. */
+  const going = useSharedValue(false)
+  const next = useSharedValue<{ from: number; x: number } | null>(null)
+  // The same list, as the UI thread scrolls it.
+  const drawn = useAnimatedRef<typeof ScrollView>()
   const easing = useRef(false)
   const step = useCallback(
     (x: number): void => {
@@ -208,26 +269,61 @@ function useEasedScroll(
   const done = useCallback((): void => {
     easing.current = false
   }, [])
+  const phone = Platform.OS !== 'web'
   useAnimatedReaction(
     () => offset.value,
     (x, before) => {
-      if (before != null && x !== before) scheduleOnRN(step, x)
+      if (before == null || x === before) return
+      if (phone) scrollOnUI(drawn, x, 0, false)
+      else scheduleOnRN(step, x)
     }
   )
-  return useCallback(
-    x => {
-      if (Platform.OS !== 'web') {
-        list.current?.scrollTo({ x, animated: true })
-        return
-      }
-      easing.current = true
-      offset.value = at.current.offset
-      offset.value = withTiming(x, eased(220), finished => {
-        if (finished === true) scheduleOnRN(done)
+  return useMemo(() => {
+    const begin = (): void => {
+      'worklet'
+      // The first tile to slide begins it for all.
+      const told = next.value
+      if (told == null) return
+      next.value = null
+      if (!going.value) offset.value = told.from
+      offset.value = withTiming(told.x, eased(220), finished => {
+        if (finished === true) going.value = false
       })
-    },
-    [list, at, offset, done]
-  )
+      going.value = true
+    }
+    return {
+      ease: x => {
+        easing.current = true
+        offset.value = at.current.offset
+        offset.value = withTiming(x, eased(220), finished => {
+          if (finished === true) scheduleOnRN(done)
+        })
+      },
+      along: {
+        slide: new SlideAlong(begin),
+        to: (from, x) => {
+          next.value = { from, x }
+        },
+        anyway: () => {
+          scheduleOnUI(() => {
+            'worklet'
+            requestAnimationFrame(() => {
+              requestAnimationFrame(begin)
+            })
+          })
+        }
+      },
+      attach: node => {
+        list.current = node
+        if (node != null) drawn(node)
+      },
+      stop: () => {
+        next.value = null
+        cancelAnimation(offset)
+        going.value = false
+      }
+    }
+  }, [list, at, offset, going, next, drawn, done])
 }
 
 export interface AttachmentTrayProps {
@@ -265,14 +361,15 @@ export function AttachmentTray(props: AttachmentTrayProps): React.ReactElement {
   const names = items.map(keyOf).join(' ')
   const keys = useMemo(() => (names === '' ? [] : names.split(' ')), [names])
   const tiles = useLeaving(items, keyOf)
-  const slide = useSlide(`${names} ${String(adds)}`)
   const row = useRef<HostView>(null)
   const scroll = useTrayScroll({
     keys,
     adds,
     side,
-    gap: theme.rem(theme.spaceSmRem)
+    gap: theme.rem(theme.spaceSmRem),
+    slide: useSlide(`${names} ${String(adds)}`)
   })
+  const { slide } = scroll
   // Tiles that come with their tray come as part of it, and a restored
   // draft's stand at once.
   const stood = useRef(false)

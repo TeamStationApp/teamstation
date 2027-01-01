@@ -97,6 +97,20 @@ describe('the tray of a draft', () => {
     })
     return asked
   }
+  /** The `layout` a view around this node is given. */
+  function slideOf(node: HTMLElement): {
+    build: () => (values: object) => { animations: object }
+  } {
+    interface Fiber {
+      memoizedProps: Record<string, unknown> | null
+      return: Fiber | null
+    }
+    const key = Object.keys(node).find(name => name.startsWith('__reactFiber'))!
+    let fiber: Fiber | null = (node as unknown as Record<string, Fiber>)[key]
+    while (fiber != null && fiber.memoizedProps?.layout == null)
+      fiber = fiber.return
+    return fiber!.memoizedProps!.layout as ReturnType<typeof slideOf>
+  }
   async function wide(node: HTMLElement, width: number): Promise<void> {
     await act(async () => {
       ;(
@@ -352,6 +366,47 @@ describe('the tray of a draft', () => {
     await scrolledTo(544 - 358)
     expect(content.style.minWidth).equals('')
   })
+
+  for (const os of ['android', 'ios'] as const)
+    it(`eases the end back in step with the tiles that slide over, on ${os}`, async () => {
+      platform(os)
+      const asked = watchTray()
+      const files = ['a', 'b', 'c', 'd'].map((name, at) =>
+        staged(`${name}.pdf`, `${at}:0`)
+      )
+      const tray = (): HTMLElement => get('chat-attachment-tray')
+      const content = (): string =>
+        (tray().firstElementChild as HTMLElement).style.minWidth
+      await render(<Drafting attachments={files} />)
+      await wide(get('chat-attachment-room'), 358)
+      await scrolledTo(682 - 358)
+      asked.length = 0
+      await render(<Drafting attachments={files.slice(0, 3)} />)
+      expect(asked, 'nothing before the tiles are laid out').deep.equals([])
+      expect(content()).equals('682px')
+      // The phone begins each tile's slide itself: the add tile's, then as a
+      // tile's that stands.
+      const slide = slideOf(get('chat-add-tile')).build()
+      const box = { OriginX: 0, OriginY: 0, Width: 130, Height: 130 }
+      const places = Object.fromEntries(
+        ['current', 'target'].flatMap(when =>
+          Object.entries(box).map(([name, at]) => [when + name, at])
+        )
+      )
+      await act(async () => {
+        expect(Object.keys(slide(places).animations)).contains('originX')
+        slide(places)
+      })
+      await watch(() => undefined, 350)
+      expect(asked.length, 'a step a frame').greaterThan(3)
+      expect(asked).deep.equals([...asked].sort((a, b) => b - a))
+      expect(asked.at(-1)).equals(544 - 358)
+      const steps = asked.length
+      await scrolledTo(544 - 358)
+      expect(content()).equals('')
+      await watch(() => undefined, 100)
+      expect(asked, 'once').lengthOf(steps)
+    })
 
   it('does not scroll for a removal that leaves the tray filled', async () => {
     const asked = watchTray()
