@@ -1,7 +1,8 @@
 import type { Emulation } from '../../core/browserCdp'
 import { type ConsoleEntry, parseConsoleLogs } from '../../core/invariants'
+import { masonGap } from '../../core/masonGap'
 import type { MasonPage } from '../../core/masonPage'
-import { emulationGap, observesNetwork } from '../../core/meshSession'
+import { observesNetwork } from '../../core/meshSession'
 import { sentAmong } from '../../core/networkLog'
 import { BlockedError, HarnessError } from '../../core/result'
 import type { WebSession } from '../../core/spec'
@@ -16,9 +17,9 @@ import { scriptLiteral } from '../pageScript'
 /**
  * The scoring rigs' browser: a session, and the page they read. A row that
  * asks for nothing more reads through Mason (`session.web`), so it runs on
- * any Mason browser, a mesh browser among them. A row that asks for what
- * Mason cannot do yet (`emulationGap`: a script before the page's own) reads the puppeteer page, as before, and a mesh browser is
- * Blocked before it is leased, naming the gap.
+ * any Mason browser, a mesh browser among them. A row that asks for a script
+ * before the page's own reads the puppeteer page, as before, and is Blocked
+ * on a mesh browser, which has none.
  */
 
 /** What a row may ask of the scoring rigs' browser, on top of its window. */
@@ -142,7 +143,10 @@ const NETWORK = new Set(['on', 'off', 'waitForRequest', 'waitForResponse'])
 
 /** The members of a puppeteer page that Mason has no way to answer, and why. */
 const GAPS: Record<string, string | undefined> = {
-  evaluateOnNewDocument: emulationGap({ beforeLoad: 'a script' })
+  evaluateOnNewDocument: masonGap(
+    'browser-init-script',
+    'mason#80: a script before the page is given as the browser opens (beforeLoad)'
+  )
 }
 
 /**
@@ -304,9 +308,13 @@ export function readerPage(web: MasonPage): Page {
 /** How a session's Mason page is read; a unit test gives a page of its own. */
 export const reader = { page: readerPage }
 
+/** Whether a row asks for a script before the page's own, which these rigs put in through puppeteer. */
+const needsPuppeteer = (asked: Emulation): boolean =>
+  asked.clock != null || asked.beforeLoad != null
+
 /** What reads an open session: its Mason page, unless `asked` needs puppeteer's. */
 export function pageFor(session: WebSession, asked: Emulation = {}): Page {
-  return emulationGap(asked) == null ? reader.page(session.web) : session.page
+  return needsPuppeteer(asked) ? session.page : reader.page(session.web)
 }
 
 /** The field, driven through Mason, its scene found by whatever reads it. */
@@ -346,7 +354,7 @@ export async function openScoringBrowser(
     )
   )
   const page = pageFor(session, asked)
-  if (emulationGap(asked) != null) await installSceneProbe(page)
+  if (needsPuppeteer(asked)) await installSceneProbe(page)
   return { session, page }
 }
 

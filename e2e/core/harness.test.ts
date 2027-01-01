@@ -2379,14 +2379,6 @@ describe('the harness entry', function () {
           ['lease', 'attach', 'detach', 'release']
         ],
         [
-          'beforeLoad',
-          async ctx => {
-            await ctx.browser(SIZE, { beforeLoad: 'window.x = 1' })
-          },
-          /^mason-gap:browser-init-script: mason#80/,
-          []
-        ],
-        [
           'denied',
           async ctx => {
             const web = await ctx.browser(SIZE)
@@ -2708,35 +2700,56 @@ describe('the harness entry', function () {
       }
     })
 
-    it('U3 time zone: still refuses a clock or a script before load asked beside a zone, before any lease', async function () {
-      const cases: Array<[Record<string, unknown>, RegExp]> = [
-        [
-          { clock: '2026-06-01T17:00:00Z', timeZone: 'America/Los_Angeles' },
-          /^mason-gap:browser-init-script: mason#80: no script runs before a page \(ctx\.browser clock\)$/
-        ],
-        [
-          { beforeLoad: 'window.x = 1', timeZone: 'America/Los_Angeles' },
-          /^mason-gap:browser-init-script: mason#80: no script runs before a page \(ctx\.browser beforeLoad\)$/
-        ]
-      ]
-      for (const [emulation, reason] of cases) {
+    it('gives the attach a clock and a script before load, and refuses a Mason that ran neither', async function () {
+      for (const ran of [true, false]) {
         const calls: string[] = []
-        const name = Object.keys(emulation)[0]
+        const attached: Array<Record<string, any>> = []
+        const { evalBrowserScript, ...zone }: any = zoned(calls, 'UTC')
         const result = await runScenario(
           webSpec(async ctx => {
-            await ctx.browser(SIZE, emulation)
+            await ctx.browser(SIZE, {
+              clock: '2026-06-01T17:00:00Z',
+              beforeLoad: 'window.x = 1',
+              timeZone: 'UTC'
+            })
           }),
           'go',
           meshHandoff(),
           {
-            maestro: meshClient(calls, [], zoned(calls, 'America/Los_Angeles')),
+            maestro: meshClient(calls, attached, {
+              ...zone,
+              evalBrowserScript: async (step: { script: string }) =>
+                step.script.includes('qaInitScripts')
+                  ? { data: String(ran) }
+                  : await evalBrowserScript(step)
+            }),
             browser: meshPool(calls, ['browser-generic-1@node-m'])
           },
           deps
         )
-        expect(result.status, name).equals('blocked')
-        expect(result.reason, name).match(reason)
-        expect(calls, name).deep.equals([])
+        const { initScripts } = attached[0].extra
+        expect(initScripts.map((each: any) => each.name)).deep.equals([
+          'ran',
+          'clock',
+          'before-load'
+        ])
+        expect(initScripts[1].source).contains(
+          String(Date.parse('2026-06-01T17:00:00Z'))
+        )
+        expect(initScripts[2]).deep.equals({
+          name: 'before-load',
+          source: 'window.x = 1',
+          allFrames: true
+        })
+        expect(result.status, result.reason).equals(ran ? 'passed' : 'blocked')
+        if (!ran)
+          expect(result.reason).equals(
+            'mason-gap:browser-init-script: mason#80: this Mason ran no script before the page'
+          )
+        expect(calls.slice(-2)).deep.equals([
+          'detach browser-generic-1@node-m',
+          'release browser-generic-1@node-m'
+        ])
       }
     })
 
@@ -3187,34 +3200,6 @@ describe('the harness entry', function () {
           'detach browser-generic-1@node-m',
           'release browser-generic-1@node-m'
         ])
-      }
-    })
-
-    it('T6 touch: still refuses a clock beside touch before any lease', async function () {
-      const cases: Array<[Record<string, unknown>, RegExp]> = [
-        [
-          { clock: '2026-06-01T17:00:00Z', touch: SIZE },
-          /^mason-gap:browser-init-script: mason#80: no script runs before a page \(ctx\.browser clock\)$/
-        ]
-      ]
-      for (const [emulation, reason] of cases) {
-        const calls: string[] = []
-        const name = JSON.stringify(emulation)
-        const result = await runScenario(
-          webSpec(async ctx => {
-            await ctx.browser(SIZE, emulation)
-          }),
-          'go',
-          meshHandoff(),
-          {
-            maestro: meshClient(calls, [], touched(calls, '[1,true]')),
-            browser: meshPool(calls, ['browser-generic-1@node-m'])
-          },
-          deps
-        )
-        expect(result.status, name).equals('blocked')
-        expect(result.reason, name).match(reason)
-        expect(calls, name).deep.equals([])
       }
     })
 

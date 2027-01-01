@@ -93,7 +93,8 @@ export interface FieldOptions extends WatchOptions {
   bats?: 'switch' | 'left' | 'right'
   /**
    * A script run in the page before its own; only for a row whose
-   * assertions need it, since no Mason browser can (mason#80).
+   * assertions need it, since these rigs put it in through puppeteer, which
+   * a mesh browser has not.
    */
   beforeLoad?: string
 }
