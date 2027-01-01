@@ -257,6 +257,14 @@ export const JOIN_LATE_SEC = 0.25
  */
 export const LANDING_LATE_SEC = 0.75
 
+/**
+ * How long a joining tile already as far as its footage reaches is left to
+ * the seek it has before it is sent again all the same: twice a Pixel's
+ * slowest seek. A seek made while the viewer's network was out may never
+ * land, and the watchdog leaves a joining tile to its join.
+ */
+export const JOIN_RESEND_MS = 4000
+
 /** How far past the seekable end a tile's place may be and still count. */
 export const SEEKABLE_SLACK_SEC = 0.25
 
@@ -322,6 +330,29 @@ export function joinLeadSec(options: {
   if (seekableEndSec == null) return leadSec
   const room = seekableEndSec - SEEKABLE_SLACK_SEC - targetSec
   return Math.max(0, Math.min(leadSec, room))
+}
+
+/**
+ * Whether joining a tile again brings it closer to the moment, given how long
+ * its last join took to load (`tookSec`): that one was passed by the game and
+ * started more than `NUDGE_MAX_SEC` behind.
+ *
+ * A join starts its tile as far behind as its seek outlasts its lead. Where
+ * the footage allows no longer lead (`leadSec`, the most it does), joining
+ * again would stop the picture for a start as late as the one it has, at
+ * every look: it plays on and speed closes the gap. It is joined again once
+ * its footage gives it the lead, or when it is further out than such a start
+ * by more than speed closes.
+ */
+export function joinBrings(options: {
+  errorSec: number
+  tookSec: number
+  leadSec: number
+}): boolean {
+  const behindSec = options.tookSec - options.leadSec
+  return (
+    behindSec <= 0 || Math.abs(options.errorSec) - behindSec > NUDGE_MAX_SEC
+  )
 }
 
 export type Correction =
@@ -489,6 +520,64 @@ export function hasStalled(state: {
  */
 export function holdExpired(heldForMs: number): boolean {
   return heldForMs >= HOLD_MS
+}
+
+/**
+ * How long a camera's newest footage stands still, while the newest camera's
+ * goes on by as much, before the camera has stopped: four segments.
+ */
+export const STOPPED_MS = 16_000
+
+/** When a camera's newest footage was last seen to advance. */
+export interface FootageSeen {
+  /** That footage, on the wall. */
+  newestMs: number
+  /** The newest footage of any camera then. */
+  leadMs: number
+  /** When it was seen. */
+  atMs: number
+}
+
+/**
+ * What is kept of a camera's newest footage after another look: the look
+ * itself when the footage has advanced, or has gone back by more than a
+ * stopped camera's ever would (its place on the wall was worked out afresh).
+ */
+export function footageSeen(
+  before: FootageSeen | undefined,
+  look: FootageSeen
+): FootageSeen {
+  return before == null ||
+    look.newestMs > before.newestMs ||
+    before.newestMs - look.newestMs > STOPPED_MS
+    ? look
+    : before
+}
+
+/**
+ * Whether a live camera, though still listed live, has stopped sending: it is
+ * more than `LIVE_DELAY_SEC` behind the newest one, so it has no picture even
+ * where that one's viewers watch, and it has sent nothing new for
+ * `STOPPED_MS`. Only the first, and it is slow, on a weak uplink: moved past
+ * its footage, a viewer would never see it again, since it gains nothing on
+ * the game.
+ *
+ * It has sent nothing only while the newest camera has gone on: a viewer's
+ * own outage, or a pause that keeps a phone's players from reporting, stands
+ * them all still. One not looked at before is still sending: held back for
+ * the seconds it takes to see that it has stopped, a move can be made again,
+ * and a slow camera left behind would stay behind.
+ */
+export function hasStopped(
+  before: FootageSeen | undefined,
+  look: FootageSeen
+): boolean {
+  const seen = footageSeen(before, look)
+  return (
+    look.leadMs - look.newestMs > LIVE_DELAY_SEC * 1000 &&
+    look.atMs - seen.atMs >= STOPPED_MS &&
+    look.leadMs - seen.leadMs >= STOPPED_MS
+  )
 }
 
 /** How long a live grid waits for its slower tiles before opening without them. */

@@ -3,12 +3,16 @@
 ## Unreleased
 
 - added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
+- added: Tests: `npm run coverage.gridAlign` runs the unit tests of watching several cameras together, and fails when they reach less than 90% of the lines a branch changes there
+- changed: Test infrastructure: the basic streaming soak taps the button on top when Chrome's page has two alike, opens the game from Safari's own address bar, reads an angle's clock to tell whether it moves, and leaves the whole of a scrub in Chrome out of its search for stalls there
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
 - changed: On the Roster tab of a game's rosters, the players' cards stand as far apart as on the Lineup tab beside it, with the same margins at the sides
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
 - changed: Tests: the tests of watching several cameras together move their own clock instead of waiting on the machine's, so the longest unit test file takes seconds instead of twelve minutes
+- fixed: Watching several cameras together, every angle shows the same moment again within seconds of a drag along the bar, a skip or a jump to the live point; on an Android phone they could be left seconds apart
+- fixed: Dragging the bar of a live game past the live point stops the bar and its time there, instead of running on and jumping back when the finger lifts
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
 - fixed: In the Android app, the names on the field's nameplates draw whole, instead of losing the bottom of letters such as g and y
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit

@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import type { WallAnchor } from '../../../common/wallTimeline'
+import { LIVE_DELAY_SEC } from '../liveDelay'
 import type { AngleVideo } from '../wallClock'
 import { fromAnchors } from '../wallMapping'
 import {
@@ -9,10 +10,14 @@ import {
   endFor,
   everythingEnded,
   farSideOfHole,
+  type FootageSeen,
+  footageSeen,
   hasStalled,
+  hasStopped,
   holdExpired,
   isFinished,
   isOurSilence,
+  joinBrings,
   joinLeadSec,
   LANDING_JOIN_SEC,
   LANDING_MS,
@@ -24,6 +29,7 @@ import {
   nudgeRate,
   type Placeable,
   SEEKABLE_SLACK_SEC,
+  STOPPED_MS,
   worthCorrecting
 } from './align'
 
@@ -442,5 +448,81 @@ describe('the lead a joining tile is sent ahead by', function () {
     expect(
       joinLeadSec({ targetSec: 100, leadSec: 1.5, seekableEndSec: 99 })
     ).equals(0)
+  })
+})
+
+describe('joining again a tile its last join started late', function () {
+  it('is no help where the footage gives it no longer a lead', function () {
+    expect(joinBrings({ errorSec: 1.4, tookSec: 1.5, leadSec: 0.1 })).equals(
+      false
+    )
+    // Nor a little further out than that, a look later.
+    expect(joinBrings({ errorSec: 2.3, tookSec: 1.5, leadSec: 0.1 })).equals(
+      false
+    )
+    expect(joinBrings({ errorSec: -1.4, tookSec: 1.5, leadSec: 0.1 })).equals(
+      false
+    )
+  })
+
+  it('helps once the lead covers what it took to load', function () {
+    expect(joinBrings({ errorSec: 1.1, tookSec: 1.5, leadSec: 1.5 })).equals(
+      true
+    )
+  })
+
+  it('helps a tile much further out than it would start', function () {
+    expect(joinBrings({ errorSec: 2.5, tookSec: 1.5, leadSec: 0.1 })).equals(
+      true
+    )
+  })
+})
+
+describe('a live camera that has stopped sending', function () {
+  const far = LIVE_DELAY_SEC * 1000 + 1
+  /** A look at a camera this far behind the newest one, at this moment. */
+  const look = (
+    atMs: number,
+    leadMs: number,
+    behindMs: number
+  ): FootageSeen => ({ atMs, leadMs, newestMs: leadMs - behindMs })
+  const first = look(0, 500_000, far)
+
+  it('is far behind the newest, and sent nothing while that one went on', function () {
+    const later = { ...look(STOPPED_MS, 500_000 + STOPPED_MS, 0) }
+    later.newestMs = first.newestMs
+    expect(hasStopped(first, later)).equals(true)
+    expect(hasStopped(first, { ...later, atMs: STOPPED_MS - 1 })).equals(false)
+  })
+
+  it('is not one that still sends, however far behind', function () {
+    let seen = footageSeen(undefined, first)
+    for (let step = 1; step <= 10; step++) {
+      const next = look(step * 4000, 500_000 + step * 4000, 3 * far)
+      expect(hasStopped(seen, next), `segment ${step}`).equals(false)
+      seen = footageSeen(seen, next)
+    }
+  })
+
+  it('is not one a few segments behind, nor one not looked at before', function () {
+    const near = look(0, 500_000, 20_000)
+    const later = { ...near, atMs: STOPPED_MS, leadMs: 500_000 + STOPPED_MS }
+    expect(hasStopped(near, later)).equals(false)
+    expect(hasStopped(undefined, look(0, 500_000, 10 * far))).equals(false)
+  })
+
+  it('is not one of several that all stand still, as in the viewer’s own outage', function () {
+    expect(hasStopped(first, { ...first, atMs: 10 * STOPPED_MS })).equals(false)
+    // Nor one looked at just as the newest leaps on.
+    expect(hasStopped(first, { ...first, atMs: 1000, leadMs: 900_000 })).equals(
+      false
+    )
+  })
+
+  it('is looked at afresh once its place on the wall is worked out again', function () {
+    const moved = look(1000, 500_000, far + STOPPED_MS + 1)
+    expect(footageSeen(first, moved)).equals(moved)
+    const wavered = look(1000, 500_000, far + 4000)
+    expect(footageSeen(first, wavered)).equals(first)
   })
 })
