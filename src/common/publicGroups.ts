@@ -15,6 +15,7 @@ import {
 import { asLiteral } from './asLiteral'
 import { withEventMetadata } from './eventInfo'
 import { asStoredGameRules, type StoredGameRules } from './gameRules/stored'
+import { asHardHitMph } from './hardHit'
 import { asLeagueAgeCutoff } from './leagueAge'
 import { asLocality } from './locality'
 import { asOfficialResult } from './officialResult'
@@ -231,6 +232,11 @@ const cleanGroupDetail = asObject({
    * only: null is none on a division, and on a team follows its division's.
    */
   playingTimeRules: asOptional(nullable(asPlayingTimeRules), null),
+  /**
+   * A division's own hard-hit speed, in mph, for its administrators only: null
+   * is the default (`DEFAULT_HARD_HIT_MPH`).
+   */
+  hardHitMph: asOptional(nullable(asHardHitMph), null),
   /**
    * For a team's administrators: the rules of the managing division it
    * follows, the latest-starting one that has rules, or null for none.

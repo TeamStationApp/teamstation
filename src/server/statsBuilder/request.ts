@@ -69,5 +69,14 @@ export async function requestAllGameStats(db: Kysely<Database>): Promise<void> {
     from events
     ${askAgain}
   `.execute(db)
-  await sql`select pg_notify('game_stats', ${'all'})`.execute(db)
+  await wakeGameStats(db)
+}
+
+/**
+ * Wake the builder with nothing of its own asked for: it then looks for games
+ * counted by what no longer holds (a division's old hard-hit speed). Whatever
+ * can leave a game so, and does not ask for that game itself, calls this.
+ */
+export async function wakeGameStats(db: Kysely<Database>): Promise<void> {
+  await sql`select pg_notify('game_stats', ${ALL_GAMES})`.execute(db)
 }
