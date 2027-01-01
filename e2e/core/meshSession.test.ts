@@ -107,8 +107,8 @@ describe('resizePage', function () {
         keptReadMs: 20
       })
     )
-    expect(error).instanceOf(PageSizeKept)
     expect(error).instanceOf(BlockedError)
+    expect(error).not.instanceOf(PageSizeKept)
     expect((error as Error).message).equals(
       `mason-gap:browser-resize: ${REFUSED}`
     )

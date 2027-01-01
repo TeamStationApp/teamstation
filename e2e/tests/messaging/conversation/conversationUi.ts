@@ -27,7 +27,7 @@ import { exactText, type PublicNode } from '../../../rigs/chat2Maestro'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { type ImeDevice, type ImeMode, observeAndroidIme } from './androidIme'
 import { iphoneVariant } from './conversationAppearance'
-import { framePage, refusedFrame, webSteps } from './conversationWeb'
+import { framePage, webSteps } from './conversationWeb'
 
 /** The sizes the chat2 web surfaces had: a desktop, a phone-width window, a touch phone, a 320 px phone. */
 export const WEB_SURFACES: Record<
@@ -241,7 +241,7 @@ export async function conversationUi(
     const size = WEB_SURFACES[surface as keyof typeof WEB_SURFACES]
     await device.openLink({ link: f.webUrl })
     const metrics = { ...size, dpr: 2 }
-    const refusal = await framePage(web.m, metrics)
+    await framePage(web.m, metrics)
     const actual = await ui.dom(
       'return {width:innerWidth,height:innerHeight,coarse:matchMedia("(pointer:coarse)").matches,dpr:devicePixelRatio}'
     )
@@ -250,7 +250,6 @@ export async function conversationUi(
       actual.height === metrics.height &&
       actual.coarse === metrics.coarse &&
       actual.dpr === metrics.dpr
-    refusedFrame(refusal, matches)
     ui.steps.push({
       name: 'Viewport and pointer measurements',
       outcome: matches ? 'passed' : 'failed',

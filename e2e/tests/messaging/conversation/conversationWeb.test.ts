@@ -218,16 +218,34 @@ describe('conversationWeb: a browser page through Mason', function () {
       expect(ui.steps[0].actual).deep.includes({ dpr: 1 })
     })
 
-    it('never passes a size the page took only after it was refused', async function () {
+    it('waits out a page that took the size and is still laid out wider', async function () {
       const { steps, ui, frames } = page({
         takes: frame => ({ ...frame, width: 561 }),
-        onRead: read => {
-          read.width = 390
+        onRead: (read, reads) => {
+          if (reads === 2) read.width = 390
         }
       })
-      const error = await failure(steps.resize(390, 600))
+      await steps.resize(390, 600)
+      expect(ui.steps.at(-1)?.outcome).equals('passed')
+      expect(frames).deep.equals([{ ...TOUCH, height: 600 }])
+    })
+
+    it('is Blocked when Mason refused the size, whatever the page reads later', async function () {
+      const { steps, ui, frames } = page({
+        takes: () => {
+          throw new Error(
+            'setViewport: the page did not take the size 390x600, it is at 390x844: context deadline exceeded'
+          )
+        },
+        onRead: read => {
+          read.height = 600
+        }
+      })
+      const error = await hurried(
+        async () => await failure(steps.resize(390, 600))
+      )
       expect(error).instanceOf(BlockedError)
-      expect(error.message).contains('asked 390x600, the page is 561x600')
+      expect(error.message).contains('the page did not take the size 390x600')
       expect(ui.steps).deep.equals([])
       expect(frames).deep.equals([])
     })

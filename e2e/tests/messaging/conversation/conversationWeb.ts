@@ -69,14 +69,14 @@ function isFrame(read: Json, frame: WebFrame): boolean {
 
 /**
  * Gives the page `frame`'s size and pixel scale; a touch frame is laid out as
- * a phone's. Touch itself is `ctx.browser`'s. It answers the refusal of a page
- * that kept another size, as one whose content is wider than a phone may, for
- * `refusedFrame` to judge by what the page reads.
+ * a phone's. Touch itself is `ctx.browser`'s. A page that took the size and
+ * answers another, as one whose content is wider than a phone, is left for the
+ * caller's own read to fail: that is the app's fault, not a missing step.
  */
 export async function framePage(
   m: MaestroDevice,
   frame: WebFrame
-): Promise<PageSizeKept | undefined> {
+): Promise<void> {
   try {
     await resizePage(m, {
       width: frame.width,
@@ -86,21 +86,7 @@ export async function framePage(
     })
   } catch (error) {
     if (!(error instanceof PageSizeKept)) throw error
-    return error
   }
-}
-
-/**
- * Throws `refusal` when the page it was about now reads the size after all:
- * Mason may still put the old size back, so nothing may pass on it. A page
- * that reads another size fails the caller's own check instead: that is the
- * app's fault, not a missing step.
- */
-export function refusedFrame(
-  refusal: PageSizeKept | undefined,
-  matches: boolean
-): void {
-  if (refusal != null && matches) throw refusal
 }
 
 type Log = Pick<NetworkLog, 'mark' | 'exchanges'>
@@ -178,7 +164,7 @@ export function webSteps(
   return {
     resize: async (width, height) => {
       const expected = { ...frame, width, height }
-      const refusal = await framePage(m, expected)
+      await framePage(m, expected)
       const end = Date.now() + resizeMs
       const signal = AbortSignal.any([
         ui.deadline,
@@ -189,10 +175,9 @@ export function webSteps(
       for (;;) {
         actual = await ui.dom(READ_FRAME, signal)
         matches = isFrame(actual, expected)
-        if (matches || refusal != null || Date.now() >= end) break
+        if (matches || Date.now() >= end) break
         await new Promise(resolve => setTimeout(resolve, 200))
       }
-      refusedFrame(refusal, matches)
       ui.steps.push({
         name: 'Resized viewport and pointer measurements',
         outcome: matches ? 'passed' : 'failed',

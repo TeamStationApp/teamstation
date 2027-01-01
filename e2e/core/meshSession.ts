@@ -381,9 +381,10 @@ function resizeGap(why: string): string {
 }
 
 /**
- * The Blocked reason of a page that answered a size other than the one
- * `resizePage` gave it, apart from a browser without the step: a check of the
- * page's own size takes this one as its failure.
+ * The Blocked reason of a page that answers another size though Mason's step
+ * gave it the one asked for, as a phone's page with content wider than its
+ * screen does. A check of the page's own size reads on from this one; a size
+ * Mason refused, or has no step for, is a plain `BlockedError`.
  */
 export class PageSizeKept extends BlockedError {}
 
@@ -445,7 +446,7 @@ export async function resizePage(
           ? await viewportOf(m, keptReadMs).catch(() => undefined)
           : undefined
         if (now == null || sameSize(now, size)) throw brokenResize(error)
-        throw new PageSizeKept(resizeGap(said))
+        throw new BlockedError(resizeGap(said))
       }
       await pause()
     }

@@ -186,9 +186,7 @@ describe('conversationUi: the page of a Mason browser', function () {
   /** Opens `surface` on a fake browser whose page reads the frame it was given, with `wrong` over it. */
   async function openPage(
     surface: keyof typeof WEB_SURFACES,
-    wrong: Record<string, unknown> = {},
-    /** What the page reads once the size was refused. */
-    later: Record<string, unknown> = {}
+    wrong: Record<string, unknown> = {}
   ): Promise<{ asked: unknown[]; sent: unknown[]; ui: any }> {
     const asked: unknown[] = []
     const sent: unknown[] = []
@@ -213,8 +211,7 @@ describe('conversationUi: the page of a Mason browser', function () {
               dpr: frame.deviceScaleFactor,
               coarse: frame.mobile === true,
               scale: 1,
-              ...wrong,
-              ...later
+              ...wrong
             })
       })
     }
@@ -281,13 +278,4 @@ describe('conversationUi: the page of a Mason browser', function () {
       expect(String(error)).contains('differs from requested surface')
       expect(error).not.instanceOf(BlockedError)
     })
-
-  it('is Blocked when the page takes its size only after it was refused', async function () {
-    const error = await openPage(
-      'web-touch',
-      { width: 561 },
-      { width: WEB_SURFACES['web-touch'].width }
-    ).catch((caught: unknown) => caught)
-    expect(error).instanceOf(BlockedError)
-  })
 })
