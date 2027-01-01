@@ -214,46 +214,251 @@ export function withinBudget(
   return ms != null && ms >= 0 && ms <= budgetMs
 }
 
-/** One screenshot of the band where scoring draws its offline line. */
-export interface LineSample {
-  /** ms after the stall the screenshot was asked for. */
-  stall: number
-  /** ms after the stalled pitch. */
-  pitch: number
-  /** The share of the band lit by the line, 0 to 1. */
-  lit: number
+/** A recording read for the stall deadline's offline line. */
+export interface LineFilm {
+  ptsSeconds: number[]
+  /** How much of the line's band is lit in each frame, 0 to 1. */
+  lit: number[]
+  /** The undo card in each frame: a gray crop. */
+  card: Uint8Array[]
+  /** When the recording's stop was answered. */
+  stoppedAtMs: number
+  /** The recording's length, which its sound can take past the last frame. */
+  endSeconds?: number
+  /** The screenshot asked for at the end, while the recording still ran. */
+  endShot: { askedAtMs: number; lit: number }
+  /** The screenshot asked for once the line may show. */
+  earlyShot: { askedAtMs: number; lit: number }
+}
+
+/** When the stall was answered, the pitch's tap sent and that tap answered. */
+export interface PitchTimes {
+  stalledAtMs: number
+  tappedAtMs: number
+  pitchedAtMs: number
+}
+
+/** The pitch's first frame, or why there is none. */
+export interface PitchFrame {
+  index?: number
+  /** The card's largest difference up to the reference. */
+  still?: number
+  /** The card's difference at the change. */
+  changed?: number
+  unproven?: string
+}
+
+/** One moment beside the line's arrival, in ms after the stall and the pitch. */
+export interface LineFrame {
+  /** Undefined for a screenshot, which has no latest time. */
+  index?: number
+  stall: { earliest: number; latest?: number }
+  pitch: { earliest: number; latest?: number }
 }
 
 export interface StallVerdict {
-  /** No sample before `absentMs` after the stall shows the line. */
-  absentEarly: boolean
-  /** The first sample that shows it, if any. */
-  firstShown?: LineSample
-  /** It shows by `shownMs` after the pitch. */
-  shownInTime: boolean
+  /** The line is absent long enough. Undefined when neither way is proven. */
+  absentEarly?: boolean
+  /** The line shows in time. Undefined when neither way is proven. */
+  shownInTime?: boolean
+  pitchFrame: PitchFrame
+  lastWithout?: LineFrame
+  firstWith?: LineFrame
+  /** Why the recording proves nothing, or not enough. */
+  unproven?: string
   detail: string
 }
 
 /**
- * The stall deadline's two windows: the offline line is absent until
- * `absentMs` after the stall (at least one sample is taken there) and
- * shows by `shownMs` after the pitch, its edge included.
+ * By how much of 255, on the mean, the undo card differs from how it read
+ * before the tap once the pitch is drawn. A card nothing touched stayed
+ * within 1.3 in the bench's recordings; the pitch's first frame differed by
+ * 4.6 or more. A frame it misses only makes the earliest times read earlier.
+ */
+export const CARD_CHANGED = 4
+
+/**
+ * The first frame the pitch changed: the first whose undo card differs from
+ * the reference by more than `CARD_CHANGED`. The reference is the last
+ * frame proven drawn before the tap, placed back from the recording's stop.
+ * The change must last: the card shows the last play, and nothing but the
+ * pitch changes it.
+ */
+export function pitchFrame(film: LineFilm, tappedAtMs: number): PitchFrame {
+  const { ptsSeconds, lit, card, stoppedAtMs, endSeconds } = film
+  const n = ptsSeconds.length
+  if (lit.length !== n || card.length !== n)
+    return {
+      unproven: `${lit.length} shares and ${card.length} crops for ${n} presentation times`
+    }
+  if (n === 0) return { unproven: 'the recording has no frames' }
+  let reference = n - 1
+  while (
+    reference >= 0 &&
+    latestTimeMs(ptsSeconds, stoppedAtMs, reference, endSeconds) >= tappedAtMs
+  )
+    reference--
+  if (reference < 0) return { unproven: LATE_START }
+  const change = card.map(crop => meanDifference(crop, card[reference]))
+  const still = Math.max(...change.slice(0, reference + 1))
+  if (still > CARD_CHANGED)
+    return {
+      still,
+      unproven: `the undo card moved by ${still.toFixed(1)} before the pitch`
+    }
+  const after = change.slice(reference + 1)
+  const first = after.findIndex(by => by > CARD_CHANGED)
+  if (first < 0)
+    return {
+      still,
+      unproven: `the pitch never changed the undo card: it differs by ${Math.max(0, ...after).toFixed(1)} at most`
+    }
+  const changed = after[first]
+  const least = Math.min(...after.slice(first))
+  if (least <= CARD_CHANGED)
+    return {
+      still,
+      changed,
+      unproven: `the undo card changed by ${changed.toFixed(1)} and went back to within ${least.toFixed(1)}`
+    }
+  return { index: reference + 1 + first, still, changed }
+}
+
+const frameText = (
+  what: string,
+  frame: LineFrame | undefined,
+  shot = ''
+): string => {
+  if (frame == null) return `no ${what}`
+  const span = ({
+    earliest,
+    latest
+  }: {
+    earliest: number
+    latest?: number
+  }): string =>
+    latest == null ? `${earliest} ms or more` : `${earliest} to ${latest} ms`
+  return `${what}: ${frame.index == null ? shot : `frame ${frame.index}`}, ${span(frame.stall)} after the stall, ${span(frame.pitch)} after the pitch`
+}
+
+/** No, yes, or undefined when neither is proven: what is broken never holds. */
+const proven = (holds: boolean, broken: boolean): boolean | undefined =>
+  broken ? false : holds ? true : undefined
+
+/**
+ * The stall deadline's two limits, from a recording: the offline line is
+ * absent until `absentMs` after the stall and shows by `shownMs` after the
+ * pitch, both edges included. Each frame has a latest time, placed back from
+ * the recording's stop, and an earliest: the tap's, plus how long the frame
+ * comes after the pitch's first frame, which was drawn after the tap was
+ * sent. Neither uses when the recording's start was answered. A limit holds
+ * or is broken only where those times prove it; lost frames and a late
+ * answer to the stop can only make it unproven. A line in no frame is absent
+ * until the screenshot at the end when that is dark; when it is lit, the
+ * recording lost the line.
+ *
+ * A recording may draw nothing for seconds before the line. The early
+ * screenshot, asked for once the line may show, then stands in for the last
+ * frame without it when it is dark, for the first limit only. It counts only
+ * when the line, once in a frame, is in every later one: a line that came and
+ * went could have come before it. A lit one says nothing, as it may have been
+ * taken long after it was asked for.
  */
 export function stallDeadline(
-  samples: LineSample[],
-  absentMs = STALL_ABSENT_MS,
-  shownMs = STALL_SHOWN_MS,
-  litAt = 0.5
+  film: LineFilm,
+  at: PitchTimes,
+  {
+    absentMs = STALL_ABSENT_MS,
+    shownMs = STALL_SHOWN_MS,
+    litAt = 0.5
+  }: { absentMs?: number; shownMs?: number; litAt?: number } = {}
 ): StallVerdict {
-  const early = samples.filter(sample => sample.stall < absentMs)
-  const firstShown = samples.find(sample => sample.lit > litAt)
-  const absentEarly =
-    early.length > 0 && early.every(sample => sample.lit <= litAt)
-  const shownInTime = firstShown != null && firstShown.pitch <= shownMs
+  const pitch = pitchFrame(film, at.tappedAtMs)
+  const pitchIndex = pitch.index
+  if (pitchIndex == null)
+    return {
+      pitchFrame: pitch,
+      unproven: pitch.unproven,
+      detail: `no first frame of the pitch: ${pitch.unproven}`
+    }
+  const { ptsSeconds, lit, stoppedAtMs, endSeconds, endShot, earlyShot } = film
+  const frameAt = (index: number): LineFrame => {
+    const earliest =
+      at.tappedAtMs +
+      Math.round((ptsSeconds[index] - ptsSeconds[pitchIndex]) * 1000)
+    const latest = latestTimeMs(ptsSeconds, stoppedAtMs, index, endSeconds)
+    return {
+      index,
+      stall: {
+        earliest: earliest - at.stalledAtMs,
+        latest: latest - at.stalledAtMs
+      },
+      pitch: {
+        earliest: earliest - at.pitchedAtMs,
+        latest: latest - at.pitchedAtMs
+      }
+    }
+  }
+  const shotAt = (askedAtMs: number): LineFrame => ({
+    stall: { earliest: askedAtMs - at.stalledAtMs },
+    pitch: { earliest: askedAtMs - at.pitchedAtMs }
+  })
+  const first = lit.findIndex(share => share > litAt)
+  const lost = first < 0 && endShot.lit > litAt
+  const firstWith = first < 0 ? undefined : frameAt(first)
+  const drawnWithout =
+    first > 0
+      ? frameAt(first - 1)
+      : first < 0 && !lost
+        ? shotAt(endShot.askedAtMs)
+        : undefined
+  const early = shotAt(earlyShot.askedAtMs)
+  const earlyCounts =
+    first >= 0 &&
+    lit.slice(first).every(share => share > litAt) &&
+    earlyShot.lit <= litAt &&
+    early.stall.earliest > (drawnWithout?.stall.earliest ?? -Infinity)
+  const lastWithout = earlyCounts ? early : drawnWithout
+  const absentEarly = proven(
+    lastWithout != null && lastWithout.stall.earliest >= absentMs,
+    firstWith?.stall.latest != null && firstWith.stall.latest < absentMs
+  )
+  const shownInTime = proven(
+    firstWith?.pitch.latest != null && firstWith.pitch.latest <= shownMs,
+    drawnWithout != null && drawnWithout.pitch.earliest > shownMs
+  )
+  const open = [
+    ...(absentEarly == null
+      ? [`whether the line is absent until ${absentMs} ms after the stall`]
+      : []),
+    ...(shownInTime == null
+      ? [`whether it shows by ${shownMs} ms after the pitch`]
+      : [])
+  ]
+  const unproven = lost
+    ? 'no frame shows the line and the screenshot at the end does: the recording lost it'
+    : open.length > 0
+      ? `the recording does not prove ${open.join(', nor ')}`
+      : undefined
   return {
-    absentEarly,
-    ...(firstShown == null ? {} : { firstShown }),
-    shownInTime,
-    detail: `${early.length} samples before ${absentMs} ms from the stall, ${early.filter(sample => sample.lit > litAt).length} with the line; ${firstShown == null ? 'never shown' : `first shown ${firstShown.stall} ms after the stall, ${firstShown.pitch} ms after the pitch`}`
+    ...(absentEarly == null ? {} : { absentEarly }),
+    ...(shownInTime == null ? {} : { shownInTime }),
+    pitchFrame: pitch,
+    ...(lastWithout == null ? {} : { lastWithout }),
+    ...(firstWith == null ? {} : { firstWith }),
+    ...(unproven == null ? {} : { unproven }),
+    detail: [
+      `the pitch's first frame is ${pitchIndex} of ${ptsSeconds.length}, its undo card ${pitch.changed?.toFixed(1)} from before the tap (${pitch.still?.toFixed(1)} at most until then)`,
+      frameText(
+        'last without the line',
+        drawnWithout,
+        'the screenshot at the end'
+      ),
+      ...(earlyCounts
+        ? [frameText('and still without it', early, 'the early screenshot')]
+        : []),
+      frameText('first with the line', firstWith),
+      `limits: absent until ${absentMs} ms after the stall, shown by ${shownMs} ms after the pitch`
+    ].join('; ')
   }
 }

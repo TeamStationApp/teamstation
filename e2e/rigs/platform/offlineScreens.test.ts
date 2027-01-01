@@ -1,12 +1,15 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+import { PNG } from 'pngjs'
 
 import { STATUS_BAR_VARIES } from './existingPlayerNative'
 import {
   clearOfKeyboard,
   CLOCK_TEXTS,
   enterPlayerName,
+  LINE_BAND,
   offlineGolden,
+  offlineLineLit,
   OfflinePhone,
   PIN_SWIPES,
   pinRosterEnd
@@ -231,6 +234,31 @@ describe('the offline screens rig', function () {
       const phone = new OfflinePhone({} as any, m, 'app', 'ios', {} as any)
       await phone.tapTopButton(/^Create Player$/)
       expect(taps).deep.equals([{ point: '197,559' }])
+    })
+  })
+
+  describe('offlineLineLit', function () {
+    /** A screenshot of 200×1000, the line's fill where `lit` says. */
+    const shot = (lit: (x: number, y: number) => boolean): Buffer => {
+      const image = new PNG({ width: 200, height: 1000 })
+      for (let y = 0; y < image.height; y++)
+        for (let x = 0; x < image.width; x++)
+          image.data.set(
+            lit(x, y) ? [0xff, 0xd3, 0x4d, 255] : [16, 24, 20, 255],
+            (y * image.width + x) * 4
+          )
+      return PNG.sync.write(image)
+    }
+    const inBand = (x: number, y: number): boolean =>
+      y >= 1000 * LINE_BAND.top &&
+      y < 1000 * LINE_BAND.bottom &&
+      x >= 200 * LINE_BAND.left &&
+      x < 200 * LINE_BAND.right
+
+    it('reads the fill across the band, and only there', function () {
+      expect(offlineLineLit(shot(inBand))).equals(1)
+      expect(offlineLineLit(shot(() => false))).equals(0)
+      expect(offlineLineLit(shot((x, y) => !inBand(x, y)))).equals(0)
     })
   })
 

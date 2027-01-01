@@ -83,7 +83,7 @@ const pause = async (ms: number): Promise<void> => {
 }
 
 /** Every fourth pixel each way of `rect` (in frame pixels), copied. */
-function crop(
+export function crop(
   frame: { width: number; data: Uint8Array },
   rect: Rect
 ): Uint8Array {
@@ -95,7 +95,7 @@ function crop(
 }
 
 /** A rectangle in screen points as frame pixels, kept inside the frame. */
-function inFrame(
+export function inFrame(
   b: Rect,
   scale: number,
   size: { width: number; height: number }
