@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 
 import type { HarnessContext } from '../../../core/spec'
+import { pageQuestionAtRest } from '../../../rigs/chat/deleteQuestion'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   chatRowById,
@@ -478,6 +479,7 @@ export function replyPage(ctx: HarnessContext, chat: WebChat) {
       text: 'This message will be removed for everyone.',
       timeout: 10000
     })
+    await pageQuestionAtRest(device)
     await device.tapOn({ text: 'Delete' })
     let deleted = ''
     for (let attempt = 0; attempt < 30; attempt += 1) {

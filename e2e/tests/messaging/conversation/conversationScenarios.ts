@@ -46,6 +46,7 @@ import {
   need,
   privateJson
 } from '../../../fixtures/chat2Fixture'
+import { questionAtRest } from '../../../rigs/chat/deleteQuestion'
 import {
   androidScopedBounds,
   exactText,
@@ -7610,6 +7611,13 @@ export class Scenarios {
         await ui.device.assertVisible({
           text: exactText('This message will be removed for everyone.')
         })
+        await questionAtRest(async () =>
+          (await ui.nodes()).flatMap(node =>
+            node.text?.trim() === 'Delete' && node.bounds != null
+              ? [node.bounds]
+              : []
+          )
+        )
         await ui.text('Delete')
         // Where a removed post's text still appears is recorded, whichever
         // element carries it, before the same 15 s requirement fails.
