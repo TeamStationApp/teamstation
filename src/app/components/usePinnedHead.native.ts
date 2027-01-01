@@ -891,7 +891,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   releaseRef.current = release
 
   /**
-   * A box in the content starts to ease its height by `change` over `ms`.
+   * A box in the content, or in the card above it, starts to ease its height
+   * by `change` over `ms`.
    * A shrink gets its room now, so the page is not pulled up under the
    * viewer as the content goes, and boxes that shrink in one commit each add
    * theirs; once the last ease ends, the room is sized once for where
@@ -1053,7 +1054,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           tryAnchor()
         }
       },
-      cardBand: { ref: cardRef, style: cardStyle },
+      cardBand: { ref: cardRef, style: cardStyle, ease: easeContent },
       pillBand: {
         ref: pinnedBandRef,
         style: pillStyle,

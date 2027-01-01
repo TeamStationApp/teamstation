@@ -1228,9 +1228,10 @@ describe('the pinned head in a browser', function () {
     }
   })
 
-  it('keeps where the pills pin, and lifts nothing, when only the content or the pills resized', async function () {
+  it('follows the card with where the pills pin, and lifts nothing, when only the bands or the content resized', async function () {
     const resizes = watchResizes()
     const saved = {
+      card: LAYOUT.card.height,
       pills: LAYOUT.pills.top,
       content: LAYOUT.content.top,
       row: LAYOUT.row.top
@@ -1241,8 +1242,8 @@ describe('the pinned head in a browser', function () {
       // Somebody scrolls: the row is let go of, and the card stays held.
       await setScroll(named('scroller').scrollTop - 200)
       expect(named('pills').style.top).equals(`${HEADER + PIN_AT}px`)
-      // The pills would measure 40 lower, but only what is under the card
-      // reported a resize: where they pin is kept, and neither band is read.
+      // The pills would measure 40 lower, but the card is as tall as it was:
+      // where they pin is kept, and they are not read.
       LAYOUT.pills.top += 40
       LAYOUT.content.top += 40
       LAYOUT.row.top += 40
@@ -1251,25 +1252,40 @@ describe('the pinned head in a browser', function () {
           await resizes.fire(resized.map(name => ({ target: named(name) })))
         })
         expect(named('pills').style.top).equals(`${HEADER + PIN_AT}px`)
-        expect([...new Set(light)].sort()).deep.equals(['content', 'scroller'])
-      }
-      // The card among them: everything is read again, with sticky lifted.
-      const full = await readsDuring(async () => {
-        await resizes.fire([
-          { target: named('content') },
-          { target: named('card') }
+        expect([...new Set(light)].sort()).deep.equals([
+          'card',
+          'content',
+          'scroller'
         ])
-      })
-      expect(named('pills').style.top).equals(`${HEADER + PIN_AT + 40}px`)
-      expect(full).includes('pills')
-      expect(full).includes('column')
-      // A resize that names nothing is read in full too.
+      }
+      // The card grows, a little a frame: the pills pin as much lower, still
+      // not read.
+      for (const grown of [12.5, 30.25, 40]) {
+        LAYOUT.card.height = saved.card + grown
+        const light = await readsDuring(async () => {
+          await resizes.fire([
+            { target: named('content') },
+            { target: named('card') }
+          ])
+        })
+        expect(named('pills').style.top).equals(`${HEADER + PIN_AT + grown}px`)
+        expect(light).not.includes('pills')
+      }
+      // The page among them, or a resize that names nothing: read in full.
+      LAYOUT.card.height = saved.card
       LAYOUT.pills.top = saved.pills
       LAYOUT.content.top = saved.content
       LAYOUT.row.top = saved.row
-      await resizes.fire([])
-      expect(named('pills').style.top).equals(`${HEADER + PIN_AT}px`)
+      for (const resized of [[{ target: named('scroller') }], []]) {
+        const full = await readsDuring(async () => {
+          await resizes.fire(resized)
+        })
+        expect(named('pills').style.top).equals(`${HEADER + PIN_AT}px`)
+        expect(full).includes('pills')
+        expect(full).includes('column')
+      }
     } finally {
+      LAYOUT.card.height = saved.card
       LAYOUT.pills.top = saved.pills
       LAYOUT.content.top = saved.content
       LAYOUT.row.top = saved.row
@@ -1308,7 +1324,11 @@ describe('the pinned head in a browser', function () {
       const light = await readsDuring(async () => {
         await resizes.fire([{ target: named('content') }])
       })
-      expect([...new Set(light)].sort()).deep.equals(['content', 'scroller'])
+      expect([...new Set(light)].sort()).deep.equals([
+        'card',
+        'content',
+        'scroller'
+      ])
       expect(named('scroller').scrollTop).equals(contentEnd())
       expect(named('spacer').style.height).equals('0px')
       expect(positions.at(-1)).deep.equals({

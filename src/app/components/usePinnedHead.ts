@@ -92,6 +92,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const row = useRef<Node>(null)
   /** The card's height, as last measured. */
   const tall = useRef<number | undefined>(undefined)
+  /** That height to a fraction of a px, for what it has changed by since. */
+  const exact = useRef(0)
   const spacer = useRef<Node>(null)
   /** The pane of the header's glass the pill band grows down over itself. */
   const glass = useRef<Node>(null)
@@ -198,18 +200,22 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   /**
    * Every distance the anchor needs, read with sticky lifted. `light` is for
-   * a resize of the content or the pills alone (a line below the pills or a
-   * row of them growing, frame by frame as it eases): the pills' top cannot
-   * have moved, so where they pin is kept and nothing is lifted, and the reads
-   * cost no layout of their own. Pills not read before are read in full.
+   * a resize of the card, the content or the pills alone (a line of the card,
+   * one below the pills or a row of them growing, frame by frame as it eases):
+   * the pills' top moved by what the card changed by and no more, so where they
+   * pin follows from it and nothing is lifted, and the reads cost no layout of
+   * their own. Pills not read before are read in full.
    */
   const measure = useCallback(
     (light = false) => {
       const page = scroller()
       if (light && pills.current != null && pills.current === read.current) {
         const pageTop = page?.getBoundingClientRect().top ?? 0
+        const before = exact.current
+        exact.current = card.current?.getBoundingClientRect().height ?? 0
+        tall.current = card.current?.offsetHeight
         return {
-          pinAt: pinAt.current,
+          pinAt: pinAt.current + exact.current - before,
           rowOffset: 0,
           contentBottom:
             (content.current?.getBoundingClientRect().bottom ?? 0) -
@@ -226,6 +232,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         node.style.top = ''
       }
       tall.current = card.current?.offsetHeight
+      exact.current = card.current?.getBoundingClientRect().height ?? 0
       const column = pills.current?.parentElement
       const top = (node: Node): number => node?.getBoundingClientRect().top ?? 0
       const columnTop = top(column ?? null)
@@ -524,14 +531,16 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     if (typeof ResizeObserver === 'undefined') return
     observer.current ??= new ResizeObserver(
       (entries: readonly ResizeObserverEntry[] | undefined) => {
-        // Only the content or the pills resized (not the card above them, the
-        // page or the window): the light read, with nothing lifted.
+        // Only the bands or the content resized (not the page or the window):
+        // the light read, with nothing lifted.
         const resized = entries ?? []
         remeasureRef.current(
           resized.length > 0 &&
             resized.every(
               ({ target }) =>
-                target === content.current || target === pills.current
+                target === card.current ||
+                target === content.current ||
+                target === pills.current
             )
         )
       }
