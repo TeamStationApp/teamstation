@@ -561,15 +561,22 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const [game, setGame] = useState<GameDetail | undefined>(undefined)
   const [clockNow, setClockNow] = useState(Date.now)
   const [heroRowWidth, setHeroRowWidth] = useState<number>()
+  // A browser's layout event rounds the width just measured: less than a pixel
+  // is no change, and would draw the whole page again.
+  const holdHeroRowWidth = useCallback((width: number): void => {
+    setHeroRowWidth(held =>
+      held != null && Math.abs(held - width) < 1 ? held : width
+    )
+  }, [])
   // Measured in the commit that draws the row, so that it comes with its
   // buttons at their size. One not laid out yet has its layout come later.
   const measureHeroRow = useCallback(
     (row: React.ComponentRef<typeof View> | null): void => {
       const node = row as unknown as Measured | null
       const width = node?.getBoundingClientRect?.().width ?? 0
-      if (width > 0) setHeroRowWidth(width)
+      if (width > 0) holdHeroRowWidth(width)
     },
-    []
+    [holdHeroRowWidth]
   )
   const [localTimezone, setLocalTimezone] = useState(viewerTimezone)
   const live = useRef(true)
@@ -2465,7 +2472,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           }
         ]}
         onLayout={event => {
-          setHeroRowWidth(event.nativeEvent.layout.width)
+          holdHeroRowWidth(event.nativeEvent.layout.width)
         }}
       >
         {heroActions.map(action => (
