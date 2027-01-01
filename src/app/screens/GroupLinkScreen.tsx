@@ -10,6 +10,7 @@ import {
 } from '../../common/groupLinks'
 import { localityLabel } from '../../common/locality'
 import type { PublicGroup } from '../../common/publicGroups'
+import { secureUuid } from '../../common/secureRandom'
 import {
   Button,
   Card,
@@ -588,12 +589,9 @@ export function GroupLinkScreen({
           }
     const fields = { ...terms, sender: choice.subject, confirmBoth: mayBoth }
     const serialized = JSON.stringify(fields)
-    if (attempt.current?.body !== serialized)
-      attempt.current = {
-        body: serialized,
-        key: `link-${Date.now()}-${Math.random().toString(36).slice(2)}`
-      }
     try {
+      if (attempt.current?.body !== serialized)
+        attempt.current = { body: serialized, key: `link-${secureUuid()}` }
       // A batch containing only removals has no invited side; either endpoint
       // may authorize each removal through the existing direct parent API.
       const request =

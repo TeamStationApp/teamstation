@@ -36,6 +36,12 @@ import { pageOf, pageOfGames } from '../../test/pageOf'
 import { pageStill } from '../../test/pageStill'
 import { visibleOf } from '../../test/revealDom'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import { Button, type ButtonProps } from '../components/Button'
 import { DateRangePicker } from '../components/DateRangePicker'
 import { DateRangeDialog, DateRangeRow } from '../components/DateRangeRow'
@@ -661,6 +667,11 @@ describe('creation and organization interface behavior', () => {
     expect(document.body.textContent!.toLowerCase()).not.includes('time zone')
     const preset = seasonTimeFrames()[1]
     await press(preset.label)
+    await withSecureSource(refusingSource, async () => {
+      await press('Create Season')
+    })
+    expect(document.body.textContent).includes(NO_SECURE_SOURCE_MESSAGE)
+    expect(sent).deep.equals([])
     await press('Create Season')
     expect(document.body.textContent).includes('Season offline')
     expect(created).deep.equals([])
@@ -669,7 +680,7 @@ describe('creation and organization interface behavior', () => {
     // Retry sends the same details under the same retry key, so a season
     // made whose answer was lost is answered, not made twice.
     const key = sent[0].idempotencyKey
-    expect(key.length).within(8, 120)
+    expect(key).match(uuidAfter('create-'))
     const body = {
       leagueId: 'league_parent',
       name: 'Spring 2027',
@@ -919,8 +930,14 @@ describe('creation and organization interface behavior', () => {
       />
     )
     await pageStill()
+    await withSecureSource(refusingSource, async () => {
+      await press('Submit again')
+    })
+    expect(document.body.textContent).includes(NO_SECURE_SOURCE_MESSAGE)
+    expect(keys).deep.equals([])
     await press('Submit again')
     await press('Submit again')
+    expect(keys[0]).match(uuidAfter('resend-'))
     expect(keys[0]).equals(keys[1])
     expect(document.body.textContent).includes('Resend offline')
   })

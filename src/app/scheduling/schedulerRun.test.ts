@@ -8,7 +8,13 @@ import type {
   ScheduleSetup
 } from '../../common/divisionScheduling'
 import type { SeasonSummary } from '../../common/seasons'
+import { SecureRandomUnavailable } from '../../common/secureRandom'
 import { TEAM_TINTS } from '../../common/teamTints'
+import {
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import {
   addRunLeague,
   changeRunGroup,
@@ -905,6 +911,14 @@ describe('the run of a league’s next schedule', () => {
     // One alone is no group.
     await groupRunDivisions(client, WEST, [ours])
     expect(schedulerRun(client, WEST).groups).deep.equals([])
+    await withSecureSource(refusingSource, async () => {
+      const refused = await groupRunDivisions(client, WEST, [
+        ours,
+        theirs
+      ]).catch((error: unknown) => error)
+      expect(refused).instanceOf(SecureRandomUnavailable)
+    })
+    expect(schedulerRun(client, WEST).groups).deep.equals([])
     const grouped = groupRunDivisions(client, WEST, [ours, theirs])
     expect(schedulerRun(client, WEST).groups).length(1)
     const again = readSchedulerRun(client, WEST, 'szn_now')
@@ -926,6 +940,7 @@ describe('the run of a league’s next schedule', () => {
       `${WEST} szn_now`
     ])
     const [{ id }] = schedulerRun(client, WEST).groups
+    expect(id).match(uuidAfter('grp_'))
     expect(schedulerRun(client, WEST).groups[0].interleagueGames).deep.equals({
       [ours]: 0,
       [theirs]: 0
