@@ -1552,6 +1552,16 @@ describe('CachingClient', function () {
       expect(refused.message).equals(
         'Changes on this device are still being sent. Try again in a moment.'
       )
+      // Refused, or behind one that was: they stay until they are settled.
+      for (const state of ['dead', 'parked']) {
+        stores
+          .get('usr_1')!
+          .db.prepare('UPDATE outbox SET state = ? WHERE chain = ?')
+          .run(state, 'game:g1')
+        expect((await refusal(client)).message).equals(
+          "The server stopped changes made on this device. Settle them on the game's page first."
+        )
+      }
       expect(net.calls).not.includes('/games/g1/reopen')
     })
 
