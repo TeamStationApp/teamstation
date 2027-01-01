@@ -2,12 +2,45 @@ import { expect } from 'chai'
 import type { OnLoadData, VideoRef } from 'react-native-video'
 
 import type { EventName, Property } from '../../common/observability/contract'
+import { SecureRandomUnavailable } from '../../common/secureRandom'
 import { NativeVideoHandle } from '../player/nativeVideoHandle'
 import { endLanding, startLanding } from '../player/seekLanding'
 import type { VideoEventName, VideoHandle } from '../player/videoHandle'
 import { watchPlayer } from './watchPlayer'
 
 describe('Passive player analytics', () => {
+  it('counts no watch whose id cannot be made, leaves the player playing, and counts the next', async () => {
+    let time = 0
+    let source = false
+    const player = new NativeVideoHandle(
+      () => {},
+      () => time
+    )
+    const rows: EventName[] = []
+    const observer = watchPlayer(
+      player,
+      'vid_example',
+      true,
+      true,
+      () => {
+        if (!source) throw new SecureRandomUnavailable('refused')
+        return '00000000-0000-4000-8000-000000000001'
+      },
+      event => rows.push(event),
+      () => time
+    )
+    await player.play()
+    player.handlePlaybackState({ isPlaying: true, isSeeking: false })
+    time += 2000
+    expect(player.actuallyPlaying).equals(true)
+    player.handleEnd()
+    expect(rows).deep.equals([])
+
+    source = true
+    player.handlePlaybackState({ isPlaying: true, isSeeking: false })
+    expect(rows).deep.equals(['video_started'])
+    observer.close()
+  })
   it('resumes counting after Android confirms a playing seek through progress alone', async () => {
     let time = 0
     const player = new NativeVideoHandle(

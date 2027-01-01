@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
+import { refusingSource, withSecureSource } from '../../test/secureSource'
 import {
   emitAppLog,
   flushAppLogs,
@@ -27,6 +28,9 @@ describe('application operational logger', () => {
     )
     startAppLogging('https://public@logs.example.test/43', 'ios', '1.0')
     emitAppLog('app_foreground')
+    await withSecureSource(refusingSource, () => {
+      emitAppLog('app_background')
+    })
     emitAppLog('app_error', { ec: 'storage' }, 'error')
     emitAppLog('app_error', { chat: 'private-canary' })
     await flushAppLogs()
@@ -34,6 +38,8 @@ describe('application operational logger', () => {
     expect(sent[0]).contains('TS web')
     expect(sent[0]).not.contains('private-canary')
     expect(sent[0]).contains('service_started')
+    expect(sent[0]).contains('app_foreground')
+    expect(sent[0]).not.contains('app_background')
     resetAppLogging()
     await flushAppLogs()
   })
