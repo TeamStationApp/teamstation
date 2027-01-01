@@ -104,6 +104,30 @@ describe('remaining scoring on game detail and schedules', function () {
       })
       .execute()
     await check(true)
+    // Ended again with nothing scored on top, it has no play to show.
+    const become = async (status: 'final' | 'inProgress'): Promise<void> => {
+      await f.h.db
+        .updateTable('games')
+        .set({ status })
+        .where('id', '=', id)
+        .execute()
+    }
+    await become('final')
+    await check(false)
+    await f.h.db
+      .insertInto('events')
+      .values({
+        id: 'evt_scored_on_demo',
+        gameId: id,
+        gumbo: {
+          about: { atBatIndex: 1, inning: 1, halfInning: 'top' },
+          result: { eventType: 'walk' },
+          playEvents: [{ isPitch: true }]
+        }
+      })
+      .execute()
+    await check(true, false)
+    await become('inProgress')
     await f.h.db.deleteFrom('events').where('gameId', '=', id).execute()
     await check(false)
   })
