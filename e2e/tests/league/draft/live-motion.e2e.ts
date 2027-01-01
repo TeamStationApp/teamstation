@@ -298,7 +298,7 @@ const MOST_OFF = 1
 const DIVIDER = 1
 
 /** The gap of the draft page's column, `theme.rem(0.7)`, in px. */
-const COLUMN_GAP = 14
+const COLUMN_GAP = 11.2
 
 /** Checks that each of `rows` stood where it was in every frame of a check. */
 function kept(
