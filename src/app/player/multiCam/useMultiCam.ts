@@ -801,7 +801,8 @@ export function useMultiCam(
   /**
    * The tiles the viewer's last seek sent somewhere that have drawn nothing
    * since. A phone's player still says it is ready as the seek is made, so
-   * the grid plays on and is held only once the seek's grace is over.
+   * the grid plays on and is held only once the seek's grace is over. A tile
+   * parked, left out or given its landing join waits for that seek no more.
    */
   const unlanded = useRef(new Set<string>())
   /** The hold about to be made for these tiles, if it is the last seek's. */
@@ -1312,6 +1313,7 @@ export function useMultiCam(
       // holds enough there.
       if (!crawling && flowing.current) {
         leftOut.current.add(id)
+        unlanded.current.delete(id)
         showLeftOut()
       }
       const run =
@@ -1991,7 +1993,10 @@ export function useMultiCam(
                 }
           )
           const landing = sinceSeekMs != null && sinceSeekMs < LANDING_MS
-          if (landing) landedJoins.current.set(video.id, Date.now())
+          if (landing) {
+            landedJoins.current.set(video.id, Date.now())
+            unlanded.current.delete(video.id)
+          }
           joinAheadRef.current(
             video,
             element,

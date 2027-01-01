@@ -5235,6 +5235,42 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     expect(tiles.B.playbackRate).closeTo(nudgeRate(0.7), 0.01)
   })
 
+  it(
+    'opens with the steady rule after a hold for a browser tile attached anew since the seek, which it had not drawn for (U21b)',
+    steadily(async function () {
+      const ids = ['A', 'B', 'C', 'D']
+      const { mc, tiles } = await grid(four, {}, full, ids)
+      playOn(tiles)
+      await ticks(2)
+      await act(async () => {
+        mc().goTo(T0 + 400_000)
+      })
+      // C's element is replaced before it draws, and is long in loading.
+      const again = new FakeTile()
+      fill(again, [0, 1])
+      tiles.C = again
+      await act(async () => {
+        mc().takeElement('C')(again)
+        mc().attached('C', again, mc().attaching('C'))
+      })
+      await ticks(LANDING_MS / 1000 + 1)
+      expect(tiles.A.paused, 'the others play on').equals(false)
+      // It joins in, and goes short where it waits, before it has played.
+      fill(again, [0, 600])
+      await ticks(1)
+      expect(again.plays, 'joining').equals(0)
+      fill(again, [0, again.currentTime + 0.1])
+      await until(() => tiles.A.paused, 1500)
+      expect(tiles.A.paused, 'held for it').equals(true)
+      tiles.B.currentTime = tiles.A.currentTime - 0.7
+      fill(again, [0, 600])
+      await until(() => !tiles.A.paused, 3000)
+      expect(tiles.A.paused).equals(false)
+      expect(tiles.B.paused, 'not joined').equals(false)
+      expect(tiles.B.playbackRate).closeTo(nudgeRate(0.7), 0.01)
+    })
+  )
+
   /**
    * Seeks these tiles past what they hold, and has every player land 4 s
    * short of the moment, 400 s, before the grid opens.
@@ -5355,6 +5391,21 @@ describe('useMultiCam landing its tiles after a viewer’s seek (U10–U17)', fu
     expect(tiles.A.pauses, 'not within the grace').equals(held)
     await until(() => tiles.A.paused, (JOIN_LEAD_SEC + LANDING_LATE_SEC) * 1000)
     expect(tiles.A.paused).equals(true)
+    // It loads, and lands 0.7 s off once more. It has had its landing join:
+    // the grid opens with it playing, and speed brings it in.
+    await ticks(1)
+    playing = true
+    tiles.B.currentTime = tiles.A.currentTime - 60 - 0.7
+    playing = false
+    fill(tiles.B, [100, 300])
+    tiles.B.seeking = false
+    tiles.B.readyState = 4
+    await until(() => !tiles.A.paused, 3000)
+    expect(tiles.A.paused, 'plays again').equals(false)
+    expect(tiles.B.paused, 'not joined again').equals(false)
+    await nextLook()
+    expect(tiles.B.paused, 'nor at the next look').equals(false)
+    expect(tiles.B.playbackRate).greaterThan(1)
   })
 
   it('leaves a tile its capped join started 1.8 s behind to speed, and joins it again only once its footage gives it the lead (U24)', async function () {
