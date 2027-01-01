@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -7,7 +8,6 @@ import {
   View
 } from 'react-native'
 import Animated, {
-  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withTiming
@@ -43,7 +43,9 @@ export interface ChatActionOverlayProps {
   /**
    * Once its exit has played, after `closing`. Out of the scene form, only a
    * caller that waits for it has the overlay move at all: it slides up from
-   * the bottom edge, and leaves the way it came.
+   * the bottom edge, and leaves the way it came. In a browser a scene may also
+   * be dropped at once, as the press that closes it needs: it then leaves by
+   * itself, as it was last drawn, and nothing is told.
    */
   onClosed?: () => void
   /** The scene has arrived and is at rest. */
@@ -62,27 +64,46 @@ export function ChatActionOverlay(
   useBackOverride(true, () => {
     close.current()
   })
+  const latest = useRef(props)
+  latest.current = props
+  const lingers = useCallback((over: () => void): React.ReactNode => {
+    const last = latest.current
+    if (Platform.OS !== 'web' || last.scene !== true || last.closing === true)
+      return undefined
+    return (
+      <OverlayFrame
+        {...last}
+        left
+        closing
+        onClose={nothing}
+        onEntered={undefined}
+        onClosed={over}
+      />
+    )
+  }, [])
   return (
-    <ChatOverlayPortal modal={props.focusHandoff !== true}>
+    <ChatOverlayPortal modal={props.focusHandoff !== true} lingers={lingers}>
       <OverlayFrame {...props} />
     </ChatOverlayPortal>
   )
 }
 
-function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
-  const { onClose, onClosed, onEntered, initialField, keyboardRows } = props
+const nothing = (): void => {}
+
+interface OverlayFrameProps extends ChatActionOverlayProps {
+  /** Its caller has dropped it: it only plays its way out. */
+  left?: boolean
+}
+
+function OverlayFrame(props: OverlayFrameProps): React.ReactElement {
+  const { onClose, initialField, keyboardRows, left = false } = props
   const theme = useTheme()
   const insets = useInsets()
   const breakpoint = useBreakpoint()
   const window = useWindowDimensions()
   const margin = theme.rem(edgeMarginRem(theme, breakpoint))
   const [headerHeight, setHeaderHeight] = useState(insets.top + theme.rem(3))
-  const closed = useRef(onClosed)
-  closed.current = onClosed
-  const scene = useSceneMotion(props, window.height, { onClosed, onEntered })
-  const plain = usePlainMotion(props, window.height, () => {
-    closed.current?.()
-  })
+  const motion = useOverlayMotion(props, window.height)
   const panel = useRef<React.ComponentRef<typeof View>>(null)
   const close = useRef(onClose)
   close.current = onClose
@@ -92,6 +113,8 @@ function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
   }, [])
   useHardwareBack(true, back)
   useEffect(() => {
+    // The keys are the chat's again, and the focus goes back to it.
+    if (left) return
     return bindPopupKeys(
       panel.current,
       () => {
@@ -101,36 +124,44 @@ function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
       initialField === true,
       keyboardRows
     )
-  }, [initialField, keyboardRows])
+  }, [initialField, keyboardRows, left])
+  const closing = props.closing === true
+  // Below the window it would make the page taller, and scroll it.
+  const clipped = (overlay: React.ReactElement): React.ReactElement => (
+    <View
+      pointerEvents="box-none"
+      style={[
+        StyleSheet.absoluteFill,
+        { zIndex: 100, elevation: 30, overflow: 'hidden' }
+      ]}
+    >
+      {overlay}
+    </View>
+  )
   if (props.scene === true)
-    return (
-      <View
+    return clipped(
+      <Animated.View
         ref={panel}
         testID="chat-picker-scene"
         accessibilityLabel={props.label}
         accessibilityViewIsModal={props.focusHandoff !== true}
-        aria-hidden={props.closing === true}
-        accessibilityElementsHidden={props.closing === true}
-        importantForAccessibility={
-          props.closing === true ? 'no-hide-descendants' : 'auto'
-        }
-        pointerEvents={props.closing === true ? 'box-only' : 'auto'}
+        aria-hidden={closing}
+        accessibilityElementsHidden={closing}
+        importantForAccessibility={closing ? 'no-hide-descendants' : 'auto'}
+        pointerEvents={left ? 'none' : closing ? 'box-only' : 'auto'}
         onAccessibilityEscape={() => {
           close.current()
         }}
         style={[
           StyleSheet.absoluteFill,
-          {
-            zIndex: 100,
-            elevation: 30,
-            backgroundColor: theme.cardBackgroundColor
-          }
+          { backgroundColor: theme.cardBackgroundColor },
+          motion.whole
         ]}
       >
         {/* The same-window scene preserves the composer's trusted focus handoff. */}
         <Animated.View
           testID="chat-picker-transition"
-          style={[{ flex: 1 }, scene]}
+          style={[{ flex: 1 }, motion.panel]}
         >
           <ScrollView
             testID="chat-picker-content"
@@ -177,13 +208,12 @@ function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
             />
           </View>
         </Animated.View>
-      </View>
+      </Animated.View>
     )
-  const closing = props.closing === true
-  const overlay = (
+  return clipped(
     <Animated.View
       testID="chat-action-overlay"
-      style={[StyleSheet.absoluteFill, plain.whole]}
+      style={[StyleSheet.absoluteFill, motion.whole]}
       accessibilityViewIsModal
       aria-hidden={closing}
       accessibilityElementsHidden={closing}
@@ -194,7 +224,7 @@ function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
       }}
     >
       <GlassView androidBlur style={StyleSheet.absoluteFill} />
-      <Animated.View style={[{ flex: 1 }, plain.panel]}>
+      <Animated.View style={[{ flex: 1 }, motion.panel]}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
@@ -241,96 +271,55 @@ function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
       </Animated.View>
     </Animated.View>
   )
-  // Below the window it would make the page taller, and scroll it.
-  return (
-    <View
-      pointerEvents="box-none"
-      style={[
-        StyleSheet.absoluteFill,
-        { zIndex: 100, elevation: 30, overflow: 'hidden' }
-      ]}
-    >
-      {overlay}
-    </View>
-  )
 }
 
 /**
- * The scene form's motion: it fades in as it slides up from the bottom edge,
- * and leaves the way it came; with Reduce Motion on it only fades.
+ * The overlay's motion: the whole of it slides, its glass at full opacity
+ * throughout, since iOS never draws glass made under a transparent parent.
+ * With Reduce Motion on its ground is placed at once and the panel on it
+ * fades. It stands at once for a caller that waits for no exit.
  */
-function useSceneMotion(
+function useOverlayMotion(
   props: ChatActionOverlayProps,
-  height: number,
-  ends: Pick<ChatActionOverlayProps, 'onClosed' | 'onEntered'>
-): ReturnType<typeof useAnimatedStyle> {
-  const reduced = useMotionPreference()
-  const moves = props.scene === true
-  const closing = props.closing === true
-  const entrance = useSharedValue(0)
-  const latest = useRef(ends)
-  latest.current = ends
-  useEffect(() => {
-    if (!moves) return
-    // Its end is told from another thread, and may come after an unmount.
-    let live = true
-    const end = (): void => {
-      if (!live) return
-      if (closing) latest.current.onClosed?.()
-      else latest.current.onEntered?.()
-    }
-    entrance.value = withTiming(
-      closing ? 0 : 1,
-      eased(reduced ? 80 : 200),
-      finished => {
-        if (finished === true) scheduleOnRN(end)
-      }
-    )
-    return () => {
-      live = false
-      cancelAnimation(entrance)
-    }
-  }, [moves, closing, reduced, entrance])
-  return useAnimatedStyle(() => ({
-    opacity: entrance.value,
-    transform: [{ translateY: reduced ? 0 : (1 - entrance.value) * height }]
-  }))
-}
-
-/**
- * The plain form's motion: the whole overlay slides, its glass at full
- * opacity throughout, since iOS never draws glass made under a transparent
- * parent. With Reduce Motion on the glass is placed at once and the panel on
- * it fades. It stands at once for a caller that waits for no exit.
- */
-function usePlainMotion(
-  props: ChatActionOverlayProps,
-  height: number,
-  onClosed: () => void
+  height: number
 ): {
   whole: ReturnType<typeof useAnimatedStyle>
   panel: ReturnType<typeof useAnimatedStyle>
 } {
   const reduced = useMotionPreference(true)
-  const moves = props.scene !== true && props.onClosed != null
+  const moves = props.scene === true || props.onClosed != null
   const closing = props.closing === true
   const place = useSharedValue(moves && !reduced ? 0 : 1)
   const seen = useSharedValue(moves && reduced ? 0 : 1)
-  const ended = useRef(onClosed)
-  ended.current = onClosed
-  const end = useCallback(() => {
-    ended.current()
-  }, [])
+  const latest = useRef(props)
+  latest.current = props
+  // Which way it has told the end of: a change of Reduce Motion plays it again.
+  const told = useRef<'in' | 'out'>(undefined)
+  useEffect(() => {
+    told.current = undefined
+  }, [closing])
   useEffect(() => {
     if (!moves) return
+    // Its end is told from another thread, and may come after an unmount.
+    let live = true
+    const way = closing ? 'out' : 'in'
+    const end = (): void => {
+      if (!live || told.current === way) return
+      told.current = way
+      if (closing) latest.current.onClosed?.()
+      else latest.current.onEntered?.()
+    }
     const done = (finished?: boolean): void => {
       'worklet'
-      if (finished === true && closing) scheduleOnRN(end)
+      if (finished === true) scheduleOnRN(end)
     }
     const to = closing ? 0 : 1
     if (reduced) seen.value = withTiming(to, eased(closing ? 120 : 160), done)
     else place.value = withTiming(to, eased(closing ? 140 : 200), done)
-  }, [moves, closing, reduced, place, seen, end])
+    return () => {
+      live = false
+    }
+  }, [moves, closing, reduced, place, seen])
   const whole = useAnimatedStyle(() => ({
     transform: [{ translateY: (1 - place.value) * height }]
   }))
