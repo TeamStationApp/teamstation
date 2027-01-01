@@ -7,7 +7,7 @@ import { mount, redraw, settle, unmount } from '../../test/gameFormDom'
 import { onSteadyClock } from '../../test/steadyClock'
 import { ENTER_MS, STALL_MS } from '../components/stateMotion'
 import type { RosterPageScroll } from '../scoring/RosterDragContext'
-import { BoardPlace } from './boardPlace'
+import { BoardPlace, type PlacedBoard } from './boardPlace'
 
 /** The page's top edge in the window, under the header. */
 const EDGE = 56
@@ -28,7 +28,15 @@ const inWindow = ([from, to]: Span): DOMRect =>
     height: to - from
   }) as unknown as DOMRect
 
-/** Draws the page's blocks, a pool row inside the pool's table. */
+/** What a block is drawn inside of. */
+const holderOf = (id: string): string | undefined =>
+  id.startsWith('draft-pool-row-')
+    ? 'draft-pool-table'
+    : id === 'pills'
+      ? 'draft-pick-history'
+      : undefined
+
+/** Draws the page's blocks: a pool row in its table, the pills in the history. */
 function place(spans: Record<string, Span>): void {
   scroller.replaceChildren()
   content = document.createElement('div')
@@ -37,11 +45,12 @@ function place(spans: Record<string, Span>): void {
   blocks = new Map()
   for (const [id, span] of Object.entries(spans)) {
     const node = document.createElement('div')
-    node.setAttribute('data-testid', id)
+    if (id === 'pills') node.setAttribute('role', 'tablist')
+    else node.setAttribute('data-testid', id)
     const block = { node, span }
     node.getBoundingClientRect = () => inWindow(block.span)
-    const table = blocks.get('draft-pool-table')?.node
-    ;(id.startsWith('draft-pool-row-') ? table! : content).append(node)
+    const holder = blocks.get(holderOf(id) ?? '')?.node ?? content
+    holder.append(node)
     blocks.set(id, block)
   }
 }
@@ -58,6 +67,36 @@ function push(id: string, by: number): void {
   resized()
 }
 
+/** The row of a player who goes is drawn anew as it starts to close. */
+function drawnAnew(id: string): void {
+  const block = blocks.get(id)!
+  const node = block.node.cloneNode() as HTMLElement
+  node.getBoundingClientRect = () => inWindow(block.span)
+  block.node.replaceWith(node)
+  block.node = node
+}
+
+/** A started draft's board with these players picked, one of them undone. */
+const boardOf = (
+  version: number,
+  picked: string[] = [],
+  unavailablePlayerIds?: string[]
+): PlacedBoard => ({
+  version,
+  unavailablePlayerIds,
+  picks: [...picked, 'undone'].map(playerId => ({
+    id: 'pick-' + playerId,
+    turn: 1,
+    teamId: 'hawks',
+    playerId,
+    actorId: 'ada',
+    proxy: false,
+    at: '2027-03-01T00:00:00.000Z',
+    undoneAt: playerId === 'undone' ? '2027-03-01T00:01:00.000Z' : null,
+    undoneBy: null
+  }))
+})
+
 /** Presses `key` on the page. */
 function press(key: string): void {
   document.dispatchEvent(Object.assign(new window.Event('keydown'), { key }))
@@ -65,9 +104,11 @@ function press(key: string): void {
 
 function Board({
   version,
+  board = version === undefined ? undefined : boardOf(version),
   children
 }: {
   version?: number
+  board?: PlacedBoard
   children?: React.ReactNode
 }): React.ReactElement {
   const page = {
@@ -75,7 +116,7 @@ function Board({
   } as unknown as RosterPageScroll
   return (
     <>
-      <BoardPlace page={page} version={version} />
+      <BoardPlace page={page} board={board} />
       {children}
     </>
   )
@@ -126,14 +167,20 @@ describe('where a draft page stands as its board changes', function () {
     'draft-pool-table': [600, 900],
     'draft-pool-row-1': [640, 700],
     'draft-pool-row-2': [700, 760],
+    'draft-pick-history': [920, 1280],
+    pills: [950, 1000],
     'draft-settings': [1300, 1800]
   }
-  const change = async (offset: number): Promise<void> => {
+  const change = async (
+    offset: number,
+    before = boardOf(1),
+    after = boardOf(2)
+  ): Promise<void> => {
     place(BOARD)
     scroller.scrollTop = offset
-    await mount(<Board version={1} />)
+    await mount(<Board board={before} />)
     expect(held()).eq(false)
-    await redraw(<Board version={2} />)
+    await redraw(<Board board={after} />)
     expect(held()).eq(true)
     // The page itself is not told: the browser would go back to what it kept.
     expect(scroller.style.overflowAnchor).eq('')
@@ -156,8 +203,12 @@ describe('where a draft page stands as its board changes', function () {
     ['the table with its first row at the edge', 640, 'draft-pool-table'],
     ['the first row on the screen', 650, 'draft-pool-row-1'],
     ['the next one once that is past the edge', 700, 'draft-pool-row-2'],
-    ['the table with its last row past the edge', 800, 'draft-pool-table'],
-    ['what is under the picks', 900, 'draft-settings']
+    [
+      'what is under the picks with the last row past the edge',
+      800,
+      'draft-settings'
+    ],
+    ['what is under the picks with no history there', 900, 'draft-settings']
   ] as Array<[string, number, string]>)
     it(`keeps ${what} in place`, async function () {
       await change(offset)
@@ -168,6 +219,98 @@ describe('where a draft page stands as its board changes', function () {
       push(still, 44)
       expect(scroller.scrollTop).eq(offset + 44)
     })
+
+  const ONE = boardOf(1, ['old'])
+  const TWO = boardOf(2, ['old', '1'])
+  for (const [what, offset, before, after, still] of [
+    ['its heading in view, for a pick', 905, ONE, TWO, 'draft-pick-history'],
+    [
+      'its pills across the edge, for a pick',
+      975,
+      ONE,
+      TWO,
+      'draft-pick-history'
+    ],
+    [
+      'its heading in view, for an undo',
+      905,
+      boardOf(1, ['old', '1']),
+      boardOf(2, ['old']),
+      'draft-pick-history'
+    ],
+    ['only its rows in view', 1010, ONE, TWO, 'draft-settings'],
+    [
+      'the first pick opening it',
+      905,
+      boardOf(1),
+      boardOf(2, ['1']),
+      'draft-settings'
+    ],
+    [
+      'the only pick undone closing it',
+      905,
+      boardOf(1, ['1']),
+      boardOf(2),
+      'draft-settings'
+    ]
+  ] as Array<[string, number, PlacedBoard, PlacedBoard, string]>)
+    it(`with the pool past the edge keeps the ${still === 'draft-settings' ? 'settings' : 'history'} in place: ${what}`, async function () {
+      await change(offset, before, after)
+      // What is above it closes and what is below it moves on its own.
+      for (const id of ['draft-pick-history', 'draft-settings'])
+        push(id, id === still ? -64 : 30)
+      expect(scroller.scrollTop).eq(offset - 64)
+    })
+
+  for (const [what, offset, before, after, goes, still] of [
+    ['a picked player’s', 650, ONE, TWO, '1', 'draft-pool-row-2'],
+    [
+      'an undone pick’s',
+      650,
+      boardOf(1, ['old', '1']),
+      boardOf(2, ['old']),
+      '1',
+      'draft-pool-row-2'
+    ],
+    [
+      'an unavailable player’s',
+      650,
+      boardOf(1),
+      boardOf(2, [], ['1']),
+      '1',
+      'draft-pool-row-2'
+    ],
+    [
+      'the last one’s, so the history',
+      700,
+      ONE,
+      boardOf(2, ['old', '2']),
+      '2',
+      'draft-pick-history'
+    ]
+  ] as Array<[string, number, PlacedBoard, PlacedBoard, string, string]>)
+    it(`keeps what stays in place, not the first row on the screen: ${what}`, async function () {
+      await change(offset, before, after)
+      drawnAnew('draft-pool-row-' + goes)
+      push(still, -150)
+      expect(scroller.scrollTop).eq(offset - 150)
+      expect(observers.map(one => one.live)).deep.eq([true])
+    })
+
+  it('does not take a row for one that stays while it still closes from the change before', async function () {
+    await change(650, ONE, TWO)
+    await settle(90)
+    await redraw(<Board board={boardOf(3, ['old', '1', 'far'])} />)
+    drawnAnew('draft-pool-row-1')
+    push('draft-pool-row-2', -40)
+    expect(scroller.scrollTop).eq(610)
+    // Once that has ended, a row that came back is there to stay.
+    await settle(HOLD_MS + 50)
+    scroller.scrollTop = 650
+    await redraw(<Board board={boardOf(4, ['old', '1'])} />)
+    push('draft-pool-row-1', 44)
+    expect(scroller.scrollTop).eq(694)
+  })
 
   it('keeps an empty pool’s table in place', async function () {
     place({ 'draft-pool-table': [600, 900] })

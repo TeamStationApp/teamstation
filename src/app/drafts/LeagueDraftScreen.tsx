@@ -1037,10 +1037,7 @@ export function LeagueDraftScreen({
           onScrollBeginDrag={search.handleScrollBeginDrag}
           keyboardShouldPersistTaps="handled"
         >
-          <BoardPlace
-            page={page}
-            version={started ? board.version : undefined}
-          />
+          <BoardPlace page={page} board={started ? board : undefined} />
           <UmpireHeading>{board.name}</UmpireHeading>
           <StateCrossFade id={board.state}>
             <Text style={s.hint}>
