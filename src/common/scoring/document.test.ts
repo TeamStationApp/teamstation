@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
 import {
   after,
   ball,
@@ -13,6 +15,7 @@ import {
   TEAMS,
   walk
 } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
 import { expectNamesRoundTrip } from '../../test/storedNamesRoundTrip'
 import {
   HIT_TRAJECTORIES,
@@ -40,6 +43,7 @@ import {
 } from './document'
 import { BASEBALL_GAME_RULES } from './gameRules'
 import { freshGame, newSetup } from './lineup'
+import { lineupHistory } from './lineupHistory'
 import { PARK } from './park'
 import { type GamePlay, type GameState, setupOf } from './state'
 
@@ -2722,5 +2726,98 @@ describe('pitch data', function () {
       expect(
         pitchDataOf(stored(after(game(), { type: 'pitch', call: 'B', speed })))
       ).deep.equals([{ startSpeed: speed }])
+  })
+})
+
+describe('softball positions in a stored play', function () {
+  const TEN = softballGame({ startCount: '0-0', missingBatter: 'skipped' })
+  /** Ten fielders: the hosts' 19 at SF, and 20 on the bench. */
+  function ten(): GameState {
+    const roster = (
+      start: number,
+      count: number
+    ): Array<{ userId: string; gumboId: number; shortName: string }> =>
+      Array.from({ length: count }, (_, i) => ({
+        userId: userIdOfGumbo(start + i),
+        gumboId: start + i,
+        shortName: `Player ${start + i}`
+      }))
+    const setup = newSetup(
+      TEAMS,
+      { away: roster(1, 9), home: roster(10, 11) },
+      false,
+      TEN.rules
+    )
+    setup.sides.home.battingOrder = setup.sides.home.battingOrder.slice(0, 10)
+    return freshGame('g1', TEAMS, setup, undefined, TEN)
+  }
+  const SF = 19
+  const inPlayOf = (play: GumboPlay): Record<string, unknown> | undefined =>
+    (
+      eventsOf(play).find(event => event.details.isInPlay === true) as
+        { hitData?: Record<string, unknown> } | undefined
+    )?.hitData
+
+  it('writes SF’s credits with code 14, and his ball in left-center', function () {
+    const play = stored(
+      after(
+        ten(),
+        { type: 'ballInPlay', contact: 'swing', fielder: SF },
+        { type: 'result', eventType: 'field_out', outBy: 'throw' },
+        out(1, 'batter', [SF, F['1B']]),
+        close
+      ),
+      true
+    )
+    const [assist, putout] = runnersOf(play)[0].credits
+    expect(assist.credit).equals('f_assist')
+    expect(assist.position).deep.equals({
+      code: '14',
+      name: 'Short Fielder',
+      type: 'Outfielder',
+      abbreviation: 'SF'
+    })
+    expect(putout.position).deep.include({ code: '3', abbreviation: '1B' })
+    expect(inPlayOf(play)?.location).equals('48')
+    expect(gumboViolations(play)).deep.equals([])
+  })
+
+  it('writes a substitution into SF with code 14, which the lineups read back as SF', function () {
+    const state = after(
+      ten(),
+      ball,
+      {
+        type: 'lineup',
+        kind: 'substitute',
+        side: 'home',
+        player: 20,
+        replaces: SF
+      },
+      strike,
+      strike,
+      strike,
+      close
+    )
+    const play = stored(state, true)
+    const substitution = (
+      eventsOf(play) as Array<
+        StoredEvent & { isSubstitution?: boolean; position?: unknown }
+      >
+    ).find(event => event.isSubstitution === true)!
+    expect(substitution.details.eventType).equals('defensive_substitution')
+    expect(substitution.position).deep.include({
+      code: '14',
+      abbreviation: 'SF'
+    })
+    const { teamStation: _record, ...document } = play as GumboPlay & {
+      teamStation?: unknown
+    }
+    const sides = lineupHistory(
+      { plays: [document], currentPlay: null },
+      { gamePk: 'g1', teams: TEAMS, rules: TEN }
+    )
+    expect(sides.home.changes.map(change => change.position)).deep.equals([
+      'SF'
+    ])
   })
 })

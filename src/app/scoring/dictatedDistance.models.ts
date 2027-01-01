@@ -11,6 +11,7 @@ import {
   type ScoringAction,
   toolSchema
 } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { PITCH_TYPES } from '../../common/scoring/pitchType'
 import {
   rosterPrompt,
@@ -84,8 +85,10 @@ describe('where a dictated ball or pitch went, through the real interpreter', fu
             baseUrl: config.baseUrl ?? 'https://api.anthropic.com/v1',
             model: 'claude-haiku-5-5',
             api: 'messages',
-            tools: toolSchema().filter(tool => tool.name !== 'lineup'),
-            rosterTools: rosterToolSchema(),
+            tools: toolSchema(BASEBALL_GAME_RULES).filter(
+              tool => tool.name !== 'lineup'
+            ),
+            rosterTools: rosterToolSchema(BASEBALL_GAME_RULES),
             keepsBases: true
           },
           `${promptContext(before.session)}\nROSTERS\n${rosterPrompt(before.session, ['away', 'home'])}`,
@@ -225,8 +228,10 @@ describe('a named fielder places the ball, through the real interpreter', functi
             baseUrl: config.baseUrl ?? 'https://api.anthropic.com/v1',
             model: 'claude-haiku-5-5',
             api: 'messages',
-            tools: toolSchema().filter(tool => tool.name !== 'lineup'),
-            rosterTools: rosterToolSchema(),
+            tools: toolSchema(BASEBALL_GAME_RULES).filter(
+              tool => tool.name !== 'lineup'
+            ),
+            rosterTools: rosterToolSchema(BASEBALL_GAME_RULES),
             keepsBases: true
           },
           `${promptContext(before.session)}\nROSTERS\n${rosterPrompt(before.session, ['away', 'home'])}`,

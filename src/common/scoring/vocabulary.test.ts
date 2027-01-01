@@ -25,7 +25,7 @@ describe('dictation vocabulary', function () {
       expect(DICTATION_TERMS).not.includes(term)
     expect(DICTATION_TERMS).includes('six four three')
     expect(DICTATION_TERMS).includes('intentional walk')
-    expect(DICTATION_TERMS).to.have.length(44)
+    expect(DICTATION_TERMS).to.have.length(49)
     for (const term of [
       'blooper',
       'dribbler',

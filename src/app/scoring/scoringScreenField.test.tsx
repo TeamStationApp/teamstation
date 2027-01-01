@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Dimensions, NativeModules } from 'react-native'
+
 import {
   asRosterEntry,
   type RosterEntry,
@@ -38,6 +39,7 @@ import type {
   FieldCanvasProps,
   FieldPlacement
 } from '../field/fieldTypes'
+import type { CachingClient } from '../sync/cachingClient'
 import { localTagRevision } from '../sync/tagRevisions'
 import { ThemeProvider } from '../theme/ThemeContext'
 import webMusic from '../walkup/walkUpMusic'
@@ -195,7 +197,9 @@ async function mount(
     away: scoringRoster(1),
     home: scoringRoster(10)
   },
-  extra: Partial<ScreenProps> = {}
+  extra: Partial<ScreenProps> = {},
+  /** Changes the client before the screen opens with it. */
+  prepare?: (client: CachingClient) => void
 ): Promise<(changed: Partial<ScreenProps>) => Promise<void>> {
   HTMLCanvasElement.prototype.getContext = (() => null) as typeof getContext
   const client = testCachingClient()
@@ -205,6 +209,7 @@ async function mount(
     mintedRosterEntry(player)
   client.createRosterPlayer = async (_teamId, player) =>
     mintedRosterEntry(player)
+  prepare?.(client)
   const node = document.createElement('div')
   document.body.appendChild(node)
   container = node

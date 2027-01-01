@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
 import { ipride } from '../test/softballRules'
 import type { LineupPlayer } from './api'
 import {
@@ -116,6 +117,7 @@ describe('game plan model', function () {
       for (const key of ['X', 'q', 'F', 'B', 'H', '4', '-', ' ', '', 'Shift'])
         expect(completeCell(key), key).equals(null)
     })
+
     it('keeps S for SS on a baseball grid, and leaves it open beside SF', function () {
       expect(completeCell('S', planCellsFor(ipride({ fielders: 9 })))).equals(
         'SS'
@@ -274,6 +276,12 @@ describe('game plan model', function () {
       expect(planHasPositions(plan([[ruth, ['', 'DH']]]))).equals(false)
       expect(planHasPositions(plan([[ruth, ['', 'RF']]]))).equals(true)
       expect(planHasPositions({ rows: [] })).equals(false)
+    })
+
+    it('keeps a stored SF cell', function () {
+      expect(
+        asGamePlan(sent([['SF', '', 'P']], true)).rows[0].cells
+      ).deep.equals(['SF', '', 'P'])
     })
 
     it('refuses a cell that is no value, and rows that miss an inning', function () {

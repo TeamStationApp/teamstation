@@ -887,11 +887,13 @@ function isLoneCatcherPutout(credits: RunnerCredit[]): boolean {
  * Who fielded the play's outs and who threw to whom, and who erred; the
  * pitcher on a strikeout. Null when neither fielder nor pitcher took part.
  * A strikeout's batter put out by the catcher alone, as a feed credits it,
- * names the pitcher instead.
+ * names the pitcher instead. A home run over the limit is the engine's out,
+ * not a fielder's, so the putout it is credited with names nobody.
  */
 function detailOf(play: PlayDocument): string | null {
   const eventType = eventTypeOf(play)
   const strikeout = STRIKEOUTS.has(eventType)
+  const overLimit = eventType === 'ts_hr_over_limit'
   const chains: string[][] = []
   const errors: string[] = []
   let credited = false
@@ -904,10 +906,12 @@ function detailOf(play: PlayDocument): string | null {
     const credits: RunnerCredit[] = Array.isArray(move.credits)
       ? move.credits.filter((c): c is RunnerCredit => isObject(c))
       : []
-    const strikeoutPutout =
-      strikeout && isBatterMove(move, batterKey) && isLoneCatcherPutout(credits)
-    if (strikeoutPutout) credited = true
-    const chain = strikeoutPutout
+    const batterMove = isBatterMove(move, batterKey)
+    const unfielded =
+      (strikeout && batterMove && isLoneCatcherPutout(credits)) ||
+      (overLimit && batterMove)
+    if (unfielded) credited = true
+    const chain = unfielded
       ? []
       : credits
           .filter(c => c.credit === 'f_assist' || c.credit === 'f_putout')

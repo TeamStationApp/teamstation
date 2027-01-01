@@ -62,6 +62,7 @@ export function radarTargets(play: unknown): Array<{
       action.type === 'pitch' ||
       firstInPlay ||
       implicitHit ||
+      (action.type === 'batteryEvent' && category === 'plain') ||
       (action.type === 'result' && ['plain', 'H'].includes(category ?? ''))
     ) {
       moments.push({

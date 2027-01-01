@@ -5,11 +5,13 @@ import {
   asUnknown,
   type Cleaner
 } from 'cleaners'
+
 import { asLiteral } from '../asLiteral'
 import { eventTypeName } from '../gumboEventTypes'
 import { type CurrentPlay, type GumboPlay, isRealPlay } from '../gumboPlay'
 import {
   cleanAction,
+  HOME_RUN_KINDS,
   keepsAtBat,
   type Problem,
   type ScoringAction
@@ -29,9 +31,11 @@ import {
   freshGame,
   ordinal,
   refOf,
+  resetCount,
   startAppearance,
   updateDefense
 } from './lineup'
+import type { HomeRunKind } from './park'
 import { choiceOpen } from './rules'
 import {
   asGamePlay,
@@ -234,6 +238,12 @@ export interface Segment {
   setupBefore: GameSetup
   actions: ScoringAction[]
   startTime?: string | null
+}
+
+/** A completed play with its share of the log. */
+export interface SegmentedPlay {
+  play: GamePlay
+  segment: Segment
 }
 
 /**
@@ -494,6 +504,25 @@ function appearedInDocument(
 }
 
 /**
+ * The kind of home run a stored play's TeamStation detail says it was, when
+ * it says one: a play scored here, or read again from such a play's
+ * document, counts toward a home-run limit by it.
+ */
+export function documentHomeRunKind(play: unknown): HomeRunKind | undefined {
+  if (play == null || typeof play !== 'object') return undefined
+  const raw = (play as { teamStation?: unknown }).teamStation
+  const detail =
+    raw != null && typeof raw === 'object'
+      ? (raw as { detail?: unknown }).detail
+      : undefined
+  const kind =
+    detail != null && typeof detail === 'object'
+      ? (detail as { homeRunKind?: unknown }).homeRunKind
+      : undefined
+  return HOME_RUN_KINDS.find(known => known === kind)
+}
+
+/**
  * The state a run of plays TeamStation did not score leaves behind: the half,
  * the outs, the score, who is on base and who bats next. Each play stands in
  * the game's list so the next play takes the next index.
@@ -505,8 +534,13 @@ function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
   let inning = 1
   let outs = 0
   let bases: Array<number | null> = [null, null, null]
-  const placeholder = (index: number, doc: GumboPlay | null): GamePlay =>
-    asGamePlay({
+  const placeholder = (index: number, doc: GumboPlay | null): GamePlay => {
+    // A home run counts toward the limit by the kind its document says.
+    const homeRunKind =
+      doc?.result.eventType === 'home_run'
+        ? documentHomeRunKind(doc)
+        : undefined
+    return asGamePlay({
       about: {
         atBatIndex: index,
         inning: doc?.about.inning ?? inning,
@@ -535,9 +569,14 @@ function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
           : appearedInDocument(state, doc, doc.about.halfInning ?? half),
       source: {
         system: 'teamstation',
-        teamstation: { version: 'estimated-v1', outcome: '' }
+        teamstation: {
+          version: 'estimated-v1',
+          outcome: '',
+          ...(homeRunKind == null ? {} : { homeRunKind })
+        }
       }
     })
+  }
   for (const doc of plays) {
     while (state.liveData.plays.allPlays.length < doc.about.atBatIndex)
       state.liveData.plays.allPlays.push(
@@ -593,8 +632,7 @@ function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
   line.isTopInning = half === 'top'
   line.inningState = half === 'top' ? 'Top' : 'Bottom'
   line.outs = outs
-  line.balls = 0
-  line.strikes = 0
+  resetCount(state)
   line.offense = {
     batter: null,
     first: refOf(state, bases[0]),

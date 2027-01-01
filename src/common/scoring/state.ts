@@ -9,6 +9,7 @@ import {
   asString,
   type Cleaner
 } from 'cleaners'
+
 import { asLiteral } from '../asLiteral'
 import { DEFAULT_FENCE_DISTANCE_FT } from '../fenceDistance'
 import {
@@ -379,8 +380,8 @@ export function lineupsOf(state: GameState): Lineups {
 /** The result of an appearance filed as a runner’s out between pitches. */
 export const RUNNER_OUT_EVENT = 'Runner out'
 
-/** One play as the game holds it, in GUMBO's shape, with session ids. */
-export const asGamePlay = asObject({
+/** Every field of a play: `asGamePlay` below. */
+const asPlayFields = asObject({
   about: asObject({
     atBatIndex: asSessionId,
     inning: asNumber,
@@ -538,6 +539,48 @@ export const asGamePlay = asObject({
     })
   })
 })
+/**
+ * The play details only a game's rules make. Each is cleaned and written only
+ * when the play has it, so a play without them keeps exactly the keys it had
+ * before they were declared, with no key written and then deleted (which
+ * would leave its detail a slow dictionary object for the rest of a fold).
+ */
+const RULE_DETAILS = {
+  /** Under the game's rules, a foul with two strikes struck the batter out. */
+  foulOut: asBoolean,
+  /** Under the game's rules, the batter struck out hit by his own batted ball. */
+  ownBall: asBoolean,
+  /** A bunt where the game's rules allow none: the batter is out. */
+  illegalBunt: asBoolean,
+  /** What ended the half by adding outs: a home run over the limit. */
+  halfEndedBy: asLiteral('homeRunLimit'),
+  /** How many of the half's 3 outs that limit added, which no runner made. */
+  outsAdded: asNumber
+}
+type RuleDetails = {
+  [K in keyof typeof RULE_DETAILS]?: ReturnType<(typeof RULE_DETAILS)[K]>
+}
+const RULE_DETAIL_KEYS = Object.keys(RULE_DETAILS) as Array<
+  keyof typeof RULE_DETAILS
+>
+type PlayFields = ReturnType<typeof asPlayFields>
+type GamePlayShape = Omit<PlayFields, 'source'> & {
+  source: Omit<PlayFields['source'], 'teamstation'> & {
+    teamstation: PlayFields['source']['teamstation'] & RuleDetails
+  }
+}
+/** One play as the game holds it, in GUMBO's shape, with session ids. */
+export const asGamePlay: Cleaner<GamePlayShape> = raw => {
+  const play: GamePlayShape = asPlayFields(raw)
+  const given = (raw as { source: { teamstation: Record<string, unknown> } })
+    .source.teamstation
+  const detail = play.source.teamstation as Record<string, unknown>
+  for (const key of RULE_DETAIL_KEYS) {
+    const value = given[key]
+    if (value !== undefined) detail[key] = RULE_DETAILS[key](value)
+  }
+  return play
+}
 export type GamePlay = ReturnType<typeof asGamePlay>
 
 export interface GamePlayer {
@@ -652,6 +695,7 @@ export type ResolutionOutcome =
   | 'Walk'
   | 'Strikeout'
   | 'Balk'
+  | 'Illegal Pitch'
   | 'Batter Out — Other'
   | 'Dropped Third Strike'
   | 'Manual placement'
@@ -668,7 +712,7 @@ export interface Resolution {
   automaticAward?: boolean
   errorPending?: boolean
   homeRunKind?: 'out-of-park' | 'in-park'
-  /** A balk moves runners without ending the appearance. */
+  /** A balk or an illegal pitch moves runners without ending the appearance. */
   sameAppearance?: boolean
   answeredChoice?: {
     route: ReturnType<typeof asChoiceRelay>
@@ -770,6 +814,11 @@ export interface GameState {
       defense: Partial<Record<Position, PlayerRef | null>>
       /** Absent until the engine first sees the half. */
       errorlessOuts?: ErrorlessOuts
+      /**
+       * Free fouls with two strikes the batter at the plate has used; present
+       * only in a game whose rules give one.
+       */
+      courtesyFoulsUsed?: number
     }
     boxscore: { teams: Record<Side, GameSide> }
     plays: { allPlays: GamePlay[]; currentPlay: GamePlay | null }
@@ -1182,12 +1231,9 @@ export const asGameState: Cleaner<GameState> = exactly(
             asObject({ first: asBoolean, second: asBoolean, third: asBoolean })
           )
         }),
-        defense: asObject(
-          Object.fromEntries(
-            POSITIONS.map(position => [position, asRef])
-          ) as Record<Position, Cleaner<PlayerRef | null>>
-        ),
-        errorlessOuts: asOptional(asErrorlessOuts)
+        defense: asDefenseOf(asRef),
+        errorlessOuts: asOptional(asErrorlessOuts),
+        courtesyFoulsUsed: asOptional(asNumber)
       }),
       boxscore: asObject({ teams: asObject({ away: asSide, home: asSide }) }),
       plays: asObject({

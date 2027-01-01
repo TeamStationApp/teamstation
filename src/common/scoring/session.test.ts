@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
 import {
   describeLogSpans,
   newLogDescriptionCache
@@ -14,6 +15,7 @@ import { eventTypeCounts, gameStatLines } from '../../server/stats/gumboStats'
 import legacyCrossingRunners from '../../test/fixtures/legacyCrossingRunners.json'
 import legacyDroppedThirdStrike from '../../test/fixtures/legacyDroppedThirdStrike.json'
 import { F, game, TEAMS } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
 import { expectNamesRoundTrip } from '../../test/storedNamesRoundTrip'
 import { asPostedEdits, liveEventsBody } from '../api'
 import { HttpError, updateRequired } from '../errors'
@@ -1331,6 +1333,39 @@ describe('a scoring session', function () {
     }
     expect(await distanceOn(undefined)).equals(200)
     expect(await distanceOn(310)).equals(310)
+  })
+
+  it('posts the rules it folds with in every change, and keeps them in a lineup recovery', async function () {
+    const ipride = softballGame({ homeRunLimit: 1 })
+    const store = new FakeStore()
+    const session = await ScoringSession.open(
+      store,
+      'g1',
+      { ...context, rules: ipride },
+      new Clock().options
+    )
+    session.apply({
+      type: 'lineup',
+      kind: 'battingOrder',
+      side: 'away',
+      order: [2, 1, 3, 4, 5, 6, 7, 8, 9]
+    })
+    await session.flush()
+    expect(session.apply(ball).problems).deep.equals([])
+    await session.flush()
+    expect(store.posts).not.have.length(0)
+    for (const post of store.posts) expect(post.rules).deep.equals(ipride)
+    const recovered = store.posts.find(
+      post => post.deviceLineupRecovery != null
+    )
+    expect(recovered?.deviceLineupRecovery?.context.rules).deep.equals(ipride)
+    expect(session.wholeChange().rules).deep.equals(ipride)
+    // A session on Baseball posts Baseball.
+    const { session: baseball, store: kept } = await open()
+    baseball.apply(ball)
+    await baseball.flush()
+    expect(kept.posts.at(-1)?.rules).deep.equals(BASEBALL_GAME_RULES)
+    expect(baseball.wholeChange().rules).deep.equals(BASEBALL_GAME_RULES)
   })
 
   it('reads a game kept before fences had sizes', function () {
