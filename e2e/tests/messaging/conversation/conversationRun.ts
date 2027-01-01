@@ -12,7 +12,6 @@ import { writeFileSync } from 'node:fs'
 import {
   INIT_SCRIPT_GAP,
   masonGap,
-  REDUCED_TRANSPARENCY_GAP,
   TEXT_SCALE_GAP
 } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
@@ -237,7 +236,7 @@ export const CHECKS: Record<string, Check> = {
   'reduced-transparency-sweep': {
     method: 'variants',
     check: 'E12 reduced-transparency changed-state sweep',
-    webBlocked: REDUCED_TRANSPARENCY_GAP
+    webBlocked: 'Reduce Transparency is neither supported nor tested'
   },
   'composition-capture': { method: 'capture', check: '' }
 }

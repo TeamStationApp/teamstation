@@ -62,7 +62,10 @@ describe('conversationRun: the checks no browser runs', function () {
   for (const [name, reason] of [
     ['browser-without-webassembly', /^mason-gap:browser-init-script: mason#80/],
     ['large-text-sweep', /^mason-gap:browser-emulation: .*OS text scale/],
-    ['reduced-transparency-sweep', /^mason-gap:browser-emulation: mason#149/]
+    [
+      'reduced-transparency-sweep',
+      /^Reduce Transparency is neither supported nor tested$/
+    ]
   ] as Array<[string, RegExp]>)
     it(`blocks ${name} at every size before anything is seeded`, async function () {
       for (const layout of ['web-wide', 'web-narrow', 'web-touch'] as const) {
