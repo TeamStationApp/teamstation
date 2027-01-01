@@ -57,6 +57,8 @@ const COMMANDS = '[data-testid="draft-commands"]'
 const CARD = '[data-testid="draft-your-turn-motion"]'
 const ROW = '[data-testid^="draft-pool-row-"]'
 const TABLE = '[data-testid="draft-pool-table"]'
+/** The pool's list, which with no player in it has words in their place. */
+const LIST = '[data-testid^="draft-pool-"][data-testid$="-rows"]'
 const rowPlayer = (row: Element): string =>
   String(row.getAttribute('data-testid')).slice('draft-pool-row-'.length)
 /** Its heading and its pills, which a pick or an undo below them leaves be. */
@@ -195,8 +197,8 @@ function whatStays(
   const table = find(TABLE)
   const tableShows = table != null && shows(table)
   if (tableShows) {
-    const top = table.querySelector(ROW)?.getBoundingClientRect().top ?? edge
-    if (top >= edge) return table
+    const first = table.querySelector(ROW) ?? table.querySelector(LIST)
+    if (first == null || first.getBoundingClientRect().top >= edge) return table
     // A list that opens or shuts clips its rows, whose boxes go on below it.
     const { bottom } = table.getBoundingClientRect()
     const row = [...table.querySelectorAll(ROW)].find(

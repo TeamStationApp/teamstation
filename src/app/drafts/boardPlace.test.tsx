@@ -30,7 +30,7 @@ const inWindow = ([from, to]: Span): DOMRect =>
 
 /** What a block is drawn inside of. */
 const holderOf = (id: string): string | undefined =>
-  id.startsWith('draft-pool-row-')
+  id.startsWith('draft-pool-row-') || id === 'draft-pool-available-rows'
     ? 'draft-pool-table'
     : id === 'pills'
       ? 'draft-pick-history'
@@ -480,6 +480,29 @@ describe('where a draft page stands as its board changes', function () {
     await settle(HOLD_MS + 50)
     expect(held()).eq(false)
   })
+
+  for (const [what, offset, id] of [
+    [
+      'the table, with the words of an empty one under',
+      630,
+      'draft-pool-table'
+    ],
+    ['the history, with those words across', 660, 'draft-pick-history']
+  ] as Array<[string, number, string]>)
+    it(`keeps ${what} the top edge, as its player comes back`, async function () {
+      place({
+        'draft-pool-table': [600, 700],
+        'draft-pool-available-rows': [640, 700],
+        'draft-pick-history': [720, 1080],
+        pills: [750, 800],
+        'draft-settings': [1100, 1600]
+      })
+      scroller.scrollTop = offset
+      await mount(<Board board={boardOf(1, ['old', '1'])} />)
+      await redraw(<Board board={boardOf(2, ['old'])} />)
+      push(id, 52)
+      expect(scroller.scrollTop).eq(offset + 52)
+    })
 
   /** Whether the page still keeps a row in place once `act` has been told. */
   const keepsAfter = async (

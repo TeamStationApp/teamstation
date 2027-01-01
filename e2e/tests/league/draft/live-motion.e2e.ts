@@ -961,6 +961,21 @@ const topEdge =
         straight(run, undone, back, rows)
         await resumed(run, board)
       }
+      // With only a part of the words an emptied pool has there, before the undo.
+      const pickId = `${name}-last-words`
+      await pickByApi(run.web, board, last, pickId)
+      await poolRows(run.web, 'available', [])
+      await element(run.web, '[data-testid="draft-turn-block"]', true)
+      await atRest(run)
+      await topAt(run, '[data-testid="draft-pool-available-rows"]', -10)
+      await atRest(run)
+      const label = 'the last pick undone with the words across the top edge'
+      const undone = await eased(run, label, async () => {
+        await undoByApi(run.web, board, pickId)
+        await poolRows(run.web, 'available', [last])
+        await element(run.web, '[data-testid="draft-turn-block"]')
+      })
+      kept(run, undone, label, ['Pick history'])
       await run.web.close()
     })
   }
