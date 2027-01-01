@@ -122,16 +122,17 @@ interface TilesRead {
 }
 
 /**
- * Reads the first two tiles once a second until the wall clock says `until`.
- * The page takes the readings, on its own machine's clock, so a slow way to
- * the browser neither thins them out nor carries one past that moment.
+ * Reads the first two tiles once a second for `ms`. The page takes the
+ * readings and times them itself, so a slow way to the browser does not thin
+ * them out, and its machine's clock is compared with no other.
  */
-async function readUntil(web: PlayerWeb, until: number): Promise<TilesRead[]> {
+async function readFor(web: PlayerWeb, ms: number): Promise<TilesRead[]> {
   await web.page.evaluate(`(() => {
+    const from = performance.now()
     const readings = []
     window.__tilesRead = null
     const timer = setInterval(() => {
-      if (Date.now() >= ${until}) {
+      if (performance.now() - from >= ${ms}) {
         clearInterval(timer)
         window.__tilesRead = readings
         return
@@ -149,7 +150,7 @@ async function readUntil(web: PlayerWeb, until: number): Promise<TilesRead[]> {
     }, 1000)
   })()`)
   await web.page.waitForFunction(`window.__tilesRead != null`, {
-    timeout: Math.max(0, until - Date.now()) + 30_000
+    timeout: ms + 30_000
   })
   return (await web.page.evaluate(`window.__tilesRead`)) as TilesRead[]
 }
@@ -414,10 +415,10 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
       { timeoutMs: STALL.at * 1000 + 60_000 }
     )
     const stoppedAt = Date.now()
-    // Let go, the camera sends all it owes at once, so the reads end before
-    // that.
-    const letGo = second.t0 + (STALL.at + STALL.seconds) * 1000
-    const stopped = await readUntil(web, letGo - 2000)
+    // Let go, the camera sends all it owes at once, so the reads end four
+    // seconds before that: one for the poll that sees the stop, the rest for
+    // the way to the stack and to the browser.
+    const stopped = await readFor(web, (STALL.seconds - 4) * 1000)
     const states = stopped.flatMap(one => one.state ?? [])
     /** Angle 2's newest footage, as its player sees it, through the stop. */
     const ends = stopped.flatMap(one => one.seekableEnd ?? [])
