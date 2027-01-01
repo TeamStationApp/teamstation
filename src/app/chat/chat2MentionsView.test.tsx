@@ -883,7 +883,8 @@ describe('current-member mention picker', function () {
       ground.style.backgroundColor
     )
     expect(getComputedStyle(scene).position).equals('absolute')
-    expect(getComputedStyle(scene.parentElement!).overflowY).equals('hidden')
+    // Nothing that a browser could scroll to Search.
+    expect(getComputedStyle(scene.parentElement!).overflowY).equals('clip')
     expect(
       node.querySelector('[data-testid="chat-picker-content"]')
     ).not.equals(null)

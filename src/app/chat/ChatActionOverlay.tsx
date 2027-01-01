@@ -126,13 +126,18 @@ function OverlayFrame(props: OverlayFrameProps): React.ReactElement {
     )
   }, [initialField, keyboardRows, left])
   const closing = props.closing === true
-  // Below the window it would make the page taller, and scroll it.
+  // Below the window it would make the page taller, and scroll it. A browser
+  // also scrolls what is only hidden to the field the at-sign gave the focus.
+  const cut =
+    Platform.OS === 'web' && props.scene === true
+      ? ('clip' as 'hidden')
+      : 'hidden'
   const clipped = (overlay: React.ReactElement): React.ReactElement => (
     <View
       pointerEvents="box-none"
       style={[
         StyleSheet.absoluteFill,
-        { zIndex: 100, elevation: 30, overflow: 'hidden' }
+        { zIndex: 100, elevation: 30, overflow: cut }
       ]}
     >
       {overlay}
