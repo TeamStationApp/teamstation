@@ -18,6 +18,7 @@ import { editsBetween, liveGames } from '../../test/playsLive'
 import { finalGame, inProgressGame } from '../../test/replayGameFixture'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { SHUT_MS } from '../plays/PlaysTab'
+import { REREAD_FIRST_MS } from '../plays/usePlays'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameScreen } from './GameScreen'
 
@@ -1035,7 +1036,7 @@ describe('the Box score section of a game that changes', function () {
     expect(boxes.asked).length(3)
   })
 
-  it('keeps what it shows through a read that fails', async () => {
+  it('keeps what it shows through a read that fails, and asks again after a wait, or as the section is chosen again', async () => {
     const { client } = fixture()
     const boxes = heldBoxes(client)
     const { socket, send } = fakeSocket()
@@ -1047,8 +1048,21 @@ describe('the Box score section of a game that changes', function () {
     await boxes.answer(new Error('offline'))
     expect(table()).equals(drawn)
     expect(figures()).equals(before)
-    // Not asked again until something more is heard.
+    // Not at once, and then with nothing more heard.
     expect(boxes.asked).length(2)
+    await settle(REREAD_FIRST_MS)
+    expect(boxes.asked).length(3)
+    await boxes.answer(new Error('offline'))
+    // The next wait is longer; the section left and chosen again has none.
+    await settle(REREAD_FIRST_MS)
+    expect(boxes.asked).length(3)
+    await choose('Info')
+    await choose('Box Score')
+    expect(boxes.asked).length(4)
+    await boxes.answer(3)
+    expect(figures()).not.equals(before)
+    await settle(REREAD_FIRST_MS * 2)
+    expect(boxes.asked).length(4)
   })
 
   it('clears for another game, whose own read is the one that lands', async () => {
