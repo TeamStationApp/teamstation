@@ -2380,6 +2380,18 @@ describe('the harness', () => {
       args.slice(args.indexOf('--stage'), args.indexOf('--stage') + 4),
       ['--stage', 'paul_x', '--build-ref', 'paul/x']
     )
+    const given = { checkout: '/ts', apps: {}, stackHandle: '/h', runDir: '/r' }
+    assert.ok(!args.includes('--app-at-build-ref'))
+    const flagged = runnerArgs(item, {
+      ...given,
+      runId: 'x',
+      buildRef: 'beef000',
+      appAtBuildRef: true
+    })
+    assert.deepEqual(
+      flagged.slice(flagged.indexOf('--build-ref')).slice(0, 3),
+      ['--build-ref', 'beef000', '--app-at-build-ref']
+    )
   })
 
   it("calls the runner in this process with the caller's secrets and the devices set aside, and answers the item's row", async () => {
@@ -2468,6 +2480,25 @@ describe('the harness', () => {
       }
     })
     assert.equal(calls.at(-1).options.buildRef, 'paul/x')
+    assert.equal('appAtBuildRef' in calls.at(-1).options, false)
+    await runItem(item, {
+      checkout: '/ts',
+      apps: {},
+      secrets: {},
+      stackHandle: '/h',
+      runDir: '/r/5b',
+      runId: 'm5b',
+      buildRef: 'beef000',
+      appAtBuildRef: true,
+      config: {},
+      deps: {
+        runOne: async options => {
+          calls.push({ options })
+          return { code: 0, result: { status: 'passed' } }
+        }
+      }
+    })
+    assert.equal(calls.at(-1).options.appAtBuildRef, true)
     // The principal a run's lease is granted under reaches the sweep's registry, which the sweep's release by label reads.
     const sweepHeld = new HeldReleases()
     await runItem(item, {
@@ -2922,9 +2953,16 @@ describe('a sweep', () => {
       return [
         macRuns.map(run => run.buildRef),
         dropletPasses.map(pass => pass.buildRef),
-        deps.ups.map(up => up.ref)
+        deps.ups.map(up => up.ref),
+        ...(options.appAtBuildRef === true
+          ? [[...macRuns, ...dropletPasses].map(run => run.appAtBuildRef)]
+          : [])
       ]
     }
+    assert.deepEqual(
+      await refsOf({ buildRef: COMMIT, appAtBuildRef: true }, 'paul/x'),
+      [[COMMIT], [COMMIT], [COMMIT], [true, true]]
+    )
     assert.deepEqual(await refsOf({ buildRef: 'paul/b' }, 'paul/x'), [
       ['paul/b'],
       ['paul/b'],
@@ -2953,10 +2991,11 @@ describe('a sweep', () => {
       branch = 'paul/x',
       items = ['a/x/one#s', 'a/x/two#s'],
       options = {},
+      builds = [],
       runs = { listStatus: 403, publishes: [BUILT] }
     } = {}) => {
       const order = []
-      const mason = fakeMason([], { runs })
+      const mason = fakeMason(builds, { runs })
       const macRuns = []
       const deps = depsOf({
         scenarios: items.map(id => ({
@@ -3132,6 +3171,109 @@ describe('a sweep', () => {
           { commit: COMMIT, branches: ['paul/x'], refs: [COMMIT, 'paul/x'] }
         ])
       )
+    })
+
+    describe("an app of another commit than HEAD's", () => {
+      const AT = 'd00d000123456789d00d000123456789d00d0001'
+      /** `sweep` with git listing develop at AT, which a shortened one names; the git commands asked. */
+      const gitAt = sweep => {
+        const asked = []
+        sweep.deps.exec = async (file, args) => {
+          asked.push(args[2])
+          return {
+            code: 0,
+            stdout: {
+              'ls-remote': `${AT}\trefs/heads/develop\n`,
+              'for-each-ref': `refs/remotes/origin/develop\t${AT}\t\n`,
+              'rev-parse': `${AT}\n`
+            }[args[2]],
+            stderr: ''
+          }
+        }
+        return asked
+      }
+
+      it('refuses it, full or short, before a build is asked for or a stack is up, and lets a sweep that installs no app name it', async () => {
+        for (const buildRef of [AT, AT.slice(0, 10)]) {
+          const sweep = sweepOf({ options: { buildRef } })
+          gitAt(sweep)
+          said.length = 0
+          assert.equal((await sweep.run()).code, 2)
+          assert.ok(
+            said.some(
+              line =>
+                line.startsWith(
+                  `blocked: --build-ref ${buildRef} is at commit d00d000 and the server runs c0ffee0: `
+                ) && line.endsWith('add --app-at-build-ref')
+            ),
+            said.join('\n')
+          )
+          assert.deepEqual(sweep.order, [])
+          assert.deepEqual(sweep.deps.ups, [])
+        }
+        const refs = []
+        const browserOnly = depsOf({
+          scenarios: [scenario('a/x/two#s')],
+          runOne: async run => {
+            refs.push(run.buildRef)
+            return {
+              code: 0,
+              result: { status: 'passed', runner: { placement: 'mac' } }
+            }
+          }
+        })
+        await runSweep(
+          {
+            buildRef: AT,
+            stacks: 1,
+            browserDroplets: 0,
+            benchIp: '203.0.113.9'
+          },
+          browserOnly
+        )
+        assert.deepEqual(refs, [AT], said.join('\n'))
+      })
+
+      it("with --app-at-build-ref obtains exactly that commit's build once, passing over HEAD's, and hands it to every Mac run", async () => {
+        const sweep = sweepOf({
+          items: ['a/x/one#s', 'a/x/two#s', 'a/x/three#s'],
+          builds: [{ ...BUILT, id: 59, commit: COMMIT, branch: 'develop' }],
+          options: { buildRef: AT.slice(0, 10), appAtBuildRef: true }
+        })
+        const asked = gitAt(sweep)
+        assert.equal((await sweep.run()).code, 0, said.join('\n'))
+        assert.deepEqual(asked, ['ls-remote', 'rev-parse', 'for-each-ref'])
+        assert.deepEqual(
+          sweep.mason.calls
+            .filter(call => call.method === 'POST')
+            .map(call => [call.body.branch, call.body.commit]),
+          [['develop', AT]]
+        )
+        assert.equal(sweep.macRuns.length, 3)
+        for (const { run, appBuild, builds } of sweep.macRuns) {
+          assert.deepEqual([run.buildRef, run.appAtBuildRef], [AT, true])
+          assert.deepEqual(appBuild, {
+            commit: AT,
+            branches: ['develop'],
+            refs: [AT, 'develop']
+          })
+          // The slot a run looks in is the app's commit's.
+          assert.deepEqual(
+            [...builds.keys()],
+            [`${AT}|app.teamstation.develop|ios`]
+          )
+          assert.equal((await [...builds.values()][0]).id, 60)
+        }
+        assert.deepEqual(
+          sweep.deps.ups.map(up => up.ref),
+          [COMMIT]
+        )
+        assert.ok(
+          said.some(line =>
+            line.includes(' --build-ref d00d000123 --app-at-build-ref')
+          )
+        )
+      })
     })
 
     it('hands every Mac run one variant-run map, so two runs needing the same variant at the commit follow one request', async () => {
@@ -6340,7 +6482,7 @@ describe('the sweep’s variant runs', () => {
     assert.equal((await rows[0].run).id, 'run-1')
   })
 
-  it("starts a stack's per-stack kinds for the items it may take, at its commit with its host as the seat", () => {
+  it("starts a stack's per-stack kinds for the items it may take, at the app's commit with its host as the seat", () => {
     const plain = {
       name: 's1',
       origin: 'https://s1.example.test',
@@ -6353,7 +6495,7 @@ describe('the sweep’s variant runs', () => {
       ['teamstation-stack-ios for s1']
     )
     assert.deepEqual(requests[0].request.params, { seat: 's1.example.test' })
-    assert.equal(requests[0].request.commit, 'd'.repeat(40))
+    assert.equal(requests[0].request.commit, C)
     const maps = started({
       stack: {
         name: 's2',

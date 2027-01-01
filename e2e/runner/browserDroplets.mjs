@@ -276,6 +276,7 @@ export function dropletRunCommand(
     fault,
     acceptGoldens,
     buildRef,
+    appAtBuildRef,
     film = process.env.MOTION_FILM === '1'
   }
 ) {
@@ -289,7 +290,8 @@ export function dropletRunCommand(
     stage,
     fault,
     acceptGoldens,
-    buildRef
+    buildRef,
+    appAtBuildRef
   })
   const seconds = runCeilingMs(item.minutes, 0) / 1000
   return asRunner(
@@ -429,6 +431,7 @@ export async function runDropletPass(
     apps,
     ref,
     buildRef,
+    appAtBuildRef,
     stage,
     fault,
     acceptGoldens = [],
@@ -618,7 +621,8 @@ export async function runDropletPass(
                 stage,
                 fault,
                 acceptGoldens,
-                buildRef
+                buildRef,
+                appAtBuildRef
               }),
               JSON.stringify(secretsForDroplet(secrets, item)),
               `run ${keyOf(item)}`
