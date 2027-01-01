@@ -6,6 +6,11 @@ import { REQUEST_DEADLINE_MS } from '../../../../src/common/api'
 import { HarnessError } from '../../../core/result'
 import { filmForReview } from '../../../core/video'
 import {
+  lineReport,
+  provenLine,
+  recordedLine
+} from '../../../rigs/platform/lineTiming'
+import {
   label,
   type Node,
   OFFLINE_LINE,
@@ -55,8 +60,6 @@ import { recordedSwap, swapPlaces } from '../../../rigs/platform/swapTiming'
 import {
   DRAIN_MS,
   EXIT_MS,
-  type LineSample,
-  stallDeadline,
   SWAP_MS,
   withinBudget
 } from '../../../rigs/platform/timing'
@@ -322,19 +325,24 @@ export default offlineSpec({
         )
         if (ball == null)
           throw new Error('no Ball button for the stalled pitch')
-        await stall(phone.m)
-        const stalledAt = Date.now()
-        await phone.tapNode(ball)
-        const pitchedAt = Date.now()
-        const samples: LineSample[] = []
-        while (Date.now() - stalledAt < 45000) {
-          const at = Date.now()
-          const lit = offlineLineLit(await phone.png())
-          samples.push({ stall: at - stalledAt, pitch: at - pitchedAt, lit })
-          const first = samples.find(sample => sample.lit > 0.5)
-          if (first != null && at - stalledAt > first.stall + 2000) break
-        }
-        const verdict = stallDeadline(samples)
+        // The card that shows the last play, which only the pitch changes.
+        const undo = await phone.waitFor(/^Nothing to undo$/)
+        if (undo?.bounds == null)
+          throw new HarnessError('no undo card to see the pitch on')
+        const read = await recordedLine(
+          phone,
+          'stall-deadline',
+          undo.bounds,
+          async () => {
+            await stall(phone.m)
+            const stalledAtMs = Date.now()
+            const tappedAtMs = Date.now()
+            await phone.tapNode(ball)
+            return { stalledAtMs, tappedAtMs, pitchedAtMs: Date.now() }
+          }
+        )
+        writeFileSync(ctx.artifact('stall-deadline-line.txt'), lineReport(read))
+        const verdict = provenLine(read)
         const line = (await phone.nodes()).find(
           n =>
             phone.inTabBar(n) &&
