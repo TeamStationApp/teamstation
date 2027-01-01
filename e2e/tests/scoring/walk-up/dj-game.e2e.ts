@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
 import {
   clearSignInLimits,
@@ -263,6 +264,40 @@ async function opened(ctx: HarnessContext): Promise<DjPhone> {
   return djPhone(ctx, app.m)
 }
 
+/**
+ * Slides the Away/Home pill by hand, from the away side, on the DJ Game as it
+ * comes back from under a song's page. A slow slide begun on Home and let go
+ * still over it chooses Home; one begun on Home near the pill's middle, off
+ * the thumb's own, and let go over Away chooses Away. Recorded as
+ * `selector-slide.mp4` in the run's directory, whose frames show whether the
+ * thumb jumped.
+ */
+async function slidesSides(ctx: HarnessContext, phone: DjPhone): Promise<void> {
+  const chosen = async (): Promise<string[]> => {
+    const sides: string[] = []
+    for (const side of ['Away Team', 'Home Team']) {
+      const tab: Node & { selected?: boolean } = await phone.find(side)
+      if (tab.selected === true) sides.push(side)
+    }
+    return sides
+  }
+  const away = (await phone.find('Away Team')).bounds!
+  const home = (await phone.find('Home Team')).bounds!
+  const y = Math.round(home.y + home.height / 2)
+  const slide = async (from: number, to: number): Promise<void> => {
+    await phone.dragAt(Math.round(from), y, to - from)
+  }
+  expect(await chosen(), 'before any slide').deep.equals(['Away Team'])
+  await recordScreen(phone.m, ctx.runDir, 'selector-slide', async () => {
+    await sleep(800)
+    await slide(home.x + home.width * 0.85, home.x + home.width * 0.15)
+    expect(await chosen(), 'let go over Home').deep.equals(['Home Team'])
+    await slide(home.x + home.width * 0.1, away.x + away.width / 2)
+    expect(await chosen(), 'let go over Away').deep.equals(['Away Team'])
+    await sleep(800)
+  })
+}
+
 /** Runs `steps`, keeping the screen when one fails. */
 async function guarded(
   phone: DjPhone,
@@ -284,14 +319,15 @@ async function guarded(
  * hands over to Settings, and the DJ Game's first visit opens the
  * walkthrough by itself. (No DJ Game on Android, and downloads with
  * airplane-mode playback through the Music and Settings apps, are checked
- * by hand.)
+ * by hand.) Back from the clip editor, the game's Away/Home pill slides to a
+ * finger and to the side it is let go on.
  */
 export default defineHarness({
   id: 'scoring/walk-up/dj-game',
   title:
     'The iPhone DJ Game jogs a clip finely, walks through Apple Music setup, and opens the walkthrough on a first visit',
   kind: 'e2e',
-  covers: ['src/app/walkup/**'],
+  covers: ['src/app/walkup/**', 'src/app/scoring/RosterSelector.tsx'],
   stack: 'isolated',
   fixtures: ['walk-up'],
   exclusive: false,
@@ -361,6 +397,7 @@ export default defineHarness({
           'the wheel is a quarter as fast'
         ).at.most(400)
         await phone.leave()
+        await slidesSides(ctx, phone)
       })
     },
     'apple-music-walkthrough': async ctx => {

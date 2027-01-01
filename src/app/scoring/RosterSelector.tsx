@@ -19,6 +19,7 @@ import Animated, {
   withSequence,
   withTiming
 } from 'react-native-reanimated'
+import { scheduleOnUI } from 'react-native-worklets'
 
 import { Reveal } from '../components/Reveal'
 import { REDUCED_MS } from '../components/stateMotion'
@@ -28,6 +29,8 @@ import { useMotionPreference } from '../components/useMotionPreference'
 import { useTheme } from '../theme/ThemeContext'
 import { RosterSelectorDrag } from './RosterSelectorDrag'
 import { SettledItem } from './SettledList'
+/** The thumb's slide to a tab, or to a finger that takes it up. */
+const SLIDE = { duration: 150, reduceMotion: ReduceMotion.Never }
 export const rosterSegmentAt = (
   x: number,
   left: number,
@@ -142,6 +145,8 @@ export function RosterSelector({
   // Where the thumb stands, in tabs from the first: a pill whose width changes
   // as the thumb slides leaves the slide alone.
   const thumb = useSharedValue(Math.max(0, value))
+  // How far the thumb still is from there, as a finger takes it up.
+  const behind = useSharedValue(0)
   const reduced = useMotionPreference()
   // With none chosen it fades out where it is, and fades in at the next one.
   const chosen = useEased(value >= 0)
@@ -150,53 +155,71 @@ export function RosterSelector({
   // Its place as a share of the pill it was measured in, where it can be.
   const shared = Platform.OS === 'web' || !fitContent
   const track = useSharedValue(0)
-  const animated = useAnimatedStyle(() => ({
-    left: shared
-      ? `${(100 * thumb.value) / count}%`
-      : (thumb.value * track.value) / count,
-    opacity: chosen.value * dip.value
-  }))
+  const animated = useAnimatedStyle(() => {
+    // In the pill, wherever the finger goes while the thumb comes to it.
+    const at = Math.max(0, Math.min(count - 1, thumb.value + behind.value))
+    return {
+      left: shared ? `${(100 * at) / count}%` : (at * track.value) / count,
+      opacity: chosen.value * dip.value
+    }
+  })
   const placed = useRef(value >= 0)
   const tabs = labels.join('\n')
   const among = useRef(tabs)
   const latest = useRef({ value, width, onChange, count })
   latest.current = { value, width, onChange, count }
+  /** Whether the finger has the thumb: its first move eases the thumb to it. */
+  const held = useRef(false)
   const responder = useRef(
     PanResponder.create({
+      // Where the pill stands is read as a finger comes down, which may begin
+      // a slide, and never kept from a layout: on iOS a covered screen waits
+      // beside the window, and nothing lays out again as it comes back.
+      onStartShouldSetPanResponderCapture: () => {
+        root.current?.measureInWindow(x => {
+          left.current = x
+        })
+        return false
+      },
       onMoveShouldSetPanResponderCapture: (_, gesture) =>
         Math.abs(gesture.dx) > 6 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
       onPanResponderMove: (_, gesture) => {
-        cancelAnimation(thumb)
         const tab = latest.current.width / latest.current.count
         if (tab === 0) return
-        thumb.value = Math.max(
+        const to = Math.max(
           0,
           Math.min(
             latest.current.count - 1,
             (gesture.moveX - left.current) / tab - 0.5
           )
         )
+        if (held.current) {
+          thumb.value = to
+          return
+        }
+        held.current = true
+        // On the thread that moves it, where it stands now is known.
+        scheduleOnUI(() => {
+          'worklet'
+          behind.value = thumb.value + behind.value - to
+          behind.value = withTiming(0, SLIDE)
+          thumb.value = to
+        })
       },
       onPanResponderRelease: (_, gesture) => {
-        latest.current.onChange(
-          rosterSegmentAt(
-            gesture.moveX,
-            left.current,
-            latest.current.width,
-            latest.current.count
-          )
-        )
-        cancelAnimation(thumb)
-        thumb.value = rosterSegmentAt(
+        held.current = false
+        const chosenTab = rosterSegmentAt(
           gesture.moveX,
           left.current,
           latest.current.width,
           latest.current.count
         )
+        latest.current.onChange(chosenTab)
+        thumb.value = withTiming(chosenTab, SLIDE)
       },
       onPanResponderTerminate: () => {
-        cancelAnimation(thumb)
-        thumb.value = latest.current.value
+        held.current = false
+        thumb.value = withTiming(Math.max(0, latest.current.value), SLIDE)
       },
       onPanResponderTerminationRequest: () => false
     })
@@ -215,13 +238,12 @@ export function RosterSelector({
     among.current = tabs
     if (!placed.current || others) {
       placed.current = true
-      cancelAnimation(thumb)
+      behind.value = 0
       thumb.value = value
       return
     }
     const reduceMotion = ReduceMotion.Never
-    if (!reduced)
-      thumb.value = withTiming(value, { duration: 150, reduceMotion })
+    if (!reduced) thumb.value = withTiming(value, SLIDE)
     else if (thumb.value !== value) {
       const half = { duration: REDUCED_MS / 2, reduceMotion }
       dip.value = withSequence(
@@ -238,7 +260,7 @@ export function RosterSelector({
     return () => {
       cancelAnimation(thumb)
     }
-  }, [thumb, dip, value, tabs, reduced])
+  }, [thumb, behind, dip, value, tabs, reduced])
 
   const content = (
     <Animated.View
@@ -246,9 +268,6 @@ export function RosterSelector({
       {...(Platform.OS === 'web' ? {} : responder.panHandlers)}
       onLayout={event => {
         setWidth(event.nativeEvent.layout.width)
-        root.current?.measureInWindow(x => {
-          left.current = x
-        })
       }}
       style={[
         {
