@@ -225,10 +225,15 @@ function belowPool(report: MotionReport, words: string): number[] {
     )
   }
   const heading = tops('Draft pool · ')
-  return tops(words).flatMap((y, at) => {
+  const places = tops(words).flatMap((y, at) => {
     const from = heading[at]
     return y === undefined || from === undefined ? [] : [y - from]
   })
+  expect(
+    places.length,
+    `frames with “${words}” and “Draft pool · ” on the screen`
+  ).gt(0)
+  return places
 }
 
 /** How far a row may go past its place, in px: a frame between two rows. */
