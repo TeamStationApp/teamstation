@@ -4,6 +4,7 @@ import React, { act } from 'react'
 
 import { installFrameClock, runFrames } from '../../test/frameClock'
 import { mount, settle, unmount } from '../../test/gameFormDom'
+import { steadily } from '../../test/steadyClock'
 import { Button } from './Button'
 import { DangerText } from './DangerText'
 import { EasedHolds } from './EasedHolds'
@@ -101,58 +102,64 @@ describe('buttons held by a write', () => {
     await mouse(add, 'mouseup')
   })
 
-  it('ease to faint and back in EasedHolds, held at once, and once each', async () => {
-    await mount(
-      <EasedHolds>
-        <Pair />
-      </EasedHolds>
-    )
-    const [add] = buttons()
-    await clickAll()
-    expect(pressed).deep.equals(['Add', 'Remove'])
-    await settle(250)
-    expect(opacities()).deep.equals([1, 1])
-    await setHeld(true)
-    expect(heldNow()).deep.equals([true, true])
-    await clickAll()
-    expect(pressed).length(2)
-    await settle(50)
-    for (const opacity of opacities()) expect(opacity).within(0.51, 0.99)
-    await settle(250)
-    for (const opacity of opacities()) expect(opacity).closeTo(0.5, 0.001)
-    // Nothing around or in a button fades it a second time.
-    for (const node of document.querySelectorAll<HTMLElement>('body *'))
-      if (!buttons().includes(node)) expect(opacityOf(node)).equals(1)
-    await setHeld(false)
-    expect(heldNow()).deep.equals([false, false])
-    await settle(250)
-    for (const opacity of opacities()) expect(opacity).closeTo(1, 0.001)
-    // The same button all along.
-    expect(buttons()[0]).equals(add)
-  })
+  it(
+    'ease to faint and back in EasedHolds, held at once, and once each',
+    steadily(async () => {
+      await mount(
+        <EasedHolds>
+          <Pair />
+        </EasedHolds>
+      )
+      const [add] = buttons()
+      await clickAll()
+      expect(pressed).deep.equals(['Add', 'Remove'])
+      await settle(250)
+      expect(opacities()).deep.equals([1, 1])
+      await setHeld(true)
+      expect(heldNow()).deep.equals([true, true])
+      await clickAll()
+      expect(pressed).length(2)
+      await settle(50)
+      for (const opacity of opacities()) expect(opacity).within(0.51, 0.99)
+      await settle(250)
+      for (const opacity of opacities()) expect(opacity).closeTo(0.5, 0.001)
+      // Nothing around or in a button fades it a second time.
+      for (const node of document.querySelectorAll<HTMLElement>('body *'))
+        if (!buttons().includes(node)) expect(opacityOf(node)).equals(1)
+      await setHeld(false)
+      expect(heldNow()).deep.equals([false, false])
+      await settle(250)
+      for (const opacity of opacities()) expect(opacity).closeTo(1, 0.001)
+      // The same button all along.
+      expect(buttons()[0]).equals(add)
+    })
+  )
 
-  it('stand faint in EasedHolds when first drawn held, and answer a press', async () => {
-    await mount(
-      <EasedHolds>
-        <Pair held />
-      </EasedHolds>
-    )
-    expect(opacities()).deep.equals([0.5, 0.5])
-    await setHeld(false)
-    await settle(250)
-    const [add, remove] = buttons()
-    const fill = getComputedStyle(add).backgroundColor
-    await mouse(add, 'mousedown')
-    expect(getComputedStyle(add).backgroundColor).not.equals(fill)
-    await mouse(add, 'mouseup')
-    expect(getComputedStyle(add).backgroundColor).equals(fill)
-    await mouse(remove, 'mousedown')
-    await settle(250)
-    expect(opacities()[1]).closeTo(0.5, 0.001)
-    await mouse(remove, 'mouseup')
-    await settle(250)
-    expect(opacities()[1]).closeTo(1, 0.001)
-  })
+  it(
+    'stand faint in EasedHolds when first drawn held, and answer a press',
+    steadily(async () => {
+      await mount(
+        <EasedHolds>
+          <Pair held />
+        </EasedHolds>
+      )
+      expect(opacities()).deep.equals([0.5, 0.5])
+      await setHeld(false)
+      await settle(250)
+      const [add, remove] = buttons()
+      const fill = getComputedStyle(add).backgroundColor
+      await mouse(add, 'mousedown')
+      expect(getComputedStyle(add).backgroundColor).not.equals(fill)
+      await mouse(add, 'mouseup')
+      expect(getComputedStyle(add).backgroundColor).equals(fill)
+      await mouse(remove, 'mousedown')
+      await settle(250)
+      expect(opacities()[1]).closeTo(0.5, 0.001)
+      await mouse(remove, 'mouseup')
+      await settle(250)
+      expect(opacities()[1]).closeTo(1, 0.001)
+    })
+  )
 
   it('run no frame for one drawn standing still, held or free', async () => {
     const clock = installFrameClock()

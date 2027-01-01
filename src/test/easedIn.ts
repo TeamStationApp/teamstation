@@ -188,26 +188,50 @@ const gapOf = (node: Element): number => {
   return px(rowGap === '' ? gap : (rowGap ?? gap))
 }
 
+/** What measuring reads of a view's look: its own box, nothing it inherits. */
+type BoxLook = Pick<
+  CSSStyleDeclaration,
+  | 'display'
+  | 'flexDirection'
+  | 'height'
+  | 'marginBottom'
+  | 'marginTop'
+  | 'minHeight'
+  | 'paddingBottom'
+  | 'paddingTop'
+  | 'position'
+>
+
+/** The look of each view with no view in it, by its markup. */
+let textLooks = new Map<string, BoxLook>()
+
 /**
- * The views in a view's flow, each with its look. jsdom works a look out anew
- * each time it is asked, which is most of what measuring a page costs.
+ * A view's look. jsdom works one out anew each time the page has changed, and
+ * for a line of text that takes milliseconds: it is most of what measuring a
+ * page costs. Such a line's own box follows from its tag and its attributes,
+ * so those marked up alike share one look.
  */
-const inFlow = (node: Element): Array<[Element, CSSStyleDeclaration]> =>
+const lookOf = (node: Element): BoxLook => {
+  if (node.children.length > 0) return window.getComputedStyle(node)
+  const markup = (node.cloneNode(false) as Element).outerHTML
+  const known = textLooks.get(markup)
+  if (known != null) return known
+  const look = window.getComputedStyle(node)
+  textLooks.set(markup, look)
+  return look
+}
+
+/** The views in a view's flow, each with its look. */
+const inFlow = (node: Element): Array<[Element, BoxLook]> =>
   [...node.children]
-    .map((child): [Element, CSSStyleDeclaration] => [
-      child,
-      window.getComputedStyle(child)
-    ])
+    .map((child): [Element, BoxLook] => [child, lookOf(child)])
     .filter(
       ([, { display, position }]) =>
         display !== 'none' && position !== 'absolute'
     )
 
 /** How tall a view stands, its margins left out. */
-export function heightByContent(
-  node: Element,
-  look = window.getComputedStyle(node)
-): number {
+export function heightByContent(node: Element, look = lookOf(node)): number {
   if (look.height.endsWith('px')) return px(look.height)
   const parts = inFlow(node).map(
     ([child, its]) =>
@@ -234,7 +258,7 @@ export function topByContent(node: Element, within: Element): number {
   for (let at = node; at !== within; at = at.parentElement!) {
     const over = at.parentElement!
     const look = window.getComputedStyle(over)
-    top += px(look.paddingTop) + px(window.getComputedStyle(at).marginTop)
+    top += px(look.paddingTop) + px(lookOf(at).marginTop)
     if (look.flexDirection === 'row') continue
     for (const [above, its] of inFlow(over)) {
       if (above === at) break
@@ -255,13 +279,17 @@ export function topByContent(node: Element, within: Element): number {
  */
 export function layOutByContent(): () => void {
   const restore = layOutAll()
+  textLooks = new Map()
   Object.defineProperty(window.HTMLElement.prototype, 'offsetHeight', {
     configurable: true,
     get(this: HTMLElement) {
       return heightByContent(this)
     }
   })
-  return restore
+  return () => {
+    textLooks = new Map()
+    restore()
+  }
 }
 
 /** Whether neither `node` nor anything drawn in it would catch a tap. */

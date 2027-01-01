@@ -21,6 +21,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { boxIn, layOutEach, onPhone, visibleOf } from '../../test/revealDom'
+import { steadily } from '../../test/steadyClock'
 import {
   addDateWindow,
   datesRow,
@@ -987,40 +988,46 @@ describe('the date windows editor, as its windows come and go', () => {
     undo = []
   })
 
-  it('grows a window that is added in from nothing, and stands the first ones at once', async () => {
-    moving()
-    await open([march])
-    expect(boxOf(MARCH).style.height).equals('auto')
-    await addDateWindow('2027-04-01', '2027-04-30')
-    const added = boxOf(APRIL)
-    expect(parseFloat(added.style.height)).lessThan(60)
-    expect(Number(added.style.opacity)).lessThan(1)
-    expect(boxOf(MARCH).style.height).equals('auto')
-    await settle(400)
-    expect(boxOf(APRIL)).equals(added)
-    expect(added.style.height).equals('auto')
-  })
-
-  it('shrinks a removed window out where it was, inert, then unmounts it', async () => {
-    moving()
-    await open([march, april, may])
-    const leaving = boxOf(APRIL)
-    const remove = button(`Remove ${APRIL}`)
-    await tapLabel(`Remove ${APRIL}`)
-    expect(changes).deep.equals([[march, may]])
-    expect(leaving.isConnected).equals(true)
-    expect(leaving.getAttribute('aria-hidden')).equals('true')
-    expect(leaving.style.pointerEvents).equals('none')
-    expect(boxOf(MARCH).nextElementSibling).equals(leaving)
-    // A second press, or a key on the button still focused, does nothing.
-    await act(async () => {
-      remove.click()
+  it(
+    'grows a window that is added in from nothing, and stands the first ones at once',
+    steadily(async () => {
+      moving()
+      await open([march])
+      expect(boxOf(MARCH).style.height).equals('auto')
+      await addDateWindow('2027-04-01', '2027-04-30')
+      const added = boxOf(APRIL)
+      expect(parseFloat(added.style.height)).lessThan(60)
+      expect(Number(added.style.opacity)).lessThan(1)
+      expect(boxOf(MARCH).style.height).equals('auto')
+      await settle(400)
+      expect(boxOf(APRIL)).equals(added)
+      expect(added.style.height).equals('auto')
     })
-    expect(changes).length(1)
-    await settle(400)
-    expect(leaving.isConnected).equals(false)
-    expect(headers()).deep.equals(['Mar 1 – Mar 31', 'May 1 – May 31'])
-  })
+  )
+
+  it(
+    'shrinks a removed window out where it was, inert, then unmounts it',
+    steadily(async () => {
+      moving()
+      await open([march, april, may])
+      const leaving = boxOf(APRIL)
+      const remove = button(`Remove ${APRIL}`)
+      await tapLabel(`Remove ${APRIL}`)
+      expect(changes).deep.equals([[march, may]])
+      expect(leaving.isConnected).equals(true)
+      expect(leaving.getAttribute('aria-hidden')).equals('true')
+      expect(leaving.style.pointerEvents).equals('none')
+      expect(boxOf(MARCH).nextElementSibling).equals(leaving)
+      // A second press, or a key on the button still focused, does nothing.
+      await act(async () => {
+        remove.click()
+      })
+      expect(changes).length(1)
+      await settle(400)
+      expect(leaving.isConnected).equals(false)
+      expect(headers()).deep.equals(['Mar 1 – Mar 31', 'May 1 – May 31'])
+    })
+  )
 
   it('keeps a re-dated window’s card and steps, past its neighbour, and when its host puts the dates back', async () => {
     await open([march, april])
@@ -1139,42 +1146,48 @@ describe('the date windows editor, as its windows come and go', () => {
     expect(hasLabel(`Remove ${APRIL_30}`)).equals(true)
   })
 
-  it('brings its lines and takes them away, an error keeping its words as it leaves', async () => {
-    moving()
-    await open([march], { empty: 'No windows.', max: 2 })
-    await addDateWindow('2027-03-15', '2027-04-15')
-    const line = boxIn(editorOf(), alertLine()!)
-    expect(parseFloat(line.style.height)).lessThan(60)
-    await settle(400)
-    expect(line.style.height).equals('auto')
-    // Another error takes its place in the same line.
-    await addDateWindow('2027-03-01', '2027-03-02')
-    expect(line.textContent).includes('Start each period')
-    await addDateWindow('2027-04-01', '2027-04-30')
-    expect(line.getAttribute('aria-hidden')).equals('true')
-    expect(line.textContent).includes('Start each period')
-    expect(text()).includes('At most 2 date windows.')
-    await settle(400)
-    expect(line.isConnected).equals(false)
-    await tapLabel(`Remove ${APRIL}`)
-    await tapLabel(`Remove ${MARCH}`)
-    await settle(400)
-    expect(text()).includes('No windows.')
-    expect(text()).not.includes('At most')
-  })
+  it(
+    'brings its lines and takes them away, an error keeping its words as it leaves',
+    steadily(async () => {
+      moving()
+      await open([march], { empty: 'No windows.', max: 2 })
+      await addDateWindow('2027-03-15', '2027-04-15')
+      const line = boxIn(editorOf(), alertLine()!)
+      expect(parseFloat(line.style.height)).lessThan(60)
+      await settle(400)
+      expect(line.style.height).equals('auto')
+      // Another error takes its place in the same line.
+      await addDateWindow('2027-03-01', '2027-03-02')
+      expect(line.textContent).includes('Start each period')
+      await addDateWindow('2027-04-01', '2027-04-30')
+      expect(line.getAttribute('aria-hidden')).equals('true')
+      expect(line.textContent).includes('Start each period')
+      expect(text()).includes('At most 2 date windows.')
+      await settle(400)
+      expect(line.isConnected).equals(false)
+      await tapLabel(`Remove ${APRIL}`)
+      await tapLabel(`Remove ${MARCH}`)
+      await settle(400)
+      expect(text()).includes('No windows.')
+      expect(text()).not.includes('At most')
+    })
+  )
 
-  it('joins and drops a window’s Ends note, its Remove the same button throughout', async () => {
-    moving()
-    await open([{ from: '2027-03-01', hours }])
-    const remove = button(`Remove ${MARCH}`)
-    await addDateWindow('2027-04-01', '2027-04-30')
-    expect(text()).includes('Ends Mar 31, when the next window starts')
-    expect(button(`Remove ${MARCH}`)).equals(remove)
-    await tapLabel(`Remove ${APRIL}`)
-    await settle(400)
-    expect(text()).not.includes('Ends Mar 31')
-    expect(button(`Remove ${MARCH}`)).equals(remove)
-  })
+  it(
+    'joins and drops a window’s Ends note, its Remove the same button throughout',
+    steadily(async () => {
+      moving()
+      await open([{ from: '2027-03-01', hours }])
+      const remove = button(`Remove ${MARCH}`)
+      await addDateWindow('2027-04-01', '2027-04-30')
+      expect(text()).includes('Ends Mar 31, when the next window starts')
+      expect(button(`Remove ${MARCH}`)).equals(remove)
+      await tapLabel(`Remove ${APRIL}`)
+      await settle(400)
+      expect(text()).not.includes('Ends Mar 31')
+      expect(button(`Remove ${MARCH}`)).equals(remove)
+    })
+  )
 
   it('eases a line whose new words are another height, on a phone', async () => {
     undo.push(onPhone())
@@ -1244,44 +1257,47 @@ describe('the date windows editor, as its windows come and go', () => {
       Reveal
     )[0].layout
 
-  it('gives every window a new card when its host replaces them, dropping hours not sent', async () => {
-    moving()
-    changes = []
-    let replace: (windows: WindowPeriod[]) => void = () => undefined
-    function Copying(): React.ReactElement {
-      const [value, setValue] = useState<WindowPeriod[]>([march, april])
-      const [replaced, setReplaced] = useState(0)
-      replace = windows => {
-        setValue(windows)
-        setReplaced(count => count + 1)
+  it(
+    'gives every window a new card when its host replaces them, dropping hours not sent',
+    steadily(async () => {
+      moving()
+      changes = []
+      let replace: (windows: WindowPeriod[]) => void = () => undefined
+      function Copying(): React.ReactElement {
+        const [value, setValue] = useState<WindowPeriod[]>([march, april])
+        const [replaced, setReplaced] = useState(0)
+        replace = windows => {
+          setValue(windows)
+          setReplaced(count => count + 1)
+        }
+        return (
+          <DateWindowsEditor
+            label="Windows"
+            today="2027-03-01"
+            value={value}
+            replaced={replaced}
+            onChange={next => changes.push(next)}
+          />
+        )
       }
-      return (
-        <DateWindowsEditor
-          label="Windows"
-          today="2027-03-01"
-          value={value}
-          replaced={replaced}
-          onChange={next => changes.push(next)}
-        />
-      )
-    }
-    await mount(<Copying />)
-    await addDateWindow('2027-03-15', '2027-03-16')
-    expect(alertLine()).not.equals(null)
-    const old = [boxOf(MARCH), boxOf(APRIL)]
-    await typeTime(MARCH, 'Saturday', 'ends', '4pm')
-    await act(async () => {
-      replace([march])
+      await mount(<Copying />)
+      await addDateWindow('2027-03-15', '2027-03-16')
+      expect(alertLine()).not.equals(null)
+      const old = [boxOf(MARCH), boxOf(APRIL)]
+      await typeTime(MARCH, 'Saturday', 'ends', '4pm')
+      await act(async () => {
+        replace([march])
+      })
+      for (const card of old)
+        expect(card.getAttribute('aria-hidden')).equals('true')
+      await settle(400)
+      expect(old.some(card => card.isConnected)).equals(false)
+      expect(headers()).deep.equals(['Mar 1 – Mar 31'])
+      expect(alertLine()).equals(null)
+      expect(dayHours(MARCH, 'Saturday')).equals('8:00 AM to 6:00 PM')
+      expect(changes).deep.equals([])
     })
-    for (const card of old)
-      expect(card.getAttribute('aria-hidden')).equals('true')
-    await settle(400)
-    expect(old.some(card => card.isConnected)).equals(false)
-    expect(headers()).deep.equals(['Mar 1 – Mar 31'])
-    expect(alertLine()).equals(null)
-    expect(dayHours(MARCH, 'Saturday')).equals('8:00 AM to 6:00 PM')
-    expect(changes).deep.equals([])
-  })
+  )
 
   it('keeps its dialogs drawn as they close, and opens each afresh', async () => {
     await open([march])

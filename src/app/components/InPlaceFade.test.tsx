@@ -8,6 +8,7 @@ import Animated from 'react-native-reanimated'
 
 import { copyOf } from '../../test/fadingCopy'
 import { propsOf } from '../../test/fiberProps'
+import { steadily } from '../../test/steadyClock'
 import { InPlaceFade } from './InPlaceFade'
 
 describe('a cross-fade', function () {
@@ -120,85 +121,104 @@ describe('a cross-fade', function () {
     }
   })
 
-  it('elsewhere, fades in a copy that fills its box', async function () {
-    await render('loading', 'Loading…', { fill: true })
-    await render('page', 'Page', { fill: true })
-    expect(copyOf(node('Page')!).opacity).lessThan(0.5)
-    await wait(300)
-    expect(copyOf(node('Page')!).opacity).equals(1)
-  })
-
-  it('stands its first copy, and fades it in when it is to appear', async function () {
-    await render('a', 'Alpha')
-    expect(copyOf(node('Alpha')!).opacity).equals(1)
-    await act(async () => {
-      root!.unmount()
+  it(
+    'elsewhere, fades in a copy that fills its box',
+    steadily(async function () {
+      await render('loading', 'Loading…', { fill: true })
+      await render('page', 'Page', { fill: true })
+      expect(copyOf(node('Page')!).opacity).lessThan(0.5)
+      await wait(300)
+      expect(copyOf(node('Page')!).opacity).equals(1)
     })
-    root = undefined
-    await render('a', 'Alpha', { appear: true })
-    expect(copyOf(node('Alpha')!).opacity).lessThan(0.5)
-    await wait(300)
-    expect(copyOf(node('Alpha')!).opacity).equals(1)
-  })
+  )
 
-  it('fades a new copy in and the old one out over it, out of the flow, until it has gone', async function () {
-    await render('a', 'Alpha')
-    const alpha = node('Alpha')
-    await render('b', 'Beta')
-    // The old copy leaves with the very contents it drew, not drawn anew.
-    expect(node('Alpha')).equals(alpha)
-    const old = copyOf(node('Alpha')!)
-    expect(old.leaving).equals(true)
-    expect(old.view.style.top).equals('0px')
-    expect(old.view.hasAttribute('inert')).equals(true)
-    const next = copyOf(node('Beta')!)
-    expect(next.leaving).equals(false)
-    expect(next.view.hasAttribute('inert')).equals(false)
-    expect(next.opacity).lessThan(0.5)
-    await wait(300)
-    expect(node('Alpha')).equals(undefined)
-    expect(copyOf(node('Beta')!).opacity).equals(1)
-  })
+  it(
+    'stands its first copy, and fades it in when it is to appear',
+    steadily(async function () {
+      await render('a', 'Alpha')
+      expect(copyOf(node('Alpha')!).opacity).equals(1)
+      await act(async () => {
+        root!.unmount()
+      })
+      root = undefined
+      await render('a', 'Alpha', { appear: true })
+      expect(copyOf(node('Alpha')!).opacity).lessThan(0.5)
+      await wait(300)
+      expect(copyOf(node('Alpha')!).opacity).equals(1)
+    })
+  )
 
-  it('gives a copy a style of Reanimated’s only once it fades, and keeps it on', async function () {
-    // Which of the copies drawn, in page order, have one.
-    const animated = (): boolean[] =>
-      propsOf<{ style: unknown[] }>(Animated.View).map(({ style }) =>
-        style.some(
-          part =>
-            typeof part === 'object' &&
-            part != null &&
-            'viewDescriptors' in part
+  it(
+    'fades a new copy in and the old one out over it, out of the flow, until it has gone',
+    steadily(async function () {
+      await render('a', 'Alpha')
+      const alpha = node('Alpha')
+      await render('b', 'Beta')
+      // The old copy leaves with the very contents it drew, not drawn anew.
+      expect(node('Alpha')).equals(alpha)
+      const old = copyOf(node('Alpha')!)
+      expect(old.leaving).equals(true)
+      expect(old.view.style.top).equals('0px')
+      expect(old.view.hasAttribute('inert')).equals(true)
+      const next = copyOf(node('Beta')!)
+      expect(next.leaving).equals(false)
+      expect(next.view.hasAttribute('inert')).equals(false)
+      expect(next.opacity).lessThan(0.5)
+      await wait(300)
+      expect(node('Alpha')).equals(undefined)
+      expect(copyOf(node('Beta')!).opacity).equals(1)
+    })
+  )
+
+  it(
+    'gives a copy a style of Reanimated’s only once it fades, and keeps it on',
+    steadily(async function () {
+      // Which of the copies drawn, in page order, have one.
+      const animated = (): boolean[] =>
+        propsOf<{ style: unknown[] }>(Animated.View).map(({ style }) =>
+          style.some(
+            part =>
+              typeof part === 'object' &&
+              part != null &&
+              'viewDescriptors' in part
+          )
         )
-      )
-    await render('a', 'Alpha')
-    expect(animated()).deep.equals([false])
-    await render('a', 'Alpha again')
-    expect(animated()).deep.equals([false])
-    await render('b', 'Beta')
-    expect(animated()).deep.equals([true, true])
-    // The one that stood leaves from wholly seen.
-    expect(copyOf(node('Alpha again')!).opacity).greaterThan(0.5)
-    await wait(60)
-    expect(copyOf(node('Alpha again')!).opacity).lessThan(1)
-    await wait(300)
-    expect(animated()).deep.equals([true])
-    expect(copyOf(node('Beta')!).opacity).equals(1)
-  })
+      await render('a', 'Alpha')
+      expect(animated()).deep.equals([false])
+      await render('a', 'Alpha again')
+      expect(animated()).deep.equals([false])
+      await render('b', 'Beta')
+      expect(animated()).deep.equals([true, true])
+      // The one that stood leaves from wholly seen.
+      expect(copyOf(node('Alpha again')!).opacity).greaterThan(0.5)
+      await wait(60)
+      expect(copyOf(node('Alpha again')!).opacity).lessThan(1)
+      await wait(300)
+      expect(animated()).deep.equals([true])
+      expect(copyOf(node('Beta')!).opacity).equals(1)
+    })
+  )
 
-  it('brings a copy called back while it leaves back from where it had faded to', async function () {
-    await render('a', 'Alpha')
-    const alpha = node('Alpha')
-    await render('b', 'Beta')
-    await wait(20)
-    await render('a', 'Alpha')
-    expect(node('Alpha')).equals(alpha)
-    expect(copyOf(node('Alpha')!).leaving).equals(false)
-    expect(copyOf(node('Beta')!).leaving).equals(true)
-    await wait(300)
-    expect(copyOf(node('Alpha')!).opacity).equals(1)
-    expect(node('Beta')).equals(undefined)
-  })
+  it(
+    'brings a copy called back while it leaves back from where it had faded to',
+    steadily(async function () {
+      await render('a', 'Alpha')
+      const alpha = node('Alpha')
+      await render('b', 'Beta')
+      await wait(60)
+      // Part of the way out, so there is somewhere for it to come back from.
+      const faded = copyOf(node('Alpha')!).opacity
+      expect(faded).greaterThan(0)
+      expect(faded).lessThan(1)
+      await render('a', 'Alpha')
+      expect(node('Alpha')).equals(alpha)
+      expect(copyOf(node('Alpha')!).leaving).equals(false)
+      expect(copyOf(node('Beta')!).leaving).equals(true)
+      await wait(300)
+      expect(copyOf(node('Alpha')!).opacity).equals(1)
+      expect(node('Beta')).equals(undefined)
+    })
+  )
 
   it('starts its fades at the first frame that draws them, so a render that holds the page up costs them nothing', async function () {
     await render('a', 'Alpha')
@@ -480,27 +500,33 @@ describe('a cross-fade', function () {
       }
     })
 
-  it('fades the first copy in too when it comes back after another', async function () {
-    await render('a', 'Alpha')
-    await render('b', 'Beta')
-    await wait(300)
-    await render('a', 'Alpha')
-    expect(copyOf(node('Alpha')!).opacity).lessThan(0.5)
-  })
+  it(
+    'fades the first copy in too when it comes back after another',
+    steadily(async function () {
+      await render('a', 'Alpha')
+      await render('b', 'Beta')
+      await wait(300)
+      await render('a', 'Alpha')
+      expect(copyOf(node('Alpha')!).opacity).lessThan(0.5)
+    })
+  )
 
-  it('with hold, holds a new copy through its fade, then draws what its host gave meanwhile', async function () {
-    await render('a', 'Alpha', { hold: true })
-    await render('b', 'Beta', { hold: true })
-    const beta = copyOf(node('Beta')!).view
-    // Drawn again mid-fade: the copy fading in is not drawn again.
-    await render('b', 'Beta 2', { hold: true })
-    expect(node('Beta')).not.equals(undefined)
-    expect(node('Beta 2')).equals(undefined)
-    await wait(300)
-    // Still the same copy, so it does not fade in again.
-    expect(copyOf(node('Beta 2')!).view).equals(beta)
-    expect(copyOf(node('Beta 2')!).opacity).equals(1)
-  })
+  it(
+    'with hold, holds a new copy through its fade, then draws what its host gave meanwhile',
+    steadily(async function () {
+      await render('a', 'Alpha', { hold: true })
+      await render('b', 'Beta', { hold: true })
+      const beta = copyOf(node('Beta')!).view
+      // Drawn again mid-fade: the copy fading in is not drawn again.
+      await render('b', 'Beta 2', { hold: true })
+      expect(node('Beta')).not.equals(undefined)
+      expect(node('Beta 2')).equals(undefined)
+      await wait(300)
+      // Still the same copy, so it does not fade in again.
+      expect(copyOf(node('Beta 2')!).view).equals(beta)
+      expect(copyOf(node('Beta 2')!).opacity).equals(1)
+    })
+  )
 
   it('without hold, draws a copy’s new children at once, in the same view, as it stands and as it fades', async function () {
     await render('a', 'Alpha')

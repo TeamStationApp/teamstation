@@ -29,6 +29,7 @@ import {
   settle,
   text
 } from '../test/gameFormDom'
+import { steadily } from '../test/steadyClock'
 import { App } from './App'
 
 const proto = TeamStationClient.prototype
@@ -375,102 +376,107 @@ describe('a league’s seasons in the app', () => {
     expect(address()).equals('/seasons/szn_a')
   })
 
-  it('asks before a Back loses unsaved switches, and not on Cancel or with none', async () => {
-    signedIn()
-    proto.seasonPlayers = async () =>
-      asSeasonPlayerPage({
-        items: [
-          {
-            userId: 'usr_aaron',
-            name: 'Hank Aaron',
-            avatarUrl: null,
-            teams: [],
-            added: true
-          }
-        ],
-        nextCursor: null,
-        prevCursor: null,
-        anchorId: null,
-        counts: null,
-        total: 1
-      })
-    const QUESTION = 'Leave without saving?'
-    const players = '/seasons/szn_a/players'
-    const enter = async (): Promise<void> => {
-      await press('Players, On a team or added to the season')
-      await settle(400)
-      expect(address()).equals(players)
-    }
-    /** The dialog goes, then the move is made, then the page slides away. */
-    const leaves = async (): Promise<void> => {
-      for (let step = 0; step < 24; step++) await settle(50)
-    }
-    const switchOff = async (): Promise<void> => {
-      await act(async () => {
-        document
-          .querySelector<HTMLElement>('input[aria-label="Remove Hank Aaron"]')!
-          .click()
-      })
-      await settle(50)
-    }
-    const browserBack = async (): Promise<void> => {
-      await act(async () => {
-        window.history.back()
-      })
-      await settle(400)
-    }
-    await open('/seasons/szn_a')
-    await enter()
-    // Nothing is unsaved: no question, either way.
-    await press('Back')
-    await settle(400)
-    expect(text()).not.includes(QUESTION)
-    expect(address()).equals('/seasons/szn_a')
-    await enter()
-    await browserBack()
-    expect(text()).not.includes(QUESTION)
-    expect(address()).equals('/seasons/szn_a')
-    // The header's arrow, then the browser's Back: each asks, and stays.
-    await enter()
-    await switchOff()
-    const arrowBack = async (): Promise<void> => {
+  it(
+    'asks before a Back loses unsaved switches, and not on Cancel or with none',
+    steadily(async () => {
+      signedIn()
+      proto.seasonPlayers = async () =>
+        asSeasonPlayerPage({
+          items: [
+            {
+              userId: 'usr_aaron',
+              name: 'Hank Aaron',
+              avatarUrl: null,
+              teams: [],
+              added: true
+            }
+          ],
+          nextCursor: null,
+          prevCursor: null,
+          anchorId: null,
+          counts: null,
+          total: 1
+        })
+      const QUESTION = 'Leave without saving?'
+      const players = '/seasons/szn_a/players'
+      const enter = async (): Promise<void> => {
+        await press('Players, On a team or added to the season')
+        await settle(400)
+        expect(address()).equals(players)
+      }
+      /** The dialog goes, then the move is made, then the page slides away. */
+      const leaves = async (): Promise<void> => {
+        for (let step = 0; step < 24; step++) await settle(50)
+      }
+      const switchOff = async (): Promise<void> => {
+        await act(async () => {
+          document
+            .querySelector<HTMLElement>(
+              'input[aria-label="Remove Hank Aaron"]'
+            )!
+            .click()
+        })
+        await settle(50)
+      }
+      const browserBack = async (): Promise<void> => {
+        await act(async () => {
+          window.history.back()
+        })
+        await settle(400)
+      }
+      await open('/seasons/szn_a')
+      await enter()
+      // Nothing is unsaved: no question, either way.
       await press('Back')
-    }
-    for (const back of [arrowBack, browserBack]) {
-      await back()
-      await settle(400)
-      expect(text()).includes(QUESTION)
-      expect(address()).equals(players)
-      await press('Keep editing')
       await settle(400)
       expect(text()).not.includes(QUESTION)
-      expect(address()).equals(players)
-      expect(
-        document.querySelector('input[aria-label="Remove Hank Aaron"]'),
-        'still switched off'
-      ).equals(null)
-    }
-    // Leave goes one step, and asks once.
-    await browserBack()
-    await press('Leave')
-    await leaves()
-    expect(text()).not.includes(QUESTION)
-    expect(address()).equals('/seasons/szn_a')
-    await enter()
-    await switchOff()
-    await press('Back')
-    await settle(400)
-    await press('Leave')
-    await leaves()
-    expect(address()).equals('/seasons/szn_a')
-    // Cancel says what it does.
-    await enter()
-    await switchOff()
-    await press('Cancel')
-    await settle(400)
-    expect(text()).not.includes(QUESTION)
-    expect(address()).equals('/seasons/szn_a')
-  })
+      expect(address()).equals('/seasons/szn_a')
+      await enter()
+      await browserBack()
+      expect(text()).not.includes(QUESTION)
+      expect(address()).equals('/seasons/szn_a')
+      // The header's arrow, then the browser's Back: each asks, and stays.
+      await enter()
+      await switchOff()
+      const arrowBack = async (): Promise<void> => {
+        await press('Back')
+      }
+      for (const back of [arrowBack, browserBack]) {
+        await back()
+        await settle(400)
+        expect(text()).includes(QUESTION)
+        expect(address()).equals(players)
+        await press('Keep editing')
+        await settle(400)
+        expect(text()).not.includes(QUESTION)
+        expect(address()).equals(players)
+        expect(
+          document.querySelector('input[aria-label="Remove Hank Aaron"]'),
+          'still switched off'
+        ).equals(null)
+      }
+      // Leave goes one step, and asks once.
+      await browserBack()
+      await press('Leave')
+      await leaves()
+      expect(text()).not.includes(QUESTION)
+      expect(address()).equals('/seasons/szn_a')
+      await enter()
+      await switchOff()
+      await press('Back')
+      await settle(400)
+      await press('Leave')
+      await leaves()
+      expect(address()).equals('/seasons/szn_a')
+      // Cancel says what it does.
+      await enter()
+      await switchOff()
+      await press('Cancel')
+      await settle(400)
+      expect(text()).not.includes(QUESTION)
+      expect(address()).equals('/seasons/szn_a')
+    })
+  )
 
   it('returns to the league when an empty season is deleted', async () => {
     const sent = signedIn()

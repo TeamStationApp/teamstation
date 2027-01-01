@@ -21,6 +21,7 @@
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
 - changed: Tests: the tests of watching several cameras together move their own clock instead of waiting on the machine's, so the longest unit test file takes seconds instead of twelve minutes
 - changed: Tests: the tests of watching several cameras together also catch seven faults they used to miss, such as every angle stopping when another app pauses one
+- changed: Tests: the box score's growing lines and the questions a Back asks over unsaved switches and rosters are checked in seconds, so a slow machine no longer comes near their time limit
 - fixed: Test infrastructure: the tests of two iPhones scoring one game run on the shared mesh browsers again, and a test that signs in on an iPhone puts away both of iOS's offers of a saved password
 - fixed: On Android, tapping back into Add People's Search users with a name still in it shows the accounts found again, under the field, without typing another letter
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost
@@ -90,6 +91,7 @@
 - fixed: Tests: fades, slides, notices and pages held in place are checked on the tests' own clock, instead of failing on a busy test machine
 - fixed: Tests: the fades and slides of the practice preview, Home, a season's page, the scorer's runner pop-ups, the umpires' division order and a list that cross-fades are checked on the tests' own clock, instead of failing on a busy test machine
 - fixed: Tests: the fades and ways out of Home's rows, the people search, a venue's rows and a division's sheets are checked on the tests' own clock, instead of failing on a busy test machine
+- fixed: Tests: the cross-fades, the buttons that go faint while they are held, and the date windows and blackout dates that come and go are checked on the tests' own clock, instead of failing on a busy test machine
 - fixed: Tests: a test that runs out of time fails alone, because the next one waits up to 30 seconds for it to end, so a failing gate shows that one failure instead of hundreds after it
 - fixed: Tests: the tests of a chart closing over the chat, of how long a notice waits its turn while scoring offline, of opening a game with every request held, of the Sort grip's slide and of the broadcast queue no longer depend on the machine's speed, instead of failing on a busy test machine
 - fixed: Tests: some of the chat's tests of keeping a reader's place and of holding a message no longer fail on a busy test machine

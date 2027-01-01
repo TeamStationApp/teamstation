@@ -17,6 +17,7 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import { boxIn, layOutEach, onPhone, visibleOf } from '../../test/revealDom'
+import { steadily } from '../../test/steadyClock'
 import {
   chooseDateRange,
   hasLabel,
@@ -605,82 +606,93 @@ describe('the blackout dates editor, as its blackouts come and go', () => {
     return row!.parentElement!.parentElement!.parentElement!
   }
 
-  it('grows each kind in, and shrinks each out, inert', async () => {
-    moving()
-    await mount(<Page dates={['2027-04-02']} />)
-    expect(boxOf('Apr 2').style.height).equals('auto')
-    await act(async () => {
-      set(['2027-04-02', '2027-04-10', '2027-04-11'], [span])
-    })
-    for (const title of ['Apr 5, 1:00', 'Apr 10 – Apr 11'])
-      expect(parseFloat(boxOf(title).style.height), title).lessThan(60)
-    expect(boxOf('Apr 2').style.height).equals('auto')
-    await settle(400)
-    for (const [title, name] of [
-      ['Apr 2', 'Friday, April 2, 2027'],
-      ['Apr 5, 1:00', 'Monday, April 5, 2027, 1:00 PM – 2:00 PM'],
-      ['Apr 10', 'Saturday, April 10, 2027 – Sunday, April 11, 2027']
-    ]) {
-      const box = boxOf(title)
-      const remove = find(`Remove blackout ${name}`)!
+  it(
+    'grows each kind in, and shrinks each out, inert',
+    steadily(async () => {
+      moving()
+      await mount(<Page dates={['2027-04-02']} />)
+      expect(boxOf('Apr 2').style.height).equals('auto')
       await act(async () => {
-        remove.click()
+        set(['2027-04-02', '2027-04-10', '2027-04-11'], [span])
       })
-      expect(box.isConnected).equals(true)
-      expect(box.getAttribute('aria-hidden')).equals('true')
-      expect(box.style.pointerEvents).equals('none')
-      await act(async () => {
-        remove.click()
-      })
+      for (const title of ['Apr 5, 1:00', 'Apr 10 – Apr 11'])
+        expect(parseFloat(boxOf(title).style.height), title).lessThan(60)
+      expect(boxOf('Apr 2').style.height).equals('auto')
       await settle(400)
-      expect(box.isConnected).equals(false)
-    }
-    expect(text()).includes('No blackout days.')
-  })
+      for (const [title, name] of [
+        ['Apr 2', 'Friday, April 2, 2027'],
+        ['Apr 5, 1:00', 'Monday, April 5, 2027, 1:00 PM – 2:00 PM'],
+        ['Apr 10', 'Saturday, April 10, 2027 – Sunday, April 11, 2027']
+      ]) {
+        const box = boxOf(title)
+        const remove = find(`Remove blackout ${name}`)!
+        await act(async () => {
+          remove.click()
+        })
+        expect(box.isConnected).equals(true)
+        expect(box.getAttribute('aria-hidden')).equals('true')
+        expect(box.style.pointerEvents).equals('none')
+        await act(async () => {
+          remove.click()
+        })
+        await settle(400)
+        expect(box.isConnected).equals(false)
+      }
+      expect(text()).includes('No blackout days.')
+    })
+  )
 
-  it('grows and shrinks the cards of a read-only list too', async () => {
-    moving()
-    let show: (dates: string[]) => void = () => undefined
-    function ReadOnly(): React.ReactElement {
-      const [dates, setDates] = useState(['2027-04-02'])
-      show = setDates
-      return <BlackoutRangeList dates={dates} />
-    }
-    await mount(<ReadOnly />)
-    await act(async () => {
-      show(['2027-04-10'])
+  it(
+    'grows and shrinks the cards of a read-only list too',
+    steadily(async () => {
+      moving()
+      let show: (dates: string[]) => void = () => undefined
+      function ReadOnly(): React.ReactElement {
+        const [dates, setDates] = useState(['2027-04-02'])
+        show = setDates
+        return <BlackoutRangeList dates={dates} />
+      }
+      await mount(<ReadOnly />)
+      await act(async () => {
+        show(['2027-04-10'])
+      })
+      const [leaving, coming] = [boxOf('Apr 2'), boxOf('Apr 10')]
+      expect(leaving.getAttribute('aria-hidden')).equals('true')
+      expect(parseFloat(coming.style.height)).lessThan(60)
+      await settle(400)
+      expect(rows()).deep.equals(['Apr 102027'])
     })
-    const [leaving, coming] = [boxOf('Apr 2'), boxOf('Apr 10')]
-    expect(leaving.getAttribute('aria-hidden')).equals('true')
-    expect(parseFloat(coming.style.height)).lessThan(60)
-    await settle(400)
-    expect(rows()).deep.equals(['Apr 102027'])
-  })
+  )
 
-  it('keeps a range’s card as it grows, joins and parts', async () => {
-    moving()
-    await mount(
-      <Page dates={['2027-04-03', '2027-04-08', '2027-04-09', '2027-04-10']} />
-    )
-    const [first, second] = [boxOf('Apr 3'), boxOf('Apr 8')]
-    const eighth = ['2027-04-08', '2027-04-09', '2027-04-10']
-    await act(async () => {
-      set(['2027-04-02', '2027-04-03', ...eighth])
+  it(
+    'keeps a range’s card as it grows, joins and parts',
+    steadily(async () => {
+      moving()
+      await mount(
+        <Page
+          dates={['2027-04-03', '2027-04-08', '2027-04-09', '2027-04-10']}
+        />
+      )
+      const [first, second] = [boxOf('Apr 3'), boxOf('Apr 8')]
+      const eighth = ['2027-04-08', '2027-04-09', '2027-04-10']
+      await act(async () => {
+        set(['2027-04-02', '2027-04-03', ...eighth])
+      })
+      expect(boxOf('Apr 2 – Apr 3')).equals(first)
+      await act(async () => {
+        set(rangeDates('2027-04-02', '2027-04-10'))
+      })
+      expect(boxOf('Apr 2 – Apr 10')).equals(first)
+      expect(second.getAttribute('aria-hidden')).equals('true')
+      await settle(400)
+      expect(second.isConnected).equals(false)
+      await act(async () => {
+        set(['2027-04-02', '2027-04-10'])
+      })
+      expect(boxOf('Apr 22027')).equals(first)
+      expect(boxOf('Apr 10')).not.equals(first)
     })
-    expect(boxOf('Apr 2 – Apr 3')).equals(first)
-    await act(async () => {
-      set(rangeDates('2027-04-02', '2027-04-10'))
-    })
-    expect(boxOf('Apr 2 – Apr 10')).equals(first)
-    expect(second.getAttribute('aria-hidden')).equals('true')
-    await settle(400)
-    expect(second.isConnected).equals(false)
-    await act(async () => {
-      set(['2027-04-02', '2027-04-10'])
-    })
-    expect(boxOf('Apr 22027')).equals(first)
-    expect(boxOf('Apr 10')).not.equals(first)
-  })
+  )
 
   it('never swaps a timed blackout’s card and a range’s, and keeps both as they change places', async () => {
     const later = { ...span, start: '16:00', end: '17:00' }
@@ -757,29 +769,32 @@ describe('the blackout dates editor, as its blackouts come and go', () => {
     expect(changes).deep.equals([['2027-03-10', '2027-03-11']])
   })
 
-  it('opens each time with All day on, and grows the time rows in and out', async () => {
-    moving()
-    await mount(<Page dates={[]} />)
-    await press('Add blackout dates')
-    await tapLabel('All day')
-    const timeRow = find('Blackout start time')!
-    const box = propsAbove<{ shown?: boolean }>(timeRow, Reveal)
-    expect(box[0].shown).equals(true)
-    expect(text()).includes('Choose the day')
-    await settle(400)
-    await tapLabel('All day')
-    expect(timeRow.isConnected).equals(true)
-    expect(propsAbove<{ shown?: boolean }>(timeRow, Reveal)[0].shown).equals(
-      false
-    )
-    await settle(400)
-    expect(timeRow.isConnected).equals(false)
-    await tapLabel('All day')
-    await tapText('Cancel')
-    await press('Add blackout dates')
-    expect(hasLabel('Blackout start time')).equals(false)
-    expect(text()).includes('Both the first and last day')
-  })
+  it(
+    'opens each time with All day on, and grows the time rows in and out',
+    steadily(async () => {
+      moving()
+      await mount(<Page dates={[]} />)
+      await press('Add blackout dates')
+      await tapLabel('All day')
+      const timeRow = find('Blackout start time')!
+      const box = propsAbove<{ shown?: boolean }>(timeRow, Reveal)
+      expect(box[0].shown).equals(true)
+      expect(text()).includes('Choose the day')
+      await settle(400)
+      await tapLabel('All day')
+      expect(timeRow.isConnected).equals(true)
+      expect(propsAbove<{ shown?: boolean }>(timeRow, Reveal)[0].shown).equals(
+        false
+      )
+      await settle(400)
+      expect(timeRow.isConnected).equals(false)
+      await tapLabel('All day')
+      await tapText('Cancel')
+      await press('Add blackout dates')
+      expect(hasLabel('Blackout start time')).equals(false)
+      expect(text()).includes('Both the first and last day')
+    })
+  )
 
   it('keeps a time list’s mark on the time it opened with until it has gone', async () => {
     await mount(<Page dates={[]} />)
