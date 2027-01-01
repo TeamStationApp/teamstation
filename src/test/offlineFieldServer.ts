@@ -54,6 +54,8 @@ export function fieldServer(stored: {
   refuseRenames: boolean
   /** While set, a play's save waits on it before it is answered. */
   holdPlays?: Promise<void>
+  /** While set, a swap of home and away waits on it before it is taken. */
+  holdSwaps?: Promise<void>
   /** While set, every request waits on it before it is answered. */
   hold?: Promise<void>
   /** A request held by `hold` is lost once it is let go, never delivered. */
@@ -112,6 +114,8 @@ export function fieldServer(stored: {
   // Home and away, as a swap leaves them, and the play generation.
   let swapped = false
   let generation = 0
+  // The last scored change taken, as the server names it with every read.
+  let scoringMutation: unknown = null
   // The game's teams by side as they stand: records are kept by team and
   // carried by side under these, as the server keeps and carries them.
   const teams = (): Record<'away' | 'home', { id: string }> => {
@@ -146,6 +150,7 @@ export function fieldServer(stored: {
         gumbo: playForWire(gumbo, teams())
       })),
     currentPlay: playForWire(currentPlay, teams()),
+    ...(scoringMutation == null ? {} : { scoringMutation }),
     playsDigest: `plays-${revision}`,
     lineupsDigest: swapped ? 'lineups-swapped' : 'lineups-1',
     generation
@@ -283,6 +288,7 @@ export function fieldServer(stored: {
     superseded: false,
     refuseRenames: false,
     holdPlays: undefined as Promise<void> | undefined,
+    holdSwaps: undefined as Promise<void> | undefined,
     hold: undefined as Promise<void> | undefined,
     dropHeld: false,
     holdCreates: undefined as Promise<void> | undefined,
@@ -348,6 +354,7 @@ export function fieldServer(stored: {
         })
       }
       if (init?.method === 'POST' && path === '/games/g1/swap-sides') {
+        await state.holdSwaps
         const body = JSON.parse(init.body as string) as Record<string, unknown>
         state.posts.push({ path, query, body })
         const home = swapped ? gameFixture.awayTeamId : gameFixture.homeTeamId
@@ -365,6 +372,7 @@ export function fieldServer(stored: {
             })
           plays.clear()
           currentPlay = null
+          scoringMutation = null
           generation++
         }
         swapped = !swapped
@@ -523,6 +531,7 @@ export function fieldServer(stored: {
             plays.set(play.about.atBatIndex, playFromWire(play, teams()))
           if ('currentPlay' in body)
             currentPlay = playFromWire(body.currentPlay, teams())
+          scoringMutation = body.scoringMutation ?? scoringMutation
           return json(200, eventsBody())
         }
         return json(404, { code: 'notFound', message: 'Not found' })

@@ -21,6 +21,7 @@ import { PLAYER_NAME_PRIVACY } from '../../common/playerNamePrivacy'
 import type { NewRosterPlayer } from '../../common/playerSettings'
 import { FOLD_VERSION } from '../../common/scoring/actions'
 import { FINAL_INDEX } from '../../common/scoring/gumbo'
+import { resetsPlays } from '../../common/scoring/playsLost'
 import {
   sameScoringMutation,
   type ScoringMutation
@@ -351,15 +352,15 @@ function sentBody(call: QueuedCall, body: unknown): unknown {
 
 /**
  * `body` as `Outbox.prepared` would send it, for a send that cannot read the
- * file: never the `effect` a swap's scorer confirmed, which is the phone's
- * own (a reset goes with the plays digest and generation `queueSwap` put
- * in it), and never a digest the phone made. Without the file there are no
- * server ids to put in place of the phone's.
+ * file: never the `effect` a swap's scorer confirmed or what they had `seen`,
+ * which are the phone's own (a reset goes with the plays digest and generation
+ * `queueSwap` put in it), and never a digest the phone made. Without the file
+ * there are no server ids to put in place of the phone's.
  */
 export function preparedWithoutStore(call: QueuedCall, body: unknown): unknown {
   if (call.kind === 'swapSides') {
     if (!isJson(body) || !('effect' in body)) return body
-    const { effect: _effect, ...rest } = body
+    const { effect: _effect, seen: _seen, ...rest } = body
     return rest
   }
   const field = baseField(call)
@@ -639,7 +640,7 @@ export interface OutboxOptions {
    * A fresh server read, bypassing pending optimistic documents; `signal`
    * aborts it, as `giveUp`'s deadline does.
    */
-  readCanonical?: (
+  readCanonical: (
     gameId: string,
     signal?: AbortSignal
   ) => Promise<{ game: unknown; events: unknown }>
@@ -655,6 +656,12 @@ export interface OutboxOptions {
  */
 export const OLDER_SAVE_HELD =
   'These plays were saved on an older version of TeamStation, and the game has been scored on a newer one since. They cannot be saved as they are.'
+
+/** What the server says of a game player whose side has not their team. */
+export const TEAMS_CHANGED = "This game's teams changed. Open it again."
+
+/** What the server says of a reset that would delete plays not confirmed. */
+export const PLAYS_CHANGED = "This game's plays changed. Open it again."
 
 export const UNVERIFIED_SCORING_HELD =
   'These offline plays were saved by an older version of TeamStation. Their starting score cannot be verified. They are kept on this device; review the server score before discarding them.'
@@ -1152,22 +1159,12 @@ export class Outbox {
   private readonly options: Required<
     Omit<
       OutboxOptions,
-      | 'read'
-      | 'owns'
-      | 'olderSave'
-      | 'rebuildEvents'
-      | 'readCanonical'
-      | 'onCutOff'
+      'read' | 'owns' | 'olderSave' | 'rebuildEvents' | 'onCutOff'
     >
   > &
     Pick<
       OutboxOptions,
-      | 'read'
-      | 'owns'
-      | 'olderSave'
-      | 'rebuildEvents'
-      | 'readCanonical'
-      | 'onCutOff'
+      'read' | 'owns' | 'olderSave' | 'rebuildEvents' | 'onCutOff'
     >
 
   private draining: Promise<void> | undefined
@@ -1211,6 +1208,8 @@ export class Outbox {
   private idle = false
   private readonly listeners = new Set<OutboxListener>()
   private readonly noticeListeners = new Set<OutboxNoticeListener>()
+  /** How many of this phone's swaps the server took, by the plays' document. */
+  private readonly swapsTaken = new Map<string, number>()
   /**
    * Rows written for a direct send in flight: they hold their chain's place,
    * and the drain neither sends them nor takes their lease back.
@@ -1734,7 +1733,11 @@ export class Outbox {
           if (row.chain === head.chain && row.state === 'parked') again.add(row)
       }
       for (const row of again)
-        await tx.update(row.id, { state: 'pending', message: null })
+        await tx.update(row.id, {
+          state: 'pending',
+          message: null,
+          ...refusedReset(row)
+        })
     })
     this.idle = false
     this.notify()
@@ -1762,6 +1765,15 @@ export class Outbox {
     if (landing.reads.length > 0) await this.reread(landing.reads)
     for (const notice of landing.notices)
       for (const listener of this.noticeListeners) listener(notice)
+  }
+
+  /**
+   * How many of this phone's own swaps of the game whose plays `key` holds
+   * the server has taken since the app opened. A read of the plays asked for
+   * before one and answered after it may be of the old sides.
+   */
+  swapsUnder(key: string): number {
+    return this.swapsTaken.get(key) ?? 0
   }
 
   /** The queue as it stands. */
@@ -1924,7 +1936,12 @@ export class Outbox {
             return { queued }
           }
         }
-        const body = await this.prepared(tx, call, call.body)
+        const asked = await this.prepared(tx, call, call.body)
+        // Sent at once, a reset whose answer is lost goes again as it went.
+        const body =
+          call.kind === 'swapSides' && isJson(asked) && asked.effect === 'reset'
+            ? { ...asked, prepared: true }
+            : asked
         const row = await tx.enqueue({
           id: this.makeId(),
           idempotencyKey: key,
@@ -3042,8 +3059,7 @@ export class Outbox {
     body: unknown
   ): Promise<unknown> {
     const sent = withServerIds(body, await this.landedIds(tx))
-    if (call.kind === 'swapSides')
-      return await this.preparedSwap(tx, call, sent)
+    if (call.kind === 'swapSides') return preparedSwap(sent)
     const field = baseField(call)
     if (field == null || (call.kind !== 'lineups' && call.kind !== 'events'))
       return sent
@@ -3068,36 +3084,6 @@ export class Outbox {
     return userId === call.userId
       ? call.path
       : `/games/${encodeURIComponent(call.gameId)}/guest-players/${encodeURIComponent(String(userId))}`
-  }
-
-  /**
-   * A swap as it is sent, once the writes queued ahead of it have landed.
-   * A plain swap names the sides alone. A reset is prepared once, on its
-   * first send: with the plays digest and generation of the game's last
-   * answer from the server, which each landed play brought, and marked
-   * `prepared`, so every later send of it goes as the first did, under its
-   * key, whatever the phone has read since. A reset keeps its `effect` on
-   * its row, which says what the phone's documents were written as when
-   * there was nothing to confirm it by. Neither mark is sent
-   * (`onTheWire`).
-   */
-  private async preparedSwap(
-    tx: CacheTransaction,
-    call: Extract<QueuedCall, { kind: 'swapSides' }>,
-    sent: unknown
-  ): Promise<unknown> {
-    // Prepared already, by this build or an older one, which sent a reset
-    // with no effect: as it went.
-    if (!isJson(sent) || !('effect' in sent) || sent.prepared === true)
-      return sent
-    const { effect, ...rest } = sent
-    if (effect !== 'reset') return rest
-    return {
-      ...rest,
-      ...(await confirmedPlays(async key => await tx.read(key), call.gameId)),
-      effect,
-      prepared: true
-    }
   }
 
   /** The lineups digest of the game's last answer from the server. */
@@ -3220,8 +3206,7 @@ export class Outbox {
       revision: held?.revision ?? '0',
       serverDigest,
       pending: rewriting.length > 0,
-      // The server's own answer, kept beside the phone's: what a swap
-      // queued behind it confirms.
+      // The server's own answer, kept beside the phone's.
       serverBody: JSON.stringify(response)
     })
     if (
@@ -3320,6 +3305,10 @@ export class Outbox {
     landing: Landing,
     rejectedScoring?: ScoringMutation
   ): Promise<void> {
+    // In the transaction that ends the phone's hold on the plays, so no
+    // answer from before the swap is stored after it.
+    const plays = eventsKey(call.gameId)
+    this.swapsTaken.set(plays, this.swapsUnder(plays) + 1)
     const digest =
       isJson(answer) && typeof answer.lineupsDigest === 'string'
         ? answer.lineupsDigest
@@ -3697,7 +3686,8 @@ export class Outbox {
    * add waits on approval was to play, named as the roster editor names its
    * placeholders (the team's name cut short, then a letter), never as he
    * is: his create's place in the queue (`seq`), and a gumbo id of the
-   * phone's. None when the game is not on the phone.
+   * phone's. The side and the name are those of his team at that place, not
+   * after the swaps queued behind it. None when the game is not on the phone.
    */
   private async standIn(
     tx: CacheTransaction,
@@ -3719,16 +3709,19 @@ export class Outbox {
     if (held == null) return undefined
     const game = parsed(held.body)
     const teamId = call.teamId ?? body.teamId
+    const sides = sidesAt(await tx.outbox(), game, gameId, seq)
     const side =
       body.side === 'home' || body.side === 'away'
         ? body.side
-        : teamId === game.homeTeamId
+        : teamId === sides.homeTeamId
           ? 'home'
-          : teamId === game.awayTeamId
+          : teamId === sides.awayTeamId
             ? 'away'
             : undefined
     if (side == null) return undefined
-    const teamName = game[side === 'home' ? 'homeTeamName' : 'awayTeamName']
+    const playsFor = side === 'home' ? sides.homeTeamId : sides.awayTeamId
+    const teamName =
+      playsFor === game.homeTeamId ? game.homeTeamName : game.awayTeamName
     const prefix = placeholderTeamName(
       typeof teamName === 'string' ? teamName : ''
     )
@@ -3940,10 +3933,17 @@ export class Outbox {
         !this.direct.has(row.id) &&
         (row.leaseUntil == null || row.leaseUntil < now)
       ) {
+        // The app was closed with it out: sent, and not answered.
         row.state = 'pending'
         row.leaseUntil = null
-        await tx.update(row.id, { state: 'pending', leaseUntil: null })
+        row.attempts++
+        await tx.update(row.id, {
+          state: 'pending',
+          leaseUntil: null,
+          attempts: row.attempts
+        })
       }
+    await this.recallSeen(tx, rows)
     const heads = new Map<string, OutboxRow>()
     for (const row of rows) if (!heads.has(row.chain)) heads.set(row.chain, row)
     const byId = new Map(rows.map(row => [row.id, row]))
@@ -3968,6 +3968,7 @@ export class Outbox {
     let leaseEnds: number | undefined
     const ready: OutboxRow[] = []
     for (const head of heads.values()) {
+      if (await this.putRight(tx, rows, head)) changed = true
       if (
         isHeld(head.state) ||
         this.outdated.has(head.chain) ||
@@ -4255,24 +4256,30 @@ export class Outbox {
         if (!go) return
         continue
       }
-      let outcome: Outcome | typeof CUT
-      const request = this.outRequest(row.chain, key)
-      try {
-        const sent = this.options.send(
-          methodOf(call),
-          picked.path ?? row.path,
-          sentBody(call, picked.body),
-          key,
-          request.signal
-        )
-        sent.then(request.end, request.end)
-        const answer = await Promise.race([
-          sent,
-          cutOff(request.signal).then(() => CUT)
-        ])
-        outcome = answer === CUT ? CUT : { kind: 'ok', answer }
-      } catch (error: unknown) {
-        outcome = request.signal.aborted ? CUT : outcomeOf(error, call)
+      let outcome: Outcome | typeof CUT | undefined
+      if (unconfirmedReset(row)) {
+        outcome = await this.confirmReset(store, row, call)
+        // It goes next, with what it confirms on its row.
+        if (outcome == null) continue
+      } else {
+        const request = this.outRequest(row.chain, key)
+        try {
+          const sent = this.options.send(
+            methodOf(call),
+            picked.path ?? row.path,
+            sentBody(call, picked.body),
+            key,
+            request.signal
+          )
+          sent.then(request.end, request.end)
+          const answer = await Promise.race([
+            sent,
+            cutOff(request.signal).then(() => CUT)
+          ])
+          outcome = answer === CUT ? CUT : { kind: 'ok', answer }
+        } catch (error: unknown) {
+          outcome = request.signal.aborted ? CUT : outcomeOf(error, call)
+        }
       }
       // Given up at `giveUp`'s deadline: its answer, should it come, is
       // nobody's, and no sign of the network. The row waits as it was, for
@@ -4301,6 +4308,200 @@ export class Outbox {
         if (outcome.kind !== 'retry' || outcome.network) return
         skipped.add(row.chain)
       }
+    }
+  }
+
+  /**
+   * Has each reset behind `last` name the change it is rebuilt as, where what
+   * its scorer had seen was one of the `older` saves rebuilt with it, or the
+   * change those were made on when they named none.
+   */
+  private async followSeen(
+    tx: CacheTransaction,
+    last: OutboxRow,
+    older: OutboxRow[],
+    change: SaveChange
+  ): Promise<void> {
+    const named = older.map(row =>
+      missingScoringBase(row)
+        ? (change.scoringBase ?? null)
+        : (parsed(row.body).scoringMutation as ScoringMutation | undefined)
+    )
+    for (const row of await tx.outbox()) {
+      if (row.chain !== last.chain || row.seq < last.seq) continue
+      if (!unconfirmedReset(row)) continue
+      const body = parsed(row.body)
+      if (body.seen === undefined || body.seen === UNKNOWN_SEEN) continue
+      const seen = body.seen as ScoringMutation | null
+      if (
+        change.scoringMutation != null &&
+        named.some(own => own !== undefined && sameScoringMutation(own, seen))
+      )
+        await tx.update(row.id, {
+          body: JSON.stringify({ ...body, seen: change.scoringMutation })
+        })
+    }
+  }
+
+  /**
+   * Has a waiting Reset and Swap confirm only plays its scorer had `seen`,
+   * by one read of the game before its first send. With nothing scored by
+   * anybody else since, the row takes the digest and generation of that read
+   * and is marked `prepared`: every send of it goes as the first did, under
+   * its key, and a play that lands in between has the server refuse it.
+   * So it does for a game with nothing scored in it. Where another device
+   * made the same swap the server answers it as done, so it names no plays:
+   * should the sides move back first, it is refused. Otherwise it is stopped
+   * here as the server would, with the server's words, and nothing is sent.
+   * Answers what stopped it, or nothing once it may go.
+   */
+  private async confirmReset(
+    store: DocumentStore,
+    row: OutboxRow,
+    call: QueuedCall
+  ): Promise<Outcome | typeof CUT | undefined> {
+    const { playsDigest: _queued, ...body } = parsed(row.body)
+    const read = this.chainRead(row)
+    let game: Json
+    let events: StoredGame
+    try {
+      const answer = await this.options.readCanonical(row.gameId!, read.signal)
+      game = answer.game as Json
+      events = parseStoredGame(answer.events)
+    } catch (error: unknown) {
+      return read.signal.aborted ? CUT : outcomeOf(error, call)
+    } finally {
+      read.end()
+    }
+    const swapped =
+      game.homeTeamId === body.awayTeamId && game.awayTeamId === body.homeTeamId
+    if (
+      !swapped &&
+      resetsPlays(events) &&
+      (body.seen === UNKNOWN_SEEN ||
+        !sameScoringMutation(
+          body.seen as ScoringMutation | null,
+          events.scoringMutation
+        ))
+    )
+      return { kind: 'dead', message: PLAYS_CHANGED }
+    // A file that cannot be written is no answer: the row waits.
+    await store.atomically(async tx => {
+      await tx.update(row.id, {
+        body: JSON.stringify({
+          ...body,
+          generation: events.generation,
+          ...(swapped ? {} : { playsDigest: events.playsDigest }),
+          prepared: true
+        }),
+        state: 'pending',
+        leaseUntil: null
+      })
+    })
+    return undefined
+  }
+
+  /**
+   * Puts right a placeholder an older build queued for the side its team has
+   * after a swap that waits behind it, once the server refused it for that:
+   * it takes the side at its own place in the queue, and goes again under
+   * its key, which a refusal never claims. Refused for that very side, with
+   * a swap behind it that was sent and not answered, the server has that
+   * swap: it takes the other side, once (`crossed`). Otherwise another
+   * device changed the sides, and it stays held.
+   */
+  private async putRight(
+    tx: CacheTransaction,
+    rows: OutboxRow[],
+    head: OutboxRow
+  ): Promise<boolean> {
+    if (head.state !== 'dead' || head.message !== TEAMS_CHANGED) return false
+    const call = callOfRow(head)
+    if (call.kind !== 'guestPlayer') return false
+    const body = parsed(head.body)
+    const sides = sidesAt(rows, {}, call.gameId, head.seq)
+    const side =
+      body.teamId == null
+        ? undefined
+        : body.teamId === sides.homeTeamId
+          ? 'home'
+          : body.teamId === sides.awayTeamId
+            ? 'away'
+            : undefined
+    if (side == null) return false
+    if (side !== body.side) body.side = side
+    else if (
+      body.crossed !== true &&
+      (swapBehind(rows, head)?.attempts ?? 0) > 0
+    )
+      Object.assign(body, {
+        side: side === 'home' ? 'away' : 'home',
+        crossed: true
+      })
+    else return false
+    head.body = JSON.stringify(body)
+    head.state = 'pending'
+    head.message = null
+    await tx.update(head.id, {
+      body: head.body,
+      state: 'pending',
+      message: null
+    })
+    return true
+  }
+
+  /**
+   * Notes what the scorer had seen on each waiting reset an older build
+   * queued, which does not say, before anything ahead of it goes: the last
+   * change scored here that still waits ahead of it, or else the one its
+   * session's last lineup save ahead was made on, unless this phone rebuilt
+   * that save on a later one, or else, with nothing ahead that writes the
+   * plays, the last one of the server's answer the reset was queued on, when
+   * the phone still holds that answer. Otherwise nobody can tell
+   * (`UNKNOWN_SEEN`). A save ahead that names no change yet
+   * is rebuilt before it goes (`judgeOlder`), and the reset is noted then.
+   */
+  private async recallSeen(
+    tx: CacheTransaction,
+    rows: OutboxRow[]
+  ): Promise<void> {
+    for (const row of rows) {
+      if (!unconfirmedReset(row)) continue
+      const body = parsed(row.body)
+      if (body.seen !== undefined) continue
+      const ahead = rows.filter(
+        other => other.chain === row.chain && other.seq < row.seq
+      )
+      const saves = ahead.filter(other => callOfRow(other).kind === 'events')
+      const scored = saves
+        .filter(
+          other =>
+            missingScoringBase(other) ||
+            parsed(other.body).scoringMutation != null
+        )
+        .at(-1)
+      const lineup = saves.at(-1)
+      if (scored != null && missingScoringBase(scored)) continue
+      let seen: unknown = UNKNOWN_SEEN
+      if (scored != null) seen = parsed(scored.body).scoringMutation
+      else if (lineup != null) {
+        const save = callOfRow(lineup)
+        if (save.kind === 'events' && save.lineupRecovery?.attempts == null)
+          seen = parsed(lineup.body).scoringBase
+      } else if (!ahead.some(writesPlays)) {
+        const read = async (key: string): Promise<StoredDocument | undefined> =>
+          await tx.read(key)
+        const gameId = row.gameId!
+        const last = await confirmedPlays(read, gameId)
+        if (
+          last.playsDigest != null &&
+          last.playsDigest === body.playsDigest &&
+          last.generation === body.generation
+        )
+          seen = await lastScored(read, gameId)
+      }
+      row.body = JSON.stringify({ ...body, seen })
+      await tx.update(row.id, { body: row.body })
     }
   }
 
@@ -4435,6 +4636,7 @@ export class Outbox {
           state: 'pending',
           leaseUntil: null
         })
+        await this.followSeen(tx, last, older, change)
       } else if (alike === true && !needsBase)
         await tx.update(row.id, {
           foldVersion: FOLD_VERSION,
@@ -4503,8 +4705,7 @@ export class Outbox {
       call.kind !== 'events' ||
       call.lineupRecovery == null ||
       (!superseded && (sent as SaveChange).scoringMutation != null) ||
-      (call.lineupRecovery.attempts ?? 0) >= 4 ||
-      this.options.readCanonical == null
+      (call.lineupRecovery.attempts ?? 0) >= 4
     )
       return false
     // A read of the chain's, which `giveUp`'s deadline aborts like its
@@ -4592,24 +4793,35 @@ export class Outbox {
         })
       })
       let document = read.events as Json
-      const pending = (await tx.outbox()).filter(
-        other => other.chain === row.chain && callOfRow(other).kind === 'events'
-      )
-      for (const other of pending)
-        document = appliedEvents(document, parsed(other.body), {
-          gameId: call.gameId,
-          plays: `local-${other.id}`,
-          lineups: winner.lineupsDigest ?? null,
-          newPlayId: () => this.makeId(),
-          names: namesOfRow(other)
-        })
-      await tx.write(eventsKey(call.gameId), {
+      // Every write of the plays still waiting goes back on the answer, a
+      // swap too: the stored game is already on its sides. A save behind one
+      // keeps the phone's own digest of those sides, which the server's
+      // answer to the swap replaces.
+      let swapped = false
+      const own = eventsKey(call.gameId)
+      for (const other of await tx.outbox()) {
+        if (other.chain !== row.chain) continue
+        const write = callOfRow(other)
+        if (!documentsOf(write).some(doc => doc.key === own)) continue
+        document =
+          write.kind === 'events' && !swapped
+            ? appliedEvents(document, parsed(other.body), {
+                gameId: call.gameId,
+                plays: `local-${other.id}`,
+                lineups: winner.lineupsDigest ?? null,
+                newPlayId: () => this.makeId(),
+                names: namesOfRow(other)
+              })
+            : await this.reapplied(tx, write, own, document, parsed(other.body))
+        if (write.kind === 'swapSides') swapped = true
+      }
+      await tx.write(own, {
         body: JSON.stringify(document),
         revision: '0',
         serverDigest: winner.lineupsDigest ?? null,
         pending: true,
-        // The server's winner, kept beside the phone's: what a swap queued
-        // behind it confirms, not the server's copy before the winner.
+        // The server's winner, kept beside the phone's, not the server's
+        // copy before the winner.
         serverBody: JSON.stringify(read.events)
       })
       return true
@@ -4910,7 +5122,9 @@ const isJson = (value: unknown): value is Json =>
 
 /**
  * The plays digest and generation of the game's last answer from the server,
- * read through `read`: what a reset confirms losing. The events' generation
+ * read through `read`: what a reset sent without the file names, and what
+ * tells whether an older build's was queued on that answer. A waiting reset
+ * names those of its own read (`confirmReset`). The events' generation
  * is the newer, the game's the one before any plays were read; a digest that
  * is not a string, or a document that cannot be read, names nothing.
  */
@@ -4938,15 +5152,111 @@ export async function confirmedPlays(
 }
 
 /**
- * A row's body as it is sent: a reset's `effect` and `prepared`, and the
- * run a save of plays was last sent with (`merged`), stay on the phone.
+ * The last scored change of the game's last answer from the server, read
+ * through `read` as `confirmedPlays` reads its plays, or null.
+ */
+export async function lastScored(
+  read: (key: string) => Promise<StoredDocument | undefined>,
+  gameId: string
+): Promise<ScoringMutation | null> {
+  const held = serverBodyOf(await read(eventsKey(gameId)))
+  return asMaybe(asHeldGame)(held)?.scoringMutation ?? null
+}
+
+/** What a reset's row says of its scorer when nothing on the phone can tell. */
+const UNKNOWN_SEEN = 'unknown'
+
+const asHeldGame = (raw: unknown): StoredGame =>
+  parseStoredGame(JSON.parse(asString(raw)))
+
+/** Whether `row` writes its game's plays. */
+function writesPlays(row: OutboxRow): boolean {
+  const call = callOfRow(row)
+  return documentsOf(call).some(doc => doc.key === eventsKey(row.gameId ?? ''))
+}
+
+/** A waiting reset that has not yet named the plays it confirms losing. */
+function unconfirmedReset(row: OutboxRow): boolean {
+  if (!SWAP_PATH.test(row.path)) return false
+  const body = parsed(row.body)
+  return body.effect === 'reset' && body.prepared !== true
+}
+
+/**
+ * A reset the server refused, as it is tried again: it was not taken, so it
+ * confirms the plays anew (`confirmReset`). One an older build sent may have
+ * named plays its scorer never saw, so what they saw is not known. One this
+ * phone stopped for want of an id may have been taken, and goes as it went.
+ */
+function refusedReset(row: OutboxRow): { body?: string } {
+  if (
+    row.state !== 'dead' ||
+    row.message === NO_SECURE_SOURCE_MESSAGE ||
+    !SWAP_PATH.test(row.path)
+  )
+    return {}
+  const { prepared, ...body } = parsed(row.body)
+  return prepared === true && body.effect === 'reset'
+    ? { body: JSON.stringify({ seen: UNKNOWN_SEEN, ...body }) }
+    : {}
+}
+
+/**
+ * A swap as it is sent. A plain one names the sides alone. A reset keeps its
+ * `effect` on its row, which says what the phone's documents were written
+ * as; it goes as `confirmReset` left it, and one an older build sent with no
+ * effect, as it went.
+ */
+function preparedSwap(sent: unknown): unknown {
+  if (!isJson(sent) || sent.effect !== 'swap') return sent
+  const { effect: _effect, ...rest } = sent
+  return rest
+}
+
+/**
+ * A row's body as it is sent: a reset's `effect`, `prepared` and `seen`, a
+ * placeholder's `crossed`, and the run a save of plays was last sent with
+ * (`merged`), stay on the phone.
  */
 function onTheWire(call: QueuedCall, body: unknown): unknown {
   if (!isJson(body)) return body
   if (call.kind === 'events') return withoutMerged(body)
+  if (call.kind === 'guestPlayer') {
+    const { crossed: _crossed, ...sent } = body
+    return sent
+  }
   if (call.kind !== 'swapSides') return body
-  const { effect: _effect, prepared: _prepared, ...rest } = body
+  const { effect: _effect, prepared: _prepared, seen: _seen, ...rest } = body
   return rest
+}
+
+/** The first swap of its game queued behind `row`. */
+function swapBehind(
+  rows: OutboxRow[],
+  row: Pick<OutboxRow, 'gameId' | 'seq'>
+): OutboxRow | undefined {
+  return rows.find(
+    other =>
+      other.gameId === row.gameId &&
+      other.seq > row.seq &&
+      SWAP_PATH.test(other.path)
+  )
+}
+
+/**
+ * A game's teams by side at `seq` in its queue. The phone's copy (`game`) is
+ * written with every swap queued already; the first one after `seq` names
+ * the sides it was made from, which are the ones there.
+ */
+function sidesAt(
+  rows: OutboxRow[],
+  game: Json,
+  gameId: string,
+  seq: number
+): { homeTeamId: unknown; awayTeamId: unknown } {
+  const swap = swapBehind(rows, { gameId, seq })
+  const { homeTeamId, awayTeamId } = swap == null ? game : parsed(swap.body)
+  return { homeTeamId, awayTeamId }
 }
 
 /** What a queued swap confirmed: the sides alone, or a reset. */

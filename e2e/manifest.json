@@ -82988,6 +82988,150 @@
       "file": "e2e/tests/scoring/offline/stalled-server-open.e2e.ts"
     },
     {
+      "id": "scoring/offline/swap-after-add#add-refused-then-swap",
+      "title": "Home and away swapped with no signal: everything is sent, or kept, and nobody loses plays",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/app/sync/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/offline/swap-after-add",
+      "file": "e2e/tests/scoring/offline/swap-after-add.e2e.ts"
+    },
+    {
+      "id": "scoring/offline/swap-after-add#held-second-scorer",
+      "title": "Home and away swapped with no signal: everything is sent, or kept, and nobody loses plays",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/app/sync/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/offline/swap-after-add",
+      "file": "e2e/tests/scoring/offline/swap-after-add.e2e.ts"
+    },
+    {
+      "id": "scoring/offline/swap-after-add#held-server-copy",
+      "title": "Home and away swapped with no signal: everything is sent, or kept, and nobody loses plays",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/app/sync/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/offline/swap-after-add",
+      "file": "e2e/tests/scoring/offline/swap-after-add.e2e.ts"
+    },
+    {
+      "id": "scoring/offline/swap-after-add#several-swaps",
+      "title": "Home and away swapped with no signal: everything is sent, or kept, and nobody loses plays",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/app/sync/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "existing-player"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/offline/swap-after-add",
+      "file": "e2e/tests/scoring/offline/swap-after-add.e2e.ts"
+    },
+    {
       "id": "scoring/offline/unload-warning#queued-team-edit",
       "title": "The page warns before unloading while a queued edit waits, and not once it is sent",
       "kind": "e2e",

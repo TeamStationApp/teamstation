@@ -421,6 +421,23 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   /** Says, once the game opened again, that its sides were swapped. */
   const [swapNotice, setSwapNotice] =
     useState<ReturnType<typeof replacedReport>>()
+  /** The last such word of a swap of this screen's own. */
+  const ownSwapNotice = useRef<ReturnType<typeof replacedReport>>(undefined)
+  /**
+   * With the phone's edits given up its own swap goes too: word of it, still
+   * up behind the held notice, is not true of the server's game.
+   */
+  const dropOwnSwapNotice = useCallback((): void => {
+    setSwapNotice(notice =>
+      notice === ownSwapNotice.current ? undefined : notice
+    )
+  }, [])
+  /**
+   * The session whose edits the scorer is giving up for the server's copy.
+   * Its sides are compared with nothing: its own swap goes with the edits
+   * before the game opens again.
+   */
+  const [givingUp, setGivingUp] = useState<GameSession>()
   /** The phone gave up its edits, and the server's copy has not come. */
   const [copyPending, setCopyPending] = useState(false)
   // Held edits given up while a page is over the scorer (a player's page
@@ -441,10 +458,12 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
       before.held &&
       !heldHere &&
       props.active === false
-    )
+    ) {
+      dropOwnSwapNotice()
       setRetry(value => value + 1)
+    }
     heldBefore.current = { gameId: props.gameId, held: heldHere }
-  }, [props.gameId, heldHere, props.active])
+  }, [props.gameId, heldHere, props.active, dropOwnSwapNotice])
   const surface = useFieldSurface('scoring', props.active !== false)
   const practising = props.practice != null
   const fallback = useMemo(() => new DevelopmentScoringSource(), [])
@@ -1033,7 +1052,8 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         waitingForSave.current = stopWaiting
         return false
       }
-      setSwapNotice(replacedReport(change, 0))
+      ownSwapNotice.current = replacedReport(change, 0)
+      setSwapNotice(ownSwapNotice.current)
       if (swapped == null) {
         setRetry(value => value + 1)
         return false
@@ -1163,21 +1183,17 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
   // While the queue still holds a swap of this game, the server's copy has
   // other sides or another play generation than this device's: a notice or
   // a read naming them is the server taking up a swap this device already
-  // made, not another device's. Once the swaps are sent (or the
-  // queue is held, which says so itself) the game is read again and
-  // compared, as when the screen opened. A queue this phone stopped for
-  // want of an id was refused nothing: its swap still goes, when asked.
+  // made, not another device's. So it is on a held queue too, whose swap
+  // goes, or is given up, when the scorer says. Once no swap waits the game
+  // is read again and compared, as when the screen opened.
   const outbox = useOutboxSummary(props.client)
-  const heldQueue = outbox?.games[props.gameId]
   const ownSwapsOut =
     props.client instanceof CachingClient &&
-    (outbox == null ||
-      ((outbox.swaps?.[props.gameId] ?? 0) > 0 &&
-        (heldQueue == null || heldQueue.cause === 'noSource')))
+    (outbox == null || (outbox.swaps?.[props.gameId] ?? 0) > 0)
   useGameReplaced(
     props.socket,
     props.gameId,
-    reopened && !ownSwapsOut ? openedSides : undefined,
+    reopened && !ownSwapsOut && givingUp !== opened ? openedSides : undefined,
     readSides,
     reopenReplaced
   )
@@ -1311,6 +1327,17 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
         onBarPlace={covers.handleBarPlace}
         heldHere={heldHere}
         key={`${String(props.userId ?? 'local-scorer')}:${props.gameId}:${openedAttempt}`}
+        onGiveUp={async discard => {
+          // With no swap of its own waiting, other sides are another device's.
+          if (ownSwapsOut) setGivingUp(opened)
+          dropOwnSwapNotice()
+          try {
+            return await discard()
+          } catch (error) {
+            setGivingUp(undefined)
+            throw error
+          }
+        }}
         onReopen={arrived => {
           setCopyPending(!arrived)
           setRetry(value => value + 1)
@@ -1564,6 +1591,8 @@ function ScoringPanel(props: {
    * `arrived` is whether the server's copy came back to the phone.
    */
   onReopen: (arrived: boolean) => void
+  /** Gives the phone's edits up for the server's copy, by `discard`. */
+  onGiveUp: (discard: () => Promise<boolean>) => Promise<boolean>
   /**
    * Home and away were swapped from the menu: open the game again, on a
    * phone on `swapped`, the documents its queue wrote, without reading.
@@ -2266,11 +2295,14 @@ function ScoringPanel(props: {
       // The session holds every change the screen drew before the tap: its
       // last goes on the queue, then the swap behind it. Neither is sent
       // from here, and neither is waited on: a save already on its way
-      // holds its place, and the swap goes behind it.
-      await props.game.handedOff().catch(() => undefined)
+      // holds its place, and the swap goes behind it. What a reset may
+      // delete is what the scorer sees now, not what a read brings in while
+      // the last change is handed over.
+      const seen = await props.game.handedOffShown()
       const { answer, swapped } = await props.client.queueSwap(
         props.gameId,
-        effect
+        effect,
+        seen
       )
       if (!swapMounted.current) return
       const replacing = await props.onSwapped(answer, swapped)
@@ -3944,7 +3976,14 @@ function ScoringPanel(props: {
           ? props.eventNotice?.compact
           : undefined
       }
-      held={heldGame}
+      held={
+        heldGame == null
+          ? undefined
+          : {
+              ...heldGame,
+              discard: async () => await props.onGiveUp(heldGame.discard)
+            }
+      }
       onSettled={props.onReopen}
     />
   )

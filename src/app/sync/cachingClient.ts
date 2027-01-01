@@ -19,6 +19,10 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { GameSocket } from '../../common/gameSocket'
+import {
+  sameScoringMutation,
+  type ScoringMutation
+} from '../../common/scoring/scoringMutation'
 import type { StoredGame } from '../../common/scoring/session'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
 import { lstrings } from '../locales/strings'
@@ -70,6 +74,7 @@ import {
   type DiscardOutcome,
   GAME_NOT_STORED_MESSAGE,
   type GivenUp,
+  lastScored,
   Outbox,
   type OutboxListener,
   type OutboxNoticeListener,
@@ -607,11 +612,14 @@ export class CachingClient extends TeamStationClient {
    * swapped, and with `reset` the plays are gone; those swapped documents
    * come back with the answer, so the screen opens on them without reading
    * them again. Refused when the game is not on the phone, which it is once
-   * scoring has opened it.
+   * scoring has opened it. `seen` is the last scored change its scorer sees
+   * as they confirm a reset, none when no play has one: the reset deletes
+   * nothing scored since (`Outbox.confirmReset`).
    */
   async queueSwap(
     gameId: string,
-    effect: SwapDocumentsEffect
+    effect: SwapDocumentsEffect,
+    seen: ScoringMutation | null = null
   ): Promise<QueuedSwap> {
     const game = await this.cached(gameKey(gameId), asRaw)
     const sides = (game ?? {}) as { homeTeamId?: unknown; awayTeamId?: unknown }
@@ -620,14 +628,23 @@ export class CachingClient extends TeamStationClient {
       typeof sides.awayTeamId !== 'string'
     )
       throw new HttpError('unavailable', GAME_NOT_STORED_MESSAGE)
-    // A reset names the plays it confirmed losing: the digest and
-    // generation of the server's last answer. The queue puts the ones the
-    // writes ahead of it answered in their place when it sends; these go
-    // when it cannot read the file then.
-    const confirmed =
-      effect === 'reset'
-        ? await confirmedPlays(async key => await this.read(key), gameId)
-        : {}
+    // The queue names the plays a reset confirms losing as it sends it.
+    // These go when it cannot read the file then: the digest only of plays
+    // its scorer saw, or the server refuses it.
+    const read = async (key: string): Promise<StoredDocument | undefined> =>
+      await this.read(key)
+    let reset: Record<string, unknown> = {}
+    if (effect === 'reset') {
+      const { playsDigest, ...rest } = await confirmedPlays(read, gameId)
+      reset = {
+        ...rest,
+        ...(playsDigest != null &&
+        sameScoringMutation(await lastScored(read, gameId), seen)
+          ? { playsDigest }
+          : {}),
+        seen
+      }
+    }
     return await this.request(
       'POST',
       `/games/${encodeURIComponent(gameId)}/swap-sides`,
@@ -635,7 +652,7 @@ export class CachingClient extends TeamStationClient {
       {
         homeTeamId: sides.homeTeamId,
         awayTeamId: sides.awayTeamId,
-        ...confirmed,
+        ...reset,
         effect
       },
       { queue: 'swap' }
@@ -1438,6 +1455,8 @@ export class CachingClient extends TeamStationClient {
       return value
     }
 
+    const swaps = this.outbox.swapsUnder(key)
+    const overtaken = (): boolean => this.outbox.swapsUnder(key) !== swaps
     let answered: { raw: unknown } | undefined
     let value: T
     try {
@@ -1514,13 +1533,29 @@ export class CachingClient extends TeamStationClient {
         await this.forgetIn(opened.store, key)
       return value
     }
-    const kept = await this.storeTo(opened.store, key, {
-      body: JSON.stringify(answered.raw),
-      // Answers carry no revision; the column stays for phones' files.
-      revision: '0',
-      serverDigest: digestOf(answered.raw)
-    })
+    const kept = await this.storeTo(
+      opened.store,
+      key,
+      {
+        body: JSON.stringify(answered.raw),
+        // Answers carry no revision; the column stays for phones' files.
+        revision: '0',
+        serverDigest: digestOf(answered.raw)
+      },
+      overtaken
+    )
     await this.keepOneDivision(opened, key, answered.raw)
+    // Plays asked for before a swap of this phone's own was taken, and
+    // answered after it, may be the old sides': the phone's copy, which is on
+    // the new ones, is the answer, as with no signal.
+    if (overtaken()) {
+      if (kept == null)
+        throw new HttpError(
+          'offline',
+          'Cannot reach TeamStation. Check your connection and try again.'
+        )
+      return cleaner(JSON.parse(kept.body))
+    }
     if (kept?.pending !== true) return value
     try {
       return cleaner(JSON.parse(kept.body))
@@ -1938,10 +1973,11 @@ export class CachingClient extends TeamStationClient {
   private async storeTo(
     store: Promise<DocumentStore | undefined>,
     key: string,
-    document: Omit<StoredDocument, 'pending'>
+    document: Omit<StoredDocument, 'pending'>,
+    outdated?: () => boolean
   ): Promise<StoredDocument | undefined> {
     try {
-      return await (await store)?.store(key, document)
+      return await (await store)?.store(key, document, outdated)
     } catch {
       return undefined
     }
