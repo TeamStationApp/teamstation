@@ -96,6 +96,8 @@
 - changed: Test infrastructure: a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation
 - changed: A single notice eases as it changes: from loading to its words, an answer's buttons going, an error opening and closing, its status word and a device approval's code and buttons; a button on its way out takes no press
 - changed: Notifications fades from one list to another, and from Loading to the first page, and eases a device approval's actions and the pressed Pending, Sent or History pill; a card's pressed button keeps its width while it works, so the one beside it stays where it was
+- changed: Test infrastructure: a picture check can leave out an Android phone's status bar, and boxes of the picture that no mask reaches, such as what stands under an app's open dialog
+- changed: In a team's and a division's settings, Leave, End and Cancel dim and brighten smoothly while a request is out, the button that confirms it fades to its spinner and back, and a row on its way out takes no press
 - fixed: Notifications says its title once: on the page, and in the header only after the page has scrolled past it
 - fixed: Notifications stays where it is scrolled to when Pending, Sent or History is pressed, and eases to its place when the new list is too short for it, instead of jumping to the top
 - fixed: Notifications keeps saying why an answer was refused until another answer is taken or the list is asked for again, instead of losing it a moment later
@@ -107,6 +109,13 @@
 - fixed: On Android, a screen reader starts on the device approval dialog's heading and reads each of its lines in turn
 - fixed: Notifications says a list is empty below the reason its last request could not be answered
 - fixed: Notifications and a single notice draw all their text in the app's font, and so does the line a long list shows when its next page cannot load
+- fixed: In a browser, the cards below one that leaves Notifications move up with it on every frame, instead of on every second one
+- fixed: In a dialog that picks a value, such as Player Name Privacy, the shadow of the button under it is drawn whole, instead of being cut off at both ends, and a dialog taller than its window scrolls to its own edges
+- fixed: The dialogs that pick Player Name Privacy, and an event's date and time, fade out when closed instead of vanishing
+- fixed: An event's time zone list slides back down when closed, or fades with Reduce Motion on, instead of vanishing
+- fixed: The page below Player Name Privacy eases to its new place when the setting's second line comes or goes, instead of jumping
+- fixed: In a browser, the button that confirms a change, such as leaving a league or a division, keeps the keyboard's focus when the change is refused, so Enter tries again
+- fixed: Leave in a team's settings, and the other actions at the end of a row such as Unblock, stand on the middle of their row instead of at its top; Remove beside a date window or a blackout date stays at the top, where it holds still as its row grows
 - fixed: Team, League and Division management in settings have a line between their rows
 - fixed: A badge in a list row, such as League admin in a division's People, sits on the middle of its row instead of at the top
 - changed: In a week of hours, a day's button eases between its on and off colours; in the phone app the day's column dims and brightens smoothly too, and a typed time eases the day's block to its new size

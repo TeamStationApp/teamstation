@@ -32,6 +32,7 @@ export function MotionListCard({
   children,
   testID,
   gentleClose = false,
+  inert = false,
   rests = false,
   near
 }: {
@@ -41,11 +42,14 @@ export function MotionListCard({
   | {
       /** A row taken away collapses on an ease in and out (`Expanding`). */
       gentleClose?: boolean
+      /** A row taken away takes no press from its first frame (`Expanding`). */
+      inert?: boolean
       rests?: false
       near?: undefined
     }
   | {
       gentleClose?: undefined
+      inert?: undefined
       /**
        * For a list that grows long, and shrinks, at its top, as a history
        * does: a row is drawn plain while it rests (`EasingRow`), but for the
@@ -95,6 +99,7 @@ export function MotionListCard({
           open={row.open}
           appear={row.appear}
           gentleClose={gentleClose}
+          inert={inert}
         >
           {index > 0 && <CardDivider />}
           {row.item}

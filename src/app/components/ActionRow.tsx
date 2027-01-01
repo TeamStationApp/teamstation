@@ -136,7 +136,9 @@ export function ActionRow({
           {end}
         </Animated.View>
       ) : (
-        end
+        // In a holder of its own, which the row centres: a word that can be
+        // pressed sets an `alignSelf`, which would put it at the row's top.
+        end != null && end !== false && <View>{end}</View>
       )}
     </View>
   )
@@ -245,7 +247,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     padding: theme.rem(theme.cardContentInsetRem),
     minHeight: 64
   },
-  // Where a word that can be pressed stands by itself: at the row's top.
+  // In a row that `fades`: at its top, so what can be pressed holds its place
+  // while the words beside it change and the row's height with them.
   end: { alignSelf: 'flex-start' },
   endAction: {
     alignSelf: 'stretch',

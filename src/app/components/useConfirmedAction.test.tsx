@@ -4,10 +4,11 @@ import React, { act } from 'react'
 import { Text } from 'react-native'
 
 import { click, mountAssessment } from '../../test/assessmentUiHarness'
-import { propsAbove } from '../../test/fiberProps'
+import { propsAbove, propsOf } from '../../test/fiberProps'
 import { mount, preferMotion, settle, unmount } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { HeldSheet } from '../scoring/useHeldSheet'
+import { InPlaceFade } from './InPlaceFade'
 import { type AppModalProps, Modal } from './Modal'
 import { createModalPresence, ModalPresenceProvider } from './modalPresence'
 import { EXIT_MS } from './stateMotion'
@@ -124,6 +125,111 @@ describe('a confirmed action', function () {
       await gone()
       expect(backdrop()).eq(null)
       expect(page()).not.contains('Remove Owls?')
+    })
+
+  for (const keepDrawn of [false, true])
+    it(`eases its button to the spinner and back, and Cancel to faint and back${keepDrawn ? ', sliding by itself' : ', slid by its modal'}`, async () => {
+      let refuse: (failure: Error) => void = () => undefined
+      close = await mountAssessment(
+        <ModalPresenceProvider presence={createModalPresence(1000)}>
+          <Confirming
+            keepDrawn={keepDrawn}
+            run={async () => {
+              await new Promise<void>((resolve, reject) => {
+                refuse = reject
+              })
+            }}
+          />
+        </ModalPresenceProvider>
+      )
+      await click('Ask')
+      await settle(300)
+      const button = (): unknown[] =>
+        propsOf<{ id: string }>(InPlaceFade).map(({ id }) => id)
+      const cancel = (): number =>
+        Number(
+          getComputedStyle(leaf('Cancel').closest('[role="button"]')!).opacity
+        )
+      expect(button()).deep.equals(['ready'])
+      expect(cancel()).equals(1)
+      await click('Remove')
+      expect(button()).deep.equals(['busy'])
+      await settle(50)
+      expect(cancel()).within(0.51, 0.99)
+      await settle(250)
+      expect(cancel()).closeTo(0.5, 0.001)
+      await act(async () => {
+        refuse(new Error('The draft changed.'))
+      })
+      expect(button()).deep.equals(['ready'])
+      await settle(250)
+      expect(cancel()).closeTo(1, 0.001)
+    })
+
+  for (const keepDrawn of [false, true])
+    it(`gives a refused button the focus the pressed one had, and never another asking's${keepDrawn ? ', sliding by itself' : ', slid by its modal'}`, async () => {
+      let answer: { refuse: (failure: Error) => void; accept: () => void }
+      close = await mountAssessment(
+        <ModalPresenceProvider presence={createModalPresence(1000)}>
+          <Confirming
+            keepDrawn={keepDrawn}
+            run={async () => {
+              await new Promise<void>((resolve, reject) => {
+                answer = { refuse: reject, accept: resolve }
+              })
+            }}
+          />
+        </ModalPresenceProvider>
+      )
+      const shown = (): HTMLElement =>
+        [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+          node => node.textContent === 'Remove'
+        )!
+      const pressed = async (focused: boolean): Promise<HTMLElement> => {
+        const button = shown()
+        if (focused) button.focus()
+        else (document.activeElement as HTMLElement).blur()
+        expect(document.activeElement === button).equals(focused)
+        await click('Remove')
+        await settle(300)
+        // It has faded out, and the focus went with it.
+        expect(document.contains(button)).equals(false)
+        expect(document.activeElement).equals(document.body)
+        return button
+      }
+      await click('Ask')
+      await settle(300)
+      for (const focused of [false, true]) {
+        const button = await pressed(focused)
+        await act(async () => {
+          answer.refuse(new Error('The draft changed.'))
+        })
+        const again = shown()
+        expect(again).not.equals(button)
+        expect(document.activeElement === again).equals(focused)
+        await settle(300)
+      }
+      // Refused at once, the button pressed comes back before it has gone, and
+      // the busy one leaves. A browser has let go of the focus by then.
+      const back = shown()
+      back.focus()
+      await click('Remove')
+      back.blur()
+      await act(async () => {
+        answer.refuse(new Error('The draft changed.'))
+      })
+      expect(shown()).equals(back)
+      expect(document.activeElement).equals(back)
+      await settle(300)
+      // Once it is accepted, the next asking's button is not given the focus.
+      await pressed(true)
+      await act(async () => {
+        answer.accept()
+      })
+      await click('Ask')
+      await settle(300)
+      expect(page()).contains('Remove Owls?')
+      expect(document.activeElement).not.equals(shown())
     })
 })
 

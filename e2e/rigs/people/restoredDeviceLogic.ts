@@ -308,3 +308,28 @@ export function buttonAround(
     .sort((a, b) => a.width * a.height - b.width * b.height)
   return around.length === 0 ? undefined : { button: around[0], text: inner }
 }
+
+/**
+ * Every `Leave` button of a list of relationships, by its label, and how far
+ * its middle is below that of its row's tile, which stands on the row's own
+ * middle: the tile is the one with two capitals nearest to it, up or down.
+ */
+export function leavesOffMiddle(
+  tree: Node
+): Array<{ label: string; off: number }> {
+  const nodes = flatten(tree)
+  const middle = ({ y, height }: Bounds): number => y + height / 2
+  const said = (node: Node): string => node.accessibilityText ?? node.text ?? ''
+  const tiles = nodes.flatMap(n =>
+    n.bounds != null && /^[A-Z]{2}$/.test(said(n)) ? [middle(n.bounds)] : []
+  )
+  return nodes.flatMap(n => {
+    if (!isButton(n) || n.bounds == null || !said(n).startsWith('Leave '))
+      return []
+    const at = middle(n.bounds)
+    const [off = Infinity] = tiles
+      .map(tile => at - tile)
+      .sort((a, b) => Math.abs(a) - Math.abs(b))
+    return [{ label: said(n), off }]
+  })
+}

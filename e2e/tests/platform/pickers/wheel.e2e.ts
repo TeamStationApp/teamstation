@@ -12,7 +12,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import type { GoldenOptions } from '../../../core/visual'
+import type { GoldenOptions, PixelBox } from '../../../core/visual'
 import { exists } from '../../../core/webReads'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import {
@@ -22,6 +22,9 @@ import {
   type WheelNode,
   wheelValue
 } from '../../../rigs/iosWheel'
+import { overlayScrollbars } from '../../../rigs/motionSession'
+import { phoneScreen } from '../../../rigs/platform/existingPlayerNative'
+import { pinToPixel } from '../../../rigs/platform/pinnedPage'
 import { seedGolden } from '../../../rigs/platform/seedMasks'
 
 /**
@@ -130,12 +133,14 @@ async function signedIn(
     web,
     teamId: world.ids.team,
     // The team is `Sox <nonce>`: its tile reads S and the nonce's first.
+    // A new game's date is the day of the run.
     golden: async () => {
       const masks = await seedGolden(
         m,
         {
           nonce: world.nonce,
-          texts: [`S${world.nonce.slice(0, 1).toUpperCase()}`]
+          texts: [`S${world.nonce.slice(0, 1).toUpperCase()}`],
+          patterns: [/[0-9]{4}-[0-9]{2}-[0-9]{2}/]
         },
         web
       )
@@ -144,12 +149,16 @@ async function signedIn(
       // window, so nothing under it can be masked by a selector (maestro-d
       // masks only elements). The scenario has kept the seed's names out of
       // view (`clearOfSeed`, `dragToQuarter`); what still differs is the coach's avatar in the
-      // header, tinted from his id, and the status bar's clock.
+      // header, tinted from his id, and on Android the status bar's clock: an
+      // iPhone's status bar is not compared.
       return {
         ...masks,
+        excludeIosStatusBar: true,
         maxDifferingPercent: 0.5,
         reason:
-          "the dimmed page under the picker keeps the coach's avatar, tinted from his id, and the phone's clock, which no selector reaches while the picker is up"
+          ctx.surface === 'ios-app'
+            ? "the dimmed page under the picker keeps the coach's avatar, tinted from his id, which no selector reaches while the picker is up"
+            : "the dimmed page under the picker keeps the coach's avatar, tinted from his id, and the phone's clock, which no selector reaches while the picker is up"
       }
     },
     dragToQuarter: async label => {
@@ -248,6 +257,55 @@ async function signedIn(
   }
 }
 
+/**
+ * Takes a picture, its masks measured inside `act` too. A browser's is taken
+ * with its scrollbars over the page: one host's Chromium gives them a column
+ * of their own, and another's does not.
+ */
+async function onItsLayout(
+  { web }: Picker,
+  act: () => Promise<void>
+): Promise<void> {
+  if (web == null) await act()
+  else await overlayScrollbars(web, act)
+}
+
+/** The box of the signed-in person's avatar in the page's header. */
+function avatarBox(root: Node): PixelBox {
+  const button = flat(root).find(node =>
+    (node.text ?? '').startsWith('Account, ')
+  )
+  const box =
+    button == null
+      ? undefined
+      : flat(button).find(node => node.id === 'emblem')?.bounds
+  if (box == null) throw new Error('No avatar in the header')
+  return box
+}
+
+/** How far past "Use" the nearest box around it that cuts what it holds is. */
+async function roomOfUse({
+  web
+}: WebSession): Promise<{ left: number; right: number; below: number }> {
+  return await web.evaluate(() => {
+    const buttons = [
+      ...document.querySelectorAll<HTMLElement>('[role="button"]')
+    ].filter(node => String(node.textContent).trim() === 'Use')
+    const button = buttons[buttons.length - 1]
+    let box = button.parentElement
+    while (box !== null && getComputedStyle(box).overflowX === 'visible')
+      box = box.parentElement
+    if (box === null) throw new Error('nothing around Use cuts what it holds')
+    const inner = button.getBoundingClientRect()
+    const outer = box.getBoundingClientRect()
+    return {
+      left: inner.left - outer.left,
+      right: outer.right - inner.right,
+      below: outer.bottom - inner.bottom
+    }
+  })
+}
+
 /** The privacy the team stores, as the server has it. */
 async function storedPrivacy(
   ctx: HarnessContext,
@@ -268,6 +326,7 @@ export default defineHarness({
     'The privacy and time pop-ups use the native wheel where the surface has one and the scrolling column elsewhere, and keep the value chosen',
   kind: 'e2e',
   covers: [
+    'src/app/components/PickerDialog.tsx',
     'src/app/components/Wheel.tsx',
     'src/app/components/IosWheel.tsx',
     'src/app/components/ScrollWheel.tsx',
@@ -321,6 +380,27 @@ export default defineHarness({
       }
       await p.open(`groups/team/${p.teamId}/settings`, 'Player Name Privacy')
       await p.dragToQuarter(/^Player Name Privacy/)
+      // The drag ends some pixels off from run to run, and the page dimmed
+      // under the picker is in the picture: the same place every run, with
+      // all of the team's name under the header. With no players the page ends
+      // with the row's text 238 down an iPhone, so it can go no further up.
+      if (ctx.surface === 'ios-app')
+        await pinToPixel(p.m, 'Player Name Privacy.*', {
+          header: ['Back'],
+          drawnAt: 245
+        })
+      else if (ctx.surface === 'android-app')
+        await pinToPixel(p.m, 'Player Name Privacy.*', {
+          header: ['Back'],
+          // Where the pinned pictures have it, in pixels: 676 on the taller
+          // screens, where the page ends before the row gets up to 578.
+          drawnAt:
+            (phoneScreen(await p.nodes())?.height ?? 0) >= 2400 ? 676 : 578
+        })
+      // Under the dialog no mask reaches the coach's avatar, tinted from his
+      // id: its place is read while the page is still in the tree.
+      const avatar =
+        ctx.surface === 'android-app' ? avatarBox(await p.nodes()) : undefined
       await p.tap('Player Name Privacy.*')
       await p.show('Show players as')
       const chosen = privacyLabels[2]
@@ -371,9 +451,27 @@ export default defineHarness({
           await p.tapId('player-name-privacy-1')
           await p.tapId('player-name-privacy-2')
         }
-        await ctx.checkpoint('privacy-open', {
-          expect: [{ text: 'Show players as.*' }, { text: 'Use' }],
-          golden: await p.golden()
+        await onItsLayout(p, async () => {
+          await ctx.checkpoint('privacy-open', {
+            expect: [{ text: 'Show players as.*' }, { text: 'Use' }],
+            readBack: async () => {
+              if (p.web == null) return
+              // The button's shadow reaches 11 px past it.
+              for (const [side, room] of Object.entries(await roomOfUse(p.web)))
+                expect(room, `the room ${side} of Use`).at.least(16)
+            },
+            golden: {
+              ...(await p.golden()),
+              ...(avatar == null
+                ? {}
+                : {
+                    excludeAndroidStatusBar: true,
+                    exclude: [avatar],
+                    reason:
+                      'the phone moves its own navigation buttons a few pixels from time to time, to spare its screen'
+                  })
+            }
+          })
         })
         await p.tap('Use')
       }
@@ -480,9 +578,11 @@ export default defineHarness({
       for (let minute = 5; minute <= 35; minute += 5)
         await p.tapId(`event-time-minute-${minute}`)
       await p.tapId('event-time-period-1')
-      await ctx.checkpoint('time-chosen', {
-        expect: [{ text: 'Choose time' }, { text: 'Use time' }],
-        golden: await p.golden()
+      await onItsLayout(p, async () => {
+        await ctx.checkpoint('time-chosen', {
+          expect: [{ text: 'Choose time' }, { text: 'Use time' }],
+          golden: await p.golden()
+        })
       })
       await p.tap('Use time')
       await ctx.checkpoint('time-used', { expect: [{ text: '.*7:35 PM.*' }] })

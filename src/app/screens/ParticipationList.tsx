@@ -5,6 +5,7 @@ import type { TeamStationClient } from '../../common/api'
 import type { PublicGroup } from '../../common/publicGroups'
 import { SectionHeader } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
+import { EasedHolds } from '../components/EasedHolds'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { MotionListCard } from '../components/MotionListCard'
 import { Reveal } from '../components/Reveal'
@@ -75,85 +76,89 @@ export function ParticipationList({
     shown.current.id === owner.id
   return (
     <>
-      <Reveal
-        shown={groups.length > 0}
-        gapBefore={gapBefore}
-        style={styles.section}
-        testID={
-          divisionSide ? 'participating-teams' : 'division-participations'
-        }
-      >
-        <SectionHeader
-          title={
-            divisionSide ? 'Participating teams' : 'Division Participations'
+      {/* A row's action goes faint and comes back by easing while a write is out. */}
+      <EasedHolds>
+        <Reveal
+          shown={groups.length > 0}
+          gapBefore={gapBefore}
+          style={styles.section}
+          testID={
+            divisionSide ? 'participating-teams' : 'division-participations'
           }
-        />
-        {hint != null && (
-          // The two hints may take another number of lines.
-          <Reveal resizes>
-            <InPlaceFade id={hint}>
-              <Text style={styles.hint}>{hint}</Text>
-            </InPlaceFade>
-          </Reveal>
-        )}
-        {/* Each side's collection is one shared card. */}
-        <CardThemeScope>
-          <MotionListCard
-            testID={
-              divisionSide
-                ? 'participating-teams-list'
-                : 'division-participations-card'
+        >
+          <SectionHeader
+            title={
+              divisionSide ? 'Participating teams' : 'Division Participations'
             }
-          >
-            {groups.map(group => (
-              <GroupRelationshipRow
-                key={group.id}
-                group={group}
-                action={divisionSide ? 'End' : 'Leave'}
-                label={
-                  divisionSide
-                    ? `End participation for ${group.name}`
-                    : `Leave division ${group.name}`
-                }
-                detail={relationshipDetails(group)}
-                disabled={disabled || confirmation.busy}
-                onLeave={() => {
-                  const team = divisionSide ? group : owner
-                  const division = divisionSide ? owner : group
-                  confirmation.open({
-                    title: divisionSide
-                      ? `End participation for ${team.name} in ${division.name}?`
-                      : `Leave ${division.name}?`,
-                    detail: managedIds.has(group.id)
-                      ? managementEnds(division.name, team.name)
-                      : participationExplanation,
-                    sheetLabel: divisionSide
-                      ? 'End participation'
-                      : 'Leave division',
-                    dismissLabel: divisionSide
-                      ? 'Cancel participation end'
-                      : 'Cancel division departure',
-                    fallback: 'Participation could not end. Retry.',
-                    testID: divisionSide
-                      ? 'confirm-participation-end'
-                      : 'confirm-division-departure',
-                    label: divisionSide
-                      ? 'End participation'
-                      : `Leave ${division.name}`,
-                    accessibilityLabel: divisionSide
-                      ? 'Confirm end participation'
-                      : undefined,
-                    run: async () => {
-                      await client.endParticipation(division.id, team.id)
-                      if (sameOwner()) onLeft()
-                    }
-                  })
-                }}
-              />
-            ))}
-          </MotionListCard>
-        </CardThemeScope>
-      </Reveal>
+          />
+          {hint != null && (
+            // The two hints may take another number of lines.
+            <Reveal resizes>
+              <InPlaceFade id={hint}>
+                <Text style={styles.hint}>{hint}</Text>
+              </InPlaceFade>
+            </Reveal>
+          )}
+          {/* Each side's collection is one shared card. */}
+          <CardThemeScope>
+            <MotionListCard
+              inert
+              testID={
+                divisionSide
+                  ? 'participating-teams-list'
+                  : 'division-participations-card'
+              }
+            >
+              {groups.map(group => (
+                <GroupRelationshipRow
+                  key={group.id}
+                  group={group}
+                  action={divisionSide ? 'End' : 'Leave'}
+                  label={
+                    divisionSide
+                      ? `End participation for ${group.name}`
+                      : `Leave division ${group.name}`
+                  }
+                  detail={relationshipDetails(group)}
+                  disabled={disabled || confirmation.busy}
+                  onLeave={() => {
+                    const team = divisionSide ? group : owner
+                    const division = divisionSide ? owner : group
+                    confirmation.open({
+                      title: divisionSide
+                        ? `End participation for ${team.name} in ${division.name}?`
+                        : `Leave ${division.name}?`,
+                      detail: managedIds.has(group.id)
+                        ? managementEnds(division.name, team.name)
+                        : participationExplanation,
+                      sheetLabel: divisionSide
+                        ? 'End participation'
+                        : 'Leave division',
+                      dismissLabel: divisionSide
+                        ? 'Cancel participation end'
+                        : 'Cancel division departure',
+                      fallback: 'Participation could not end. Retry.',
+                      testID: divisionSide
+                        ? 'confirm-participation-end'
+                        : 'confirm-division-departure',
+                      label: divisionSide
+                        ? 'End participation'
+                        : `Leave ${division.name}`,
+                      accessibilityLabel: divisionSide
+                        ? 'Confirm end participation'
+                        : undefined,
+                      run: async () => {
+                        await client.endParticipation(division.id, team.id)
+                        if (sameOwner()) onLeft()
+                      }
+                    })
+                  }}
+                />
+              ))}
+            </MotionListCard>
+          </CardThemeScope>
+        </Reveal>
+      </EasedHolds>
       {confirmation.sheet}
     </>
   )

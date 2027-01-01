@@ -5,6 +5,7 @@ import type { TeamStationClient } from '../../common/api'
 import type { PublicGroup } from '../../common/publicGroups'
 import { SectionHeader } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
+import { EasedHolds } from '../components/EasedHolds'
 import { MotionListCard } from '../components/MotionListCard'
 import { Reveal } from '../components/Reveal'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -58,38 +59,41 @@ export function ParentOrganizations({
   const error = refused ?? breaker.error
   return (
     <>
-      <Reveal
-        shown={parents.length > 0}
-        gapBefore={gapBefore}
-        style={styles.section}
-        testID="parent-organizations"
-      >
-        <SectionHeader title="Parent Organizations" />
-        <CardThemeScope>
-          <MotionListCard testID="parent-organizations-card">
-            {parents.map(parent => (
-              <GroupRelationshipRow
-                key={`${parent.kind}:${parent.id}`}
-                group={parent}
-                label={`Leave ${parent.name}`}
-                disabled={breaker.busy}
-                onLeave={() => {
-                  setSelected(parent)
-                  breaker.review(
-                    { kind: 'team', id: teamId },
-                    { kind: parent.kind, id: parent.id }
-                  )
-                }}
-              />
-            ))}
-          </MotionListCard>
-        </CardThemeScope>
-        <Reveal shown={error !== ''} gapBefore={theme.rem(SECTION_GAP_REM)}>
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
+      {/* Every Leave goes faint and comes back by easing around a review. */}
+      <EasedHolds>
+        <Reveal
+          shown={parents.length > 0}
+          gapBefore={gapBefore}
+          style={styles.section}
+          testID="parent-organizations"
+        >
+          <SectionHeader title="Parent Organizations" />
+          <CardThemeScope>
+            <MotionListCard inert testID="parent-organizations-card">
+              {parents.map(parent => (
+                <GroupRelationshipRow
+                  key={`${parent.kind}:${parent.id}`}
+                  group={parent}
+                  label={`Leave ${parent.name}`}
+                  disabled={breaker.busy}
+                  onLeave={() => {
+                    setSelected(parent)
+                    breaker.review(
+                      { kind: 'team', id: teamId },
+                      { kind: parent.kind, id: parent.id }
+                    )
+                  }}
+                />
+              ))}
+            </MotionListCard>
+          </CardThemeScope>
+          <Reveal shown={error !== ''} gapBefore={theme.rem(SECTION_GAP_REM)}>
+            <Text accessibilityRole="alert" style={styles.error}>
+              {error}
+            </Text>
+          </Reveal>
         </Reveal>
-      </Reveal>
+      </EasedHolds>
       {breaker.sheet}
     </>
   )

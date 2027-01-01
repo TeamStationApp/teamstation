@@ -211,6 +211,39 @@ describe('relationship list presentation and confirmation', () => {
     expect(text()).includes('operator@example.com')
     expect(document.querySelector('[data-testid="bounded"]')).not.equals(null)
   })
+  it('stands a plain end on the middle of its row, in a holder of its own', async () => {
+    const row = async (
+      props: Partial<React.ComponentProps<typeof ActionRow>>
+    ): Promise<HTMLElement> => {
+      await render(<ActionRow title="Babe Ruth" {...props} />)
+      return document.querySelector<HTMLElement>(
+        '[data-testid="relationship-action-row"]'
+      )!
+    }
+    const leave = <DangerText label="Leave" onPress={() => {}} />
+    const plain = await row({ end: leave })
+    const holder = find('Leave')!.parentElement!
+    expect(holder.parentElement).equals(plain)
+    expect(getComputedStyle(plain).alignItems).equals('center')
+    expect(getComputedStyle(holder).alignSelf).not.equals('flex-start')
+    expect(getComputedStyle(find('Leave')!).alignSelf).equals('flex-start')
+    // Nothing at the end leaves no holder, and so no gap.
+    for (const end of [undefined, null, false])
+      expect((await row({ end })).children).lengthOf(1)
+    // An end with a divider has a column that centres it, and one beside
+    // words that fade stays at the row's top.
+    const divided = await row({ end: leave, separateEndAction: true })
+    expect(
+      find('Leave')!.parentElement!.querySelector(
+        '[data-testid="relationship-action-divider"]'
+      )
+    ).not.equals(null)
+    expect(divided.children).lengthOf(2)
+    await row({ end: leave, fades: true })
+    expect(getComputedStyle(find('Leave')!.parentElement!).alignSelf).equals(
+      'flex-start'
+    )
+  })
   it('keeps large-text names flexible and cancels without mutation', async () => {
     let writes = 0
     api.endParticipation = async () => {

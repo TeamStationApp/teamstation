@@ -25,6 +25,12 @@ import { Modal } from './Modal'
 import { RisingSheet, useSheetPresence } from './RisingSheet'
 import { useLastDefined, usePresence, useStateMotion } from './stateMotion'
 
+/**
+ * The room between a dialog's edge and what it holds, in rem. A dialog that
+ * scrolls has it inside its scroller, for a host that measures that.
+ */
+export const DIALOG_ROOM_REM = 1
+
 export interface PickerDialogProps {
   /**
    * Whether it is open, for a caller that keeps it drawn while it leaves:
@@ -145,16 +151,15 @@ function FadingPickerDialog(props: DrawnDialogProps): React.ReactElement {
   const dialog = (
     <Animated.View
       accessibilityViewIsModal
-      style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }, panelStyle]}
+      style={[
+        styles.dialog,
+        scrollable ? styles.clips : styles.room,
+        { maxWidth: theme.rem(maxWidthRem) },
+        panelStyle
+      ]}
     >
       {scrollable ? (
-        <ScrollView
-          ref={scrollRef}
-          style={styles.scroll}
-          keyboardShouldPersistTaps="handled"
-        >
-          {children}
-        </ScrollView>
+        <DialogScroller scrollRef={scrollRef}>{children}</DialogScroller>
       ) : (
         children
       )}
@@ -247,16 +252,14 @@ function ScalingPickerDialog(props: DrawnDialogProps): React.ReactElement {
             importantForAccessibility={covered ? 'no-hide-descendants' : 'auto'}
             entering={motion.zoomIn}
             exiting={motion.zoomOut}
-            style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }]}
+            style={[
+              styles.dialog,
+              scrollable ? styles.clips : styles.room,
+              { maxWidth: theme.rem(maxWidthRem) }
+            ]}
           >
             {scrollable ? (
-              <ScrollView
-                ref={scrollRef}
-                style={styles.scroll}
-                keyboardShouldPersistTaps="handled"
-              >
-                {children}
-              </ScrollView>
+              <DialogScroller scrollRef={scrollRef}>{children}</DialogScroller>
             ) : (
               children
             )}
@@ -275,6 +278,29 @@ function ScalingPickerDialog(props: DrawnDialogProps): React.ReactElement {
         </View>
       )}
     </Modal>
+  )
+}
+
+/**
+ * The scroll view of a dialog. It cuts whatever is outside it, so it is as
+ * wide as the dialog and holds the dialog's room itself: a button's shadow is
+ * drawn whole, and rows scroll to the dialog's own edge, where its round
+ * corners cut them (`clips`).
+ */
+function DialogScroller({
+  scrollRef,
+  children
+}: Pick<PickerDialogProps, 'scrollRef' | 'children'>): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <ScrollView
+      ref={scrollRef}
+      style={styles.scroll}
+      contentContainerStyle={styles.room}
+      keyboardShouldPersistTaps="handled"
+    >
+      {children}
+    </ScrollView>
   )
 }
 
@@ -355,10 +381,13 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   dialog: {
     backgroundColor: theme.backgroundColor,
-    padding: theme.rem(1),
     borderRadius: theme.rem(theme.radiusRem),
     width: '100%' as const,
     maxHeight: '95%' as const
   },
+  room: { padding: theme.rem(DIALOG_ROOM_REM) },
+  // Round, for its scroller too: a browser's scrollbar has square corners,
+  // whatever radius its own view has.
+  clips: { overflow: 'hidden' as const },
   scroll: { flexShrink: 1 }
 }))

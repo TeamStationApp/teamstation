@@ -17,6 +17,7 @@ import { useMovedTransition } from './presenceMotion'
 import { Reveal } from './Reveal'
 import { RisingSheet, useSheetPresence } from './RisingSheet'
 import { useStateMotion } from './stateMotion'
+import { useFocusAfterRefusal } from './useFocusAfterRefusal'
 import { useMotionPreference } from './useMotionPreference'
 
 export interface ConfirmedAction {
@@ -188,7 +189,9 @@ export function useConfirmedAction(
     },
     sheet:
       asked == null || (held && !visible) ? null : keepDrawn ? (
-        <RisingConfirmSheet {...shown} asked={asked} />
+        <EasedHolds>
+          <RisingConfirmSheet {...shown} asked={asked} />
+        </EasedHolds>
       ) : // Android takes a hidden modal away at once.
       !visible && Platform.OS === 'android' ? null : (
         <EasedHolds>
@@ -281,6 +284,7 @@ function ConfirmSheet(
   const styles = getStyles(theme)
   const reduced = useMotionPreference(true)
   const drawn = useLastSaid(visible, props.busy, props.error)
+  const focus = useFocusAfterRefusal(drawn.busy, opening)
   const refused = drawn.error !== ''
   const words = useMovedTransition(String(refused))
   return (
@@ -315,16 +319,21 @@ function ConfirmSheet(
               {drawn.error}
             </Text>
           </Reveal>
-          <InPlaceFade id={drawn.busy ? 'busy' : 'ready'}>
-            <Button
-              testID={action.testID}
-              label={action.label}
-              accessibilityLabel={action.accessibilityLabel}
-              color={theme.dangerColor}
-              busy={drawn.busy}
-              onPress={onConfirm}
-            />
-          </InPlaceFade>
+          <View ref={focus.box}>
+            <InPlaceFade id={drawn.busy ? 'busy' : 'ready'}>
+              <Button
+                testID={action.testID}
+                label={action.label}
+                accessibilityLabel={action.accessibilityLabel}
+                color={theme.dangerColor}
+                busy={drawn.busy}
+                onPress={() => {
+                  focus.notePress()
+                  onConfirm()
+                }}
+              />
+            </InPlaceFade>
+          </View>
           <CancelAction
             destructivePrimary
             label="Cancel"
@@ -345,7 +354,7 @@ function RisingConfirmSheet(
   props: ConfirmSheetProps
 ): React.ReactElement | null {
   const {
-    asked: { action },
+    asked: { action, opening },
     visible,
     onClose,
     onConfirm
@@ -355,6 +364,7 @@ function RisingConfirmSheet(
   const motion = useStateMotion()
   const present = useSheetPresence(visible)
   const drawn = useLastSaid(visible, props.busy, props.error)
+  const focus = useFocusAfterRefusal(drawn.busy, opening)
   const dim = useSharedValue(0)
   useEffect(() => {
     dim.value = motion.timing(visible ? 1 : 0)
@@ -396,14 +406,21 @@ function RisingConfirmSheet(
               {drawn.error}
             </Text>
           </Expanding>
-          <Button
-            testID={action.testID}
-            label={action.label}
-            accessibilityLabel={action.accessibilityLabel}
-            color={theme.dangerColor}
-            busy={drawn.busy}
-            onPress={onConfirm}
-          />
+          <View ref={focus.box}>
+            <InPlaceFade id={drawn.busy ? 'busy' : 'ready'}>
+              <Button
+                testID={action.testID}
+                label={action.label}
+                accessibilityLabel={action.accessibilityLabel}
+                color={theme.dangerColor}
+                busy={drawn.busy}
+                onPress={() => {
+                  focus.notePress()
+                  onConfirm()
+                }}
+              />
+            </InPlaceFade>
+          </View>
           <CancelAction
             destructivePrimary
             label="Cancel"

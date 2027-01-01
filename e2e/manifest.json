@@ -2929,6 +2929,11 @@
       "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
+        "src/app/components/ActionRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/useFocusAfterRefusal.ts",
         "src/app/screens/ParticipationList.tsx",
         "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
@@ -2956,7 +2961,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 16,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -2968,6 +2973,11 @@
       "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
+        "src/app/components/ActionRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/useFocusAfterRefusal.ts",
         "src/app/screens/ParticipationList.tsx",
         "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
@@ -2995,7 +3005,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 16,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -3007,6 +3017,11 @@
       "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
+        "src/app/components/ActionRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/useFocusAfterRefusal.ts",
         "src/app/screens/ParticipationList.tsx",
         "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
@@ -3034,7 +3049,95 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 16,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/settings/relationships",
+      "file": "e2e/tests/account/settings/relationships.e2e.ts"
+    },
+    {
+      "id": "account/settings/relationships#leave-centred",
+      "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/ActionRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/useFocusAfterRefusal.ts",
+        "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/useBreakParent.tsx",
+        "src/server/routes/groups.ts",
+        "src/server/routes/divisions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 16,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/settings/relationships",
+      "file": "e2e/tests/account/settings/relationships.e2e.ts"
+    },
+    {
+      "id": "account/settings/relationships#left-row-eases",
+      "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/ActionRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/useFocusAfterRefusal.ts",
+        "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/useBreakParent.tsx",
+        "src/server/routes/groups.ts",
+        "src/server/routes/divisions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 16,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -3046,6 +3149,11 @@
       "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
+        "src/app/components/ActionRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/useFocusAfterRefusal.ts",
         "src/app/screens/ParticipationList.tsx",
         "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
@@ -3073,7 +3181,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 16,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -3085,6 +3193,11 @@
       "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
+        "src/app/components/ActionRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/useFocusAfterRefusal.ts",
         "src/app/screens/ParticipationList.tsx",
         "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
@@ -3112,7 +3225,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 16,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -3124,6 +3237,11 @@
       "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
+        "src/app/components/ActionRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/useFocusAfterRefusal.ts",
         "src/app/screens/ParticipationList.tsx",
         "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
@@ -3151,7 +3269,51 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 16,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "account/settings/relationships",
+      "file": "e2e/tests/account/settings/relationships.e2e.ts"
+    },
+    {
+      "id": "account/settings/relationships#refused-enter-retries",
+      "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/ActionRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/useFocusAfterRefusal.ts",
+        "src/app/screens/ParticipationList.tsx",
+        "src/app/screens/DivisionParticipations.tsx",
+        "src/app/screens/ParentOrganizations.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/useBreakParent.tsx",
+        "src/server/routes/groups.ts",
+        "src/server/routes/divisions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "settings-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 16,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -3163,6 +3325,11 @@
       "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
+        "src/app/components/ActionRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/useFocusAfterRefusal.ts",
         "src/app/screens/ParticipationList.tsx",
         "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
@@ -3190,7 +3357,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 16,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -3202,6 +3369,11 @@
       "title": "A division, team or league ends a relationship only after its confirmation, and Cancel writes nothing",
       "kind": "e2e",
       "covers": [
+        "src/app/components/ActionRow.tsx",
+        "src/app/components/BreakParentSheet.tsx",
+        "src/app/components/MotionListCard.tsx",
+        "src/app/components/useConfirmedAction.tsx",
+        "src/app/components/useFocusAfterRefusal.ts",
         "src/app/screens/ParticipationList.tsx",
         "src/app/screens/DivisionParticipations.tsx",
         "src/app/screens/ParentOrganizations.tsx",
@@ -3229,7 +3401,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 16,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -9803,6 +9975,41 @@
       "file": "e2e/tests/app-shell/notifications/error-words-phone.e2e.ts"
     },
     {
+      "id": "app-shell/notifications/inbox-motion#accepted-card",
+      "title": "Everything on Notifications that changes on screen eases",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/NotificationsScreen.tsx",
+        "src/app/components/EasedButton.tsx",
+        "src/app/components/HeldWidth.tsx",
+        "src/app/components/useHeldPage.ts",
+        "src/app/components/MovingCardList.tsx",
+        "src/app/components/PagedList.tsx",
+        "src/app/components/PagedListEnd.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "pending-history"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/notifications/inbox-motion",
+      "file": "e2e/tests/app-shell/notifications/inbox-motion.e2e.ts"
+    },
+    {
       "id": "app-shell/notifications/inbox-motion#change-while-scrolled",
       "title": "Everything on Notifications that changes on screen eases",
       "kind": "e2e",
@@ -9812,6 +10019,7 @@
         "src/app/components/HeldWidth.tsx",
         "src/app/components/useHeldPage.ts",
         "src/app/components/MovingCardList.tsx",
+        "src/app/components/PagedList.tsx",
         "src/app/components/PagedListEnd.tsx"
       ],
       "stack": "isolated",
@@ -9846,6 +10054,7 @@
         "src/app/components/HeldWidth.tsx",
         "src/app/components/useHeldPage.ts",
         "src/app/components/MovingCardList.tsx",
+        "src/app/components/PagedList.tsx",
         "src/app/components/PagedListEnd.tsx"
       ],
       "stack": "isolated",
@@ -9880,6 +10089,7 @@
         "src/app/components/HeldWidth.tsx",
         "src/app/components/useHeldPage.ts",
         "src/app/components/MovingCardList.tsx",
+        "src/app/components/PagedList.tsx",
         "src/app/components/PagedListEnd.tsx"
       ],
       "stack": "isolated",
@@ -9914,6 +10124,7 @@
         "src/app/components/HeldWidth.tsx",
         "src/app/components/useHeldPage.ts",
         "src/app/components/MovingCardList.tsx",
+        "src/app/components/PagedList.tsx",
         "src/app/components/PagedListEnd.tsx"
       ],
       "stack": "isolated",
@@ -47451,10 +47662,44 @@
       "file": "e2e/tests/platform/people-affiliations/sections-and-affiliations.e2e.ts"
     },
     {
+      "id": "platform/pickers/tall-dialog#scrolled-and-refused",
+      "title": "A dialog taller than its window scrolls to its own edges, and brings a refusal and its button a rem inside them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PickerDialog.tsx",
+        "src/app/screens/VenueScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/pickers/tall-dialog",
+      "file": "e2e/tests/platform/pickers/tall-dialog.e2e.ts"
+    },
+    {
       "id": "platform/pickers/wheel#privacy-picker",
       "title": "The privacy and time pop-ups use the native wheel where the surface has one and the scrolling column elsewhere, and keep the value chosen",
       "kind": "e2e",
       "covers": [
+        "src/app/components/PickerDialog.tsx",
         "src/app/components/Wheel.tsx",
         "src/app/components/IosWheel.tsx",
         "src/app/components/ScrollWheel.tsx",
@@ -47531,6 +47776,7 @@
       "title": "The privacy and time pop-ups use the native wheel where the surface has one and the scrolling column elsewhere, and keep the value chosen",
       "kind": "e2e",
       "covers": [
+        "src/app/components/PickerDialog.tsx",
         "src/app/components/Wheel.tsx",
         "src/app/components/IosWheel.tsx",
         "src/app/components/ScrollWheel.tsx",
