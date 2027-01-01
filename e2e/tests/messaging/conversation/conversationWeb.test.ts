@@ -398,6 +398,26 @@ describe('conversationWeb: a browser page through Mason', function () {
     }
   })
 
+  it('ends a stroke inside the page, wherever it starts', async function () {
+    for (const [direction, start, end] of [
+      ['UP', 169, 84],
+      ['DOWN', 700, 760]
+    ] as const) {
+      const ys: unknown[] = []
+      const at = async (point: { y?: number }): Promise<void> => {
+        ys.push(point.y)
+      }
+      await fingerSwipe(
+        { pointerDown: at, pointerMove: at, pointerUp: async () => {} },
+        TOUCH,
+        { direction, duration: 8 },
+        { x: 120, y: start }
+      )
+      expect(ys[0]).equals(start)
+      expect(ys.at(-1)).equals(end)
+    }
+  })
+
   it('submits the refused form again, though its field let go of the keyboard', async function () {
     // The steps' own waits, of one to two seconds before each press.
     this.timeout(15_000)
