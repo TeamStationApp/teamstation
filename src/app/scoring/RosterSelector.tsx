@@ -11,15 +11,21 @@ import {
 } from 'react-native'
 import Animated, {
   cancelAnimation,
+  Extrapolation,
+  interpolate,
   interpolateColor,
   ReduceMotion,
+  type SharedValue,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withDelay,
   withSequence,
   withTiming
 } from 'react-native-reanimated'
+import { scheduleOnUI } from 'react-native-worklets'
 
+import { SIZE_EASE } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
 import { REDUCED_MS } from '../components/stateMotion'
 import { useEased } from '../components/useEased'
@@ -28,6 +34,23 @@ import { useMotionPreference } from '../components/useMotionPreference'
 import { useTheme } from '../theme/ThemeContext'
 import { RosterSelectorDrag } from './RosterSelectorDrag'
 import { SettledItem } from './SettledList'
+/** The thumb's slide to a tab, or to a finger that takes it up. */
+const SLIDE = { duration: 150, reduceMotion: ReduceMotion.Never }
+/**
+ * The thumb's way back under a finger that holds it when the pill moved under
+ * both. Fastest first: a pill that eases to its place begins it anew in every
+ * frame, and a slow start would leave the thumb behind until the pill stops.
+ */
+const CATCH_UP = { ...SLIDE, easing: SIZE_EASE }
+/** One finger on the pill of a phone, from when it comes down. */
+interface PillTouch {
+  /** Where the pill stands in the window, once the first read has answered. */
+  left?: number
+  /** Where the finger is, once it slides. */
+  x?: number
+  /** Whether the finger has the thumb. */
+  held: boolean
+}
 export const rosterSegmentAt = (
   x: number,
   left: number,
@@ -138,10 +161,11 @@ export function RosterSelector({
   const fitted = useAnimatedStyle(() => ({ flexGrow: taken.value }))
   const shell = useAnimatedStyle(() => ({ minHeight: height.value }))
   const root = useRef<React.ComponentRef<typeof View>>(null)
-  const left = useRef(0)
   // Where the thumb stands, in tabs from the first: a pill whose width changes
   // as the thumb slides leaves the slide alone.
   const thumb = useSharedValue(Math.max(0, value))
+  // How far the thumb still is from there, as a finger takes it up.
+  const behind = useSharedValue(0)
   const reduced = useMotionPreference()
   // With none chosen it fades out where it is, and fades in at the next one.
   const chosen = useEased(value >= 0)
@@ -150,53 +174,100 @@ export function RosterSelector({
   // Its place as a share of the pill it was measured in, where it can be.
   const shared = Platform.OS === 'web' || !fitContent
   const track = useSharedValue(0)
+  // Where it is drawn, in tabs from the first: in the pill, wherever the finger
+  // goes while the thumb comes to it.
+  const place = useDerivedValue(() =>
+    Math.max(0, Math.min(count - 1, thumb.value + behind.value))
+  )
+  const shown = useDerivedValue(() => chosen.value * dip.value)
   const animated = useAnimatedStyle(() => ({
     left: shared
-      ? `${(100 * thumb.value) / count}%`
-      : (thumb.value * track.value) / count,
-    opacity: chosen.value * dip.value
+      ? `${(100 * place.value) / count}%`
+      : (place.value * track.value) / count,
+    opacity: shown.value
   }))
   const placed = useRef(value >= 0)
   const tabs = labels.join('\n')
   const among = useRef(tabs)
   const latest = useRef({ value, width, onChange, count })
   latest.current = { value, width, onChange, count }
+  /**
+   * The finger sliding the thumb, or that may begin to. Where the pill stands
+   * is known for this finger alone and forgotten with it: on iOS a covered
+   * screen waits beside the window, and nothing lays out again as it comes back.
+   */
+  const finger = useRef<PillTouch>(undefined)
+  /** Has the thumb under the finger: at once if it is there, else easing. */
+  const follow = (touch: PillTouch, pillMoved = false): void => {
+    const { width, count } = latest.current
+    const tab = width / count
+    if (tab === 0 || touch.left == null || touch.x == null) return
+    const to = Math.max(
+      0,
+      Math.min(count - 1, (touch.x - touch.left) / tab - 0.5)
+    )
+    if (touch.held && !pillMoved) {
+      thumb.value = to
+      return
+    }
+    const ease = touch.held ? CATCH_UP : SLIDE
+    touch.held = true
+    // On the thread that moves it, where it stands now is known.
+    scheduleOnUI(() => {
+      'worklet'
+      behind.value = thumb.value + behind.value - to
+      behind.value = withTiming(0, ease)
+      thumb.value = to
+    })
+  }
+  /**
+   * Reads where the pill stands for the finger on it, if there is one: as it
+   * comes down, and at each layout until it lifts, as the pill may be easing
+   * to a new place. An answer that comes after the finger has gone, or for
+   * the one before, is dropped.
+   */
+  const readPlace = (): void => {
+    const touch = finger.current
+    if (touch == null) return
+    root.current?.measureInWindow(x => {
+      if (finger.current !== touch) return
+      touch.left = x
+      follow(touch, true)
+    })
+  }
   const responder = useRef(
     PanResponder.create({
+      // A tap is its tab's, and its end is not told here: what is read after
+      // it is forgotten as the next finger comes down.
+      onStartShouldSetPanResponderCapture: () => {
+        finger.current = { held: false }
+        readPlace()
+        return false
+      },
       onMoveShouldSetPanResponderCapture: (_, gesture) =>
         Math.abs(gesture.dx) > 6 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
       onPanResponderMove: (_, gesture) => {
-        cancelAnimation(thumb)
-        const tab = latest.current.width / latest.current.count
-        if (tab === 0) return
-        thumb.value = Math.max(
-          0,
-          Math.min(
-            latest.current.count - 1,
-            (gesture.moveX - left.current) / tab - 0.5
-          )
-        )
+        const touch = finger.current
+        if (touch == null) return
+        touch.x = gesture.moveX
+        follow(touch)
       },
       onPanResponderRelease: (_, gesture) => {
-        latest.current.onChange(
-          rosterSegmentAt(
-            gesture.moveX,
-            left.current,
-            latest.current.width,
-            latest.current.count
-          )
-        )
-        cancelAnimation(thumb)
-        thumb.value = rosterSegmentAt(
-          gesture.moveX,
-          left.current,
-          latest.current.width,
-          latest.current.count
-        )
+        const left = finger.current?.left
+        finger.current = undefined
+        const { value, width, count, onChange } = latest.current
+        // Let go before the pill's place was known, it chooses nothing.
+        if (left == null) {
+          thumb.value = withTiming(Math.max(0, value), SLIDE)
+          return
+        }
+        const chosenTab = rosterSegmentAt(gesture.moveX, left, width, count)
+        onChange(chosenTab)
+        thumb.value = withTiming(chosenTab, SLIDE)
       },
       onPanResponderTerminate: () => {
-        cancelAnimation(thumb)
-        thumb.value = latest.current.value
+        finger.current = undefined
+        thumb.value = withTiming(Math.max(0, latest.current.value), SLIDE)
       },
       onPanResponderTerminationRequest: () => false
     })
@@ -215,13 +286,12 @@ export function RosterSelector({
     among.current = tabs
     if (!placed.current || others) {
       placed.current = true
-      cancelAnimation(thumb)
+      behind.value = 0
       thumb.value = value
       return
     }
     const reduceMotion = ReduceMotion.Never
-    if (!reduced)
-      thumb.value = withTiming(value, { duration: 150, reduceMotion })
+    if (!reduced) thumb.value = withTiming(value, SLIDE)
     else if (thumb.value !== value) {
       const half = { duration: REDUCED_MS / 2, reduceMotion }
       dip.value = withSequence(
@@ -238,17 +308,18 @@ export function RosterSelector({
     return () => {
       cancelAnimation(thumb)
     }
-  }, [thumb, dip, value, tabs, reduced])
+  }, [thumb, behind, dip, value, tabs, reduced])
 
   const content = (
     <Animated.View
       ref={root}
       {...(Platform.OS === 'web' ? {} : responder.panHandlers)}
       onLayout={event => {
-        setWidth(event.nativeEvent.layout.width)
-        root.current?.measureInWindow(x => {
-          left.current = x
-        })
+        const { width: measured } = event.nativeEvent.layout
+        setWidth(measured)
+        // The read may answer before the next draw, and goes by this width.
+        latest.current.width = measured
+        readPlace()
       }}
       style={[
         {
@@ -318,7 +389,9 @@ export function RosterSelector({
           }}
         >
           <SegmentLabel
-            selected={value === index}
+            index={index}
+            place={place}
+            shown={shown}
             onLayout={event => {
               // Read before the updater runs: React Native has released the
               // event by then, and `nativeEvent` is null on a phone.
@@ -410,23 +483,39 @@ export function RosterSelector({
   )
 }
 
-/** A segment's label, whose colour eases as the thumb comes under it. */
+/**
+ * How much of its tab the thumb covers as a label begins and ends its change of
+ * colour. Narrow: an even blend leaves a label held part way grey on grey.
+ */
+const CROSSING = [0.35, 0.65]
+/**
+ * A segment's label, in the thumb's text colour while the thumb is under it,
+ * changing as the thumb's edge crosses it, whether a tap, a finger or a new
+ * choice brings the thumb there.
+ */
 function SegmentLabel({
   label,
-  selected,
+  index,
+  place,
+  shown,
   onLayout
 }: {
   label: string
-  selected: boolean
+  index: number
+  /** Where the thumb is drawn, in tabs from the first. */
+  place: SharedValue<number>
+  /** The thumb's opacity. */
+  shown: SharedValue<number>
   onLayout: (event: LayoutChangeEvent) => void
 }): React.ReactElement {
   const theme = useTheme()
-  const lit = useEased(selected)
   const off = theme.primaryTextColor
   const on = theme.scoringMenuActiveText
-  const color = useAnimatedStyle(() => ({
-    color: interpolateColor(lit.value, [0, 1], [off, on])
-  }))
+  const color = useAnimatedStyle(() => {
+    const covered = 1 - Math.min(1, Math.abs(place.value - index))
+    const lit = interpolate(covered, CROSSING, [0, 1], Extrapolation.CLAMP)
+    return { color: interpolateColor(lit * shown.value, [0, 1], [off, on]) }
+  })
   return (
     <Animated.Text
       onLayout={onLayout}
