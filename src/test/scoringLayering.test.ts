@@ -84,7 +84,7 @@ describe('scoring read-only import boundary', function () {
       `export { updateDefense as ordinal } from '${prefix}lineup'`,
       `import { documentOf } from '${prefix}document'`,
       `import { storedRecordOf, gumboOf } from '${prefix}gumbo'`,
-      `import { authoredScoringMutation } from '${prefix}scoringMutation'`,
+      `import { authoredScoringMutation } from '${prefix}authoredMutation'`,
       `import { withNames, withoutNames } from '${prefix}storedNames'`
     ]) {
       writeFileSync(file, source)
