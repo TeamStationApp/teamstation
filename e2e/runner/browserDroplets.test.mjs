@@ -319,7 +319,18 @@ describe('browser droplets', () => {
       }),
       /'\\''--build-ref'\\'' '\\''paul\/x'\\''/
     )
-    assert.doesNotMatch(command, /--build-ref/)
+    assert.doesNotMatch(command, /--build-ref|--app-at-build-ref/)
+    assert.match(
+      dropletRunCommand(item, {
+        apps: {},
+        stackName: 'pool-03',
+        n: 4,
+        runId: 'b4',
+        buildRef: 'beef000',
+        appAtBuildRef: true
+      }),
+      /'\\''--build-ref'\\'' '\\''beef000'\\'' '\\''--app-at-build-ref'\\''/
+    )
     // A sweep that films its motion checks has the droplet film them.
     assert.doesNotMatch(command, /MOTION_FILM/)
     assert.match(
@@ -547,6 +558,8 @@ describe('browser droplets', () => {
     const said = []
     const rows = await runDropletPass([[items[0]], [items[1], items[2]]], {
       ...given,
+      buildRef: 'beef000',
+      appAtBuildRef: true,
       say: line => said.push(line)
     })
     const byKey = Object.fromEntries(
@@ -608,6 +621,7 @@ describe('browser droplets', () => {
     const runs = fake.ssh.filter(row => row.command.includes('cli.mjs'))
     assert.equal(runs.length, 3)
     for (const run of runs) {
+      assert.match(run.command, /beef000.*--app-at-build-ref/)
       const handed = JSON.parse(run.input)
       assert.deepEqual(Object.keys(handed).sort(), [
         'anthropic',

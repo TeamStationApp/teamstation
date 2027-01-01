@@ -16,10 +16,13 @@
 //                      branch would name the build in Mason's run list
 //   anything else      a branch
 //
-// The app is built at the commit the server runs. An app named by a commit is
-// requested under a branch that holds it on origin: the checkout's own, else
-// develop, else one whose tip it is, else any other, by name. master never is:
-// its build runs release to the stores. With none, the checkout's own branch.
+// The app is built at the commit the server runs: a --build-ref naming another
+// one is Blocked, unless --app-at-build-ref says it is on purpose (an older app
+// on a newer server, or the reverse), which then builds exactly that commit and
+// needs one named. An app named by a commit is requested under a branch that
+// holds it on origin: the checkout's own, else develop, else one whose tip it
+// is, else any other, by name. master never is: its build runs release to the
+// stores. With none, the checkout's own branch.
 import { Blocked } from './secrets.mjs'
 
 /** A full commit, which a run is pinned to. */
@@ -30,6 +33,9 @@ const SHORT_COMMIT = /^[0-9a-f]{4,39}$/i
 export const RELEASE_BRANCH = 'master'
 /** The branch every other one starts from and lands on; never force-pushed. */
 const SHARED_BRANCH = 'develop'
+/** Why --app-at-build-ref is refused with no commit to build the app at. */
+export const NEEDS_BUILD_REF =
+  '--app-at-build-ref needs --build-ref <commit>, the commit the app is built at'
 /** Origin's branches as the checkout last fetched them. */
 const TRACKING = 'refs/remotes/origin/'
 
@@ -151,15 +157,18 @@ export async function readBuildRef({
 /**
  * The app build of a run whose server is at `serverCommit`, from a checkout
  * at `checkoutCommit` on `branch` (undefined, or HEAD, when detached), for
- * `buildRef` (--build-ref): `{ commit, branches, refs }`. `branches` are those
- * a run may be requested on, preferred first: one, or the checkout's own and
- * then develop when both hold the commit, or none. `refs` are those a finished
- * build is looked up on: the branch, or the commit (every branch's builds)
- * and then the branches. At most one `ls-remote` and one `for-each-ref`, and
- * neither for an app named by a branch.
+ * `buildRef` (--build-ref): `{ commit, branches, refs }`. `commit` is the
+ * server's, or with `atBuildRef` (--app-at-build-ref) the one `buildRef`
+ * names; another commit without it, or it without a commit, is Blocked.
+ * `branches` are those a run may be requested on, preferred first: one, or the
+ * checkout's own and then develop when both hold the commit, or none. `refs`
+ * are those a finished build is looked up on: the branch, or the commit (every
+ * branch's builds) and then the branches. At most one `ls-remote` and one
+ * `for-each-ref`, and neither for an app named by a branch.
  */
 export async function resolveAppBuild({
   buildRef,
+  atBuildRef = false,
   branch,
   checkoutCommit,
   serverCommit,
@@ -169,6 +178,8 @@ export async function resolveAppBuild({
 }) {
   const git = async args => await exec('git', ['-C', checkout, ...args])
   const own = branch === '' || branch === 'HEAD' ? undefined : branch
+  if (atBuildRef && (buildRef == null || buildRef === ''))
+    throw new Blocked(NEEDS_BUILD_REF)
   const named = await readBuildRef({
     buildRef,
     own,
@@ -176,7 +187,15 @@ export async function resolveAppBuild({
     serverCommit,
     git
   })
-  const commit = serverCommit
+  if (atBuildRef && named.branch != null)
+    throw new Blocked(
+      `${NEEDS_BUILD_REF}, and --build-ref ${buildRef} is a branch`
+    )
+  const commit = named.commit ?? serverCommit
+  if (!atBuildRef && !atCommit(commit, serverCommit))
+    throw new Blocked(
+      `--build-ref ${buildRef} is at commit ${commit.slice(0, 7)} and the server runs ${serverCommit.slice(0, 7)}: the app is installed at the server's commit, so leave --build-ref out or name a branch; to run the app of ${commit.slice(0, 7)} against this server on purpose, add --app-at-build-ref`
+    )
   if (named.branch != null)
     return { commit, branches: [named.branch], refs: [named.branch] }
   const listing = named.listing ?? (await listBranches(git))
