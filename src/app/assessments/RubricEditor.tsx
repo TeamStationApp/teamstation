@@ -15,11 +15,11 @@ import {
   validateRubric
 } from '../../common/assessmentRubric'
 import type { AssessmentDetail } from '../../common/leagueAssessments'
+import { secureUuid } from '../../common/secureRandom'
 import { Button } from '../components/Button'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { Expanding, useKept } from '../components/Expanding'
 import { useHeld, useStateMotion } from '../components/stateMotion'
-import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import {
   SheetCellInput,
@@ -434,19 +434,29 @@ export function RubricEditor({
               label="Add rating"
               disabled={nextLetter == null}
               onPress={() => {
-                if (nextLetter != null)
-                  setRows(old => [
-                    ...old,
-                    editable({
-                      id: randomUuid(),
-                      letter: nextLetter,
-                      name: '',
-                      description: '',
-                      type: 'integer',
-                      minimum: 1,
-                      maximum: 5
-                    })
-                  ])
+                if (nextLetter == null) return
+                setError('')
+                let id: string
+                try {
+                  id = secureUuid()
+                } catch (e: unknown) {
+                  setError(
+                    e instanceof Error ? e.message : 'Could not add a rating.'
+                  )
+                  return
+                }
+                setRows(old => [
+                  ...old,
+                  editable({
+                    id,
+                    letter: nextLetter,
+                    name: '',
+                    description: '',
+                    type: 'integer',
+                    minimum: 1,
+                    maximum: 5
+                  })
+                ])
               }}
             />
           )}

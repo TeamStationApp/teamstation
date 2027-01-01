@@ -29,6 +29,7 @@ import { TvBackdrop, TvBrand } from './TvBrand'
 import { TvBrowser, type TvPlayRequest } from './TvBrowser'
 import { TvButton } from './TvButton'
 import { TvPlayer } from './TvPlayer'
+import { tvUuid } from './tvSecureRandom'
 
 const loginWidth = 1600
 const loginHeight = 940
@@ -98,6 +99,7 @@ export function TvApp(props: TvAppProps): React.ReactElement {
     <AnalyticsProvider
       endpoint={apiBaseUrl + '/analytics/events'}
       storage={storage}
+      id={tvUuid}
     >
       <TvScreens {...props} />
     </AnalyticsProvider>

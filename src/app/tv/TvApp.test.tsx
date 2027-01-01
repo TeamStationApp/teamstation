@@ -10,6 +10,7 @@ import { asSession, asVideoGame, TeamStationClient } from '../../common/api'
 import type { BuildInfo } from '../../common/distribution'
 import { AnalyticsClient } from '../../common/observability/analyticsClient'
 import { userIdOfGumbo } from '../../common/userId'
+import { uuidAfter, withSecureSource } from '../../test/secureSource'
 import { memoryQueueStorage } from './tvAnalyticsStorage'
 import { TvApp, tvLoginScale, tvLoginServer } from './TvApp'
 
@@ -34,7 +35,12 @@ const original = {
 const posted: Array<{
   url: string
   authorization: string | undefined
-  rows: Array<{ E: string; P: Record<string, unknown> }>
+  rows: Array<{
+    E: string
+    I: string
+    S: string
+    P: Record<string, unknown>
+  }>
 }> = []
 const realFetch = globalThis.fetch
 before(() => {
@@ -45,10 +51,9 @@ before(() => {
         url: String(url),
         authorization: (options?.headers as Record<string, string> | undefined)
           ?.authorization,
-        rows: JSON.parse(options?.body as string) as Array<{
-          E: string
-          P: Record<string, unknown>
-        }>
+        rows: JSON.parse(
+          options?.body as string
+        ) as (typeof posted)[number]['rows']
       })
       return { status: 202 }
     }
@@ -101,7 +106,11 @@ async function press(label: string): Promise<void> {
     await pause()
   })
 }
+/** What the native module gave, and how many bytes it has given. */
+let given: number[][] = []
+let drawn = 0
 function setup(saved: string | null = null): void {
+  given = []
   NativeModules.TVSession = {
     load: async () => saved,
     save: async (value: string) => {
@@ -109,6 +118,11 @@ function setup(saved: string | null = null): void {
     },
     clear: async () => {
       saved = null
+    },
+    secureRandomBytes: (length: number) => {
+      const bytes = Array.from({ length }, () => ++drawn % 256)
+      given.push(bytes)
+      return bytes
     }
   }
   TeamStationClient.prototype.startTvLogin = async () => ({
@@ -275,6 +289,48 @@ describe('TV app presentation', () => {
       await press('Sign out')
       expect(document.body.textContent).contains('ABCD–EFGH')
       expect(calls.at(-1)).deep.equals([undefined, undefined])
+    })
+
+    it('gives its events ids of the bytes its native module gave, and none without them', async () => {
+      posted.length = 0
+      const { client } = watchIdentify()
+      setup()
+      await withSecureSource(
+        undefined,
+        async () => {
+          await render()
+          await act(async () => {
+            await client()!.flush()
+          })
+        },
+        { mathRandom: true }
+      )
+      const rows = posted.flatMap(post => post.rows)
+      expect(rows.map(row => row.E)).includes('session_started')
+      // The first six bytes of a UUID are as they were drawn.
+      const hex = (bytes: number[]): string =>
+        bytes
+          .slice(0, 6)
+          .map(byte => byte.toString(16).padStart(2, '0'))
+          .join('')
+      const made = given.map(hex)
+      for (const row of rows)
+        for (const id of [row.I, row.S]) {
+          expect(id).match(uuidAfter(''))
+          expect(made).includes(id.replace(/-/g, '').slice(0, 12))
+        }
+
+      await act(async () => root?.unmount())
+      posted.length = 0
+      setup()
+      delete (NativeModules.TVSession as { secureRandomBytes?: unknown })
+        .secureRandomBytes
+      await render()
+      await act(async () => {
+        await client()!.flush()
+      })
+      expect(posted).deep.equals([])
+      expect(document.body.textContent).contains('ABCD–EFGH')
     })
 
     it('posts a reel view from memory, with the viewer’s token, and keeps nothing in localStorage', async () => {

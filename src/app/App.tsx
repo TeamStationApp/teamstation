@@ -34,6 +34,7 @@ import { GameSocket, type ScreenScope } from '../common/gameSocket'
 import type { GroupRef } from '../common/groupCreation'
 import { isUmpireNotice } from '../common/notifications'
 import { managesRoster } from '../common/roles'
+import { secureUuid } from '../common/secureRandom'
 import type { UmpireLeague } from '../common/umpireSchedule'
 import type { WalkUpSong } from '../common/walkUpSong'
 import { LeagueAssessmentsScreen } from './assessments/LeagueAssessmentsScreen'
@@ -578,6 +579,7 @@ export function App(props: AppProps): React.ReactElement {
           <AnalyticsProvider
             endpoint={(props.apiBaseUrl ?? '/api/v1') + '/analytics/events'}
             storage={deviceStorage}
+            id={secureUuid}
             enabled={props.fieldPreview !== true}
           >
             <NavCompactProvider>
