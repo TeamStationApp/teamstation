@@ -1065,6 +1065,21 @@ export interface GamePlayerStatsTable {
   computed_at: Timestamp
 }
 
+/**
+ * A team's own line in a game, beside its players' (`game_player_stats`):
+ * the runs charged to the fielding team rather than a pitcher, and in
+ * `extra` the automatic outs its batting side took. Written by the stats
+ * builder in the same build as the players' rows, and as derived.
+ */
+export interface GameTeamStatsTable {
+  game_id: string
+  team_id: string
+  pitch_r: Generated<number>
+  pitch_er: Generated<number>
+  extra: Json
+  computed_at: Timestamp
+}
+
 export interface EventTagsTable {
   game_id: string
   target_id: string
@@ -2189,6 +2204,7 @@ export interface Database extends DraftTables {
   schedule_previews: SchedulePreviewsTable
   game_player_stats: GamePlayerStatsTable
   game_stats_state: GameStatsStateTable
+  game_team_stats: GameTeamStatsTable
   invite_redemptions: InviteRedemptionsTable
   invites: InvitesTable
   league_members: LeagueMembersTable

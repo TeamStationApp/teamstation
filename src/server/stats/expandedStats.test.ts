@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
 import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { mapPlayers, type ScoringAction } from '../../common/scoring/actions'
@@ -405,6 +406,43 @@ describe('expanded game statistics', function () {
         })
       ]).size
     ).equals(0)
+  })
+  it('carries the Team lines of runs charged to a team, and no key without one', function () {
+    const scoring = (details: Record<string, unknown>): GumboPlay =>
+      play('single', {
+        result: { eventType: 'single', awayScore: 1, homeScore: 0 },
+        runners: [
+          {
+            movement: { start: '3B', end: 'score', isOut: false },
+            details: {
+              runner: { id: 2 },
+              eventType: 'single',
+              earned: false,
+              rbi: true,
+              ...details
+            }
+          },
+          {
+            movement: { start: null, end: '1B', isOut: false },
+            details: { runner: { id: 1 }, eventType: 'single' }
+          }
+        ]
+      })
+    const team = expandedGameStatLines(
+      [scoring({ responsiblePitcher: null, chargedToTeam: true })],
+      teams,
+      known
+    )
+    expect(team.kind === 'lines' && team.teamLines).deep.equals([
+      { teamId: 'home', pitch_r: 1, pitch_er: 0, extra: { autoOuts: 0 } }
+    ])
+    const pitched = expandedGameStatLines(
+      [scoring({ responsiblePitcher: { id: 11 } })],
+      teams,
+      known
+    )
+    expect(pitched.kind).equals('lines')
+    expect('teamLines' in pitched).equals(false)
   })
   it('records reaches on error, choices, first PA, opponent AB and starter', function () {
     for (const type of [
@@ -834,5 +872,92 @@ describe('expanded game statistics', function () {
         })
       ]).size
     ).equals(0)
+  })
+})
+
+describe('expanded game statistics softball’s rules make', function () {
+  function ruled(plays: GumboPlay[]): Map<number, ExpandedGameLine> {
+    const result = expandedGameStatLines(plays, teams, known)
+    if (result.kind !== 'lines') throw new Error(result.detail)
+    return new Map(result.lines.map(line => [line.gumboId, line]))
+  }
+
+  it('counts one illegal pitch once, however the play records it', function () {
+    const result = ruled([
+      play('illegal_pitch', {
+        playEvents: [{ index: 0, details: { eventType: 'illegal_pitch' } }],
+        runners: [movement('illegal_pitch', 1, 0)]
+      })
+    ])
+    expect(result.get(11)!.extra.ilp).equals(1)
+    expect(result.get(11)!.extra.bk).equals(0)
+    // As the result alone, and as a runner's detail with no index.
+    const unindexed = movement('illegal_pitch')
+    delete unindexed.details!.playIndex
+    expect(
+      ruled([play('illegal_pitch', { playEvents: [], runners: [] })]).get(11)!
+        .extra.ilp
+    ).equals(1)
+    expect(
+      ruled([
+        play('illegal_pitch', { playEvents: [], runners: [unindexed] })
+      ]).get(11)!.extra.ilp
+    ).equals(1)
+    // The pitcher on the mound at its index.
+    const changed = ruled([
+      play('illegal_pitch', {
+        playEvents: [
+          {
+            index: 0,
+            details: { eventType: 'pitching_substitution' },
+            player: { id: 12 },
+            replacedPlayer: { id: 11 }
+          },
+          { index: 1, details: { eventType: 'illegal_pitch' } }
+        ],
+        runners: [movement('illegal_pitch', 1, 1)]
+      })
+    ])
+    expect(changed.get(12)!.extra.ilp).equals(1)
+    expect(changed.get(11)?.extra.ilp ?? 0).equals(0)
+  })
+
+  it('counts a home run over the limit on the batter', function () {
+    const over = ruled([play('ts_hr_over_limit', { count: { outs: 1 } })])
+    expect(over.get(1)!.extra).includes({ hrx: 1 })
+    expect(over.get(1)!).includes({ ab: 1, h: 0, hr: 0 })
+  })
+
+  it('counts a called foul-out as a strikeout looking', function () {
+    const line = ruled([
+      play('strikeout', {
+        count: { outs: 1 },
+        playEvents: [pitch(0, 'C')],
+        teamStation: { detail: { foulOut: true } }
+      })
+    ])
+    expect(line.get(1)!.k).equals(1)
+    expect(line.get(11)!.extra.kl).equals(1)
+  })
+
+  it('leaves runners on base when a limit adds the half’s last outs', function () {
+    const result = ruled([
+      play(),
+      play('ts_hr_over_limit', {
+        about: { atBatIndex: 1, inning: 1, halfInning: 'top' },
+        count: { outs: 3 },
+        matchup: { batter: { id: 2 }, pitcher: { id: 11 } },
+        runners: [
+          {
+            movement: { start: null, end: null, isOut: true },
+            details: { runner: { id: 2 }, eventType: 'ts_hr_over_limit' }
+          }
+        ],
+        teamStation: { detail: { halfEndedBy: 'homeRunLimit', outsAdded: 2 } }
+      })
+    ])
+    expect(result.get(11)!.extra.lob).equals(1)
+    expect(result.get(11)!.pitch_outs).equals(1)
+    expect(result.get(2)!.extra.hrx).equals(1)
   })
 })

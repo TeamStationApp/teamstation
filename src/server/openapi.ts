@@ -8223,7 +8223,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`board` (version and timestamped scoreboard states), `line` ' +
             '(version, team names and timestamped inning lines), `initial` ' +
             '(the native pregame box or null), `boxes` (timestamped player ' +
-            'statistics or an availability message), and `source` (authorized ' +
+            'statistics or an availability message; each box carries `statFlags`, `hitBatter` false where the game\u2019s rules count a hit batter as a ball or a strike, so its HBP column is hidden), and `source` (authorized ' +
             'plays, currentPlay and generation for replay, named as the public ' +
             'reads them), with `readerNames` (gumbo id to full name) for the ' +
             'players the caller may read in full, as the events read answers ' +
@@ -8241,7 +8241,11 @@ export function openApiDocument(version: string): OpenApiDocument {
             keptBasesCompatibility +
             ' A reader missing a required scoring capability receives 503 with reason updateRequired. ' +
             'API keys and machine actors are exempt. Rendered board and line views remain compatible. ' +
-            'No query preserves the totals response used by installed clients.',
+            'A person\u2019s request whose x-teamstation-protocol is below 9, for a game whose rules do not fold like Baseball (its locked rules, else what it resolves to), receives 503 with reason updateRequired; API keys and machine actors are exempt.' +
+            ' ' +
+            'No query preserves the totals response used by installed clients. ' +
+            'Without `view`, the answer also carries `statFlags`, which counts the game\u2019s locked rules keep (stealing, hitBatter, bunting, balk, wildPitch, illegalPitch, homeRunLimit, mba), and `teamLines`, a row per side `{ teamId, r, er, autoOuts }` of the runs charged to the fielding team rather than a pitcher (empty before the game is built). ' +
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
           security: [{ bearer: [] }],
           parameters: [
             gameIdParam,
@@ -8549,7 +8553,16 @@ export function openApiDocument(version: string): OpenApiDocument {
             'opponent and side. Each of `splits.batting` and ' +
             '`splits.pitching` lists only rows with that kind of line, ' +
             'newest first, each `{ split, line }`, its rates worked out the ' +
-            'same way as the totals.',
+            'same way as the totals. A softball game\u2019s ERA is over 7 ' +
+            'innings. `statFlags`, before `splits`, ' +
+            'says which counts the rules of the games counted keep, and ' +
+            '`rates.mba` (hits plus times reached on error, per at-bat, over ' +
+            'the softball games) is there where any is one. ' +
+            '`byOpponentDivision`, before `splits` and only when the softball ' +
+            'games span more than one opponent division, is a row per ' +
+            'division `{ divisionId, divisionName, startAt, ab, h, roe, ' +
+            'mba }`. ' +
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
           security: [{ bearer: [] }],
           parameters: [
             userIdParam,
@@ -8572,6 +8585,13 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'integer' },
               description: 'Only games played in this calendar year'
+            },
+            {
+              name: 'opponentDivisionId',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'Only games against a team of this division, as the game locked it'
             }
           ],
           responses: {
@@ -11718,7 +11738,12 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'For members. Anybody else signed in is answered 403 ' +
             '`membersOnly`; a team that is not there (or merged into ' +
-            'another), 404.',
+            'another), 404. An array of lines, a softball game\u2019s ERA over ' +
+            '7 innings, and `rates.mba` on a batting line with softball ' +
+            'games. With `withFlags=true` the answer is `{ lines, statFlags }` ' +
+            'instead, each batting line with `byOpponentDivision` where its ' +
+            'softball games span more than one opponent division. ' +
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
           security: [{ bearer: [] }],
           parameters: [
             teamIdParam,
@@ -11739,6 +11764,13 @@ export function openApiDocument(version: string): OpenApiDocument {
                 "This team's lines that count in this division, and also its " +
                 `lines from games filed in this division. Here ${COUNTED_IN}. ` +
                 'Every division when unset'
+            },
+            {
+              name: 'withFlags',
+              in: 'query',
+              schema: { type: 'string', enum: ['true'] },
+              description:
+                'Answer `{ lines, statFlags }` rather than the array installed apps read'
             }
           ],
           responses: {
@@ -13909,7 +13941,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             `from visible games, the lines that count in this division: ${COUNTED_IN}. ` +
             "So the table takes in its teams' games filed in another division " +
             'of its season. Each name is full where the caller may read it and ' +
-            'shortened otherwise. Public discovery never receives this resource.',
+            'shortened otherwise. Public discovery never receives this resource. ' +
+            '`statFlags`, after `divisionId`, says which counts the rules of the division\u2019s games keep; a softball game\u2019s ERA is over 7 innings; a batting line has `rates.mba` where it has softball games, and `byOpponentDivision` where they span more than one opponent division. ' +
+            'Batting lines carry `hrx` (home runs over the limit, each an at-bat and an out), and pitching lines `ilp` (illegal pitches); each is 0 on a game that has none.',
           security: [{ bearer: [] }],
           parameters: [
             {

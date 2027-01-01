@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { Kysely, PostgresDialect, type Selectable, sql } from 'kysely'
 import { after, before, beforeEach, describe, it } from 'mocha'
 import { Pool } from 'pg'
+
 import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
@@ -17,6 +18,7 @@ import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { after as played, TEAMS } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
 import type { Database, GamePlayerStatsTable } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
 import { replaceGameEvents } from '../events/eventWrite'
@@ -1128,5 +1130,142 @@ describe('statsBuilder drain', function () {
     expect(failed.status).equals('failed')
     if (failed.status === 'none') throw new Error('unreachable')
     expect(failed.detail).equals('boom')
+  })
+
+  describe('by the game’s locked rules', function () {
+    const IPRIDE = softballGame({ homeRunLimit: 1 })
+    /** A two-strike foul that struck the batter out, as the engine stores it. */
+    const foulOut = (atBatIndex = 0): GumboPlay =>
+      ({
+        about: { atBatIndex, inning: 1, halfInning: 'top' },
+        result: { eventType: 'strikeout', awayScore: 0, homeScore: 0 },
+        count: { outs: atBatIndex + 1 },
+        matchup: { batter: { id: batter }, pitcher: { id: pitcher } },
+        runners: [
+          {
+            movement: { start: null, end: null, isOut: true },
+            details: { eventType: 'strikeout', runner: { id: batter } }
+          }
+        ],
+        teamStation: { detail: { foulOut: true } }
+      }) as unknown as GumboPlay
+    /** A home run over the limit with none out: the batter's out, and two the limit added. */
+    const overLimit = (): GumboPlay =>
+      ({
+        about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+        result: { eventType: 'ts_hr_over_limit', awayScore: 0, homeScore: 0 },
+        count: { outs: 3 },
+        matchup: { batter: { id: otherBatter }, pitcher: { id: pitcher } },
+        runners: [
+          {
+            movement: { start: null, end: null, isOut: true },
+            details: {
+              eventType: 'ts_hr_over_limit',
+              runner: { id: otherBatter }
+            }
+          }
+        ],
+        teamStation: {
+          detail: { halfEndedBy: 'homeRunLimit', outsAdded: 2 }
+        }
+      }) as unknown as GumboPlay
+    /** The batter singles and a runner scores from third, charged to the team. */
+    const teamRun = (): GumboPlay =>
+      ({
+        about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+        result: { eventType: 'single', awayScore: 1, homeScore: 0 },
+        count: { outs: 0 },
+        matchup: { batter: { id: otherBatter }, pitcher: { id: pitcher } },
+        runners: [
+          {
+            movement: { start: '3B', end: 'score', isOut: false },
+            details: {
+              eventType: 'single',
+              runner: { id: batter },
+              earned: true,
+              rbi: true,
+              responsiblePitcher: null,
+              chargedToTeam: true
+            }
+          },
+          {
+            movement: { start: null, end: '1B', isOut: false },
+            details: { eventType: 'single', runner: { id: otherBatter } }
+          }
+        ]
+      }) as unknown as GumboPlay
+
+    async function lock(gameId: string, rules: unknown): Promise<void> {
+      await db
+        .updateTable('games')
+        .set({ locked_rules: JSON.stringify(rules), locked_at: new Date() })
+        .where('id', '=', gameId)
+        .execute()
+    }
+    async function row(
+      gameId: string,
+      gumboId: number
+    ): Promise<Selectable<GamePlayerStatsTable>> {
+      return await db
+        .selectFrom('game_player_stats')
+        .selectAll()
+        .where('game_id', '=', gameId)
+        .where('gumbo_id', '=', gumboId)
+        .executeTakeFirstOrThrow()
+    }
+
+    it('counts a foul-out as a strikeout and an over-limit play’s added outs as nobody’s, under iPride', async function () {
+      const struck = await seedGame([foulOut()])
+      const over = await seedGame([overLimit()])
+      await lock(struck, IPRIDE)
+      await lock(over, IPRIDE)
+      await drain(db, clock)
+      expect(await row(struck, batter)).deep.include({ pa: 1, ab: 1, k: 1 })
+      expect(await row(struck, pitcher)).deep.include({
+        pitch_k: 1,
+        pitch_outs: 1
+      })
+      expect(await row(over, otherBatter)).deep.include({ ab: 1, hr: 0 })
+      expect((await row(over, otherBatter)).extra).deep.include({ hrx: 1 })
+      expect(await row(over, pitcher)).deep.include({ pitch_outs: 1 })
+    })
+
+    it('writes a Team line for a run charged to the team, and deletes it on a rebuild without one', async function () {
+      const gameId = await seedGame([teamRun()])
+      await lock(gameId, IPRIDE)
+      await drain(db, clock)
+      const team = await db
+        .selectFrom('game_team_stats')
+        .selectAll()
+        .where('game_id', '=', gameId)
+        .execute()
+      expect(
+        team.map(line => [line.team_id, line.pitch_r, line.pitch_er])
+      ).deep.equals([[home, 1, 1]])
+      await replaceGameEvents(db, {
+        gameId,
+        homeTeamId: home,
+        awayTeamId: away,
+        plays: [{ gumbo: foulOut(), source: 'manual' as const }]
+      })
+      pastGap()
+      await drain(db, clock)
+      expect(
+        await db
+          .selectFrom('game_team_stats')
+          .select('team_id')
+          .where('game_id', '=', gameId)
+          .execute()
+      ).deep.equals([])
+      const empty = await seedGame([])
+      await drain(db, clock)
+      expect(
+        await db
+          .selectFrom('game_team_stats')
+          .select('team_id')
+          .where('game_id', '=', empty)
+          .execute()
+      ).deep.equals([])
+    })
   })
 })

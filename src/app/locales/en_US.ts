@@ -1883,6 +1883,9 @@ export const enUs = {
   game_rules_between_higher: 'Higher limit',
   game_rules_between_choose: 'Chosen at game start',
   game_rules_limits_by_side: '%1$s home, %2$s away',
+  player_stats_opponent_division: 'Opponent division',
+  player_stats_unnamed_division: 'Division',
+  box_score_team_line: 'Team',
   scoring_rule_choices_select: 'Select',
   scoring_rule_choices_message: 'Select game rule choices',
   scoring_rule_choices_theirs:

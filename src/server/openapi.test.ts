@@ -1350,6 +1350,18 @@ describe('the API document', function () {
     ).deep.equals({ $ref: '#/components/schemas/TeamRulesAnswer' })
   })
 
+  it('documents the stats fields that follow a game’s rules', function () {
+    const paths = openApiDocument('0.0.0').paths as Record<string, any>
+    const box = paths['/games/{gameId}/box-score'].get.description
+    for (const field of ['`statFlags`', '`teamLines`', '`hrx`', '`ilp`'])
+      expect(box).includes(field)
+    const team = paths['/teams/{teamId}/stats'].get
+    expect(team.description).includes('`{ lines, statFlags }`')
+    expect(
+      team.parameters.map((parameter: { name?: string }) => parameter.name)
+    ).includes('withFlags')
+  })
+
   it('names every position a lineup’s defense can hold, softball’s short fielder among them', function () {
     const document = openApiDocument('0.0.0')
     const { schemas } = document.components as unknown as {

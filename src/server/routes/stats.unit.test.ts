@@ -6,6 +6,7 @@ import type { Request, Response } from 'express'
 import type { Kysely } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfValue } from '../../common/userId'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as access from '../access'
@@ -73,7 +74,8 @@ describe('figures with and without exhibition games', () => {
           expect(await get(db, '/divisions/east/stats', query)).deep.equals({
             divisionId: 'east',
             batting: [],
-            pitching: []
+            pitching: [],
+            statFlags: BASEBALL_STAT_FLAGS
           })
           expect(asked()).deep.includes({
             divisionId: 'east',

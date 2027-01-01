@@ -1,11 +1,17 @@
+import { emptySpotIsOut } from '../gameRules/play'
 import { statLines } from '../scoring/credits'
+import { rulesOf } from '../scoring/gameRules'
 import {
   type GamePlay,
   type GameState,
   isEmptySpot,
+  isSelfPitch,
+  SELF_PITCH,
+  SELF_PITCH_ID,
   type Side
 } from '../scoring/state'
 import { addStatCount, inningsPitched } from '../statExtras'
+import { type StatFlags, statFlagsOf } from '../statFlags'
 import { namesOf } from './replayNames'
 
 /**
@@ -13,7 +19,10 @@ import { namesOf } from './replayNames'
  * side's batters in batting order, a substitute right after the player they
  * replaced, and its pitchers in the order they took the mound. Counting
  * stats come from the engine's `statLines`; a run is charged to the runner's
- * responsible pitcher, earned or not, as the stats builder charges it.
+ * responsible pitcher, earned or not, as the stats builder charges it. A run
+ * charged to the team (a runner who reached against the self-pitch stand-in)
+ * goes on the fielding side's Team line, last among its pitchers, as the
+ * stats builder's Team line takes it.
  */
 
 export interface ReplayBattingLine {
@@ -32,6 +41,7 @@ export interface ReplayBattingLine {
 }
 
 export interface ReplayPitchingLine {
+  /** The pitcher, or `SELF_PITCH_ID` for the Team line. */
   id: number
   name: string
   /** Outs recorded; innings pitched are `outs / 3`, written `ip`. */
@@ -68,6 +78,11 @@ export interface ReplayBoxScore {
    * the lines count only the scored plays, and the earlier innings are blank.
    */
   from: { inning: number; half: 'top' | 'bottom' } | null
+  /**
+   * The columns the game's rules call for (`statFlagsOf` its locked rules);
+   * absent, Baseball's.
+   */
+  statFlags?: StatFlags
 }
 
 function playsOf(state: GameState): GamePlay[] {
@@ -109,6 +124,15 @@ function slots(state: GameState, side: Side): number[][] {
       continue
     chain.unshift(replaced)
   }
+  // Where a batter may leave his spot empty, whoever fills it later has no
+  // change that names him: the plays' own lineups say who held the spot.
+  if (emptySpotIsOut(rulesOf(state).rules))
+    for (const [slot, chain] of chains.entries())
+      chain.unshift(
+        ...heldBefore(state, side, slot).filter(
+          id => !order.includes(id) && !chains.some(item => item.includes(id))
+        )
+      )
   return chains
 }
 
@@ -221,6 +245,31 @@ function runsByInning(
   return innings
 }
 
+/**
+ * A side's Team line among its pitchers: the runs charged to the team, and,
+ * as the stats builder's Team line, no other figure.
+ */
+export function teamPitchingLine(charged: {
+  r: number
+  er: number
+}): ReplayPitchingLine {
+  return {
+    id: SELF_PITCH_ID,
+    name: SELF_PITCH.fullName,
+    outs: 0,
+    ip: inningsPitched(0),
+    h: 0,
+    r: charged.r,
+    er: charged.er,
+    bb: 0,
+    k: 0,
+    hbp: null,
+    strikes: null,
+    pc: null,
+    current: false
+  }
+}
+
 export function replayBoxScore(
   state: GameState,
   from: ReplayBoxScore['from'] = null
@@ -229,15 +278,23 @@ export function replayBoxScore(
   const lines = statLines(plays)
   const names = namesOf(state)
   const runs = new Map<number, { r: number; er: number }>()
+  // The runs charged to each fielding side's team, not a pitcher.
+  const teamRuns: Record<Side, { r: number; er: number }> = {
+    away: { r: 0, er: 0 },
+    home: { r: 0, er: 0 }
+  }
   for (const play of plays)
     for (const runner of play.runners) {
       if (runner.movement.runScored !== true || runner.movement.isOut) continue
       const id =
         runner.details.responsiblePitcher?.id ?? play.matchup.pitcher.id
-      const line = runs.get(id) ?? { r: 0, er: 0 }
+      const line =
+        runner.details.chargedToTeam === true
+          ? teamRuns[play.about.halfInning === 'top' ? 'home' : 'away']
+          : (runs.get(id) ?? { r: 0, er: 0 })
       line.r++
       if (runner.details.earned === true) line.er++
-      runs.set(id, line)
+      if (runner.details.chargedToTeam !== true) runs.set(id, line)
     }
   const offense = state.liveData.linescore.offense.batter?.id
   const linescore = state.liveData.linescore
@@ -286,6 +343,8 @@ export function replayBoxScore(
         current: !atBat && !state.final && id === mound
       }
     })
+    const charged = teamRuns[which]
+    if (charged.r > 0) pitching.push(teamPitchingLine(charged))
     const totals = linescore.teams[which]
     return {
       name: state.gameData.teams[which].name,
@@ -297,7 +356,12 @@ export function replayBoxScore(
       errors: totals.errors
     }
   }
-  return { away: side('away'), home: side('home'), from }
+  return {
+    away: side('away'),
+    home: side('home'),
+    from,
+    statFlags: statFlagsOf(rulesOf(state).rules)
+  }
 }
 
 /** A side's batting added up, for the line under its batters. */
@@ -346,6 +410,7 @@ export function battingTotals(
 /**
  * The totals line under a side's pitchers. Innings are added as outs and
  * written the usual way, so one and a third and one and two thirds are `3.0`.
+ * The Team line adds its runs, and leaves the pitchers' counts as they are.
  */
 export function pitchingTotals(
   lines: readonly ReplayPitchingLine[]
@@ -353,10 +418,12 @@ export function pitchingTotals(
   const sum = (field: 'outs' | 'h' | 'r' | 'er' | 'bb' | 'k'): number =>
     lines.reduce((total, line) => total + line[field], 0)
   const nullableSum = (field: 'hbp' | 'strikes' | 'pc'): number | null =>
-    lines.reduce<number | null>(
-      (total, line) => addStatCount(total, line[field]),
-      0
-    )
+    lines
+      .filter(line => !isSelfPitch(line.id))
+      .reduce<number | null>(
+        (total, line) => addStatCount(total, line[field]),
+        0
+      )
   const outs = sum('outs')
   return {
     outs,

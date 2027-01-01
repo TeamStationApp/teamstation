@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+
 import { expect } from 'chai'
 import express from 'express'
 import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
+
 import { readTvStatistics, statisticsAt } from '../../app/tv/replayStatistics'
 import { TeamStationClient } from '../../common/api'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
@@ -183,7 +185,13 @@ describe('unified box-score HTTP resource', function () {
   })
   it('preserves the default totals contract and checks historical parameters', async () => {
     const totals = await client.boxScore(gameId)
-    expect(totals).has.keys('batting', 'pitching', 'stats')
+    expect(totals).has.keys(
+      'batting',
+      'pitching',
+      'stats',
+      'statFlags',
+      'teamLines'
+    )
     for (const query of [
       'view=unknown',
       'at=1',

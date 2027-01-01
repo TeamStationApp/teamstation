@@ -2,13 +2,18 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { emptyStatExtras } from '../common/statExtras'
+import { BASEBALL_STAT_FLAGS } from '../common/statFlags'
 import { userIdOfGumbo } from '../common/userId'
 import {
   battingLines,
   battingRates,
+  mbaCounts,
+  opponentSplits,
+  opponentSplitsByUser,
   pitchingLines,
   pitchingRates,
-  type StatRow
+  type StatRow,
+  withGameRules
 } from './stats'
 
 const ROBIN = 1
@@ -261,5 +266,261 @@ describe('expanded totals', function () {
     expect(
       battingLines([game({ extra: { ...emptyStatExtras(), pik: 1 } })])
     ).has.length(1)
+  })
+})
+
+describe('stats by the game’s rules', function () {
+  const MBA_FLAGS = { ...BASEBALL_STAT_FLAGS, mba: true }
+  const extra = (
+    over: Partial<ReturnType<typeof emptyStatExtras>>
+  ): ReturnType<typeof emptyStatExtras> => ({
+    ...emptyStatExtras(),
+    ...over
+  })
+
+  it('counts MBA over the softball games, and only where the flags ask', function () {
+    const rows = [
+      game({
+        ab: 4,
+        h: 2,
+        pa: 4,
+        softballGame: true,
+        extra: extra({ roe: 1 })
+      }),
+      game({ ab: 2, h: 1, pa: 2, extra: extra({ roe: 1 }) })
+    ]
+    const user = userIdOfGumbo(ROBIN)
+    const [line] = battingLines(rows)
+    const counts = mbaCounts(rows).get(user)
+    expect(counts).deep.equals({ ab: 4, h: 2, roe: 1 })
+    expect(battingRates(line, MBA_FLAGS, counts).mba).equals(0.75)
+    expect(battingRates(line, BASEBALL_STAT_FLAGS, counts)).not.has.key('mba')
+    expect(battingRates(line, MBA_FLAGS)).not.has.key('mba')
+
+    // An old row's unknown reach on error leaves no MBA.
+    const old = [game({ ab: 3, h: 1, pa: 3, softballGame: true, extra: null })]
+    expect(mbaCounts(old).get(user)?.roe).equals(null)
+    expect(
+      battingRates(battingLines(old)[0], MBA_FLAGS, mbaCounts(old).get(user))
+    ).not.has.key('mba')
+
+    // No at-bats, no MBA.
+    const walks = [
+      game({ pa: 1, bb: 1, softballGame: true, extra: extra({ roe: 0 }) })
+    ]
+    expect(
+      battingRates(
+        battingLines(walks)[0],
+        MBA_FLAGS,
+        mbaCounts(walks).get(user)
+      )
+    ).not.has.key('mba')
+
+    // The counts stay off the line, which every route spreads.
+    for (const key of Object.keys(line))
+      expect(['mbaAb', 'mbaH', 'mbaRoe']).not.includes(key)
+    expect(line).to.include.keys('hrx')
+  })
+
+  it('divides ERA by the locked basis, weighted by outs', function () {
+    const [seven] = pitchingLines([
+      game({ pitchOuts: 3, pitchBf: 3, pitchEr: 1, eraInnings: 7 })
+    ])
+    expect(pitchingRates(seven).era).equals(7)
+    const [both] = pitchingLines([
+      game({ pitchOuts: 3, pitchBf: 3, eraInnings: 7 }),
+      game({ pitchOuts: 3, pitchBf: 3, eraInnings: 6 })
+    ])
+    expect(both.eraInnings).equals(6.5)
+  })
+
+  it('sums the rules’ counts', function () {
+    const [batting] = battingLines([
+      game({ pa: 1, ab: 1, extra: extra({ hrx: 1 }) }),
+      game({ pa: 1, extra: extra({ hrx: 0 }) }),
+      // A row built before the counts existed adds none.
+      game({ pa: 1, ab: 1, extra: null })
+    ])
+    expect(batting.hrx).equals(1)
+    const [pitching] = pitchingLines([
+      game({ pitchBf: 1, extra: extra({ ilp: 1 }) }),
+      game({ pitchBf: 1, extra: extra({ ilp: 2 }) })
+    ])
+    expect(pitching.ilp).equals(3)
+    expect(pitchingLines([game({ pitchBf: 1, extra: null })])[0].ilp).equals(
+      null
+    )
+  })
+
+  describe('the split by opponent division', function () {
+    const against = (
+      divisionId: string | null,
+      divisionName: string | null,
+      over: Partial<StatRow> = {}
+    ): StatRow =>
+      game({
+        pa: 2,
+        ab: 2,
+        h: 1,
+        softballGame: true,
+        extra: extra({ roe: 1 }),
+        opponentDivisionId: divisionId,
+        opponentDivisionName: divisionName,
+        startAt: '2026-05-01T17:00:00.000Z',
+        ...over
+      })
+
+    it('splits by division, in order of name, with each MBA', function () {
+      const splits = opponentSplits([
+        against('div_c', 'Division C'),
+        against('div_a', 'Division A', { h: 0, extra: extra({ roe: 0 }) })
+      ])
+      expect(splits).deep.equals([
+        {
+          divisionId: 'div_a',
+          divisionName: 'Division A',
+          startAt: '2026-05-01T17:00:00.000Z',
+          ab: 2,
+          h: 0,
+          roe: 0,
+          mba: 0
+        },
+        {
+          divisionId: 'div_c',
+          divisionName: 'Division C',
+          startAt: '2026-05-01T17:00:00.000Z',
+          ab: 2,
+          h: 1,
+          roe: 1,
+          mba: 1
+        }
+      ])
+    })
+
+    it('gives no split for one division, and leaves out games with none recorded', function () {
+      expect(
+        opponentSplits([
+          against('div_c', 'Division C'),
+          against('div_c', 'Division C')
+        ])
+      ).equals(undefined)
+      expect(
+        opponentSplits([against('div_c', 'Division C'), against(null, null)])
+      ).equals(undefined)
+    })
+
+    it('leaves out a game he did not bat in', function () {
+      const pitchedOnly = { pa: 0, ab: 0, h: 0, pitchBf: 9, extra: null }
+      expect(
+        opponentSplits([
+          against('div_c', 'Division C'),
+          against('div_a', 'Division A', pitchedOnly)
+        ])
+      ).equals(undefined)
+      const splits = opponentSplits([
+        against('div_c', 'Division C'),
+        against('div_a', 'Division A'),
+        against('div_a', 'Division A', {
+          ...pitchedOnly,
+          startAt: '2026-07-01T17:00:00Z'
+        })
+      ])
+      expect(
+        splits?.map(split => [split.divisionId, split.startAt])
+      ).deep.equals([
+        ['div_a', '2026-05-01T17:00:00.000Z'],
+        ['div_c', '2026-05-01T17:00:00.000Z']
+      ])
+    })
+
+    it('dates each entry by its latest game', function () {
+      const splits = opponentSplits([
+        against('div_c', 'Division C', {
+          startAt: new Date('2026-05-01T17:00:00Z')
+        }),
+        against('div_c', 'Division C', {
+          startAt: '2026-06-01T17:00:00Z'
+        }),
+        against('div_a', 'Division A', { startAt: null })
+      ])
+      expect(splits?.map(split => split.startAt)).deep.equals([
+        null,
+        '2026-06-01T17:00:00.000Z'
+      ])
+    })
+
+    it('leaves out a Baseball game', function () {
+      expect(
+        opponentSplits([
+          against('div_c', 'Division C'),
+          against('div_a', 'Division A', { softballGame: false })
+        ])
+      ).equals(undefined)
+    })
+
+    it('keeps two divisions of one name apart, by id', function () {
+      const splits = opponentSplits([
+        against('div_c26', 'Division C'),
+        against('div_a', 'Division A'),
+        against('div_c25', 'Division C')
+      ])
+      expect(splits?.map(split => split.divisionId)).deep.equals([
+        'div_a',
+        'div_c25',
+        'div_c26'
+      ])
+    })
+
+    it('splits each player who splits, in one pass', function () {
+      const robin = userIdOfGumbo(ROBIN)
+      const sam = userIdOfGumbo(SAM)
+      const kim = userIdOfGumbo(3)
+      const rows = [
+        against('div_c', 'Division C'),
+        against('div_a', 'Division A'),
+        against('div_c', 'Division C', { userId: sam }),
+        against('div_a', 'Division A', { userId: sam }),
+        against('div_c', 'Division C', { userId: kim })
+      ]
+      let visits = 0
+      const counted: Iterable<StatRow> = {
+        *[Symbol.iterator]() {
+          for (const row of rows) {
+            visits++
+            yield row
+          }
+        }
+      }
+      const splits = opponentSplitsByUser(counted)
+      expect(visits).equals(rows.length)
+      expect([...splits.keys()]).deep.equals([robin, sam])
+      expect(splits.get(robin)).deep.equals(
+        opponentSplits(rows.filter(row => row.userId === robin))
+      )
+      expect(splits.get(sam)).deep.equals(
+        opponentSplits(rows.filter(row => row.userId === sam))
+      )
+    })
+  })
+
+  it('reads each row by its game’s locked rules', function () {
+    const row = (gameId: string): StatRow & { gameId: string } => ({
+      ...game({ eraInnings: 5 }),
+      gameId
+    })
+    const [softball, baseball, missing] = withGameRules(
+      [row('softball'), row('baseball'), row('missing')],
+      new Map([
+        ['softball', { softball: true }],
+        ['baseball', { softball: false }]
+      ])
+    )
+    expect(softball).deep.equals({
+      ...row('softball'),
+      softballGame: true,
+      eraInnings: 7
+    })
+    expect(baseball).deep.equals(row('baseball'))
+    expect(missing).deep.equals(row('missing'))
   })
 })

@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
 import { asTeamSummary, type GamesPageQuery } from '../../common/api'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import { pageOfGames } from '../../test/pageOf'
 import {
@@ -54,8 +55,14 @@ function phone(summary: OutboxSummary): {
       calls.push('roster')
       return []
     },
-    teamStats: async () => [],
-    teamPitchingStats: async () => [],
+    teamStatsTable: async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    }),
+    teamPitchingStatsTable: async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    }),
     standings: async () => [],
     cached: async () => undefined,
     scheduleGames: async () => pageOfGames([], undefined),

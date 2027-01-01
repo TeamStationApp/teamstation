@@ -319,6 +319,26 @@ may read it; it is empty for somebody who may do nothing.
   score however they are reached.
 - `officialResult` is null for every game with none.
 
+## Stats and Game Rules
+
+Statistics count each game by its locked rules, and a softball game's ERA is over 7
+innings. Answers add fields and change none:
+
+- `statFlags` says which counts the rules of the games counted keep (`stealing`,
+  `hitBatter`, `bunting`, `balk`, `wildPitch`, `illegalPitch`, `homeRunLimit`,
+  `mba`). A client hides a column whose flag is off; its count is 0 there, not
+  missing.
+- Batting lines carry `hrx`, home runs over the limit, and pitching lines `ilp`,
+  illegal pitches. `rates.mba` is there only where some of the games are softball.
+- `byOpponentDivision` splits a batting line's softball games by the opponent's
+  division, only when they span more than one. A player's stats take
+  `opponentDivisionId` as a filter.
+- A box score's `teamLines` is a row per side, `{ teamId, r, er, autoOuts }`: the
+  runs charged to that team while it fielded and not to a pitcher, and the
+  automatic outs its own empty spots took.
+- `GET /teams/:teamId/stats` still answers the array installed apps read.
+  `withFlags=true` answers `{ lines, statFlags }`.
+
 ## Written recaps
 
 `GET /games/:gameId/recap` answers a finished game's written recap to anybody

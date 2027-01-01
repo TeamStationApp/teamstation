@@ -42,7 +42,7 @@ export async function teamRecords(
 ): Promise<TeamRecord[]> {
   const { teamIds, divisionId } = filter
   const exhibitionClause =
-    filter.includeExhibitions === false ? sql`and exhibition = false` : sql``
+    filter.includeExhibitions === false ? sql`and not games.exhibition` : sql``
   if (teamIds?.length === 0) return []
 
   // The away side of a counting crossover is its own division's, each arm

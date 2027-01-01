@@ -20,6 +20,7 @@ import {
   type LogoPlacement,
   type ScoreboardOverlay
 } from '../../common/nodeSettings'
+import { teamPitchingLine } from '../../common/replay/replayBoxScore'
 import { exitWipes, SCOREBOARD_BOARD_SIZE } from '../../common/scoreboard'
 import type { GameSponsors } from '../../common/sponsors/types'
 import type { WallTimeline } from '../../common/wallTimeline'
@@ -860,6 +861,8 @@ describe('TV game playback entry', () => {
             }
           ]
         }
+        // The home team pitches to itself.
+        data.initial!.home.pitching = [teamPitchingLine({ r: 2, er: 1 })]
         data.boxes = [
           { at: 0, position: null, box: data.initial, message: null }
         ]
@@ -891,6 +894,9 @@ describe('TV game playback entry', () => {
         expect(getComputedStyle(spacer).height).equals('44px')
         expect(spacer.nextElementSibling!.textContent).matches(/^Pitching/)
         expect(team.textContent!.match(/Totals/g)).has.length(2)
+        // IP H R ER BB SO HBP #P S: the team has its runs alone.
+        if (side === 'home')
+          expect(team.textContent).matches(/Team——21—————Totals——21—————$/)
       }
       expect(
         panel.querySelector('[data-testid="box-stats-key"]')!.textContent

@@ -42,15 +42,14 @@ describe('statistics’ lines', () => {
     expect(all.sql).includes(
       'left join "divisions" as "line_cross" on "line_cross"."id" = "games"."cross_division_id"'
     )
-    expect(all.sql).not.includes('"games"."exhibition" =')
+    const exhibitionsLeft = '"games"."exhibition" = '
+    expect(all.sql).not.includes(exhibitionsLeft)
     for (const [filter, asked] of [
       [{ divisionId: 'east', includeExhibitions: false }, true],
       [{ userIds: ['usr_a'], includeExhibitions: false }, true],
       [{ divisionId: 'east', includeExhibitions: true }, false]
     ] as Array<[Parameters<typeof statRows>[1], boolean]>)
-      expect(
-        (await read(filter)).sql.includes('"games"."exhibition" =')
-      ).equals(asked)
+      expect((await read(filter)).sql.includes(exhibitionsLeft)).equals(asked)
   })
 
   it('split by division as they are listed: a crossover’s in each team’s own', async () => {

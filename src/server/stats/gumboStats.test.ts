@@ -7,8 +7,10 @@ import { eventTypeName, isGumboEventType } from '../../common/gumboEventTypes'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { namedPlayerIds } from '../statsBuilder/builder'
 import {
+  type ChargedPlay,
   eventTypeCounts,
   gameStatLines,
+  outsAddedBy,
   type PlayerGameLine
 } from './gumboStats'
 
@@ -562,6 +564,113 @@ describe('gameStatLines', function () {
         line(16, 'home', { pitch_bf: 1, pitch_h: 1 })
       ]
     })
+  })
+
+  it('charges a run marked chargedToTeam, with no pitcher, to the fielding team’s Team line', function () {
+    // A runner scoring from third on a single, with `details` of his own.
+    const scored = (
+      details: Record<string, unknown>,
+      half: 'top' | 'bottom' = 'top'
+    ): GumboPlay => {
+      const top = half === 'top'
+      const [runner, batter, pitcher] = top ? [1, 2, 16] : [12, 13, 6]
+      return paPlay('single', {
+        atBatIndex: top ? 0 : 1,
+        halfInning: half,
+        batter,
+        pitcher,
+        outs: 0,
+        runners: [
+          {
+            movement: { start: '3B', end: 'score', isOut: false },
+            details: {
+              eventType: 'single',
+              runner: { id: runner },
+              earned: true,
+              rbi: true,
+              ...details
+            }
+          },
+          {
+            movement: { start: null, end: '1B', isOut: false },
+            details: { eventType: 'single', runner: { id: batter } }
+          }
+        ],
+        awayScore: 1,
+        homeScore: top ? 0 : 1
+      })
+    }
+    const toTeam = { responsiblePitcher: null, chargedToTeam: true }
+    const batting = [
+      line(1, 'away', { r: 1 }),
+      line(2, 'away', { pa: 1, ab: 1, h: 1, singles: 1, rbi: 1 })
+    ]
+    expect(gameStatLines([scored(toTeam)], teams, known)).deep.equals({
+      kind: 'lines',
+      lines: [...batting, line(16, 'home', { pitch_bf: 1, pitch_h: 1 })],
+      teamLines: [
+        { teamId: 'home', pitch_r: 1, pitch_er: 1, extra: { autoOuts: 0 } }
+      ]
+    })
+
+    // An unearned run is pitch_r alone; each fielding team has its own line.
+    const both = gameStatLines(
+      [scored({ ...toTeam, earned: false }), scored(toTeam, 'bottom')],
+      teams,
+      known
+    )
+    expect(both.kind === 'lines' && both.teamLines).deep.equals([
+      { teamId: 'away', pitch_r: 1, pitch_er: 1, extra: { autoOuts: 0 } },
+      { teamId: 'home', pitch_r: 1, pitch_er: 0, extra: { autoOuts: 0 } }
+    ])
+    expect(
+      both.kind === 'lines' &&
+        both.lines.filter(entry => entry.pitch_r > 0 || entry.pitch_er > 0)
+    ).deep.equals([])
+
+    // A null pitcher without the mark is missing, as before; so is a marked
+    // run whose fielding team is unknown.
+    const missing = {
+      kind: 'incomplete',
+      detail: 'play 0: runners[0].details.responsiblePitcher missing'
+    }
+    expect(
+      gameStatLines([scored({ responsiblePitcher: null })], teams, known)
+    ).deep.equals(missing)
+    expect(
+      gameStatLines(
+        [scored({ responsiblePitcher: null, chargedToTeam: false })],
+        teams,
+        known
+      )
+    ).deep.equals(missing)
+    expect(
+      gameStatLines(
+        [scored(toTeam)],
+        { homeTeamId: null, awayTeamId: 'away' },
+        known
+      )
+    ).deep.equals(missing)
+
+    // Marked with a pitcher, the run is the pitcher's, and there is no Team
+    // line: a result without one has no teamLines key at all.
+    const pitched = gameStatLines(
+      [scored({ responsiblePitcher: { id: 11 }, chargedToTeam: true })],
+      teams,
+      known
+    )
+    expect(pitched).deep.equals({
+      kind: 'lines',
+      lines: [
+        ...batting,
+        line(11, 'home', { pitch_r: 1, pitch_er: 1 }),
+        line(16, 'home', { pitch_bf: 1, pitch_h: 1 })
+      ]
+    })
+    expect('teamLines' in pitched).equals(false)
+    const baseball = gameStatLines(scorebook.plays, teams, known)
+    expect(baseball.kind).equals('lines')
+    expect('teamLines' in baseball).equals(false)
   })
 
   it('charges a walk and its batter faced to responsiblePitcher alone', function () {
@@ -1436,5 +1545,236 @@ describe('imported games build the lines they always did', function () {
         eventType
       ).deep.equals({ kind: 'lines', lines })
     }
+  })
+})
+
+describe('gameStatLines counts what softball’s rules make', function () {
+  this.timeout(20000)
+  /** The play with its TeamStation detail. */
+  const detailed = (
+    play: GumboPlay,
+    detail: Record<string, unknown>
+  ): GumboPlay => ({ ...play, teamStation: { detail } })
+  const charges = (
+    plays: GumboPlay[]
+  ): { result: ReturnType<typeof gameStatLines>; charged: ChargedPlay[] } => {
+    const charged: ChargedPlay[] = []
+    const result = gameStatLines(plays, teams, known, play => {
+      charged.push(play)
+    })
+    return { result, charged }
+  }
+
+  it('makes a home run over the limit an at-bat and an out, never a hit or a run batted in', function () {
+    expect(
+      gameStatLines(
+        [paPlay('ts_hr_over_limit', { isOut: true, outs: 1 })],
+        teams,
+        known
+      )
+    ).deep.equals({
+      kind: 'lines',
+      lines: [
+        line(1, 'away', { pa: 1, ab: 1 }),
+        line(11, 'home', { pitch_bf: 1, pitch_outs: 1 })
+      ]
+    })
+    // A runner marked as batted in still scores, and nobody bats him in.
+    const scoring = paPlay('ts_hr_over_limit', {
+      outs: 1,
+      awayScore: 1,
+      homeScore: 0,
+      runners: [
+        {
+          movement: { start: '3B', end: 'score', isOut: false },
+          details: {
+            eventType: 'ts_hr_over_limit',
+            runner: { id: 2 },
+            responsiblePitcher: { id: 11 },
+            earned: true,
+            rbi: true
+          }
+        },
+        {
+          movement: { start: null, end: null, isOut: true },
+          details: { eventType: 'ts_hr_over_limit', runner: { id: 1 } }
+        }
+      ]
+    })
+    expect(gameStatLines([scoring], teams, known)).deep.equals({
+      kind: 'lines',
+      lines: [
+        line(1, 'away', { pa: 1, ab: 1 }),
+        line(2, 'away', { r: 1 }),
+        line(11, 'home', {
+          pitch_bf: 1,
+          pitch_outs: 1,
+          pitch_r: 1,
+          pitch_er: 1
+        })
+      ]
+    })
+  })
+
+  it('gives no pitcher the outs a limit added to end the half', function () {
+    const overLimit = detailed(
+      paPlay('ts_hr_over_limit', { isOut: true, outs: 3 }),
+      { halfEndedBy: 'homeRunLimit', outsAdded: 2 }
+    )
+    const next = paPlay('strikeout', {
+      atBatIndex: 1,
+      inning: 2,
+      isOut: true,
+      outs: 1
+    })
+    const { result, charged } = charges([overLimit, next])
+    if (result.kind !== 'lines') throw new Error(result.detail)
+    expect(result.lines.find(entry => entry.gumboId === 11)?.pitch_outs).equals(
+      2
+    )
+    expect(charged.map(play => play.outs)).deep.equals([
+      [{ pitcherId: 11, outs: 1 }],
+      [{ pitcherId: 11, outs: 1 }]
+    ])
+    expect(charged[1].outsBefore).equals(0)
+
+    // Outs a limit added to a single: no runner out, no pitcher's out.
+    const out = (atBatIndex: number, outs: number): GumboPlay =>
+      paPlay('field_out', { atBatIndex, isOut: true, outs })
+    const limited = detailed(paPlay('single', { atBatIndex: 2, outs: 3 }), {
+      halfEndedBy: 'homeRunLimit',
+      outsAdded: 1
+    })
+    const run = charges([out(0, 1), out(1, 2), limited])
+    if (run.result.kind !== 'lines') throw new Error(run.result.detail)
+    expect(
+      run.result.lines.find(entry => entry.gumboId === 11)?.pitch_outs
+    ).equals(2)
+    expect(run.charged[2].outs).deep.equals([])
+  })
+
+  it('ignores a malformed added-outs marker', function () {
+    for (const marker of [
+      { halfEndedBy: 'homeRunLimit', outsAdded: 0 },
+      { halfEndedBy: 'homeRunLimit', outsAdded: 4 },
+      { halfEndedBy: 'homeRunLimit', outsAdded: '2' },
+      { outsAdded: 2 },
+      { halfEndedBy: 'other', outsAdded: 2 }
+    ]) {
+      const result = gameStatLines(
+        [
+          detailed(paPlay('ts_hr_over_limit', { isOut: true, outs: 3 }), marker)
+        ],
+        teams,
+        known
+      )
+      if (result.kind !== 'lines') throw new Error(result.detail)
+      expect(
+        result.lines.find(entry => entry.gumboId === 11)?.pitch_outs,
+        JSON.stringify(marker)
+      ).equals(3)
+    }
+    expect(outsAddedBy({ teamStation: 'nothing' })).equals(0)
+  })
+
+  it('counts an illegal pitch for its runners only', function () {
+    const play: GumboPlay = {
+      about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+      result: { eventType: 'illegal_pitch', awayScore: 1, homeScore: 0 },
+      count: { outs: 0 },
+      matchup: { batter: { id: 1 }, pitcher: { id: 11 } },
+      runners: [
+        {
+          movement: { start: '3B', end: 'score', isOut: false },
+          details: {
+            eventType: 'illegal_pitch',
+            runner: { id: 2 },
+            responsiblePitcher: { id: 11 },
+            earned: true,
+            rbi: false
+          }
+        }
+      ]
+    }
+    expect(gameStatLines([play], teams, known)).deep.equals({
+      kind: 'lines',
+      lines: [
+        line(2, 'away', { r: 1 }),
+        line(11, 'home', { pitch_r: 1, pitch_er: 1 })
+      ]
+    })
+  })
+
+  it('counts a foul-out as a strikeout, as it does a caught foul tip and an out by the batter’s own ball', function () {
+    for (const detail of [{ foulOut: true }, {}, { ownBall: true }]) {
+      const { result, charged } = charges([
+        detailed(paPlay('strikeout', { isOut: true, outs: 1 }), detail)
+      ])
+      expect(result, JSON.stringify(detail)).deep.equals({
+        kind: 'lines',
+        lines: [
+          line(1, 'away', { pa: 1, ab: 1, k: 1 }),
+          line(11, 'home', { pitch_bf: 1, pitch_k: 1, pitch_outs: 1 })
+        ]
+      })
+      expect(charged[0].isK).equals(true)
+    }
+  })
+
+  it('charges a pinch hitter’s strikeout to the man he replaced only when he came in with two strikes', function () {
+    for (const [strikes, charged] of [
+      [1, 2],
+      [2, 1]
+    ]) {
+      const play: GumboPlay = {
+        ...paPlay('strikeout', { batter: 2, isOut: true, outs: 1 }),
+        runners: [
+          {
+            movement: { start: null, end: null, isOut: true },
+            details: { eventType: 'strikeout', runner: { id: 2 } }
+          }
+        ],
+        playEvents: [
+          {
+            index: 1,
+            details: { eventType: 'offensive_substitution' },
+            count: { balls: 0, strikes },
+            player: { id: 2 },
+            replacedPlayer: { id: 1 }
+          }
+        ]
+      }
+      const result = gameStatLines([play], teams, known)
+      if (result.kind !== 'lines') throw new Error(result.detail)
+      expect(
+        result.lines.filter(entry => entry.pa > 0),
+        String(strikes)
+      ).deep.equals([line(charged, 'away', { pa: 1, ab: 1, k: 1 })])
+    }
+  })
+
+  it('puts an automatic out on its batting team’s Team line and no pitcher’s', function () {
+    const play: GumboPlay = {
+      about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+      result: { eventType: 'ts_automatic_out' },
+      count: { outs: 1 },
+      matchup: { batter: { id: 1 }, pitcher: { id: 11 } },
+      runners: [
+        {
+          movement: { start: null, end: null, isOut: true },
+          details: { eventType: 'ts_automatic_out', runner: { id: 1 } }
+        }
+      ]
+    }
+    const { result, charged } = charges([play])
+    expect(result).deep.equals({
+      kind: 'lines',
+      lines: [],
+      teamLines: [
+        { teamId: 'away', pitch_r: 0, pitch_er: 0, extra: { autoOuts: 1 } }
+      ]
+    })
+    expect(charged[0].outs).deep.equals([])
+    expect(charged[0].isPa).equals(false)
   })
 })
