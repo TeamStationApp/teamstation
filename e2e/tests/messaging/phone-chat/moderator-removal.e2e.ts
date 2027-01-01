@@ -6,6 +6,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { pageQuestionAtRest } from '../../../rigs/chat/deleteQuestion'
 import { providerFor } from '../../../rigs/chat/messageLinkFixture'
 import { chatLinkUi } from '../../../rigs/chat/messageLinkUi'
 import { until } from '../../../rigs/chat2Maestro'
@@ -91,6 +92,7 @@ async function deleteForEveryone(ctx: HarnessContext): Promise<void> {
     'This message will be removed for everyone.',
     'the removal confirmation'
   )
+  await pageQuestionAtRest(coach.m)
   await press(web, coach.m, 'Delete')
   await pageShows(web, 'Removed by a moderator', 'the removal on Hc’s page')
   await shot(ctx, coach.m, 'p4-1-hc-web-removed.png')
