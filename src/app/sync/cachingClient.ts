@@ -152,6 +152,10 @@ export const OFFLINE_CREATE_MESSAGE = "Available when you're back online."
 export const STILL_SENDING_MESSAGE =
   'Changes on this device are still being sent. Try again in a moment.'
 
+/** What it answers once those have stopped, for the scorer to settle. */
+export const CHANGES_HELD_MESSAGE =
+  "The server stopped changes made on this device. Settle them on the game's page first."
+
 /**
  * The list an earlier build read ahead every game it named from: its stored
  * copy names the games whose documents the offline set lets go of once.
@@ -647,8 +651,13 @@ export class CachingClient extends TeamStationClient {
     idempotencyKey?: string
   ): Promise<ReopenAnswer> {
     this.refuseOffline()
-    if (await this.outbox.holds(`game:${gameId}`))
-      throw new HttpError('conflict', STILL_SENDING_MESSAGE)
+    if (await this.outbox.holds(`game:${gameId}`)) {
+      const held = (await this.outbox.summary()).games[gameId] != null
+      throw new HttpError(
+        'conflict',
+        held ? CHANGES_HELD_MESSAGE : STILL_SENDING_MESSAGE
+      )
+    }
     const opened = this.owned
     const answer = await super.reopenGame(gameId, confirmed, idempotencyKey)
     if (opened == null) return answer
