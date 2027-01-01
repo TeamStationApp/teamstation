@@ -10,6 +10,7 @@ import {
   type SeasonDivision
 } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
+import { secureUuid } from '../../common/secureRandom'
 import {
   Button,
   Card,
@@ -611,13 +612,12 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
           onChoose={other => {
             if (other == null) return
             const copy = `${seasonId} ${other.id}`
-            const key =
-              copyKeys.current.get(copy) ??
-              `copy-${Date.now()}-${Math.random().toString(36).slice(2)}`
-            copyKeys.current.set(copy, key)
             run(
-              async () =>
-                await client.copySeasonDivisions(seasonId, other.id, key),
+              async () => {
+                const key = copyKeys.current.get(copy) ?? `copy-${secureUuid()}`
+                copyKeys.current.set(copy, key)
+                return await client.copySeasonDivisions(seasonId, other.id, key)
+              },
               () => {
                 copyKeys.current.delete(copy)
               }

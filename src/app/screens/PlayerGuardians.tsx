@@ -2,14 +2,14 @@ import React, { useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
+import { secureUuid } from '../../common/secureRandom'
 import { Button, Card, TextField } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 /** A retry key: one per send, kept while that send is retried. */
-const retryKey = (prefix: string): string =>
-  `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`
+const retryKey = (prefix: string): string => `${prefix}-${secureUuid()}`
 
 export interface GuardianInviteProps {
   client: TeamStationClient
@@ -59,9 +59,9 @@ export function GuardianInvite(props: GuardianInviteProps): React.ReactElement {
         : { sender: { kind: 'team' as const, id: teamId } })
     }
     const body = JSON.stringify(fields)
-    if (attempt.current?.body !== body)
-      attempt.current = { body, key: retryKey('guardian') }
     try {
+      if (attempt.current?.body !== body)
+        attempt.current = { body, key: retryKey('guardian') }
       await client.inviteRelationship({
         ...fields,
         idempotencyKey: attempt.current.key
@@ -149,8 +149,8 @@ export function GuardianRequest(
     if (busy) return
     setBusy(true)
     setError(undefined)
-    attempt.current ??= retryKey('guardian-request')
     try {
+      attempt.current ??= retryKey('guardian-request')
       await client.inviteRelationship({
         kind: 'guardian',
         playerUserId,

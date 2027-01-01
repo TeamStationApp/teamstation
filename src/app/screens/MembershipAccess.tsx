@@ -16,6 +16,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets'
 
 import type { TeamStationClient } from '../../common/api'
+import { secureUuid } from '../../common/secureRandom'
 import { Button } from '../components/Button'
 import { ChangingMessage } from '../components/ChangingMessage'
 import { ContentShow } from '../components/contentEase'
@@ -114,7 +115,7 @@ export function MembershipAccess({
       }
       let key = keys.current.get(selected)
       if (key == null) {
-        key = `membership-${Date.now()}-${Math.random().toString(36).slice(2)}`
+        key = `membership-${secureUuid()}`
         keys.current.set(selected, key)
       }
       await client.inviteRelationship({

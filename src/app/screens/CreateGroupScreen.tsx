@@ -18,6 +18,7 @@ import type { ParentAction } from '../../common/groupLinks'
 import type { Locality } from '../../common/locality'
 import type { PublicGroup } from '../../common/publicGroups'
 import { seasonTimeFrames } from '../../common/seasonTimeFrames'
+import { secureUuid } from '../../common/secureRandom'
 import { Button, Card, ListCard, Screen, TextField } from '../components'
 import { CardThemeScope } from '../components/ActionRow'
 import type { ButtonProps } from '../components/Button'
@@ -237,7 +238,7 @@ export function CreateGroupScreen({
     if (submitted.current?.body !== serialized)
       submitted.current = {
         body: serialized,
-        key: `create-${Date.now()}-${Math.random().toString(36).slice(2)}`
+        key: `create-${secureUuid()}`
       }
     return submitted.current.key
   }

@@ -275,7 +275,7 @@ describe('team selector scene', () => {
     expect(chosen).length(1)
     const [choice] = chosen
     expect(choice.group.name).equals('Riverside Owls')
-    expect(choice.group.id).match(/^draft-placeholder-/)
+    expect(choice.group.id).match(/^draft-placeholder-\d+$/)
     expect(choice.group.external).equals(true)
     expect(choice.placeholder).deep.include({
       kind: 'team',
@@ -285,6 +285,8 @@ describe('team selector scene', () => {
       picture: { initials: true }
     })
     expect(choice.placeholder).not.have.property('locality')
+    // Made when the game is saved.
+    expect(choice.placeholder).not.have.property('idempotencyKey')
   })
 
   it('fills a placeholder location from the city search and keeps a logo choice', async () => {
