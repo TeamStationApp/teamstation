@@ -29,7 +29,6 @@ export function chatCoreLog(
     console.warn(text)
     const body = JSON.stringify({
       source: `chatCore-${platform}`,
-      run: Math.random().toString(36).slice(2, 10),
       lines: [
         { at: new Date().toISOString(), level: 'warn', text, data: { reason } }
       ]
@@ -69,7 +68,6 @@ export function chatStartLog(
     console.warn(text)
     const body = JSON.stringify({
       source: `chatStart-${platform}`,
-      run: Math.random().toString(36).slice(2, 10),
       lines: [
         { at: new Date().toISOString(), level: 'warn', text, data: { reason } }
       ]
