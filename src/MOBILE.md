@@ -277,6 +277,11 @@ Randomness comes from the core too, so the app has no
 `react-native-get-random-values`, and no `@noble` or
 `react-native-quick-crypto` either.
 
+New players and waiting changes, plays among them, need ids whether chat can
+run or not. So `src/common/secureRandom.native.ts` asks the module for random
+bytes directly: when the core's self test fails, chat is not available and
+scoring still saves. Every other call goes through `core.native.ts`.
+
 ### The bench build
 
 `/dev/chat-bench` (`src/app/dev/ChatBenchScreen.tsx`) first runs every frozen
