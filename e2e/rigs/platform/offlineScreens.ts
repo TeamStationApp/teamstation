@@ -688,19 +688,25 @@ export async function pastGameVideos(
 }
 
 /**
- * The share of the band where scoring draws its offline line that the line
- * lights: a light pill near the bottom of the dark scorer.
+ * The band where scoring draws its offline line, in shares of the screen's
+ * height and width.
+ */
+export const LINE_BAND = { top: 0.95, bottom: 0.975, left: 0.08, right: 0.92 }
+
+/**
+ * The share of `LINE_BAND` that the line lights: a light pill near the bottom
+ * of the dark scorer.
  */
 export function offlineLineLit(png: Buffer): number {
   const image = PNG.sync.read(png)
-  const top = Math.floor(image.height * 0.95)
-  const bottom = Math.floor(image.height * 0.975)
+  const top = Math.floor(image.height * LINE_BAND.top)
+  const bottom = Math.floor(image.height * LINE_BAND.bottom)
   let lit = 0
   let total = 0
   for (let y = top; y < bottom; y += 2)
     for (
-      let x = Math.floor(image.width * 0.08);
-      x < image.width * 0.92;
+      let x = Math.floor(image.width * LINE_BAND.left);
+      x < image.width * LINE_BAND.right;
       x += 2
     ) {
       const i = (y * image.width + x) * 4
