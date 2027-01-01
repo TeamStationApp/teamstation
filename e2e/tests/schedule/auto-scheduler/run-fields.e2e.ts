@@ -17,6 +17,7 @@ import {
   tapLabel,
   tapText
 } from '../../../rigs/schedule/divisionStages'
+import { toPageEnd } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * Division constraints add a field of a venue nobody has claimed (legacy F6,
@@ -101,6 +102,7 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   const planned = preview.options[0].games
   expect(planned.length).greaterThan(0)
   expect(planned.every(game => game.fieldId === diamond)).equals(true)
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
   // The division's practices are published with them.
   await pageHolds(web, 'Choose Send notifications')

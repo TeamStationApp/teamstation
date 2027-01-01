@@ -24,7 +24,11 @@ import {
   storedSettings,
   tapText
 } from '../../../rigs/schedule/divisionStages'
-import { chooseRange, readerOf } from '../../../rigs/schedule/schedulerSteps'
+import {
+  chooseRange,
+  readerOf,
+  toPageEnd
+} from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * How the Auto-Scheduler's constraints are saved and used (legacy
@@ -223,6 +227,7 @@ async function datedWindowsBuild(ctx: HarnessContext): Promise<void> {
     }
   })
   const publishing = await network.mark()
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
   const { response: publication } = await network.waitForResponse(
     { url: '/publications', method: 'POST' },

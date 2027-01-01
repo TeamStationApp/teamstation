@@ -42,7 +42,8 @@ import {
   DESKTOP,
   readerOf,
   scrollTo,
-  tapUncovered
+  tapUncovered,
+  toPageEnd
 } from '../../../rigs/schedule/schedulerSteps'
 
 /** Tall enough for a window's card and the first blackout under it. */
@@ -1136,6 +1137,7 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
     }
   })
   await pageHolds(web, 'Publish this option')
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
   // The notice says the publication went through; the preview says so too.
   await pageHolds(web, 'Choose Send notifications', 60000)

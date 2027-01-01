@@ -120,10 +120,12 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
     },
     practices: { deleted: practices.length }
   }
-  const before = await sqlRows(
-    ctx,
-    'select count(*) as count from notification_events'
-  )
+  const notices = async (): Promise<unknown[]> =>
+    await sqlRows(
+      ctx,
+      'select source_type, count(*) as count from notification_events group by source_type order by source_type'
+    )
+  const before = await notices()
   const time = Date.now()
   let dryRunResponse: ClearCounts | undefined
   const result = await clearPracticeCalendar(
@@ -179,10 +181,7 @@ async function gamesAndPractices(ctx: HarnessContext): Promise<void> {
   await guest.m.openLink({ link: ctx.stack.origin + teamPath })
   await pageHolds(guest, world.names.team('Visitors'))
   await guest.m.assertNotVisible({ text: 'Clearing comparison park' })
-  const afterNotices = await sqlRows(
-    ctx,
-    'select count(*) as count from notification_events'
-  )
+  const afterNotices = await notices()
   expect(afterNotices).deep.equals(before)
   const pushReply = await ctx.stack.control?.push(time)
   expect(pushReply).to.have.property('pushes').that.deep.equals([])

@@ -43,6 +43,7 @@ import {
   tapLastLabel,
   tapTarget,
   tapText,
+  toPageEnd,
   visit,
   wheel,
   wheelTo,
@@ -445,6 +446,7 @@ export default defineHarness({
         'Work around them'
       )
       const stored = await storedPreview(sql, previewId)
+      await toPageEnd(admin)
       await tapText(admin.m, 'Publish this option')
       await ctx.checkpoint(
         'published',
@@ -560,6 +562,7 @@ export default defineHarness({
         ids.setupLeague,
         'Work around them'
       )
+      await toPageEnd(admin)
       await tapText(m, 'Publish this option')
       await shown(page, 'games scheduled')
       const { rows } = await sql(
@@ -685,6 +688,7 @@ export default defineHarness({
       await pickTime(m, local.slice(11, 16))
       await tapText(m, 'Add this game')
       await shown(page, 'Game added.')
+      await toPageEnd(admin)
       await tapText(m, 'Publish this option')
       await ctx.checkpoint(
         'rescheduled',

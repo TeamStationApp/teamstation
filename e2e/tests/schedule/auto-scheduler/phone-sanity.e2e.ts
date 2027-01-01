@@ -146,6 +146,9 @@ async function autoSchedulerSteps(ctx: HarnessContext): Promise<void> {
     maxScrolls: 30
   })
   await m.scrollUntilVisible({ element: { text: 'Build Schedule' } })
+  // Westside alone has nothing to warn of.
+  await keptRun(ctx, world, [])
+  await open(schedulerPath(world))
   await warningSwaps(ctx, m, world)
 }
 
@@ -160,20 +163,20 @@ async function warningSwaps(
   world: FixtureManifest
 ): Promise<void> {
   const NONE = 'No early warnings.'
-  const WARNS = '.*Minors has no games or practices to schedule\\..*'
+  const WARNS = '.*Minors.* has no games or practices to schedule\\..*'
   const { height: tall } = await screenOf(m)
   const minors = divisionOf(world, 'westside', 'Minors')
   const cell = `grid-cell-${minors}-regularGames`
   /** Types a number in Minors' Games, and shows the warnings, still typing. */
   const typed = async (from: number, to: number): Promise<void> => {
     await m.scrollUntilVisible({
-      element: { text: `Westside ${literal(world.nonce)} divisions` },
+      element: { id: 'division-schedule-grid' },
       direction: 'UP',
       timeout: 120_000,
       maxScrolls: 30,
       centerElement: true
     })
-    // Its column is past a phone's edge, and each league has its own Minors.
+    // Its column is past a phone's edge.
     await revealCell(m, cell)
     await m.assertVisible({ id: cell, text: `Minors Games: ${from}` })
     await m.tapOn({ id: cell, retryTapIfNoChange: false })
@@ -209,6 +212,11 @@ async function warningSwaps(
     })
     copyFileSync(file, ctx.artifact(`${name}.mp4`))
   }
+  await m.scrollUntilVisible({
+    element: { text: NONE },
+    timeout: 120_000,
+    maxScrolls: 30
+  })
   await swap(regularGames, 0, WARNS, 'early-warnings-phone')
   await swap(0, regularGames, NONE, 'early-warnings-phone-back')
 }

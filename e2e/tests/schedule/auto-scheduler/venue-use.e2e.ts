@@ -18,6 +18,7 @@ import {
   type LeagueTimes,
   leagueTimesSummary
 } from '../../../../src/common/leagueTimesSummary'
+import { placeholderTeamName } from '../../../../src/common/placeholderNames'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type {
@@ -59,6 +60,7 @@ import {
   openPractices,
   openStageWeb,
   pageHolds,
+  pageText,
   PHONE,
   sqlRows,
   type Stage,
@@ -88,6 +90,7 @@ import {
   polled,
   readerOf,
   setDay,
+  toPageEnd,
   typeTime,
   weekSaved
 } from '../../../rigs/schedule/schedulerSteps'
@@ -979,6 +982,7 @@ async function buildGames(
 
 /** Publishes the preview the page shows, and waits for its answer. */
 async function publishShown(web: WebSession): Promise<void> {
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
   // The notice counts the games, "1 game" or "2 games", then says what next.
   await pageHolds(web, 'Choose Send notifications in the Auto-Scheduler')
@@ -2329,15 +2333,17 @@ async function unclaimedPlace(ctx: HarnessContext): Promise<void> {
     expect(weekdayOf(starts.day), practice.startAt).equals(2)
     expect(starts.time >= '16:00' && ends.time <= '19:00').equals(true)
   }
-  // A venue's only Main field reads as the venue.
-  await topHolds(web, place.name)
+  // A venue's only Main field reads as the venue, whose name a preview cuts.
+  const short = placeholderTeamName(place.name)
+  await topHolds(web, short)
+  expect(await pageText(web)).not.includes(`${short}/`)
   await web.web.evaluate((name: string) => {
-    const row = [...document.querySelectorAll('*')].find(
-      node =>
-        node.children.length === 0 && String(node.textContent).includes(name)
+    const rows = [...document.querySelectorAll('*')].filter(
+      node => node.children.length === 0 && node.textContent === name
     )
-    if (row !== undefined) row.scrollIntoView({ block: 'center' })
-  }, place.name)
+    const last = rows[rows.length - 1]
+    if (last !== undefined) last.scrollIntoView({ block: 'center' })
+  }, short)
   await web.m.waitForAnimationToEnd()
   await shot(ctx, web, 'unclaimed-place-build')
 

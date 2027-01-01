@@ -117,6 +117,11 @@ describe('practiceRuns: publishing a practice run', function () {
     const web = meshSession(
       fakeWeb('<div role="button">Publish this option</div>')
     )
+    // The button is at the page's end, which is where it is scrolled to.
+    const { document } = web.dom.window
+    document.elementFromPoint = () => document.body
+    document.documentElement.scrollBy = () => undefined
+    Object.assign(web.m, { waitForAnimationToEnd: async () => undefined })
     const net = fakeNetwork()
     Object.defineProperty(web, 'network', { value: net.network })
     const path = '/api/v1/schedule-previews/pre_1/publications'

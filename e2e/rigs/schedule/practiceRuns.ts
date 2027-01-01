@@ -29,7 +29,13 @@ import {
   tapLabel,
   tapText
 } from './divisionStages'
-import { calendarTo, DESKTOP, readerOf, tapUncovered } from './schedulerSteps'
+import {
+  calendarTo,
+  DESKTOP,
+  readerOf,
+  tapUncovered,
+  toPageEnd
+} from './schedulerSteps'
 
 /**
  * Browser build actions and signed-in read-backs shared by the practices and
@@ -138,6 +144,7 @@ export async function buildAndPublishGames(
   await selectDivisions(world, [ids.division])
   await visit(stagePaths(ids).scheduler)
   const id = await buildFromPage(web)
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
   await pageHolds(web, 'games scheduled')
   await api(web, 'PUT', path, practices)
@@ -236,6 +243,7 @@ export async function publishPracticeRun(
 ): Promise<{ path: string; status: number; body: Publication }> {
   const path = '/schedule-previews/' + id + '/publications'
   const since = await web.network.mark()
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
   const received = await web.network.waitForResponse(
     {

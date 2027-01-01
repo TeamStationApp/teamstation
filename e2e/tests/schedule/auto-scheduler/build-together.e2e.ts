@@ -1385,7 +1385,7 @@ async function addToGroup(ctx: HarnessContext): Promise<void> {
     `Interleague · vs ${away} (${leagueName(visiting)} ${world.nonce})`
   )
 
-  await scrollTo(web.m, { text: 'Publish this option' })
+  await toPageEnd(web)
   await tapText(web, 'Publish this option')
   await pageHolds(web, 'games scheduled', 60_000)
   const crossed = await sqlRows(
