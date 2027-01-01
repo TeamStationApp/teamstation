@@ -882,11 +882,13 @@ describe('reopening a finished game', function () {
   it('E9: counts an import’s turns at bat, not the plays it stores that are none', async function () {
     const id = world.ids.importedFinal
     const turns = (await scheduling('scorer', id)).reopen!
+    // Each play but the entry that closes an ended game.
     expect(turns).deep.equals({
       effect: 'deletePlays',
-      atBats: (await plays(id)).length,
-      innings: new Set((await plays(id)).map(play => play.about.inning)).size
+      atBats: 21,
+      innings: 3
     })
+    expect(await plays(id)).length(22)
     const last = (await readPlays(f.h.db, id)).at(-1)!
     const gumbo = last.gumbo as GumboPlay
     const { battingTeamId, source } = await f.h.db
