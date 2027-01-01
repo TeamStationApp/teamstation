@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
 import {
   after,
   ball,
@@ -926,7 +927,9 @@ describe('a pinch runner (U23)', function () {
   })
 
   it('is offered to a dictation model with the base he takes', function () {
-    const lineup = toolSchema().find(tool => tool.name === 'lineup')!
+    const lineup = toolSchema(BASEBALL_GAME_RULES).find(
+      tool => tool.name === 'lineup'
+    )!
     const properties = lineup.input_schema.properties!
     expect(properties.kind.enum).includes('pinchRunner')
     expect(properties.base.enum).deep.equals(['1B', '2B', '3B'])

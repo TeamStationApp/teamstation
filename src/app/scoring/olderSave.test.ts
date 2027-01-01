@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
 import { asGameDetail, asRosterEntry, type RosterEntry } from '../../common/api'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { FOLD_VERSION, type ScoringAction } from '../../common/scoring/actions'
@@ -643,9 +644,13 @@ describe('a save of plays an older build queued', function () {
           server: async () => stored
         })
       ).equals(true)
-    expect(FOLD_VERSION).equals(8)
+    // A fold-8 build keeps the runners as this one does: neither copy's
+    // override holds its save. (Fold 9's Game Rules still read both copies.)
     expect(
-      await olderSaveFoldsAlike(8, { held: unread, server: unread })
+      await olderSaveFoldsAlike(8, {
+        held: async () => kept,
+        server: async () => kept
+      })
     ).equals(true)
   })
 })

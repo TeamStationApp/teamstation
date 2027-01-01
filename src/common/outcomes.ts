@@ -108,7 +108,10 @@ export const OUTCOME_BY_TYPE: Record<GumboEventType, string | null> = {
   ts_batter_out: null,
   ts_batting_order: 'Batting order change',
   ts_courtesy_runner: 'Pinch runner',
-  ts_at_bat_ended: null
+  ts_at_bat_ended: null,
+  ts_hr_over_limit: null,
+  illegal_pitch: null,
+  ts_automatic_out: null
 }
 
 /** The strikeouts, which read by who is credited with them. */

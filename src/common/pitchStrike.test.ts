@@ -34,6 +34,12 @@ describe('strikes thrown', function () {
     expect(pitchStrike({ code: 'F' })).equals(1)
     expect(pitchStrike({ call: { code: 'B' }, code: 'C' })).equals(0)
   })
+  it('counts a batter hit by his own ball, U, as a strike', function () {
+    const own = { call: { code: 'U' } }
+    expect(isRecordedPitch(own)).equals(true)
+    expect(pitchCall(own)).equals('strike')
+    expect(pitchStrike(own)).equals(1)
+  })
   it('excludes balls and hit batters and preserves unavailable detail', function () {
     for (const code of ['B', '*B', 'I', 'P', 'V', 'H'])
       expect(pitchStrike({ code }), code).equals(0)
@@ -106,5 +112,12 @@ describe('recorded deliveries', function () {
     expect(pitchCall({ isInPlay: true })).equals('inPlay')
     expect(pitchCall({ isBall: true })).equals('ball')
     expect(pitchCall({ isStrike: true })).equals('strike')
+  })
+})
+
+describe('a strikeout on the batter’s own ball', function () {
+  it('is not a strikeout looking', function () {
+    expect(strikeoutLooking({ call: { code: 'U' } })).equals(0)
+    expect(strikeoutLooking({ call: { code: 'C' } })).equals(1)
   })
 })

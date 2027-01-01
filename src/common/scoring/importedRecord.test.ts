@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
+import { ipride, softballGame } from '../../test/softballRules'
 import { asGumboPlay, type GumboPlay } from '../gumboPlay'
 import { usesOverrideSlots } from './actions'
 import { BASEBALL_GAME_RULES, type GameRulesForGame } from './gameRules'
@@ -187,8 +190,12 @@ interface Converted {
  * Converts the plays, stores each record on its play, and replays the game
  * as the scoring screen and the server do.
  */
-function convert(plays: GumboPlay[], final = false): Converted {
-  const ctx = context(plays, final)
+function convert(
+  plays: GumboPlay[],
+  final = false,
+  rules: GameRulesForGame = BASEBALL_GAME_RULES
+): Converted {
+  const ctx = context(plays, final, rules)
   const out = importedRecords({ plays, currentPlay: null }, ctx)
   const stored = plays.map(item => ({
     ...item,
@@ -466,6 +473,46 @@ describe('records for imported plays', function () {
       'intent_walk',
       'catcher_interference'
     ])
+  })
+
+  it('puts a softball batter hit by a pitch on first where the document has him, and counts the pitch once', function () {
+    const plays = [
+      play({
+        index: 0,
+        batter: 1,
+        eventType: 'hit_by_pitch',
+        outs: 0,
+        events: [pitch('H')],
+        runners: [runner({ id: 1, end: '1B', event: 'hit_by_pitch' })]
+      }),
+      play({
+        index: 1,
+        batter: 2,
+        eventType: 'strikeout',
+        outs: 1,
+        events: [pitch('S'), pitch('S'), pitch('S')],
+        runners: [runner({ id: 2, out: true, event: 'strikeout' })]
+      })
+    ]
+    const converted = convert(
+      plays,
+      false,
+      softballGame({ startCount: '0-0', fielders: 9 })
+    )
+    expect(converted.state.liveData.linescore.offense.first?.id).equals(1)
+    expect(
+      converted.records
+        .get(0)
+        ?.actions.filter(
+          action =>
+            action.type === 'result' && action.eventType === 'hit_by_pitch'
+        )
+    ).has.length(1)
+    expect(
+      converted.state.liveData.plays.allPlays.map(
+        item => item.matchup.batter.id
+      )
+    ).deep.equals([1, 2])
   })
 
   it('moves runners on hits, outs, errors and home runs as stored', function () {
@@ -970,6 +1017,70 @@ describe('records for imported plays', function () {
     expect(converted.records.get(3)?.liveScoring).equals(undefined)
   })
 
+  it('keeps every home run a document recorded when replayed under a home-run limit', function () {
+    const homeRun = (index: number, batter: number, kind?: string): GumboPlay =>
+      asGumboPlay({
+        ...play({
+          index,
+          batter,
+          eventType: 'home_run',
+          outs: 0,
+          away: index + 1,
+          events: [pitch('E', { hitData: { trajectory: 'fly_ball' } })],
+          runners: [runner({ id: batter, end: 'score', event: 'home_run' })]
+        }),
+        ...(kind == null
+          ? {}
+          : { teamStation: { detail: { homeRunKind: kind } } })
+      })
+    const plays = [
+      homeRun(0, 1, 'out-of-park'),
+      homeRun(1, 2),
+      homeRun(2, 3, 'in-park'),
+      homeRun(3, 4)
+    ]
+    // A limit of one home run over the fence a side: the
+    // records are converted under the game's own rules, as the server does.
+    const limited = softballGame({
+      homeRunLimit: 1,
+      startCount: '0-0',
+      fielders: 9
+    })
+    const converted = convert(plays, false, limited)
+    expect(
+      plays.map(
+        item =>
+          converted.records
+            .get(item.about.atBatIndex)
+            ?.actions.find(taken => taken.type === 'ballInPlay')?.homeRunKind
+      )
+    ).deep.equals(['out-of-park', 'in-park', 'in-park', 'in-park'])
+    const replayed = replayPlays(
+      { plays: converted.stored, currentPlay: null },
+      { ...context(plays), rules: limited }
+    )
+    expect(replayed.problems).deep.equals([])
+    expect(
+      replayed.state.liveData.plays.allPlays.map(item => [
+        item.result.eventType,
+        item.source.teamstation.homeRunKind
+      ])
+    ).deep.equals([
+      ['home_run', 'out-of-park'],
+      ['home_run', 'in-park'],
+      ['home_run', 'in-park'],
+      ['home_run', 'in-park']
+    ])
+    expectReproduced(plays, replayed.state)
+    // With no limit, a home run said to be neither keeps no kind on its ball.
+    expect(
+      [...convert(plays).records.values()].map(
+        record =>
+          record.actions.find(taken => taken.type === 'ballInPlay')?.homeRunKind
+      )
+    ).deep.equals(['out-of-park', undefined, 'in-park', undefined])
+  })
+
   it('continues from recorded plays, and leaves their records as they are', function () {
     const plays = halfInning()
     const first = convert(plays.slice(0, 2))
@@ -1446,6 +1557,114 @@ describe('the setup an imported game starts from', function () {
     expect(defense.SS).equals(16)
     expect(defense.C).equals(12)
     expect(defense['3B']).equals(null)
+  })
+
+  describe('a credit naming SF in a baseball game', function () {
+    // 14, a home starter who bats, is first credited at SF on a ground out
+    // the shortstop (16) fields, and at 2B in the second inning.
+    function plays(sf: unknown): GumboPlay[] {
+      const groundOut = (
+        index: number,
+        batter: number,
+        inning: number
+      ): GumboPlay =>
+        play({
+          index,
+          batter,
+          inning,
+          eventType: 'field_out',
+          outs: 1,
+          events: [pitch('X', { hitData: { trajectory: 'ground_ball' } })],
+          runners: [runner({ id: batter, out: true, event: 'field_out' })]
+        })
+      const first = groundOut(0, 1, 1)
+      const later = groundOut(2, 2, 2)
+      const credit = (player: number, position?: unknown): Event => ({
+        player: { id: player },
+        ...(position === undefined ? {} : { position })
+      })
+      ;(first.runners![0] as Event).credits = [
+        credit(14, sf),
+        credit(16, { abbreviation: 'SS' })
+      ]
+      ;(later.runners![0] as Event).credits = [
+        credit(14, { abbreviation: '2B' })
+      ]
+      return [
+        first,
+        play({
+          index: 1,
+          batter: 14,
+          half: 'bottom',
+          eventType: 'single',
+          outs: 0,
+          events: [pitch('X', { hitData: { trajectory: 'line_drive' } })],
+          runners: [runner({ id: 14, end: '1B' })]
+        }),
+        later
+      ]
+    }
+    const pinned = plays(undefined)
+    /** The same plays, timed alike, with the first credit at `sf`. */
+    const naming = (sf: unknown): GumboPlay[] => {
+      const copy = structuredClone(pinned)
+      const credits = (copy[0].runners![0] as Event).credits as Event[]
+      credits[0] = { ...credits[0], position: sf }
+      return copy
+    }
+    const ballInPlay = (out: {
+      records: Map<number, TeamStationRecord>
+    }): unknown =>
+      out.records.get(0)?.actions.find(action => action.type === 'ballInPlay')
+
+    for (const [label, sf] of [
+      ['as an abbreviation', { abbreviation: 'SF' }],
+      ['raw', 'SF']
+    ] as const)
+      it(`reads it ${label} as no position, as the base did`, function () {
+        const sent = naming(sf)
+        const setup = importedSetup(sent, ROSTERS, TEAMS)
+        expect(setup).deep.equals(importedSetup(pinned, ROSTERS, TEAMS))
+        expect(setup.sides.home.defense).not.have.property('SF')
+        expect(setup.sides.home.defense['2B']).equals(14)
+        const converted = importedRecords(
+          { plays: sent, currentPlay: null },
+          context(sent)
+        )
+        const base = importedRecords(
+          { plays: pinned, currentPlay: null },
+          context(pinned)
+        )
+        expect(converted.records).deep.equals(base.records)
+        expect(converted.corrections).deep.equals(base.corrections)
+        expect(JSON.stringify(converted.corrections)).not.include('malformed')
+        expect(ballInPlay(converted)).deep.include({ fielder: 16 })
+      })
+
+    it('stands the starter at SF in a game that fields ten', function () {
+      const setup = importedSetup(
+        naming({ abbreviation: 'SF' }),
+        ROSTERS,
+        TEAMS,
+        ipride()
+      )
+      expect(setup.sides.home.defense.SF).equals(14)
+      expect(setup.sides.home.defense.SS).equals(16)
+    })
+
+    it('reads the extension code 14 as no position in baseball, and as SF in a game that fields ten', function () {
+      for (const code of [{ code: '14' }, { code: 14 }, '14'] as const) {
+        const sent = naming(code)
+        expect(
+          importedSetup(sent, ROSTERS, TEAMS).sides.home.defense,
+          JSON.stringify(code)
+        ).not.have.property('SF')
+        expect(
+          importedSetup(sent, ROSTERS, TEAMS, ipride()).sides.home.defense.SF,
+          JSON.stringify(code)
+        ).equals(14)
+      }
+    })
   })
 
   it('makes a player of everyone a play names, rosters or none', function () {

@@ -1,4 +1,5 @@
 import { DID_BY_TYPE } from '../describePlay'
+import { STRIKES_FOR_OUT } from '../gameRules/play'
 import type { GumboEventType } from '../gumboEventTypes'
 import type { ScoringAction } from '../scoring/actions'
 import { applyAction } from '../scoring/apply'
@@ -161,6 +162,7 @@ function pitchSentence(
   out: boolean
 ): string {
   const strikes = before.liveData.linescore.strikes
+  const last = spoken(STRIKES_FOR_OUT)
   if (type === 'walk' || type === 'intent_walk')
     return `Ball four, ${batter} walks.`
   if (type === 'hit_by_pitch') return `${batter} is hit by the pitch.`

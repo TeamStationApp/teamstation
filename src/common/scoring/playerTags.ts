@@ -170,7 +170,9 @@ const SPOKEN_POSITIONS: Readonly<Record<string, Position>> = {
   third: '3B',
   '3rd baseman': '3B',
   '3rd base': '3B',
-  '3rd': '3B'
+  '3rd': '3B',
+  'short fielder': 'SF',
+  shortfielder: 'SF'
 }
 
 /**

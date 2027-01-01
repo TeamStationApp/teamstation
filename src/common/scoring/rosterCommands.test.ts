@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
 import { after, ball, TEAMS, walk } from '../../test/scoringGames'
 import { softballGame } from '../../test/softballRules'
 import { userIdOfGumbo } from '../userId'
@@ -637,7 +638,7 @@ function example(schema: JsonSchema, key?: string): unknown {
 
 describe('the roster tools (U2)', function () {
   it('names every command, and each tool takes the command as said without its type', function () {
-    const tools = rosterToolSchema()
+    const tools = rosterToolSchema(BASEBALL_GAME_RULES)
     expect(tools.map(tool => tool.name)).deep.equals([...ROSTER_COMMAND_TYPES])
     for (const tool of tools) {
       expect(tool.input_schema).deep.include({
@@ -661,6 +662,14 @@ describe('the roster tools (U2)', function () {
     expect(
       Object.keys(setLineup.input_schema.properties!.order.items!.properties!)
     ).deep.equals(['jersey', 'name'])
+  })
+
+  it('offers the positions the game fields', function () {
+    const offered = (rules: GameRulesForGame): unknown =>
+      rosterToolSchema(rules).find(tool => tool.name === 'setPositions')!
+        .input_schema.properties!.places.items!.properties!.position.enum
+    expect(offered(BASEBALL_GAME_RULES)).deep.equals(POSITIONS)
+    expect(offered(TEN)).deep.equals([...POSITIONS, 'SF'])
   })
 
   it('cleans a command as said: a number or a name for each player, and the team only when named', function () {

@@ -1,4 +1,10 @@
 import { DEFAULT_FENCE_DISTANCE_FT } from '../fenceDistance'
+import {
+  BALLS_FOR_WALK,
+  freeFoulOf,
+  startCountOf,
+  STRIKES_FOR_OUT
+} from '../gameRules/play'
 import type { GameRules } from '../gameRules/types'
 import type { PlayerNamePrivacy } from '../playerNamePrivacy'
 import { asGumboId } from '../userId'
@@ -74,6 +80,27 @@ export function updateDefense(state: GameState): void {
 }
 export function ordinal(number: number): string {
   return `${number}${number % 100 >= 11 && number % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][number % 10] ?? 'th')}`
+}
+
+/**
+ * The count a new plate appearance and a new half start from: the game's
+ * start count (0-0 in baseball), with no courtesy foul used.
+ */
+export function resetCount(state: GameState): void {
+  const { balls, strikes } = startCountOf(rulesOf(state).rules)
+  state.liveData.linescore.balls = balls
+  state.liveData.linescore.strikes = strikes
+  resetCourtesyFouls(state)
+}
+
+/**
+ * No courtesy foul used yet. The field is kept only in a game that gives
+ * courtesy fouls, so another game's linescore never holds it.
+ */
+export function resetCourtesyFouls(state: GameState): void {
+  const line = state.liveData.linescore
+  if (freeFoulOf(rulesOf(state).rules)) line.courtesyFoulsUsed = 0
+  else delete line.courtesyFoulsUsed
 }
 
 /** Removed roster identities cannot carry announcements into later appearances. */
@@ -1285,13 +1312,12 @@ export function applyOverride(
     !bounded(draft.inning, 1) ||
     !bounded(draft.awayScore, 0) ||
     !bounded(draft.homeScore, 0) ||
-    !bounded(draft.balls, 0, 3) ||
-    !bounded(draft.strikes, 0, 2) ||
+    !bounded(draft.balls, 0, BALLS_FOR_WALK - 1) ||
+    !bounded(draft.strikes, 0, STRIKES_FOR_OUT - 1) ||
     !bounded(draft.outs, 0, 2)
   )
     return {
-      error:
-        'Use whole numbers: inning 1 or higher, scores 0 or higher, balls 0–3, strikes 0–2, outs 0–2.'
+      error: `Use whole numbers: inning 1 or higher, scores 0 or higher, balls 0–3, strikes 0–2, outs 0–2.`
     }
   const next = copyGameState(state)
   const side: Side = draft.top ? 'away' : 'home'
@@ -1459,9 +1485,7 @@ export function freshGame(
           home: { runs: 0, hits: 0, errors: 0 }
         },
         offense: { batter: null, first: null, second: null, third: null },
-        defense: Object.fromEntries(
-          POSITIONS.map(position => [position, null])
-        ) as Record<Position, PlayerRef | null>
+        defense: Object.fromEntries(POSITIONS.map(position => [position, null]))
       },
       boxscore: { teams: copyState(setup.sides) },
       plays: { allPlays: [], currentPlay: null }
@@ -1473,6 +1497,7 @@ export function freshGame(
     final: false,
     meta: { sequence: 0, tagOrder: [...setup.tagOrder] }
   }
+  resetCount(state)
   state.awaitingBatter = startAppearance(state)
   return state
 }

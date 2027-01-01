@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { ipride } from '../test/softballRules'
 import type { LineupPlayer } from './api'
 import type { PlanCell } from './gamePlan'
 import {
@@ -673,6 +674,81 @@ describe('plan warnings', function () {
       expect(
         warnings([['SS', 'SS', 'LF']], { ...rotate, rotateEvery: 2 })
       ).deep.equals([])
+    })
+  })
+
+  describe('a softball team’s SF', function () {
+    const TEN = { gameRules: ipride() }
+
+    it('counts SF innings at a position for a team that fields ten', function () {
+      const limit = { limitInningsAtPosition: true }
+      expect(
+        of(
+          warnings([['SF', 'SF', 'SF', 'SF']], limit, TEN),
+          'maxInningsPerPosition'
+        )
+      ).deep.equals([{ level: 'red', players: [RUTH] }])
+      expect(
+        of(
+          warnings(
+            [['SF', 'SF', 'LF']],
+            { limitInningsAtPosition: true, rotateEvery: 1 },
+            TEN
+          ),
+          'rotateEvery'
+        )
+      ).deep.equals([{ level: 'red', players: [RUTH] }])
+    })
+
+    it('counts SF innings toward the outfield for a team that fields ten', function () {
+      const outfield = {
+        requireMinimumOutfield: true,
+        outfieldInningsRequired: 2
+      }
+      expect(warnings([['SF', 'SF', 'P']], outfield, TEN)).deep.equals([])
+      expect(
+        of(warnings([['SF', 'SF', 'P']], outfield), 'requireMinimumOutfield')
+          .length
+      ).equals(1)
+    })
+
+    it('counts a row’s SF innings as fielded for a team that fields ten', function () {
+      expect(warnings([['SF', 'SF', '']], inInnings(2), TEN)).deep.equals([])
+      expect(
+        warnings([['SF', 'SF', '']], inInnings(2)).map(
+          warning => warning.message
+        )
+      ).deep.equals(
+        warnings([['', '', '']], inInnings(2)).map(warning => warning.message)
+      )
+    })
+
+    it('warns of a baseball plan’s SF cell exactly as of that cell blank', function () {
+      const rows: PlanCell[][] = [
+        ['SF', 'SF', 'SF', 'SF', 'LF'],
+        ['LF', 'LF', '', 'CF', ''],
+        ['', '', 'SS', '', 'SS']
+      ]
+      const blank = rows.map(cells =>
+        cells.map((cell): PlanCell => (cell === 'SF' ? '' : cell))
+      )
+      const every = {
+        ...inInnings(3, 4),
+        limitInningsAtPosition: true,
+        maxInningsPerPosition: 2,
+        rotateEvery: 1 as const,
+        enforceSittingLimits: true,
+        noConsecutiveSits: true
+      }
+      for (const extra of [{}, { gameRules: ipride({ fielders: 9 }) }] as Array<
+        Partial<PlanWarningsInput>
+      >)
+        expect(warnings(rows, every, extra)).deep.equals(
+          warnings(blank, every, extra)
+        )
+      expect(warnings(rows, every, TEN)).not.deep.equals(
+        warnings(blank, every, TEN)
+      )
     })
   })
 

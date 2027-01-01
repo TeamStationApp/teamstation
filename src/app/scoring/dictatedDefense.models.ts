@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
 import {
   actionFromTagSlots,
   promptContext,
@@ -139,8 +141,9 @@ describe('dictated defensive routes through the real interpreter', function () {
           baseUrl: config.baseUrl ?? 'https://api.anthropic.com/v1',
           model: 'claude-haiku-5-5',
           api: 'messages',
-          tools: toolSchema().filter(t => t.name !== 'lineup'),
-          rosterTools: rosterToolSchema(),
+          tools: toolSchema(rules).filter(t => t.name !== 'lineup'),
+          rosterTools: rosterToolSchema(rules),
+          ...(example.selfPitch === true ? { rules } : {}),
           keepsBases: true
         },
         `${promptContext(before.session)}\nROSTERS\n${rosterPrompt(before.session, ['away', 'home'])}`,

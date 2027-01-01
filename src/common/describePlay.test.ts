@@ -150,6 +150,23 @@ describe('clauses by event type', function () {
     }
   })
 
+  it('says a batter homers over the limit and is out', function () {
+    expect(
+      describePlay({
+        eventType: 'ts_hr_over_limit',
+        inning: 1,
+        halfInning: 'top',
+        credits: [
+          credit(
+            'ts_hr_over_limit',
+            'Home run over the limit: Jose Altuve',
+            'Jose Altuve'
+          )
+        ]
+      })
+    ).equals('Top 1st: Jose Altuve homers over the limit and is out.')
+  })
+
   it('says a pitcher struck out the batter on a strikeout double play', function () {
     expect(
       describePlay({

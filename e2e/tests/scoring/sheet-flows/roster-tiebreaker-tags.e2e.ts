@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert'
+
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessScenario } from '../../../core/spec'
 import {
@@ -480,6 +481,7 @@ async function workflow(run: Sheets, basesOnly: boolean): Promise<void> {
     state => state.liveData.linescore.isTopInning === false
   )
   if (s.native) await open(run, false, game)
+  // Baseball places a runner only at the start of an inning.
   await more(run)
   await disabledTiebreaker(run)
   await s.menu('End Half Inning')

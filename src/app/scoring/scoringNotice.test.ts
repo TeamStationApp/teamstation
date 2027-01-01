@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { game } from '../../test/scoringGames'
 import { lstrings } from '../locales/strings'
 import { OFFLINE_BANNER } from '../sync/useOffline'
 import { nextReconnect, outranksEvent, scoringNotice } from './scoringNotice'
@@ -51,6 +52,11 @@ describe('the scoring notice', function () {
     ['a held game', { held: 'Not sent: refused' }, true],
     ['a refused save', { status: { ...saved, problem: 'refused' } }, true],
     ['a roster conflict', { rosterConflict: true }, true],
+    [
+      'a rule notice waiting for its Done',
+      { rule: { id: '3', text: 'Empty spot — automatic out. 1 out.' } },
+      true
+    ],
     ['a game only read', { status: { ...saved, readOnly: true } }, true],
     [
       'plays waiting',

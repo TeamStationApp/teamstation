@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
 import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
@@ -9,6 +10,7 @@ import { recordOf } from './gumbo'
 import { addPlayer, freshGame, newSetup } from './lineup'
 import {
   asLineup,
+  asStoredDefaultLineup,
   confirmedSides,
   type Lineup,
   type LineupChange,
@@ -506,6 +508,66 @@ describe('lineup history (U9)', function () {
     ).equals(false)
     expect(asLineup(JSON.parse(JSON.stringify(a)))).deep.equals(a)
     expect(() => asLineup({ batters: [{ userId: 'x' }] })).throws()
+  })
+
+  it('cleans a lineup and a stored default with SF, and a baseball one with only the nine', function () {
+    const person = (userId: number | null, name: string): LineupPerson => ({
+      gumboId: userId,
+      name,
+      jersey: '4'
+    })
+    const empty = Object.fromEntries(
+      POSITIONS.map(position => [position, null])
+    ) as Record<Position, LineupPerson | null>
+    const nine: Lineup = {
+      batters: [person(1, 'Ann')],
+      defense: { ...empty, P: person(1, 'Ann') }
+    }
+    const read = asLineup(JSON.parse(JSON.stringify(nine)))
+    expect(read).deep.equals(nine)
+    expect(Object.keys(read.defense).sort()).deep.equals([...POSITIONS].sort())
+    const softball = {
+      ...nine,
+      defense: { ...nine.defense, SF: person(2, 'Bo') }
+    }
+    expect(asLineup(JSON.parse(JSON.stringify(softball)))).deep.equals(softball)
+
+    // A stored default names a placeholder only; a player's absent name
+    // reads back absent, as an undefined key, as it always has.
+    const stored = {
+      lineup: {
+        batters: [{ gumboId: 1, jersey: '4' }],
+        defense: { ...empty, P: { gumboId: 1, jersey: '4' } }
+      },
+      fromGameId: null,
+      setAt: null
+    }
+    const kept = asStoredDefaultLineup(JSON.parse(JSON.stringify(stored)))
+    const player = { gumboId: 1, name: undefined, jersey: '4' }
+    expect(kept).deep.equals({
+      ...stored,
+      lineup: {
+        batters: [player],
+        defense: { ...stored.lineup.defense, P: player }
+      }
+    })
+    expect(Object.keys(kept.lineup!.defense).sort()).deep.equals(
+      [...POSITIONS].sort()
+    )
+    const withSF = {
+      ...stored,
+      lineup: {
+        ...stored.lineup,
+        defense: {
+          ...stored.lineup.defense,
+          SF: { gumboId: null, name: 'Guest', jersey: '' }
+        }
+      }
+    }
+    expect(
+      asStoredDefaultLineup(JSON.parse(JSON.stringify(withSF))).lineup!.defense
+        .SF
+    ).deep.equals({ gumboId: null, name: 'Guest', jersey: '' })
   })
 
   it('names each person of an engine lineup as the game knows him', function () {

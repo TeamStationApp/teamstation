@@ -6,6 +6,7 @@ import {
   asString,
   type Cleaner
 } from 'cleaners'
+
 import { asLiteral } from '../asLiteral'
 import {
   type Base,
@@ -15,7 +16,7 @@ import {
   modelNameOf,
   shortName
 } from './actions'
-import { rulesOf } from './gameRules'
+import { type GameRulesForGame, rulesOf } from './gameRules'
 import { addPlayer, baseIds, battingSide, begun, ordinal } from './lineup'
 import {
   ALL_POSITIONS,
@@ -24,7 +25,6 @@ import {
   type GamePlayer,
   type GameState,
   type Position,
-  POSITIONS,
   positionsFor,
   type Side,
   withoutUndefined
@@ -1020,7 +1020,7 @@ function rosterTool(
  * input is the command as said (`SaidRosterCommand`) without its `type`,
  * which is the tool's name.
  */
-export function rosterToolSchema(): RosterTool[] {
+export function rosterToolSchema(rules: GameRulesForGame): RosterTool[] {
   return [
     rosterTool(
       'addPlayer',
@@ -1114,7 +1114,7 @@ export function rosterToolSchema(): RosterTool[] {
               player: playerField('The player'),
               position: {
                 type: 'string',
-                enum: POSITIONS,
+                enum: positionsFor(rules.rules),
                 description: 'Where he plays'
               }
             },

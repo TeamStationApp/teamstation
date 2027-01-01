@@ -72,10 +72,11 @@ export function strikeoutLooking(
   )
     return null
   if (code === 'C') return 1
-  // Automatic strikes are known non-swinging penalties, not called pitches.
+  // Automatic strikes are known non-swinging penalties, not called pitches; a
+  // batter out on his own batted ball (U) hit it.
   if (
     code != null &&
-    (swingingCodes.has(code) || ['A', 'AC', 'AB'].includes(code))
+    (swingingCodes.has(code) || ['A', 'AC', 'AB', 'U'].includes(code))
   )
     return 0
   // A generic strike flag (or K) cannot distinguish looking from swinging.

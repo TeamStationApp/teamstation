@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 
+import { BASEBALL_GAME_RULES } from '../../../../src/common/gameRules/forGame'
 import type { ScoringAction } from '../../../../src/common/scoring/actions'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
@@ -226,8 +227,10 @@ async function interpret(
           baseUrl: endpoint.baseUrl,
           model,
           api: endpoint.api,
-          tools: toolSchema().filter(tool => tool.name !== 'lineup'),
-          rosterTools: rosterToolSchema()
+          tools: toolSchema(BASEBALL_GAME_RULES).filter(
+            tool => tool.name !== 'lineup'
+          ),
+          rosterTools: rosterToolSchema(BASEBALL_GAME_RULES)
         },
         `${promptContext(before.session)}\nROSTERS\n${rosterPrompt(before.session, ['away', 'home'])}`,
         said

@@ -362,7 +362,7 @@ export function settleRunners(
   }
   state.pendingPlay = null
   state.correctionWindow = null
-  state.phase = decision === 'awaitingBatter' ? 'awaitingBatter' : 'ready'
+  state.phase = game.awaitingBatter != null ? 'awaitingBatter' : 'ready'
   // The runners (including a dictated reel) have finished; show the next at-bat.
   state.celebration = null
 }
@@ -620,11 +620,12 @@ export function finishOut(state: ScoringState, defender: FielderRef): void {
 export function runnerReasons(state: ScoringState): readonly string[] {
   if (state.moreDraft != null) return [state.moreDraft.action]
   const action = state.runnerAction
-  if (action == null) return gameRunnerReasons({ from: 0, to: 0 })
-  return gameRunnerReasons({
-    ...action,
-    caughtBall: returningAfterCatch(state, action)
-  })
+  const rules = rulesOf(state.session)
+  if (action == null) return gameRunnerReasons({ from: 0, to: 0 }, rules)
+  return gameRunnerReasons(
+    { ...action, caughtBall: returningAfterCatch(state, action) },
+    rules
+  )
 }
 
 /**
