@@ -404,6 +404,7 @@ function TrayTile(props: {
       bytes={file.bytes.length}
       remove={{
         label: sprintf(lstrings.chat_remove_attachment, file.fileName),
+        nameFill
         onPress: props.onRemove
       }}
     />
@@ -421,3 +422,5 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   pressed: { opacity: 0.6 }
 }))
+      nameFill
+    backgroundColor: theme.containerBackgroundColor,

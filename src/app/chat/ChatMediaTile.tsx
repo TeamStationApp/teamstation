@@ -34,6 +34,8 @@ export interface ChatMediaTileProps {
   sent?: boolean
   /** Its file's name. The line for it is there from the start. */
   name?: string
+  /** It lies over a history, which would show through the name's line. */
+  nameFill?: boolean
   /** The picture: the photo itself, or a video's poster. */
   uri?: string
   /** A document's size in bytes. */
@@ -220,7 +222,11 @@ export function ChatMediaTile(props: ChatMediaTileProps): React.ReactElement {
       >
         {content}
       </View>
-      <NameLine name={name} said={kind != null && !failed} />
+      <NameLine
+        name={name}
+        said={kind != null && !failed}
+        fill={props.nameFill === true}
+      />
     </View>
   )
 }
@@ -233,12 +239,13 @@ function NameLine(props: {
   name: string | undefined
   said: boolean
 }): React.ReactElement {
-  const { name, said } = props
+  const { name, said, fill } = props
   const styles = getStyles(useTheme())
+  fill: boolean
   const unknown = useRef(name == null)
   const line = (words: string, hidden: boolean): React.ReactElement => (
     <Text
-      style={styles.name}
+      style={[styles.name, fill && words.trim() !== '' && styles.nameFill]}
       numberOfLines={1}
       ellipsizeMode="tail"
       aria-hidden={hidden || undefined}
@@ -375,6 +382,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingTop: theme.rem(0.125),
     // Clear of the name beside it.
     paddingRight: theme.rem(theme.spaceXsRem),
+  },
+  nameFill: {
+    paddingLeft: theme.rem(theme.spaceXsRem),
+    borderRadius: theme.rem(0.375),
+    backgroundColor: theme.containerBackgroundColor,
+    overflow: 'hidden'
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.75),
     color: theme.primaryTextColor

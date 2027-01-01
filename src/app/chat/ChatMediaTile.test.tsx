@@ -200,6 +200,15 @@ describe('the media tile', () => {
     )
   })
 
+  it('bares its name over a page of its own, and fills it over messages', async () => {
+    const fill = (): string => getComputedStyle(line()).backgroundColor
+    await render(tile({}))
+    const bare = fill()
+    await render(tile({ nameFill: true }))
+    expect(fill()).match(/^rgb\(/)
+    expect(fill()).not.equals(bare)
+  })
+
   it('asks for a failed file again, and says no more of what was in the square', async () => {
     let asked = 0
     let opened = 0

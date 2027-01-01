@@ -306,6 +306,25 @@ describe('the tray of a draft', () => {
     }
   })
 
+  it('lets nothing of the messages under it show through the add tile or a name', async () => {
+    await render(
+      <Drafting
+        attachments={[staged('field.png', '1:0')]}
+        preparations={[preparing()]}
+      />
+    )
+    const fill = (node: Element): string =>
+      getComputedStyle(node).backgroundColor
+    const solid = fill(get('chat-add-tile'))
+    expect(solid).match(/^rgb\(/)
+    const line = get(TILE).lastElementChild!
+    expect(line.textContent).equals('field.png')
+    expect(fill(line)).equals(solid)
+    // The line kept for a name not known yet is bare.
+    const kept = get('chat-preparing-tile').lastElementChild!
+    expect(fill(kept.firstElementChild!)).not.equals(solid)
+  })
+
   it('brings an added tile into sight, and eases the end back to a shorter tray', async () => {
     const asked = watchTray()
     const files = ['a', 'b', 'c', 'd'].map((name, at) =>
