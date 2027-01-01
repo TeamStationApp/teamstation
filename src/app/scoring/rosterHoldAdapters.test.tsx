@@ -1,8 +1,10 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Animated } from 'react-native'
 
+import { type HeldClock, holdClock } from '../../test/heldClock'
 import { Button } from '../components/Button'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -11,13 +13,17 @@ import { RosterDrag, RosterGrip } from './RosterDrag'
 import { RosterContext } from './RosterDragContext'
 import type { RosterDragProps } from './rosterDragProps'
 import { RosterGesture } from './rosterGesture'
+import { ROSTER_HOLD_MS } from './rosterHold'
 import { RosterRemoveButton } from './RosterRemoveButton'
 
 let root: Root | undefined
-const wait = async (): Promise<void> => {
-  await act(async () => {
-    await new Promise(resolve => setTimeout(resolve, 510))
-  })
+/** The hold's clock: it moves only as a test says, however slow the machine. */
+let clock: HeldClock
+beforeEach(() => {
+  clock = holdClock(Animated)
+})
+const wait = async (ms = ROSTER_HOLD_MS): Promise<void> => {
+  await clock.pass(ms)
 }
 /** Whether a touch is down, and whether any touch began, in this test. */
 let down = false
@@ -35,6 +41,7 @@ afterEach(async () => {
     document.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }))
   down = touched = false
   document.body.innerHTML = ''
+  clock.release()
 })
 async function setup(
   extra: Partial<RosterDragProps> = {},
@@ -266,11 +273,14 @@ describe('roster hold platform adapters', function () {
     await touch(grip, 'touchend', 150)
     expect(drops).deep.equals([1])
     expect(taps).deep.equals([])
-    // A touch on the name holds first.
+    // A touch on the name holds half a second first.
+    expect(ROSTER_HOLD_MS).equals(500)
     const name = row.querySelector('span')!
     await touch(name, 'touchstart', 60)
     expect(engine.active).equals(null)
-    await wait()
+    await wait(499)
+    expect(engine.active).equals(null)
+    await wait(1)
     expect(engine.active?.id).equals(1)
     await touch(name, 'touchend', 60)
     const pointer = async (
@@ -303,7 +313,9 @@ describe('roster hold platform adapters', function () {
     expect(drops).deep.equals([1, 1])
     await pointer(name, 'pointerdown', 60)
     expect(engine.active).equals(null)
-    await wait()
+    await wait(499)
+    expect(engine.active).equals(null)
+    await wait(1)
     expect(engine.active?.id).equals(1)
     await pointer(row, 'pointermove', 150)
     await pointer(row, 'pointerup', 150)
