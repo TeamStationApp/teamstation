@@ -232,6 +232,9 @@ export function foldFinal(state: GameState, stamp: PlayStamp): GumboPlay {
   return finalDocumentOf(state, stamp)
 }
 
+const isAutomaticOut = (play: GamePlay): boolean =>
+  play.result.eventType === 'ts_automatic_out'
+
 /** One play's share of the log: the setup it started from and its actions. */
 export interface Segment {
   liveScoring?: true
@@ -247,6 +250,49 @@ export interface SegmentedPlay {
 }
 
 /**
+ * `completed` once an action has landed: with the plays it finished, or
+ * without the automatic outs End Game took back, whose actions go to the
+ * ending.
+ */
+export function segmentsAfter(
+  completed: readonly SegmentedPlay[],
+  before: GameState,
+  action: ScoringAction,
+  applied: Applied,
+  current: Segment
+): {
+  finished: SegmentedPlay[]
+  completed: readonly SegmentedPlay[]
+  current: Segment
+} {
+  const split = segmentAfter(before, action, applied, current)
+  const takenBack =
+    before.liveData.plays.allPlays.length -
+    applied.state.liveData.plays.allPlays.length
+  if (takenBack <= 0)
+    return {
+      ...split,
+      completed:
+        split.finished.length === 0
+          ? completed
+          : [...completed, ...split.finished]
+    }
+  const dropped = completed.slice(-takenBack)
+  return {
+    finished: [],
+    completed: completed.slice(0, -takenBack),
+    current: {
+      ...split.current,
+      setupBefore: dropped[0].segment.setupBefore,
+      actions: [
+        ...dropped.flatMap(each => each.segment.actions),
+        ...split.current.actions
+      ]
+    }
+  }
+}
+
+/**
  * Splits the log into plays as an action lands. An action belongs to the play
  * it was taken in, and a play ends with the action that completed it — except
  * when the action first closed a play that was already decided, as the next
@@ -257,7 +303,7 @@ export function segmentAfter(
   action: ScoringAction,
   applied: Applied,
   current: Segment
-): { finished: Array<{ play: GamePlay; segment: Segment }>; current: Segment } {
+): { finished: SegmentedPlay[]; current: Segment } {
   const completed = applied.state.liveData.plays.allPlays.slice(
     before.liveData.plays.allPlays.length
   )
@@ -292,7 +338,22 @@ export function segmentAfter(
   // Ending the half completes the at-bat it was taken in. A later pitch that
   // closes a play already decided belongs to the next at-bat instead.
   const endsTheAtBat = keepsAtBat(action)
-  if (applied.transitions[0]?.type === 'playClosed' && !endsTheAtBat) {
+  // Automatic outs are filed between the plays they fall between. None of
+  // them owns an action another play was made by.
+  const first = endsTheAtBat ? undefined : applied.filedFirst
+  if (first != null) {
+    completed.slice(0, first.plays).forEach((play, index) => {
+      finished.push({
+        play,
+        segment:
+          index === 0 ? segment : { setupBefore: first.setup, actions: [] }
+      })
+    })
+    segment = { setupBefore: first.setup, actions: [action], ...feature }
+    rest = completed.slice(first.plays)
+  } else if (action.type === 'lineup' && isAutomaticOut(completed[0]))
+    segment = { ...segment, ...feature, actions: [...segment.actions, action] }
+  else if (applied.transitions[0]?.type === 'playClosed' && !endsTheAtBat) {
     finished.push({ play: completed[0], segment })
     const closed = applyAction(
       copyGame(before),
@@ -301,6 +362,14 @@ export function segmentAfter(
     )
     segment = { setupBefore: setupOf(closed.state), actions: [action] }
     rest = completed.slice(1)
+    if (action.type === 'gameFlow' && action.kind === 'closePlay') {
+      for (const play of rest)
+        finished.push({
+          play,
+          segment: { setupBefore: segment.setupBefore, actions: [] }
+        })
+      rest = []
+    }
   } else
     segment = { ...segment, ...feature, actions: [...segment.actions, action] }
   for (const play of rest) {
@@ -616,7 +685,11 @@ function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
     const batter = sessionId(state, doc.matchup?.batter)
     const side: Side = half === 'top' ? 'away' : 'home'
     const order = state.liveData.boxscore.teams[side]
-    if (batter != null && order.battingOrder.includes(batter))
+    // Nobody batted in an empty spot's automatic out: the spot was the one due.
+    if (doc.result.eventType === 'ts_automatic_out')
+      order.battingIndex =
+        (order.battingIndex + 1) % Math.max(1, order.battingOrder.length)
+    else if (batter != null && order.battingOrder.includes(batter))
       order.battingIndex =
         (order.battingOrder.indexOf(batter) + 1) % order.battingOrder.length
     state.liveData.plays.allPlays.push(placeholder(doc.about.atBatIndex, doc))

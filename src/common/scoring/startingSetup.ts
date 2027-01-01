@@ -1,4 +1,5 @@
 import type { GameDetail, RosterEntry } from '../api'
+import { emptySpotIsOut } from '../gameRules/play'
 import type { GameRules } from '../gameRules/types'
 import type { Unrostered } from '../unroster'
 import { asGumboId } from '../userId'
@@ -15,9 +16,11 @@ import {
 import { onBothSides, reconcileRoster } from './rosterAvailability'
 import {
   copyState,
+  EMPTY_SPOT,
   type GameSetup,
   type GameState,
   type GameTeam,
+  isEmptySpot,
   lineupsOf,
   type Position,
   positionsFor,
@@ -144,6 +147,10 @@ function arrangeFromDefault(
       : null
   const order: number[] = []
   for (const person of lineup.batters) {
+    if (person.empty === true) {
+      if (emptySpotIsOut(rules)) order.push(EMPTY_SPOT)
+      continue
+    }
     const id = idOf(person)
     if (id != null && !order.includes(id)) order.push(id)
   }
@@ -159,7 +166,7 @@ function arrangeFromDefault(
       fielding.add(id)
     }
   }
-  team.battingOrder = order
+  team.battingOrder = order.every(isEmptySpot) ? [] : order
   team.battingIndex = 0
   team.defense = defense
 }

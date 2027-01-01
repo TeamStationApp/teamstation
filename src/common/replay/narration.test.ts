@@ -21,11 +21,13 @@ import {
   strikeout,
   walk
 } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
+import type { SoftballSettings } from '../gameRules/types'
 import type { ScoringAction } from '../scoring/actions'
 import { applyAction } from '../scoring/apply'
 import { withReaderNames } from '../scoring/readerNames'
 import type { StoredGame } from '../scoring/session'
-import { type GameState, setupOf } from '../scoring/state'
+import { EMPTY_SPOT, type GameState, setupOf } from '../scoring/state'
 import type { Transition } from '../scoring/transitions'
 import {
   direction,
@@ -64,6 +66,54 @@ const inPlay = (
   fielder,
   launchAngle,
   location
+})
+
+describe('what a game’s rules do on their own', function () {
+  const short = (
+    order: number[],
+    change: Partial<SoftballSettings> = {}
+  ): GameState => {
+    const state = game()
+    state.gameData.rules = softballGame({
+      startCount: '0-0',
+      fielders: 9,
+      ...change
+    })
+    return after(state, {
+      type: 'lineup',
+      kind: 'battingOrder',
+      side: 'away',
+      order
+    })
+  }
+  const E = EMPTY_SPOT
+  const ONE: ScoringAction[] = [
+    { type: 'ballInPlay', contact: 'swing', fielder: F.CF },
+    { type: 'result', eventType: 'single' }
+  ]
+  const OUT: ScoringAction[] = [strike, strike, strike]
+
+  it('says an empty spot’s out before the first pitch, and after the play before it', function () {
+    expect(say(short([E, 2, 3]), ball).text).match(
+      /^An empty spot in the order is an automatic out\. One out\. .*Ball one/
+    )
+    expect(say(after(short([1, E, 3]), ...ONE), close).text).equals(
+      'An empty spot in the order is an automatic out. One out.'
+    )
+  })
+
+  it('says it before the pitch that closes the play ahead of it', function () {
+    expect(say(after(short([1, E, 3]), ...OUT), ball).text).match(
+      /^An empty spot in the order is an automatic out\. Two outs\. .* steps in\. .*Ball one/
+    )
+  })
+
+  it('says the third out once, as the half ends', function () {
+    const two = after(short([1, 2, E, 4]), ...OUT, ...OUT)
+    expect(say(two, close).text).match(
+      /^An empty spot in the order is an automatic out\. That's three outs\. Middle of the 1st/
+    )
+  })
 })
 
 describe('a dictated hit whose words name no flight', function () {

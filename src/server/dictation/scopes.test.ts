@@ -1,7 +1,6 @@
 import { expect } from 'chai'
-import type { Kysely } from 'kysely'
+import { Kysely } from 'kysely'
 import { describe, it } from 'mocha'
-
 import type { HttpError } from '../../common/errors'
 import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { toolSchema } from '../../common/scoring/actions'

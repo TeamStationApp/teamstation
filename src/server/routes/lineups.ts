@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from 'node:util'
+
 import { asArray, asObject, asOptional, asString } from 'cleaners'
 import { Router } from 'express'
 import type { Kysely, Transaction } from 'kysely'
+
 import {
   asSaveLineupsBody,
   asUnrosterBody,
@@ -35,6 +37,7 @@ import type { Problem, ScoringAction } from '../../common/scoring/actions'
 import { rulesOf } from '../../common/scoring/gameRules'
 import { addPlayer, pitchThrown } from '../../common/scoring/lineup'
 import {
+  firstBatterOf,
   type Lineup,
   NO_DEFAULT_LINEUP,
   placeholderSidesOf
@@ -590,7 +593,7 @@ export function lineupRoutes(
         (pregameOnly
           ? {
               side: 'away' as const,
-              gumboId: lineups.away.current?.batters[0]?.gumboId ?? null
+              gumboId: firstBatterOf(lineups.away.current)?.gumboId ?? null
             }
           : null)
       const atBatUser =
@@ -1097,7 +1100,7 @@ function sideActions(
       const index = body.defense[position]
       return [position, index == null ? null : ids[index]]
     })
-  ) as Record<Position, number | null>
+  )
   const runners = body.runners ?? []
   if (
     held &&
@@ -1162,7 +1165,8 @@ async function djBatters(
         person.gumboId == null ? [] : [person.gumboId]
       )
     )
-    return lineup.batters.map(person => {
+    const batters = lineup.batters.filter(person => person.empty !== true)
+    return batters.map(person => {
       const userId =
         person.gumboId == null ? null : accounts.get(person.gumboId)!
       return {

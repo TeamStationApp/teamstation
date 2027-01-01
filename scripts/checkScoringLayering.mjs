@@ -88,7 +88,7 @@ const READ_ONLY_EXPORTS = {
   // never constructs a stored scoring record or applies scoring actions.
   gumbo: ['storedRecordOf', 'FINAL_INDEX'],
   scoringMutation: ['sameScoringMutation'],
-  lineup: ['ordinal', 'begun', 'pitchThrown'],
+  lineup: ['ordinal', 'begun', 'pitchThrown', 'withEmptySpots'],
   readerNames: ['withoutReaderNames', 'withReaderNames'],
   rosterAvailability: ['gameRosterEntries'],
   lineupHistory: [

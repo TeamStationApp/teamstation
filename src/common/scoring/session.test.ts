@@ -24,7 +24,7 @@ import { asGumboPlay, type CurrentPlay, type GumboPlay } from '../gumboPlay'
 import type { ScoringAction } from './actions'
 import { comparablePlay } from './comparable'
 import { PlayFolder } from './document'
-import { BASEBALL_GAME_RULES } from './gameRules'
+import { BASEBALL_GAME_RULES, rulesOf } from './gameRules'
 import { recordOf, storedRecordOf } from './gumbo'
 import { errorCredits, lineScore } from './linescore'
 import { addPlayer } from './lineup'
@@ -5198,6 +5198,124 @@ class HandingStore extends FakeStore {
     return await super.save(gameId, change)
   }
 }
+
+describe('a scoring session taking rules at once', function () {
+  const ipride = softballGame({ homeRunLimit: 1, fielders: 9 })
+
+  it('plays on under them as one opened with them does, the lineups set before kept', async function () {
+    const { session, store } = await open()
+    const setup = setupOf(session.state)
+    const order = setup.sides.away.battingOrder
+    order.push(order.shift()!)
+    expect(
+      session.apply({ type: 'lineup', kind: 'roster', setup }).problems
+    ).deep.equals([])
+    await session.flush()
+    let heard = 0
+    session.subscribe(() => heard++)
+    expect(session.takeRules(ipride)).equals(true)
+    expect(heard).greaterThan(0)
+    expect(rulesOf(session.state)).deep.equals(ipride)
+    expect(setupOf(session.state)).deep.equals(setup)
+    expect(session.pending).equals(0)
+    expect(rulesOf(session.accepted!.opening)).deep.equals(ipride)
+    expect(rulesOf(session.accepted!.state)).deep.equals(ipride)
+    const opened = await ScoringSession.open(store, 'g1', {
+      ...context,
+      rules: ipride
+    })
+    expect(session.state).deep.equals(opened.state)
+    // A read behind it finds nothing new.
+    expect(await session.reload()).equals(false)
+    expect(session.apply(ball).problems).deep.equals([])
+    await session.flush()
+    expect(store.posts.at(-1)!.rules).deep.equals(ipride)
+  })
+
+  it('starts from the lineups its store gives under them, where nobody set others', async function () {
+    const store: EventStore = new FakeStore()
+    const setup = setupOf(game())
+    const order = setup.sides.home.battingOrder
+    order.push(order.shift()!)
+    store.contextUnder = rules => ({ ...context, setup, rules })
+    const session = await ScoringSession.open(store, 'g1', context)
+    expect(session.takeRules(ipride)).equals(true)
+    expect(setupOf(session.state)).deep.equals(setup)
+  })
+
+  it('reads again when a read begun before them ends after them', async function () {
+    const store = new FakeStore()
+    const load = store.load.bind(store)
+    let held = context
+    let reads = 0
+    let arrive = (): void => undefined
+    let slow: Promise<void> | undefined
+    store.load = async () => {
+      reads++
+      const read = { ...(await load()), context: held }
+      await slow
+      return read
+    }
+    const session = await ScoringSession.open(store, 'g1', context)
+    slow = new Promise(resolve => (arrive = resolve))
+    const reloaded = session.reload()
+    await new Promise(resolve => setImmediate(resolve))
+    held = { ...context, rules: ipride }
+    expect(session.takeRules(ipride)).equals(true)
+    slow = undefined
+    arrive()
+    expect(await reloaded).equals(false)
+    expect(rulesOf(session.state)).deep.equals(ipride)
+    expect(reads).equals(3)
+  })
+
+  it('keeps them through a refused lineup’s read begun before them', async function () {
+    const store = new FakeStore()
+    const load = store.load.bind(store)
+    let held = context
+    let reads = 0
+    let arrive = (): void => undefined
+    let slow: Promise<void> | undefined
+    let begun!: () => void
+    const readAgain = new Promise<void>(resolve => (begun = resolve))
+    store.load = async () => {
+      const read = { ...(await load()), context: held }
+      if (++reads === 2) begun()
+      await slow
+      return read
+    }
+    const session = await ScoringSession.open(store, 'g1', context)
+    const setup = setupOf(session.state)
+    const order = setup.sides.away.battingOrder
+    order.push(order.shift()!)
+    const save = store.save.bind(store)
+    store.save = async () => {
+      store.save = save
+      slow = new Promise(resolve => (arrive = resolve))
+      throw new HttpError('conflict', 'The lineups changed', { stale: true })
+    }
+    session.apply({ type: 'lineup', kind: 'roster', setup })
+    const saving = session.flush()
+    await readAgain
+    held = { ...context, rules: ipride }
+    expect(session.takeRules(ipride)).equals(true)
+    slow = undefined
+    arrive()
+    await saving
+    // The first, the refused lineup's two, and the store's own for its answer.
+    expect(reads).equals(4)
+    expect(rulesOf(session.state)).deep.equals(ipride)
+    expect(setupOf(session.state)).deep.equals(setup)
+  })
+
+  it('takes none once the first pitch is thrown', async function () {
+    const { session } = await open()
+    session.apply(ball)
+    const before = session.state
+    expect(session.takeRules(ipride)).equals(false)
+    expect(session.state).equals(before)
+  })
+})
 
 describe('a scoring session handing its saves to a store that keeps them', function () {
   /** Lets the promises queued so far run. */

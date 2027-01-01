@@ -1,5 +1,11 @@
+import { isEmptySpot } from '../../common/scoring/state'
 import type { GameChangerLineup, GameChangerPlayer } from './lineupQrCodec'
-import { packGameId, packPlayerId, packTeamId } from './lineupQrIds'
+import {
+  EMPTY_SPOT_ID,
+  packGameId,
+  packPlayerId,
+  packTeamId
+} from './lineupQrIds'
 import { FIELD_CODES } from './lineupQrImport'
 import type {
   Position,
@@ -65,6 +71,9 @@ export function lineupQrOf(
   )
   let designated = fielders.length
   const h = team.battingOrder.map(id => {
+    // A code names every batter it holds, so an empty spot says it is one.
+    if (isEmptySpot(id))
+      return { i: EMPTY_SPOT_ID, f: 'Empty', l: 'Spot', n: '', p: EH }
     const position = placeOf.get(id)
     if (position != null) return player(id, CODE_OF[position])
     if (designated > 0) {

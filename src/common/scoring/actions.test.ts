@@ -469,8 +469,19 @@ describe('scoring actions', function () {
       )
     )
     expect(props('baseRunning').kind.enum).deep.equals(BASE_RUNNING_KINDS)
-    expect(props('batteryEvent').kind.enum).deep.equals(BATTERY_KINDS)
-    expect(props('lineup').kind.enum).deep.equals(LINEUP_KINDS)
+    // Baseball's kinds: an illegal pitch is softball's.
+    expect(props('batteryEvent').kind.enum).deep.equals(
+      BATTERY_KINDS.filter(kind => kind !== 'illegal_pitch')
+    )
+    expect(props('batteryEvent').kind.enum).deep.equals([
+      'wild_pitch',
+      'passed_ball',
+      'balk'
+    ])
+    // A spot is left empty from the roster, never by voice.
+    expect(props('lineup').kind.enum).deep.equals(
+      LINEUP_KINDS.filter(kind => kind !== 'vacate')
+    )
     expect(props('lineup').position.enum).deep.equals(POSITIONS)
     // The lineup tool offers the positions the game fields.
     const tenFielders = toolSchema(softballGame()).find(

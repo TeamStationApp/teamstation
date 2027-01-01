@@ -9,6 +9,7 @@ import {
   type GameSetup,
   type GameState,
   type GameTeam,
+  isEmptySpot,
   type PlayEvent,
   setupOf,
   type Side
@@ -300,10 +301,14 @@ export function reconcileRoster(
     team.players = [...new Set(team.players)]
     const beforeDue = team.battingOrder
       .slice(0, team.battingIndex)
-      .filter(id => available.has(id))
+      .filter(id => available.has(id) || isEmptySpot(id))
     // Account merges can make distinct historical turns share one identity.
     // Availability removes people; it must not collapse their saved placements.
-    team.battingOrder = team.battingOrder.filter(id => available.has(id))
+    // An empty spot is nobody's, so it is never unavailable.
+    team.battingOrder = team.battingOrder.filter(
+      id => available.has(id) || isEmptySpot(id)
+    )
+    if (team.battingOrder.every(isEmptySpot)) team.battingOrder = []
     team.battingIndex =
       team.battingOrder.length === 0
         ? 0

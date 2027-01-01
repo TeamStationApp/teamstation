@@ -13,6 +13,7 @@ import {
   Text,
   View
 } from 'react-native'
+
 import type {
   BoxScore as BoxScoreData,
   GameDetail,
@@ -44,8 +45,9 @@ import {
 import {
   ALL_POSITIONS,
   copyState,
+  EMPTY_SPOT,
   type GameState,
-  POSITIONS,
+  isEmptySpot,
   setupOf,
   type Side
 } from '../../common/scoring/state'
@@ -185,7 +187,9 @@ export function lineupsBody(
     side,
     base,
     players,
-    battingOrder: team.battingOrder.map(index).filter(at => at >= 0),
+    battingOrder: team.battingOrder
+      .filter(id => isEmptySpot(id) || index(id) >= 0)
+      .map(id => (isEmptySpot(id) ? EMPTY_SPOT : index(id))),
     defense,
     ...(nextBatter == null || index(nextBatter) < 0
       ? {}
@@ -259,8 +263,11 @@ function withOnly(
   const kept = copyState(game)
   const team = kept.liveData.boxscore.teams[side]
   team.players = team.players.filter(stays)
-  team.battingOrder = team.battingOrder.filter(stays)
-  for (const position of POSITIONS) {
+  team.battingOrder = team.battingOrder.filter(
+    id => isEmptySpot(id) || stays(id)
+  )
+  if (team.battingOrder.every(isEmptySpot)) team.battingOrder = []
+  for (const position of ALL_POSITIONS) {
     const id = team.defense[position]
     if (id != null && !stays(id)) team.defense[position] = null
   }

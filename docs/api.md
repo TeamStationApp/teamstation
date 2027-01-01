@@ -285,6 +285,14 @@ the game again and folds with `rules`.
 **Positions.** A game with ten fielders adds `SF`, the short fielder, to the nine
 positions of a lineup's `defense`. Its Gumbo position code is `14`.
 
+**Empty spots.** Where `missingBatter` is `out`, a batting order can hold spots
+nobody fills, up to the number of `fielders` in the scoring app. A lineup save
+writes one as `-1` in `battingOrder`, and a lineup read answers it in `batters`
+with `empty: true` and no player. When it comes up it is a play of its own,
+`ts_automatic_out`: an out, with no batter and no plate appearance, counted in the
+batting team's `autoOuts`. Under other rules a save or a post that leaves a spot
+empty is refused. A team's default lineup never holds one.
+
 ## Written recaps
 
 `GET /games/:gameId/recap` answers a finished game's written recap to anybody

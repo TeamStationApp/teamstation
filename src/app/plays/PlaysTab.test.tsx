@@ -184,6 +184,30 @@ describe('the Plays tab stream', function () {
     expect(scoring[0].children.length).equals(2)
   })
 
+  it('draws an empty spot’s automatic out with no picture, its words in line with the others', async () => {
+    const short = structuredClone(final)
+    const [play] = playsOf(short)
+    play.result.eventType = 'ts_automatic_out'
+    play.matchup = {}
+    const { client } = clientFor(async () => short)
+    await mount(
+      <PlaysTab
+        client={client}
+        game={game}
+        signedIn
+        onSignIn={() => undefined}
+      />
+    )
+    expect(line(0).textContent).includes('Empty spot — automatic out.')
+    // Where the others have their batter's picture, it keeps the room free.
+    const room = line(0).querySelector('[data-testid="plays-no-batter"]')
+    expect(room).not.equals(null)
+    expect(room!.childElementCount).equals(0)
+    expect(line(1).querySelector('[data-testid="plays-no-batter"]')).equals(
+      null
+    )
+  })
+
   it('draws a lineup change as a line of its own, the lead in bold, and the side that scored in green', async () => {
     const { client } = clientFor(async () => final)
     await mount(

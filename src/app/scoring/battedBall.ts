@@ -6,9 +6,10 @@ import {
   outcomeAvailable,
   trajectoryLabel
 } from '../../common/scoring/rules'
-import { positionsFor } from '../../common/scoring/state'
+import { withAutomaticOutsTaken } from '../../common/scoring/session'
+import { isPosition, positionsFor } from '../../common/scoring/state'
 import { fieldingLocation, isFairLocation } from '../field/fieldingLocation'
-import { type GroundPoint } from '../field/fieldModel'
+import { type GroundPoint, playsFrom } from '../field/fieldModel'
 import { homeRunLanding } from '../field/stadiumBoundary'
 import { initialHitTarget } from '../field/trajectoryGuide'
 import { continueDoublePlay } from './doublePlay'
@@ -50,7 +51,8 @@ export function chooseOutcome(
     state,
     contactKind === 'bunt' ? `Bunt: ${outcome}` : outcome,
     next => {
-      const play = next.session.liveData.plays.currentPlay!
+      const { currentPlay } = withAutomaticOutsTaken(next.session).liveData
+        .plays
       act(next, { type: 'ballInPlay', contact: contactKind })
       next.pendingPlay = {
         outcome,
@@ -59,10 +61,37 @@ export function chooseOutcome(
       }
       next.phase = outcome === 'Home Run' ? 'locateLanding' : 'locateFielder'
       if (outcome === 'Home Run')
-        next.pendingPlay.location = initialHitTarget(play.matchup.batSide.code)
+        next.pendingPlay.location = initialHitTarget(
+          currentPlay!.matchup.batSide.code
+        )
     }
   )
 }
+/**
+ * Where a ball was fielded: `point`, but for a corner outfielder tapped where
+ * he is drawn, who fielded it where he plays (`playsFrom`). A finger moves a
+ * little in a tap; a move under half a meter is one, as the field counts it.
+ */
+function fieldedFrom(
+  state: ScoringState,
+  id: FielderRef,
+  point: GroundPoint
+): GroundPoint {
+  const standing = fieldPlayersFor(state.session).find(
+    player =>
+      player.team === 'defense' &&
+      (isPosition(id) ? player.label === id : player.playerId === id)
+  )
+  if (standing == null) return point
+  const { x, z } = standing.position
+  if (Math.hypot(point.x - x, point.z - z) > TAP_MOVE) return point
+  const from = playsFrom(standing)
+  return from.x === x && from.z === z ? point : from
+}
+
+/** How far, in meters, a tap may move a fielder without placing him. */
+const TAP_MOVE = 0.5
+
 /**
  * The fielder who played the ball: a player on the defense, or a nameless
  * stand-in at a position nobody is playing (`SS`), whom nobody is credited
@@ -91,7 +120,10 @@ export function placeFielder(
     next => {
       const pending = next.pendingPlay!
       pending.fielder = id
-      pending.location = fieldingLocation(pending.outcome, point)
+      pending.location = fieldingLocation(
+        pending.outcome,
+        fieldedFrom(state, id, point)
+      )
       pending.landingHeight = landingHeight
       pending.angle = 45
       next.phase = 'trajectory'
