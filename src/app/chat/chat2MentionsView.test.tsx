@@ -654,7 +654,7 @@ describe('current-member mention picker', function () {
     })
     expect(selections).equals(1)
   })
-  for (const fontScale of [1, 1.5])
+  for (const fontScale of [1, 1.35])
     it(`reserves the full Cancel label and target without shrinking at font scale ${fontScale}`, async function () {
       const saved = Object.getOwnPropertyDescriptor(Dimensions, 'get')!
       const get = Dimensions.get.bind(Dimensions)

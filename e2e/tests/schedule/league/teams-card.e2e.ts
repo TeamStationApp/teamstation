@@ -339,7 +339,7 @@ export default defineHarness({
     },
     'dark-and-large-text': async () => {
       throw new BlockedError(
-        'impossible on a stack: no route of the app draws the dark theme (tsDark) or a 24-pixel rem; the legacy page set both through its own ScopedThemeProvider to check row-name contrast in dark (divisions, parents, division participants, players, division teams, participations, blackout, venue, schedule) and the long division link ending in an ellipsis at large text'
+        'impossible on a stack: no route of the app draws the dark theme (tsDark) or large text (a 21.6-pixel rem at most); the legacy page set both through its own ScopedThemeProvider to check row-name contrast in dark (divisions, parents, division participants, players, division teams, participations, blackout, venue, schedule) and the long division link ending in an ellipsis at large text'
       )
     },
     'navigation-and-leave': async ctx => {

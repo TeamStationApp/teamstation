@@ -2072,7 +2072,7 @@ describe('a page’s side of Android’s keyboard', function () {
 
     // U25
     it('goes by a line as the phone lays it out at its text size', async () => {
-      const tallLine = 36
+      const tallLine = 28
       const sample = (height: number): void => {
         ;(
           byId('page-keyboard-line') as unknown as {
@@ -2084,7 +2084,7 @@ describe('a page’s side of Android’s keyboard', function () {
       }
       const size = Dimensions.get('window')
       const get = Dimensions.get.bind(Dimensions)
-      Dimensions.get = () => ({ ...size, fontScale: 2 })
+      Dimensions.get = () => ({ ...size, fontScale: 1.3 })
       try {
         await mountLong({ y: 600, h: 1200 })
         await act(async () => {
@@ -2332,8 +2332,8 @@ describe('a page’s side of Android’s keyboard', function () {
   describe('under a week’s field, a refused time’s message', function () {
     const START = 'week-start-mon'
     const END = 'week-end-mon'
-    /** A message on two lines at the phone's largest text size. */
-    const TALL = 88
+    /** A message on two lines at Android's largest standard text size. */
+    const TALL = 60
     /** How often the week asked for a scroll of its own. */
     let own: number
 

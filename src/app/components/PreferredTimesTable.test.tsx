@@ -407,8 +407,8 @@ describe('the preferred practice times', () => {
     expect(room()).at.least(60)
     expect(getComputedStyle(entry()).fontSize).equals('14px')
     // The words grow with the phone's text size, and their room with them.
-    const back = await changeTextSize(1.5)
-    expect(room()).at.least(90)
+    const back = await changeTextSize(1.35)
+    expect(room()).at.least(80)
     await back()
   })
 })

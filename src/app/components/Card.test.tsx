@@ -48,7 +48,7 @@ function padding(node: Element): number[] {
 
 describe('card content spacing', () => {
   for (const base of [tsBallpark, tsDark]) {
-    for (const rem of [16, 24]) {
+    for (const rem of [16, 21.6]) {
       const theme = { ...base, rem: (n: number) => n * rem }
       const variant = `${base.isDark ? 'dark' : 'light'} at ${rem}`
 

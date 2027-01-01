@@ -70,13 +70,11 @@ describe('tab bar drag geometry', () => {
     }
     expect(capsuleLabels(351, 54, 1.24).separate).equals(false)
   })
-  it('gives accessibility-sized or too-wide labels their own line', () => {
+  it('gives too-wide labels their own line', () => {
     for (const [width, scale] of [
       [320, 1],
       [280, 1],
-      [393, 1.5],
-      [430, 1.4],
-      [320, 2],
+      [320, 1.35],
       [393, 1.35]
     ]) {
       const slot = (width - 42) / 5

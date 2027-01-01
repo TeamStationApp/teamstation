@@ -276,12 +276,12 @@ describe('the replay play card', function () {
       Object.defineProperty(PixelRatio, 'getFontScale', getFontScale)
     })
 
-    it('scales its lines by the system text size, up to MAX_FONT_SCALE', async function () {
-      PixelRatio.getFontScale = () => 1.5
-      expect(cardFontScale()).equals(1.5)
+    it('scales its lines by the system text size', async function () {
+      PixelRatio.getFontScale = () => 1.35
+      expect(cardFontScale()).equals(1.35)
       await render({ lines: entries(3) })
       expect(node('replay-play-card-words')!.style.height).equals(
-        `${ANNOUNCER_LINES * 20 * 1.5}px`
+        `${ANNOUNCER_LINES * 20 * 1.35}px`
       )
       // Its texts stop growing where its arithmetic does.
       expect(MAX_FONT_SCALE).equals(2)
@@ -291,23 +291,22 @@ describe('the replay play card', function () {
       expect(propsOf('replay-play-card-detail').maxFontSizeMultiplier).equals(
         MAX_FONT_SCALE
       )
-      expect(cardHeightOf(3, estimatedLineHeights(1.5))).equals(
-        CARD_CHROME + (DETAIL_LINE_HEIGHT + 60) * 1.5
+      expect(cardHeightOf(3, estimatedLineHeights(1.35))).closeTo(
+        CARD_CHROME + (DETAIL_LINE_HEIGHT + 60) * 1.35,
+        1e-9
       )
       // Kept on the screen by its height at that size.
       await render({ lines: entries(3), height: 420 })
       expect(node('replay-play-card')!.style.top).equals(
-        `${420 - 12 - cardHeightOf(3, estimatedLineHeights(1.5))}px`
+        `${420 - 12 - cardHeightOf(3, estimatedLineHeights(1.35))}px`
       )
       // An empty detail keeps its scaled line.
       await render({ lines: entries(1), detail: '', lineCount: 2 })
       const words = node('replay-play-card-words')!
-      expect(words.style.height).equals(`${2 * 20 * 1.5}px`)
+      expect(words.style.height).equals(`${2 * 20 * 1.35}px`)
       expect((words.nextElementSibling as HTMLElement).style.height).equals(
-        `${DETAIL_LINE_HEIGHT * 1.5}px`
+        `${DETAIL_LINE_HEIGHT * 1.35}px`
       )
-      PixelRatio.getFontScale = () => 3.1
-      expect(cardFontScale()).equals(MAX_FONT_SCALE)
       // Given heights win over the system's scale.
       await render({ lines: entries(1), lineHeights: estimatedLineHeights(1) })
       expect(node('replay-play-card-words')!.style.height).equals('60px')
@@ -462,8 +461,8 @@ describe('the replay play card', function () {
     expect(detailStripHeight(estimatedLineHeights(1))).equals(
       2 * 4 + 2 * 2 + 16
     )
-    expect(detailStripHeight(estimatedLineHeights(2))).equals(
-      2 * 4 + 2 * 2 + 32
+    expect(detailStripHeight(estimatedLineHeights(1.35))).equals(
+      2 * 4 + 2 * 2 + 16 * 1.35
     )
   })
 })

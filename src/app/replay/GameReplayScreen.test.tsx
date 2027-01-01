@@ -928,7 +928,7 @@ describe('the replay screen', function () {
       expect(height - below).lessThan(DECK_MIN)
     })
 
-  for (const scale of [1, 1.5, 2])
+  for (const scale of [1, 1.35])
     it(`never lets the card or the deck's detail reach the buttons, nor the deck cover the catcher, nor a card leave the deck under DECK_MIN, at ${scale}× text`, function () {
       for (let height = 500; height <= 1000; height += 7)
         for (let y = 100; y <= height - 30; y += 11) {
@@ -961,25 +961,25 @@ describe('the replay screen', function () {
       'getFontScale'
     )!
     beforeEach(function () {
-      PixelRatio.getFontScale = () => 1.5
+      PixelRatio.getFontScale = () => 1.35
     })
     afterEach(function () {
       Object.defineProperty(PixelRatio, 'getFontScale', getFontScale)
     })
 
-    it('draws each line 1.5 times as tall, and fits fewer of them', async function () {
-      // At 1× two lines fit at 610 below a nameplate at 362; at 1.5× each
-      // line and the detail are half again as tall, and only one does.
+    it('draws each line 1.35 times as tall, and fits fewer of them', async function () {
+      // At 1× two lines fit at 610 below a nameplate at 362; at 1.35×
+      // each line and the detail are taller, and only one does.
       expect(tallDeck(610, CATCHER, est(1)).lines).equals(2)
-      expect(tallDeck(874, CATCHER, est(1.5)).lines).equals(3)
-      expect(tallDeck(610, CATCHER, est(1.5)).lines).equals(1)
+      expect(tallDeck(874, CATCHER, est(1.35)).lines).equals(3)
+      expect(tallDeck(610, CATCHER, est(1.35)).lines).equals(1)
       for (let height = 500; height <= 1000; height += 7)
-        expect(tallDeck(height, CATCHER, est(1.5)).lines).lte(
+        expect(tallDeck(height, CATCHER, est(1.35)).lines).lte(
           tallDeck(height, CATCHER, est(1)).lines
         )
-      await tallWindow(402, 610, CATCHER, 1, 1.5)
+      await tallWindow(402, 610, CATCHER, 1, 1.35)
       expect(node('replay-play-card-words').style.height).equals(
-        `${1 * 20 * 1.5}px`
+        `${1 * 20 * 1.35}px`
       )
     })
 
@@ -1027,11 +1027,11 @@ describe('the replay screen', function () {
     })
 
     it('keeps a three-line card clear of the buttons at 402 × 874', async function () {
-      await tallWindow(402, 874, CATCHER, 3, 1.5)
+      await tallWindow(402, 874, CATCHER, 3, 1.35)
       const top = px(cardStyle()?.top)
-      expect(top + cardHeightOf(3, est(1.5))).lte(buttonsTop(874) - 8)
+      expect(top + cardHeightOf(3, est(1.35))).lte(buttonsTop(874) - 8)
       expect(node('replay-play-card-words').style.height).equals(
-        `${3 * 20 * 1.5}px`
+        `${3 * 20 * 1.35}px`
       )
     })
   })

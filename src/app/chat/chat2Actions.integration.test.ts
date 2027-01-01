@@ -509,7 +509,7 @@ describe('chat sender runs and spotlight bounds', function () {
 
   it('gives short reading bands to one scroll panel without any overflow, including zero and large text', function () {
     for (const available of [0, 1, 8, 44, 48, 64, 96, 128, 180]) {
-      for (const minimumPanel of [44, 96]) {
+      for (const minimumPanel of [44, 65]) {
         const result = spotlightLayout({
           ...base,
           frame: { x: 80, y: 40, width: 320, height: 600 },
@@ -13895,9 +13895,9 @@ describe('web large-text zoomed control captures', function () {
     const viewport = {
       offsetLeft: 0,
       offsetTop: 0,
-      width: 960,
-      height: 666.667,
-      scale: 1.5
+      width: 1066.667,
+      height: 740.741,
+      scale: 1.35
     }
     Object.defineProperty(window, 'visualViewport', { value: viewport })
     Object.defineProperty(window, 'innerWidth', { value: 1440 })

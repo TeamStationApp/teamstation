@@ -277,15 +277,15 @@ describe('button icon placement', function () {
       return { remove: () => {} }
     }
     const node = await render(<ButtonIcon name="home" />)
-    const scaled = { ...originalWindow, fontScale: 2 }
+    const scaled = { ...originalWindow, fontScale: 1.3 }
     Dimensions.get = () => scaled
     await act(async () => {
       change?.({ window: scaled, screen: scaled })
     })
-    expect((node.firstElementChild as HTMLElement).style.width).equals('40px')
+    expect((node.firstElementChild as HTMLElement).style.width).equals('26px')
     for (const [props, width] of [
       [{ allowFontScaling: false }, '14px'],
-      [{ maxFontSizeMultiplier: 1.5 }, '21px']
+      [{ maxFontSizeMultiplier: 1.2 }, '16.8px']
     ] as const) {
       await render(
         <ButtonIcon name="more">

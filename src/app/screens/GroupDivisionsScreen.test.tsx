@@ -251,7 +251,7 @@ describe('grouping divisions for scheduling', () => {
     await show(server([group('G', ['W1', 'W2', 'E1'])]).client)
     const heights = (part: Element): string[] =>
       rowHeights(part, '*').filter(height =>
-        /^(56|84|112|126|168)px$/.test(height)
+        /^(56|76|84|112|114|152)px$/.test(height)
       )
     const names = (): string[] =>
       heights(
@@ -266,10 +266,12 @@ describe('grouping divisions for scheduling', () => {
     expect(names()).deep.equals(['84px', '112px', '56px', '56px'])
     const rows = ['84px', '56px', '56px', '56px', '56px']
     expect(leagues()).deep.equals([rows, rows])
-    const back = await changeTextSize(1.5)
+    // An iPhone's largest standard size to the thousandth: a group's name is
+    // as tall as its two rows.
+    const back = await changeTextSize(1.353)
     await settle(300)
-    expect(names()).deep.equals(['126px', '168px', '84px', '84px'])
-    const taller = ['126px', '84px', '84px', '84px', '84px']
+    expect(names()).deep.equals(['114px', '152px', '76px', '76px'])
+    const taller = ['114px', '76px', '76px', '76px', '76px']
     expect(leagues()).deep.equals([taller, taller])
     await back()
   })
@@ -281,8 +283,8 @@ describe('grouping divisions for scheduling', () => {
         document.querySelector(`[data-testid="group-column-${id}"]`)!
       ).width
     expect([WEST, EAST].map(width)).deep.equals(['160px', '168px'])
-    const back = await changeTextSize(1.5)
-    expect([WEST, EAST].map(width)).deep.equals(['240px', '248px'])
+    const back = await changeTextSize(1.35)
+    expect([WEST, EAST].map(width)).deep.equals(['216px', '224px'])
     await back()
     // The words of both wrap at the same width.
     expect(
@@ -308,11 +310,11 @@ describe('grouping divisions for scheduling', () => {
       propsOf<{ width: number }>(SpreadsheetCell)[0].width
     try {
       expect(getComputedStyle(names).width).equals('164px')
-      const back = await changeTextSize(1.5)
-      expect(getComputedStyle(names).width).equals('246px')
+      const back = await changeTextSize(1.35)
+      expect(getComputedStyle(names).width).equals('221px')
       expect(getComputedStyle(names).maxWidth).equals('60%')
       await tapLabel('Division group name: Group 1')
-      expect(field()).equals(246 - 15)
+      expect(field()).equals(221 - 15)
       // It stops at 60% of the table.
       await act(async () => {
         names.__reactLayoutHandler?.({

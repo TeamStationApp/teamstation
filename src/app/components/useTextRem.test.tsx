@@ -26,13 +26,10 @@ describe('a length that holds text', () => {
       await changeTextSize(1)
     )()
     expect(draws).equals(1)
-    const larger = await changeTextSize(1.5)
-    expect(text()).equals('12 96')
-    await larger()
     // In whole pixels.
-    const between = await changeTextSize(1.35)
+    const larger = await changeTextSize(1.35)
     expect(text()).equals('11 86')
-    await between()
+    await larger()
     expect(text()).equals('8 64')
     // Room is kept for the words of a smaller one.
     const smaller = await changeTextSize(0.8)

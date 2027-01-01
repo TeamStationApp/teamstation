@@ -217,7 +217,9 @@ describe('relationship list presentation and confirmation', () => {
       writes++
     }
     await render(
-      <ScopedThemeProvider theme={{ ...tsBallpark, rem: value => value * 24 }}>
+      <ScopedThemeProvider
+        theme={{ ...tsBallpark, rem: value => value * 21.6 }}
+      >
         <ParticipationList
           client={api}
           managedIds={MANAGED}
@@ -234,7 +236,7 @@ describe('relationship list presentation and confirmation', () => {
         n.children.length === 0 &&
         n.textContent === 'Willow Woods Westward Wanderers'
     )!
-    expect(parseFloat(getComputedStyle(name).fontSize)).greaterThan(24)
+    expect(parseFloat(getComputedStyle(name).fontSize)).greaterThan(21.6)
     // The division's participating teams share one card, as the team's divisions do.
     const card = document.querySelector<HTMLElement>(
       '[data-testid="participating-teams-list"]'

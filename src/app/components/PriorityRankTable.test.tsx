@@ -192,15 +192,13 @@ describe('the field priority table', () => {
         '[data-testid="field-ranks"]'
       )!.firstElementChild!.children
       return [names, numbers].map(part =>
-        rowHeights(part, '*').filter(height =>
-          /^(72|64|108|96)px$/.test(height)
-        )
+        rowHeights(part, '*').filter(height => /^(72|64|97|86)px$/.test(height))
       )
     }
     const normal = ['72px', '64px', '64px', '64px']
     expect(heights()).deep.equals([normal, normal])
-    const back = await changeTextSize(1.5)
-    const larger = ['108px', '96px', '96px', '96px']
+    const back = await changeTextSize(1.35)
+    const larger = ['97px', '86px', '86px', '86px']
     expect(heights()).deep.equals([larger, larger])
     // A cell of a number, or of none, fills its row but for the rule.
     for (const box of [
@@ -212,7 +210,7 @@ describe('the field priority table', () => {
           const { width, height } = getComputedStyle(node)
           return `${width} ${height}`
         })
-      ).includes('144px 95px')
+      ).includes('130px 85px')
     await back()
     expect(heights()).deep.equals([normal, normal])
   })

@@ -96,6 +96,12 @@ import {
 import { dismissNotificationAskOn } from './notificationAsk'
 import { decodeRaster, type Raster, roundHalfEven } from './rasterImage'
 
+/**
+ * How much larger the browser's large text is: the largest text size an iPhone
+ * sets outside its accessibility sizes.
+ */
+const LARGE_TEXT_SCALE = 1.35
+
 /** iOS's notification prompt's refusal, with either apostrophe. */
 const DONT_ALLOW = "^Don[\u2019']t Allow$"
 
@@ -2532,7 +2538,7 @@ export class Chat2UI {
           try {
             await need(this.cdp, 'Owned CDP environment required').send(
               'Emulation.setEmulatedOSTextScale',
-              { scale: 1.5 }
+              { scale: LARGE_TEXT_SCALE }
             )
           } catch (error) {
             if (!/setEmulatedOSTextScale.*wasn.t found/.test(String(error)))
@@ -2573,7 +2579,7 @@ export class Chat2UI {
               Number(value?.font) * Number(value?.scale) * Number(value?.dpr)
             if (pixelFont(actual) <= pixelFont(before)) {
               await this.cdp?.send('Emulation.setPageScaleFactor', {
-                pageScaleFactor: 1.5
+                pageScaleFactor: LARGE_TEXT_SCALE
               })
               actual = await observe()
               row.textScaleMethod =

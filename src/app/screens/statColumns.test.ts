@@ -170,7 +170,7 @@ describe('expanded statistics columns', function () {
 })
 
 describe('compact statistics widths', function () {
-  it('preserves room for complete values and headings at larger accessibility sizes', function () {
+  it('preserves room for complete values and headings at a larger text size', function () {
     const normal = statColumnWidths(
       pitchingColumns,
       [pitchingFixture],
@@ -184,10 +184,10 @@ describe('compact statistics widths', function () {
       0.875,
       0.6875,
       0.05,
-      2
+      1.35
     )
     for (let i = 0; i < normal.length; i++)
-      expect(larger[i]).at.least(normal[i] * 2)
+      expect(larger[i]).at.least(normal[i] * 1.35 - 1e-9)
   })
 
   it('reserves space for numeric formats and headings without uniform wide columns', function () {

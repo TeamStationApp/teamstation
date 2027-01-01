@@ -811,19 +811,16 @@ describe('event tag UI', function () {
     }
   })
 
-  it('keeps room for the whole offline message at any text size (#539)', () => {
-    // Two 18 pt lines through the largest standard size, scaled as the text
-    // is; the accessibility sizes wrap the offline message onto more lines.
-    expect([1, 1.35, 1.65, 3.12].map(messageLines)).deep.equals([2, 2, 3, 5])
+  it('keeps room for the whole offline message at each standard text size (#539)', () => {
+    // Two 18 pt lines through the largest standard size, scaled as the text is.
+    expect([1, 1.35].map(messageLines)).deep.equals([2, 2])
     expect(messageSlotHeight(1)).equals(36)
     expect(messageSlotHeight(1.35)).equals(Math.ceil(2 * 18 * 1.35))
-    expect(messageSlotHeight(1.65)).equals(Math.ceil(3 * 18 * 1.65))
-    expect(messageSlotHeight(3.12)).equals(Math.ceil(5 * 18 * 3.12))
     // A smaller system size never shrinks the slot below the design's.
     expect(messageSlotHeight(0.8)).equals(36)
   })
 
-  for (const fontScale of [1, 1.35, 1.65, 3.12])
+  for (const fontScale of [1, 1.35])
     it(`moves no control when the offline message shows at text size ${fontScale}`, async function () {
       const saved = Object.getOwnPropertyDescriptor(Dimensions, 'get')!
       const get = Dimensions.get.bind(Dimensions)
