@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { pageQuestionAtRest } from '../../../rigs/chat/deleteQuestion'
 import {
   apiGet,
   bodyText,
@@ -196,6 +197,7 @@ async function editAndDelete(ctx: HarnessContext): Promise<void> {
       await messageAction(parentB, edited)
       await pressText(parentB, 'Delete')
       await waitForText(parentB, 'This message will be removed for everyone.')
+      await pageQuestionAtRest(parentB.m)
       await pressText(parentB, 'Delete')
       for (const page of [parentC, coach]) {
         await waitForGone(page, edited)
@@ -208,6 +210,7 @@ async function editAndDelete(ctx: HarnessContext): Promise<void> {
       await messageAction(coach, moderated)
       await pressText(coach, 'Delete')
       await waitForText(coach, 'This message will be removed for everyone.')
+      await pageQuestionAtRest(coach.m)
       await pressText(coach, 'Delete')
       for (const page of [parentB, parentC, coach]) {
         await waitForGone(page, moderated)
