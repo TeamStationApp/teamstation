@@ -71,11 +71,28 @@ describe('ChangingPart', function () {
     expect(box().dataset.testid).equals('words')
     await bare('4')
     expect(going()).deep.equals(['3'])
+    // Faded, it is its children alone again, and can change again.
     await settle()
+    expect(box().dataset.testid).equals('words')
     expect(host.textContent).equals('4')
+    await bare('5')
+    expect(going()).deep.equals(['4'])
   })
 
-  it('stands as `atRest` until it changes, and fades its children after', async () => {
+  it('rests only on what it shows now, though that changed as it faded', async () => {
+    await show('3')
+    await show('4')
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 60))
+    })
+    await show('5')
+    expect(host.querySelector('[aria-hidden="true"]')).not.equals(null)
+    await settle()
+    expect(host.textContent).equals('5')
+    expect(box().firstElementChild!.childElementCount).equals(0)
+  })
+
+  it('stands as `atRest` while it is not changing, and fades its children', async () => {
     const figure = async (words: string): Promise<void> => {
       await act(async () => {
         root.render(
@@ -96,6 +113,7 @@ describe('ChangingPart', function () {
     expect(going()).deep.equals(['3'])
     expect(getComputedStyle(box()).width).equals('40px')
     await settle()
+    expect(box().dataset.testid).equals('rest')
     expect(host.textContent).equals('4')
   })
 
