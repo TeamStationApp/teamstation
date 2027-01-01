@@ -56,10 +56,7 @@ export const INIT_SCRIPT_GAP = masonGap(
   'mason#80: no script runs before a page'
 )
 
-/**
- * The OS text scale (CDP `Emulation.setEmulatedOSTextScale`), which no Mason
- * step sets. The app supports no text above the ordinary sizes (docs/ui-rules.md).
- */
+/** The OS text scale (CDP `Emulation.setEmulatedOSTextScale`), which no Mason step sets. */
 export const TEXT_SCALE_GAP = masonGap(
   'browser-emulation',
   'no step sets the OS text scale'
