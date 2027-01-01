@@ -12,19 +12,27 @@ export interface ChangingPartProps {
    * old ones fade out. Null shows nothing.
    */
   id: string | null
+  /** Of the box around it, which it has at rest too, unless `atRest` is given. */
   style?: StyleProp<ViewStyle>
+  /**
+   * Drawn in its place, with no box, until what it shows first changes: as the
+   * children look in theirs.
+   */
+  atRest?: React.ReactElement
   children?: React.ReactNode
 }
 
 /**
  * A part of a line, or a cell of a table, that fades in place as what it shows
- * changes (`InPlaceFade`), and is a view around its children and no more until
- * it first does: a long list can hold one for each thing that may change. It
- * takes the size of what it shows at once, for what holds it to ease.
+ * changes (`InPlaceFade`), and is its children and no more until it first
+ * does, in a view only where it has a `style`: a long list can hold one for
+ * each thing that may change. It takes the size of what it shows at once, for
+ * what holds it to ease.
  */
 export function ChangingPart({
   id,
   style,
+  atRest,
   children
 }: ChangingPartProps): React.ReactElement {
   const now = { id: id ?? NOTHING, node: id == null ? null : children }
@@ -39,7 +47,14 @@ export function ChangingPart({
   useLayoutEffect(() => {
     last.current = now
   })
-  if (left == null) return <View style={style}>{now.node}</View>
+  if (left == null) {
+    if (atRest != null) return atRest
+    return style == null ? (
+      <>{now.node}</>
+    ) : (
+      <View style={style}>{now.node}</View>
+    )
+  }
   return (
     <InPlaceFade id={now.id} from={left} style={style}>
       {now.node}
