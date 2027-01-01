@@ -90,6 +90,7 @@
 - fixed: Tests: fades, slides, notices and pages held in place are checked on the tests' own clock, instead of failing on a busy test machine
 - fixed: Tests: the fades and slides of the practice preview, Home, a season's page, the scorer's runner pop-ups, the umpires' division order and a list that cross-fades are checked on the tests' own clock, instead of failing on a busy test machine
 - fixed: Tests: the fades and ways out of Home's rows, the people search, a venue's rows and a division's sheets are checked on the tests' own clock, instead of failing on a busy test machine
+- fixed: Tests: the cross-fades, the buttons that go faint while they are held, and the date windows and blackout dates that come and go are checked on the tests' own clock, instead of failing on a busy test machine
 - fixed: Tests: a test that runs out of time fails alone, because the next one waits up to 30 seconds for it to end, so a failing gate shows that one failure instead of hundreds after it
 - fixed: Tests: the tests of a chart closing over the chat, of how long a notice waits its turn while scoring offline, of opening a game with every request held, of the Sort grip's slide and of the broadcast queue no longer depend on the machine's speed, instead of failing on a busy test machine
 - fixed: Tests: some of the chat's tests of keeping a reader's place and of holding a message no longer fail on a busy test machine
