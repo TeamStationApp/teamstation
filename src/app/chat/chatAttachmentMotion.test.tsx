@@ -9,6 +9,7 @@ import type { ChatLinkPreview } from '../../common/chatLinkPreview'
 import type { ChatSocketListener } from '../../common/gameSocket'
 import { userIdOfGumbo } from '../../common/userId'
 import { lstrings } from '../locales/strings'
+import { tsBallpark } from '../theme/tsBallpark'
 import { BlockedPeople } from './BlockedPeople'
 import { ChatAttentionControl } from './ChatAttentionControl'
 import { ChatBlockConfirmation } from './ChatBlockConfirmation'
@@ -512,6 +513,19 @@ describe('chat attachment motion', () => {
       />
     )
     const width = (): number => parseFloat(get('chat-preview-slot').style.width)
+
+    it('sets its words in the app’s own fonts', async () => {
+      await render(card({ ...preview, siteName: 'Site', title: 'Title' }))
+      const font = (words: string): string =>
+        getComputedStyle(
+          [...get('chat-link-preview').querySelectorAll<HTMLElement>('*')].find(
+            node => node.childElementCount === 0 && node.textContent === words
+          )!
+        ).fontFamily
+      expect(font('Site')).contains(tsBallpark.regularTextFont)
+      expect(font('Title')).contains(tsBallpark.semiBoldTextFont)
+      expect(font(preview.description)).contains(tsBallpark.regularTextFont)
+    })
 
     it('opens its slot after the words, which wrap once, and closes it again', async () => {
       await render(card(preview))

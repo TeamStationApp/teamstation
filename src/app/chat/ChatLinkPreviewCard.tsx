@@ -172,7 +172,11 @@ export function ChatLinkPreviewCard({
         <ChatSlide container={card} vertical>
           <Text
             numberOfLines={1}
-            style={{ color: theme.secondaryTextColor, fontSize: 12 }}
+            style={{
+              color: theme.secondaryTextColor,
+              fontFamily: theme.regularTextFont,
+              fontSize: 12
+            }}
           >
             {preview.siteName}
           </Text>
@@ -181,7 +185,11 @@ export function ChatLinkPreviewCard({
           <ChatSlide container={card} vertical>
             <Text
               numberOfLines={2}
-              style={{ color: theme.primaryTextColor, fontWeight: '600' }}
+              style={{
+                color: theme.primaryTextColor,
+                fontFamily: theme.semiBoldTextFont,
+                fontWeight: '600'
+              }}
             >
               {preview.title}
             </Text>
@@ -189,7 +197,13 @@ export function ChatLinkPreviewCard({
         )}
         {preview.description !== '' && (
           <ChatSlide container={card} vertical>
-            <Text numberOfLines={2} style={{ color: theme.secondaryTextColor }}>
+            <Text
+              numberOfLines={2}
+              style={{
+                color: theme.secondaryTextColor,
+                fontFamily: theme.regularTextFont
+              }}
+            >
               {preview.description}
             </Text>
           </ChatSlide>
