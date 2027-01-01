@@ -174,7 +174,8 @@ export const slugOf = item =>
 /**
  * The runner's command line for an item, against the stack whose handle is
  * at `stackHandle`, the secrets on stdin (`--secrets -`), looking its
- * Mason builds up on `buildRef` (the sweep's ref).
+ * Mason builds up on `buildRef` (the sweep's ref), its app at that commit
+ * with `appAtBuildRef`.
  */
 export function runnerArgs(
   item,
@@ -187,7 +188,8 @@ export function runnerArgs(
     stage,
     fault,
     acceptGoldens = [],
-    buildRef
+    buildRef,
+    appAtBuildRef
   }
 ) {
   return [
@@ -205,6 +207,7 @@ export function runnerArgs(
     runId,
     ...(stage == null ? [] : ['--stage', stage]),
     ...(buildRef == null ? [] : ['--build-ref', buildRef]),
+    ...(appAtBuildRef === true ? ['--app-at-build-ref'] : []),
     ...(fault == null ? [] : ['--fault', fault]),
     ...(acceptGoldens.length === 0
       ? []
@@ -225,7 +228,8 @@ export function runnerArgs(
  * (`avoid`), never leasing one the sweep excludes (`excludeDevices`), and
  * within the sweep's per-class caps (`maxDevices`), with the sweep's
  * `fault` and `acceptGoldens` as `run --fault` and `--accept-goldens` take
- * them, and its Mason builds looked up on `buildRef` (the sweep's ref).
+ * them, and its Mason builds looked up on `buildRef` (the sweep's ref), its
+ * app at that commit with `appAtBuildRef`.
  * Answers the sweep's row for it.
  *
  * The run has its own HeldReleases, registered on the sweep's
@@ -264,6 +268,7 @@ export async function runItem(
     fault,
     acceptGoldens = [],
     buildRef,
+    appAtBuildRef,
     config,
     deps = {},
     clock = () => Date.now(),
@@ -299,6 +304,7 @@ export async function runItem(
       ...(masonScratch == null ? {} : { masonScratch }),
       ...(label == null || label === '' ? {} : { label }),
       ...(buildRef == null ? {} : { buildRef }),
+      ...(appAtBuildRef === true ? { appAtBuildRef } : {}),
       ...(stage == null ? {} : { stage }),
       ...(fault == null ? {} : { fault }),
       ...(acceptGoldens.length === 0 ? {} : { acceptGoldens }),
