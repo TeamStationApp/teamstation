@@ -65,6 +65,7 @@ import {
 import { videoSearchDetails } from '../events/videoSearchDetails'
 import { whyEmpty } from '../events/whyEmpty'
 import { needsRulesUpdate, RULES_UPDATE_MESSAGE } from '../gameRules/gate'
+import { gameRulesBothWays } from '../gameRules/loadGameRules'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
 import { officialResultOf } from '../games/officialResult'
@@ -108,12 +109,20 @@ import { highlightSettings } from '../settings'
 import {
   battingLines,
   battingRates,
+  mbaCounts,
+  opponentSplitsByUser,
   pitchingLines,
-  pitchingRates
+  pitchingRates,
+  withGameRules
 } from '../stats'
 import { boxScoreOrder, gamePlays, pitchingOrder } from '../stats/boxScoreOrder'
 import { teamRecords } from '../stats/records'
-import { statRows, type StatRowWithGame } from '../stats/rows'
+import {
+  boxScoreStatReads,
+  gameStatRules,
+  statRows,
+  type StatRowWithGame
+} from '../stats/rows'
 import { gameStatsStatus } from '../statsBuilder/status'
 import { createTeam } from '../teams/createTeam'
 import { followMerges } from '../teams/followMerges'
@@ -747,6 +756,11 @@ export function teamRoutes(
         // The guests are shown only to a member.
         reader: nonMemberView ? undefined : readerOf(actor)
       })
+      const mayScore =
+        !nonMemberView &&
+        roles != null &&
+        (canScore(roles, game.home_team_id) ||
+          canScore(roles, game.away_team_id))
       const answer = {
         id: game.id,
         umpires: await gameUmpires(
@@ -818,15 +832,15 @@ export function teamRoutes(
           ? withoutTotals(game.linescore)
           : game.linescore,
         fenceDistanceFt: Number(game.resolved_fence_distance_ft),
+        // The rules the game folds with: its locked ones once it has stored
+        // anything scored, else what it resolves to today. A scorer also
+        // reads those of the two teams the other way round.
+        ...(await gameRulesBothWays(db, game, mayScore)),
         assignedRoles: {
           away: assigned?.get(game.away_team_id)?.get(actor!.userId) ?? [],
           home: assigned?.get(game.home_team_id)?.get(actor!.userId) ?? []
         },
-        canScore:
-          !nonMemberView &&
-          roles != null &&
-          (canScore(roles, game.home_team_id) ||
-            canScore(roles, game.away_team_id)),
+        canScore: mayScore,
         canDj:
           !nonMemberView &&
           roles != null &&
@@ -1139,7 +1153,15 @@ export function teamRoutes(
           ? req.query.divisionId
           : undefined
 
-      const rows = await statRows(db, { teamId, divisionId })
+      const read = await statRows(db, { teamId, divisionId })
+      const rules = await gameStatRules(
+        db,
+        read.map(row => row.gameId)
+      )
+      const rows = withGameRules(read, rules.byGame)
+      // An installed app reads the array; an app that knows the flags asks
+      // for them, and the answer becomes `{lines, statFlags}`.
+      const withFlags = req.query.withFlags === 'true'
       const names = await publicNames(
         db,
         rows.map(row => ({
@@ -1155,25 +1177,28 @@ export function teamRoutes(
       )
 
       if (req.query.kind === 'pitching') {
-        res.json(
-          pitchingLines(rows).map(line => ({
-            ...line,
-            userId: publicUserId(line.userId),
-            shortName: names.get(line.userId) ?? 'Unknown',
-            ip: inningsPitched(line.outs),
-            rates: pitchingRates(line)
-          }))
-        )
-        return
-      }
-      res.json(
-        battingLines(rows).map(line => ({
+        const lines = pitchingLines(rows).map(line => ({
           ...line,
           userId: publicUserId(line.userId),
           shortName: names.get(line.userId) ?? 'Unknown',
-          rates: battingRates(line)
+          ip: inningsPitched(line.outs),
+          rates: pitchingRates(line)
         }))
-      )
+        res.json(withFlags ? { lines, statFlags: rules.statFlags } : lines)
+        return
+      }
+      const mba = mbaCounts(rows)
+      const split = withFlags ? opponentSplitsByUser(rows) : new Map()
+      const lines = battingLines(rows).map(line => ({
+        ...line,
+        userId: publicUserId(line.userId),
+        shortName: names.get(line.userId) ?? 'Unknown',
+        rates: battingRates(line, rules.statFlags, mba.get(line.userId)),
+        ...(split.has(line.userId)
+          ? { byOpponentDivision: split.get(line.userId) }
+          : {})
+      }))
+      res.json(withFlags ? { lines, statFlags: rules.statFlags } : lines)
     })
   )
 
@@ -1266,7 +1291,8 @@ export function teamRoutes(
         return
       }
 
-      const rows = await statRows(db, { gameId })
+      const [gameRows, rules, teamLines] = await boxScoreStatReads(db, gameId)
+      const rows = withGameRules(gameRows, rules.byGame)
       const names = await publicNames(
         db,
         rows.map(row => ({
@@ -1331,6 +1357,7 @@ export function teamRoutes(
         rates: pitchingRates(line)
       }))
       const lines = await boxScoreOrder(db, gameId, battingLines(rows), plays)
+      const mba = mbaCounts(rows)
       // The batter a withdrawn line stands in for in this game, so an order
       // that still names him shows the line, not his name beside it. The
       // game's plays name him already.
@@ -1347,13 +1374,15 @@ export function teamRoutes(
           gumboIds: gumboIds.get(line.userId) ?? [],
           openable: opens.has(line.userId),
           shortName: names.get(line.userId) ?? 'Unknown',
-          rates: battingRates(line),
+          rates: battingRates(line, rules.statFlags, mba.get(line.userId)),
           divisionAvg: divisionAvg.get(line.userId) ?? null,
           countedDivisionId: lineDivision(line.teamId),
           standsFor: standsFor.get(line.userId) ?? null
         })),
         pitching,
-        stats: await gameStatsStatus(db, gameId)
+        stats: await gameStatsStatus(db, gameId),
+        statFlags: rules.statFlags,
+        teamLines
       })
     })
   )

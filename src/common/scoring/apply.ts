@@ -232,6 +232,26 @@ interface Recorded {
   defender?: Point
 }
 
+/** What a runner entry says of who he is charged to. */
+type RunnerChargeDetails = Pick<
+  GamePlay['runners'][number]['details'],
+  'responsiblePitcher' | 'chargedToTeam'
+>
+/**
+ * A runner entry's charge: his pitcher's, or, when he reached against the
+ * self-pitch stand-in, the fielding team's, with no pitcher at all. A runner
+ * charged to a pitcher gets no `chargedToTeam` key, so his entry is written
+ * as it was before the stand-in.
+ */
+function chargeDetails(pitcher: PlayerRef | null): RunnerChargeDetails {
+  if (pitcher?.id === SELF_PITCH_ID)
+    return { responsiblePitcher: null, chargedToTeam: true }
+  const charge: Omit<RunnerChargeDetails, 'chargedToTeam'> = {
+    responsiblePitcher: pitcher
+  }
+  return charge as RunnerChargeDetails
+}
+
 /** Writes one runner's movement onto the current play. */
 function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
   const state = ctx.state
@@ -270,7 +290,7 @@ function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
     details: {
       runner: playerRef(state, movement.playerId),
       movementReason: record.reason,
-      responsiblePitcher: charge.pitcher,
+      ...chargeDetails(charge.pitcher),
       ...run,
       rbi: scored && record.rbi === true,
       playIndex,
@@ -3696,6 +3716,14 @@ export function applyAction(
     // on: its out could end the half the game was won in.
     if (started && !wonByLastPlay(ctx.state)) takeAutomaticOuts(ctx)
     keepCharges(ctx.state, ctx.charges, mound)
+    // `keepCharges` puts the batter's charge back on his entries: one against
+    // the self-pitch stand-in is the team's.
+    for (const runner of ctx.state.liveData.plays.currentPlay?.runners ?? [])
+      if (runner.details.responsiblePitcher?.id === SELF_PITCH_ID)
+        Object.assign(
+          runner.details,
+          chargeDetails(runner.details.responsiblePitcher)
+        )
     const open = ctx.state.liveData.plays.currentPlay
     if (
       action.type === 'runnerMovement' &&

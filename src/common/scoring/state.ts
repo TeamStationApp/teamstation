@@ -439,6 +439,11 @@ const asPlayFields = asObject({
         movementReason: asString,
         /** The pitcher this runner is charged to (`earnedRuns.ts`). */
         responsiblePitcher: asOptional(asNullable(asPlayerRef)),
+        /**
+         * Charged to the fielding team rather than a pitcher: the runner
+         * reached against the self-pitch stand-in (`SELF_PITCH`).
+         */
+        chargedToTeam: asOptional(asBoolean),
         /** A run that is earned to the responsible pitcher. */
         earned: asOptional(asBoolean),
         /** A run that is unearned to the team, reconstructed over the whole half. */

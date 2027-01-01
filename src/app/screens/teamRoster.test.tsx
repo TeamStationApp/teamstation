@@ -9,6 +9,7 @@ import {
   type RosterEntry,
   type TeamStationClient
 } from '../../common/api'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { pageOfGames } from '../../test/pageOf'
 import { EXIT_MS } from '../components/stateMotion'
@@ -101,8 +102,11 @@ async function render(
     teamGamesPage: async (_id: string, query?: GamesPageQuery) =>
       pageOfGames([], query),
     roster: async () => roster,
-    teamStats: async () => [],
-    teamPitchingStats: async () => [],
+    teamStatsTable: async () => ({ lines: [], statFlags: BASEBALL_STAT_FLAGS }),
+    teamPitchingStatsTable: async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    }),
     standings: async () => []
   } as unknown as TeamStationClient
   const host = document.createElement('div')

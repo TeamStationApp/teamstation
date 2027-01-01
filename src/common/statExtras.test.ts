@@ -18,6 +18,17 @@ describe('expanded statistic details', function () {
     for (const value of [-1, 0.5, NaN, Infinity, '1'])
       expect(() => asStatCount(value)).throws()
   })
+  it('reads the counts the rules added as 0 on a row built before them', function () {
+    const { ilp, hrx, ...older } = emptyStatExtras()
+    expect([ilp, hrx]).deep.equals([0, 0])
+    expect(asStatExtras(older)).deep.include({ ilp: 0, hrx: 0 })
+    expect(asStatExtras({ ...older, ilp: 2, hrx: 1 })).deep.include({
+      ilp: 2,
+      hrx: 1
+    })
+    for (const key of ['ilp', 'hrx'])
+      expect(() => asStatExtras({ ...older, [key]: -1 }), key).throws()
+  })
   it('propagates unknown totals', function () {
     expect(addStatCount(2, 3)).equals(5)
     expect(addStatCount(null, 3)).equals(null)

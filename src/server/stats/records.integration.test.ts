@@ -4,6 +4,10 @@ import { Kysely, PostgresDialect } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
@@ -326,6 +330,158 @@ describe('team records, read from the games', function () {
       expect(
         two.map(row => row.teamId).sort((a, b) => a.localeCompare(b))
       ).deep.equals([hawks, owls].sort((a, b) => a.localeCompare(b)))
+    })
+  })
+
+  describe('official results', function () {
+    const summer = makeId('division')
+    /** Two new teams of the summer division, which play only each other. */
+    const pair = async (name: string): Promise<[string, string]> => {
+      const teams: [string, string] = [makeId('team'), makeId('team')]
+      await db!
+        .insertInto('teams')
+        .values([
+          { id: teams[0], name: `${name} Home` },
+          { id: teams[1], name: `${name} Away` }
+        ])
+        .execute()
+      return teams
+    }
+    /** A final game of the summer division with these columns. */
+    const final = async (
+      home: string,
+      away: string,
+      values: {
+        homeScore?: number | null
+        awayScore?: number | null
+        forfeiter?: string
+        official?: [number, number]
+        double?: boolean
+        rules?: GameRulesForGame | null
+        exhibition?: boolean
+      }
+    ): Promise<string> => {
+      const id = await game(
+        home,
+        away,
+        summer,
+        'final',
+        values.homeScore ?? null,
+        values.awayScore ?? null
+      )
+      await db!
+        .updateTable('games')
+        .set({
+          locked_rules:
+            values.rules == null ? null : JSON.stringify(values.rules),
+          exhibition: values.exhibition ?? false,
+          ...(values.forfeiter != null
+            ? {
+                official_result: 'forfeit',
+                forfeiting_team_id: values.forfeiter,
+                official_home_score: values.official![0],
+                official_away_score: values.official![1]
+              }
+            : values.double === true
+              ? {
+                  official_result: 'doubleForfeit',
+                  official_home_score: 0,
+                  official_away_score: 0
+                }
+              : {})
+        })
+        .where('id', '=', id)
+        .execute()
+      return id
+    }
+    const recordOf = async (
+      teamId: string,
+      options: { includeExhibitions?: boolean } = {}
+    ): Promise<unknown> => {
+      const rows = await teamRecords(db!, {
+        teamIds: [teamId],
+        divisionId: summer,
+        ...options
+      })
+      return rows.map(({ w, l, t, runsFor, runsAgainst }) => ({
+        w,
+        l,
+        t,
+        runsFor,
+        runsAgainst
+      }))[0]
+    }
+    const record = (
+      w: number,
+      l: number,
+      t: number,
+      runsFor: number,
+      runsAgainst: number
+    ): unknown => ({ w, l, t, runsFor, runsAgainst })
+
+    before(async function () {
+      await db!
+        .insertInto('divisions')
+        .values({
+          starts_on: '2026-06-01',
+          ends_on: '2026-08-31',
+          id: summer,
+          name: 'Summer',
+          year: 2026
+        })
+        .execute()
+    })
+
+    it('counts a 7–0 forfeit with no plays as a win 7–0 for the other team and a loss 0–7 for the forfeiter', async function () {
+      const [home, away] = await pair('Unplayed')
+      await final(home, away, {
+        forfeiter: away,
+        official: [7, 0],
+        rules: BASEBALL_GAME_RULES
+      })
+      expect(await recordOf(home)).deep.equals(record(1, 0, 0, 7, 0))
+      expect(await recordOf(away)).deep.equals(record(0, 1, 0, 0, 7))
+    })
+
+    it('counts the official 7–0 of a forfeit of a game the forfeiter played 9–4, not the played score', async function () {
+      const [home, away] = await pair('Played')
+      await final(home, away, {
+        homeScore: 9,
+        awayScore: 4,
+        forfeiter: home,
+        official: [0, 7],
+        rules: BASEBALL_GAME_RULES
+      })
+      expect(await recordOf(home)).deep.equals(record(0, 1, 0, 0, 7))
+      expect(await recordOf(away)).deep.equals(record(1, 0, 0, 7, 0))
+    })
+
+    it('counts a double forfeit as one loss each with no runs, and a tie still as a tie', async function () {
+      const [home, away] = await pair('Double')
+      await final(home, away, { double: true, rules: BASEBALL_GAME_RULES })
+      expect(await recordOf(home)).deep.equals(record(0, 1, 0, 0, 0))
+      expect(await recordOf(away)).deep.equals(record(0, 1, 0, 0, 0))
+
+      await final(home, away, { homeScore: 3, awayScore: 3 })
+      expect(await recordOf(home)).deep.equals(record(0, 1, 1, 3, 3))
+      expect(await recordOf(away)).deep.equals(record(0, 1, 1, 3, 3))
+    })
+
+    it('leaves out an exhibition without exhibitions, and still counts a played game with no lock', async function () {
+      const [home, away] = await pair('Exhibition')
+      await final(home, away, {
+        homeScore: 6,
+        awayScore: 2,
+        exhibition: true
+      })
+      await final(home, away, { homeScore: 1, awayScore: 2, rules: null })
+      expect(await recordOf(home)).deep.equals(record(1, 1, 0, 7, 4))
+      expect(await recordOf(home, { includeExhibitions: false })).deep.equals(
+        record(0, 1, 0, 1, 2)
+      )
+      expect(await recordOf(away, { includeExhibitions: false })).deep.equals(
+        record(1, 0, 0, 2, 1)
+      )
     })
   })
 

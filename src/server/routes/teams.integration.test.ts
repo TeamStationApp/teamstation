@@ -6,7 +6,14 @@ import type { Insertable, Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import {
+  checkGameRulesForGame,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
+import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
+import { emptyStatExtras } from '../../common/statExtras'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
@@ -17,9 +24,19 @@ import {
 } from '../../test/guardianFixture'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import {
+  addGame,
+  addPerson,
+  addTeam,
+  type Person,
+  scratchDatabase
+} from '../../test/scoreboardKit'
+import { softballGame } from '../../test/softballRules'
+import { statsDatabase } from '../../test/statsDatabase'
 import { hashToken } from '../auth/tokens'
 import type { Database } from '../db/database'
 import { makeDatabase } from '../db/database'
+import { postGamePlays } from '../events/postPlays'
 import { jsonBody } from '../jsonBody'
 import type { MediaContext } from '../media/mediaContext'
 import { withAudit } from '../middleware/withAudit'
@@ -1417,5 +1434,337 @@ describe('GET /teams for a guardian', function () {
       .where('team_id', '=', f.secondTeam)
       .execute()
     expect(await teamsOf(f.people.guardian)).deep.equals([f.teamA])
+  })
+})
+
+/**
+ * `GET /games/:gameId` serves the rules the game folds with: what it resolves
+ * to before anything is scored, and the rules it locked at its first stored
+ * play after, whatever its league sets later.
+ */
+describe('GET /games/:gameId with its rules', function () {
+  this.timeout(120000)
+  let db: Kysely<Database>, drop: () => Promise<void>
+  let server: ReturnType<express.Express['listen']> | undefined
+  let base = ''
+  let reader: Person
+  let home = ''
+  let away = ''
+  const league = makeId('league')
+
+  before(async function () {
+    ;({ db, drop } = await scratchDatabase('game_detail_rules'))
+    await db
+      .insertInto('leagues')
+      .values({
+        id: league,
+        name: 'Rules League',
+        game_rules: JSON.stringify({ set: 'ipride', homeRunLimit: 1 })
+      })
+      .execute()
+    home = await addTeam(db, 'Owls')
+    away = await addTeam(db, 'Herons')
+    await db
+      .updateTable('teams')
+      .set({ league_id: league })
+      .where('id', 'in', [home, away])
+      .execute()
+    reader = await addPerson(db, 'rules-reader', { owns: home })
+    const app = express()
+    app.use(withActor(db))
+    app.use('/api/v1', teamRoutes(db, Object.create(null) as MediaContext))
+    app.use(errorHandler)
+    server = app.listen(0, '127.0.0.1')
+    await new Promise(resolve => server?.once('listening', resolve))
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`
+  })
+
+  after(async function () {
+    server?.closeAllConnections()
+    server?.close()
+    await drop?.()
+  })
+
+  const rulesOf = async (gameId: string): Promise<GameRulesForGame> => {
+    const response = await fetch(`${base}/games/${gameId}`, {
+      headers: { authorization: `Bearer ${reader.token}` }
+    })
+    const detail = (await response.json()) as { rules?: unknown }
+    expect(response.status, JSON.stringify(detail)).equals(200)
+    return checkGameRulesForGame(detail.rules)
+  }
+
+  it('serves the resolved rules before the first play and the locked ones after', async function () {
+    const at = new Date('2026-05-01T18:00:00Z')
+    const scored = await addGame(db, {
+      homeTeamId: home,
+      awayTeamId: away,
+      startAt: at
+    })
+    const unscored = await addGame(db, {
+      homeTeamId: home,
+      awayTeamId: away,
+      startAt: at
+    })
+    const before = await rulesOf(scored)
+    expect(before).deep.equals(softballGame({ homeRunLimit: 1 }))
+    expect(
+      (
+        await db
+          .selectFrom('games')
+          .select('locked_rules')
+          .where('id', '=', scored)
+          .executeTakeFirstOrThrow()
+      ).locked_rules
+    ).equals(null)
+
+    // An outside scorer's first play locks what the game resolves to.
+    await postGamePlays(
+      db,
+      scored,
+      asPostEventsBody({
+        mode: 'replace',
+        source: { system: 'external' },
+        plays: [
+          {
+            about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+            result: { eventType: 'single', awayScore: 0, homeScore: 0 }
+          }
+        ]
+      })
+    )
+    await db
+      .updateTable('leagues')
+      .set({ game_rules: JSON.stringify({ set: 'ipride', homeRunLimit: 5 }) })
+      .where('id', '=', league)
+      .execute()
+    const locked = await rulesOf(scored)
+    expect(locked).deep.equals(before)
+    const stored = await db
+      .selectFrom('games')
+      .select('locked_rules')
+      .where('id', '=', scored)
+      .executeTakeFirstOrThrow()
+    expect(checkGameRulesForGame(stored.locked_rules)).deep.equals(locked)
+    // A game with nothing scored follows its league.
+    expect(await rulesOf(unscored)).deep.equals(
+      softballGame({ homeRunLimit: 5 })
+    )
+  })
+
+  it('carries a forfeited game’s played scores and its official result, and counts the forfeit in both records', async function () {
+    const wrens = await addTeam(db, 'Wrens')
+    const finches = await addTeam(db, 'Finches')
+    const fan = await addPerson(db, 'forfeit-reader', { owns: wrens })
+    const at = new Date('2026-05-02T18:00:00Z')
+    // Played 9–4 by the Wrens at home, then forfeited by them: 0–7.
+    const forfeited = await addGame(db, {
+      homeTeamId: wrens,
+      awayTeamId: finches,
+      startAt: at,
+      status: 'final',
+      homeScore: 9
+    })
+    await db
+      .updateTable('games')
+      .set({
+        away_score: 4,
+        official_result: 'forfeit',
+        forfeiting_team_id: wrens,
+        official_home_score: 0,
+        official_away_score: 7
+      })
+      .where('id', '=', forfeited)
+      .execute()
+    const ordinary = await addGame(db, {
+      homeTeamId: wrens,
+      awayTeamId: finches,
+      startAt: at
+    })
+    const detailOf = async (
+      gameId: string
+    ): Promise<Record<string, unknown>> => {
+      const response = await fetch(`${base}/games/${gameId}`, {
+        headers: { authorization: `Bearer ${fan.token}` }
+      })
+      const detail = (await response.json()) as Record<string, unknown>
+      expect(response.status, JSON.stringify(detail)).equals(200)
+      return detail
+    }
+    expect(await detailOf(forfeited)).deep.include({
+      status: 'final',
+      homeScore: 9,
+      awayScore: 4,
+      officialResult: {
+        kind: 'forfeit',
+        forfeitingTeamId: wrens,
+        homeScore: 0,
+        awayScore: 7
+      },
+      homeRecord: '0–1',
+      awayRecord: '1–0'
+    })
+    expect((await detailOf(ordinary)).officialResult).equals(null)
+  })
+})
+
+describe('GET /teams/:teamId/stats with and without the flags', function () {
+  this.timeout(60000)
+  const fixture = statsDatabase('teamflags')
+  let server: ReturnType<express.Express['listen']> | undefined
+  let base = ''
+  const read = async (path: string): Promise<any> => {
+    const res = await fetch(`${base}${path}`)
+    expect(res.status, path).equals(200)
+    return await res.json()
+  }
+  /** A line as answered, less the name the reader is shown. */
+  const unnamed = (line: Record<string, unknown>): Record<string, unknown> => {
+    expect(line.shortName).a('string')
+    const { shortName, ...rest } = line
+    return rest
+  }
+
+  before(async function () {
+    const { db, ids } = fixture
+    // `visibleScopes` reads who is an admin from the row, not the actor.
+    await db
+      .updateTable('users')
+      .set({ is_admin: true })
+      .where('id', '=', userIdOfGumbo(ids[2]))
+      .execute()
+    await db
+      .insertInto('game_player_stats')
+      .values([
+        {
+          id: 'gps_flags_pitcher',
+          game_id: 'gam_demo',
+          team_id: 'tem_home',
+          gumbo_id: ids[0],
+          extra: JSON.stringify({
+            ...emptyStatExtras(),
+            appeared: true,
+            gs: 1,
+            pitches: 3,
+            pitchAb: 2,
+            pitchSb: 1,
+            pitchCs: 1
+          }),
+          pitch_h: 1
+        },
+        {
+          id: 'gps_flags_batter',
+          game_id: 'gam_demo',
+          team_id: 'tem_home',
+          gumbo_id: ids[1],
+          pa: 2,
+          ab: 2,
+          h: 1,
+          extra: JSON.stringify({ ...emptyStatExtras(), roe: 1, firstPa: 4 })
+        }
+      ])
+      .execute()
+    const app = express()
+    app.use((req, _res, next) => {
+      req.actor = {
+        userId: userIdOfGumbo(ids[2]),
+        isAdmin: true,
+        scopes: []
+      }
+      next()
+    })
+    app.use(teamRoutes(db, Object.create(null) as MediaContext))
+    app.use(errorHandler)
+    server = app.listen(0)
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  })
+  after(() => server?.close())
+
+  const BATTING = (ids: number[]): Array<Record<string, unknown>> => [
+    {
+      userId: userIdOfGumbo(ids[1]),
+      teamId: 'tem_home',
+      g: 1,
+      pa: 2,
+      ab: 2,
+      h: 1,
+      singles: 0,
+      doubles: 0,
+      triples: 0,
+      hr: 0,
+      bb: 0,
+      k: 0,
+      r: 0,
+      rbi: 0,
+      hbp: 0,
+      sb: 0,
+      cs: 0,
+      sf: 0,
+      sh: 0,
+      kl: 0,
+      roe: 1,
+      fc: 0,
+      pik: 0,
+      firstPa: 4,
+      // The one the rules added, and nothing else.
+      hrx: 0,
+      rates: { avg: 0.5, slg: 0, obp: 0.5, ops: 0.5 }
+    }
+  ]
+  const PITCHING = (ids: number[]): Array<Record<string, unknown>> => [
+    {
+      userId: userIdOfGumbo(ids[0]),
+      teamId: 'tem_home',
+      g: 1,
+      outs: 0,
+      bf: 0,
+      h: 1,
+      hr: 0,
+      hbp: 0,
+      r: 0,
+      er: 0,
+      bb: 0,
+      k: 0,
+      wp: 0,
+      gs: 1,
+      pitches: 3,
+      strikes: 0,
+      kl: 0,
+      pitchAb: 2,
+      lob: 0,
+      bk: 0,
+      pik: 0,
+      cs: 1,
+      sb: 1,
+      // The one the rules added.
+      ilp: 0,
+      eraInnings: 6,
+      ip: '0.0',
+      rates: { baa: 0.5, sbPct: 0.5 }
+    }
+  ]
+
+  it('keeps the array for an installed app, each line with only the rules’ counts added', async function () {
+    const batting = await read('/teams/tem_home/stats')
+    expect(batting).an('array')
+    expect(batting.map(unnamed)).deep.equals(BATTING(fixture.ids))
+    const pitching = await read('/teams/tem_home/stats?kind=pitching')
+    expect(pitching).an('array')
+    expect(pitching.map(unnamed)).deep.equals(PITCHING(fixture.ids))
+  })
+
+  it('answers the lines and their flags with withFlags, for batting and pitching', async function () {
+    const batting = await read('/teams/tem_home/stats?withFlags=true')
+    expect(Object.keys(batting)).deep.equals(['lines', 'statFlags'])
+    expect(batting.statFlags).deep.equals(BASEBALL_STAT_FLAGS)
+    expect(batting.lines.map(unnamed)).deep.equals(BATTING(fixture.ids))
+    const pitching = await read(
+      '/teams/tem_home/stats?kind=pitching&withFlags=true'
+    )
+    expect(pitching.statFlags).deep.equals(BASEBALL_STAT_FLAGS)
+    expect(pitching.lines.map(unnamed)).deep.equals(PITCHING(fixture.ids))
+    for (const line of [...batting.lines, ...pitching.lines])
+      for (const key of ['mbaAb', 'mbaH', 'mbaRoe'])
+        expect(line).not.has.property(key)
   })
 })

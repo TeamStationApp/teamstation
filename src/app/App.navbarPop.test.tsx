@@ -16,6 +16,7 @@ import {
 import { HttpError } from '../common/errors'
 import { asGroupDetail, asPublicGroup } from '../common/publicGroups'
 import { asSeasonSummary } from '../common/seasons'
+import { BASEBALL_STAT_FLAGS } from '../common/statFlags'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { FakeSearchServer } from '../test/fakeSearchSocket'
@@ -170,8 +171,14 @@ describe('a navbar press clears that tab', () => {
         avatarUrl: null
       })
     ]
-    proto.teamStats = async () => []
-    proto.teamPitchingStats = async () => []
+    proto.teamStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
+    proto.teamPitchingStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
     proto.standings = async () => []
     proto.divisionTeams = async () => [team]
     proto.player = async () =>

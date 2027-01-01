@@ -273,6 +273,7 @@ describe("Tess's system prompt", function () {
     // person's Confirm.
     expect(index).includes('/forfeit: ')
     expect(rules).includes('`officialResult`')
+    expect(rules).includes('`statFlags`')
     // Every set and setting there is, by name.
     for (const key of [...RULE_SETS, ...SETTING_KEYS])
       expect(rules).includes(`\`${key}\``)

@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
+import { replayBoxScore } from '../replay/replayBoxScore'
 import type { GameScoreboard } from '../scoreboard'
 import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
@@ -160,6 +163,51 @@ describe('what a scored game puts on its scoreboard', function () {
       batterNumHits: 0,
       batterAtBats: 0
     })
+  })
+
+  it('charges a pinch hitter’s strikeout as the box score does, by the strikes he came in with', function () {
+    // The pinch hitter, 19, comes in for Away 1 and strikes out: his own
+    // strikeout from one strike, and Away 1's from two.
+    for (const [strikes, his] of [
+      [1, 1],
+      [2, 0]
+    ]) {
+      const strike = { type: 'pitch', call: 'C' } as const
+      let state = drive(
+        freshGame('g4', TEAMS, setup, undefined, BASEBALL_GAME_RULES),
+        {
+          type: 'lineup',
+          kind: 'addPlayer',
+          player: 19,
+          side: 'away',
+          name: 'Bench'
+        },
+        ...Array.from({ length: strikes }, () => strike),
+        {
+          type: 'lineup',
+          kind: 'substitute',
+          side: 'away',
+          player: 19,
+          replaces: 1
+        },
+        ...Array.from({ length: 3 - strikes }, () => strike)
+      )
+      state = finish(state)
+      for (
+        let i = 0;
+        i < 40 && state.liveData.linescore.offense.batter?.id !== 19;
+        i++
+      )
+        state = punchOut(state)
+      expect(state.liveData.linescore.offense.batter?.id).equals(19)
+      expect(scoreboardOfGame(state), String(strikes)).includes({
+        batterNumHits: 0,
+        batterAtBats: his
+      })
+      const box = replayBoxScore(state).away.batting
+      expect(box.find(each => each.id === 19)?.ab ?? 0).equals(his)
+      expect(box.find(each => each.id === 1)?.k ?? 0).equals(1 - his)
+    }
   })
 })
 

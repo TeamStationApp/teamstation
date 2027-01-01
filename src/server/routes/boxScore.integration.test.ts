@@ -6,12 +6,15 @@ import { Client, Pool } from 'pg'
 
 import { asBoxScore } from '../../common/api'
 import { makeId } from '../../common/ids'
+import { emptyStatExtras } from '../../common/statExtras'
+import { BASEBALL_STAT_FLAGS, statFlagsOf } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { asUserId, mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { softballGame } from '../../test/softballRules'
 import type { Database } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
 import type { MediaContext } from '../media/mediaContext'
@@ -535,5 +538,89 @@ describe('GET /games/:gameId/box-score stats', function () {
         .where('id', '=', 'grq_box_merged')
         .execute()
     }
+  })
+
+  describe('by the game’s rules', function () {
+    const IPRIDE = softballGame({ homeRunLimit: 1 })
+    const raw = async (): Promise<any> => {
+      const res = await fetch(`${base}/games/${gameId}/box-score`, {
+        headers: { 'x-test-actor': String(viewer) }
+      })
+      expect(res.status).equals(200)
+      return await res.json()
+    }
+
+    after(async function () {
+      await db
+        ?.updateTable('game_player_stats')
+        .set({ extra: null })
+        .where('game_id', '=', gameId)
+        .execute()
+      await db
+        ?.updateTable('games')
+        .set({ locked_rules: null, locked_at: null })
+        .where('id', '=', gameId)
+        .execute()
+      await db
+        ?.deleteFrom('game_team_stats')
+        .where('game_id', '=', gameId)
+        .execute()
+    })
+
+    it('answers Baseball’s flags and no Team lines for a Baseball game, its lines without MBA’s counts', async function () {
+      await setState('built', null, new Date())
+      const body = await raw()
+      expect(body.statFlags).deep.equals(BASEBALL_STAT_FLAGS)
+      expect(body.teamLines).deep.equals([])
+      for (const line of [...body.batting, ...body.pitching])
+        for (const key of ['mbaAb', 'mbaH', 'mbaRoe'])
+          expect(line).not.has.property(key)
+      for (const line of body.batting) {
+        expect(line).to.include({ hrx: 0 })
+        expect(line.rates).not.has.property('mba')
+      }
+    })
+
+    it('answers an iPride game’s flags, and its Team lines as stored', async function () {
+      await db!
+        .updateTable('games')
+        .set({
+          locked_rules: JSON.stringify(IPRIDE),
+          locked_at: new Date()
+        })
+        .where('id', '=', gameId)
+        .execute()
+      await db!
+        .insertInto('game_team_stats')
+        .values({
+          game_id: gameId,
+          team_id: home,
+          pitch_r: 2,
+          pitch_er: 1,
+          extra: JSON.stringify({ autoOuts: 0 }),
+          computed_at: new Date()
+        })
+        .execute()
+      // MBA counts the times a batter reached on an error, once each here.
+      const extra = JSON.stringify({ ...emptyStatExtras(), roe: 1 })
+      await db!
+        .updateTable('game_player_stats')
+        .set({ extra })
+        .where('game_id', '=', gameId)
+        .execute()
+      const { batting } = await raw()
+      const batters = batting.filter((line: { ab: number }) => line.ab > 0)
+      expect(batters).not.deep.equals([])
+      for (const line of batters)
+        expect(line.rates.mba).closeTo((line.h + 1) / line.ab, 0.0006)
+      const box = await ask()
+      expect(box.statFlags).deep.equals(
+        statFlagsOf(IPRIDE.rules, IPRIDE.homeRunLimit)
+      )
+      expect(box.statFlags?.illegalPitch).equals(true)
+      expect(box.teamLines).deep.equals([
+        { teamId: home, r: 2, er: 1, autoOuts: 0 }
+      ])
+    })
   })
 })

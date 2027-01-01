@@ -507,6 +507,9 @@ interface ImportedEvent {
   offense?: { first?: unknown; second?: unknown; third?: unknown }
 }
 
+/** What `finishedPlateLine` reads of a play's `source`. */
+type PlateSource = Parameters<typeof finishedPlateLine>[0]['source']
+
 /** Adds one finished play to the running hits and at-bats. */
 function noteFinishedPlay(
   lines: Map<number, { hits: number; atBats: number }>,
@@ -515,8 +518,7 @@ function noteFinishedPlay(
   const eventType = play.result?.eventType
   const batterId = play.matchup?.batter?.id
   if (typeof eventType !== 'string' || typeof batterId !== 'number') return
-  const source = (play as { source?: { teamstation?: { outcome?: string } } })
-    .source
+  const source = (play as { source?: PlateSource }).source
   const playEvents = (play as { playEvents?: GamePlay['playEvents'] })
     .playEvents
   const tallied = finishedPlateLine({
@@ -557,6 +559,9 @@ function eventsOf(play: unknown): ImportedEvent[] {
  * turns to that half with nobody on, its first batter and the pitcher that
  * side last had. The game's last play keeps its own half, and a play in no
  * inning, such as a score correction, moves only the score.
+ *
+ * A batter's hits and at-bats charge a pinch hitter's strikeout as the box
+ * score does: to whoever was up with two strikes.
  */
 export function importedBoards(
   plays: Array<{

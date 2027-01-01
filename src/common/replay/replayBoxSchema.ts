@@ -10,6 +10,7 @@ import {
 } from 'cleaners'
 
 import { asLiteral } from '../asLiteral'
+import { asStatFlags } from '../statFlags'
 
 const asNullable = <T>(cleaner: Cleaner<T>): Cleaner<T | null> =>
   asEither(asLiteral(null), cleaner)
@@ -58,5 +59,7 @@ export const asReplayBoxScore = asObject({
       inning: asNumber,
       half: asEither(asLiteral('top'), asLiteral('bottom'))
     })
-  )
+  ),
+  // An older server's box has none: Baseball's columns.
+  statFlags: asStatFlags
 })

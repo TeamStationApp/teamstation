@@ -2,6 +2,12 @@ import { type Kysely, type RawBuilder, sql, type SqlBool } from 'kysely'
 
 import { asStatExtras } from '../../common/statExtras'
 import {
+  BASEBALL_STAT_FLAGS,
+  type StatFlags,
+  statFlagsOf,
+  unionStatFlags
+} from '../../common/statFlags'
+import {
   crossDivisionScope,
   visibleGamesWhere,
   type VisibleScopes
@@ -18,7 +24,7 @@ import {
   statDivisionJoin,
   statDivisionOn
 } from '../seasons/crossDivision'
-import { DEFAULT_ERA_INNINGS, type StatRow } from '../stats'
+import { DEFAULT_ERA_INNINGS, type GameStatRule, type StatRow } from '../stats'
 
 /**
  * The stored stat lines, for whatever a screen is asking about.
@@ -55,6 +61,8 @@ export interface StatRowFilter {
    * with `divisionId`, which filters by them.
    */
   noCountedDivision?: boolean
+  /** Games against a team of this division, as the game was locked. */
+  opponentDivisionId?: string
 }
 
 /** What a player's page narrows its figures and highlights to. */
@@ -63,6 +71,7 @@ export interface PlayerFilter {
   teamId?: string
   /** The calendar year the game was played in. */
   year?: number
+  opponentDivisionId?: string
 }
 
 /**
@@ -71,7 +80,7 @@ export interface PlayerFilter {
  * year that is not four digits, is not a filter.
  */
 export function playerFilterOf(query: Record<string, unknown>): PlayerFilter {
-  const { divisionId, teamId, year } = query
+  const { divisionId, teamId, year, opponentDivisionId } = query
   return {
     ...(typeof divisionId === 'string' && divisionId !== ''
       ? { divisionId }
@@ -79,6 +88,9 @@ export function playerFilterOf(query: Record<string, unknown>): PlayerFilter {
     ...(typeof teamId === 'string' && teamId !== '' ? { teamId } : {}),
     ...(typeof year === 'string' && /^\d{4}$/.test(year)
       ? { year: Number(year) }
+      : {}),
+    ...(typeof opponentDivisionId === 'string' && opponentDivisionId !== ''
+      ? { opponentDivisionId }
       : {})
   }
 }
@@ -105,7 +117,16 @@ export interface StatRowWithGame extends StatRow {
   displayName: string
   /** The game's id for the person whose line it is. */
   gumboId: number
+  opponentDivisionId: string | null
+  opponentDivisionName: string | null
 }
+
+/** The other side's division as the game was locked. */
+const opponentDivisionId = sql<string | null>`case
+  when game_player_stats.team_id = games.home_team_id
+    then games.away_division_id
+  else games.home_division_id
+end`
 
 export async function statRows(
   db: Kysely<Database>,
@@ -176,6 +197,9 @@ export async function statRows(
       'games.cross_division_id'
     )
     .leftJoin('teams', 'teams.id', 'game_player_stats.team_id')
+    .leftJoin('divisions as opponent_divisions', join =>
+      join.on('opponent_divisions.id', '=', opponentDivisionId)
+    )
     .select([
       'game_player_stats.extra as extra',
       'game_player_stats.game_id as gameId',
@@ -220,7 +244,9 @@ export async function statRows(
       'users.display_name as displayName',
       sql<number>`coalesce(divisions.era_innings, leagues.era_innings, ${DEFAULT_ERA_INNINGS})`.as(
         'eraInnings'
-      )
+      ),
+      opponentDivisionId.as('opponentDivisionId'),
+      'opponent_divisions.name as opponentDivisionName'
     ])
 
   if (filter.visibleGames != null) {
@@ -262,6 +288,9 @@ export async function statRows(
     query = query
       .where('games.start_at', '>=', new Date(Date.UTC(filter.year, 0, 1)))
       .where('games.start_at', '<', new Date(Date.UTC(filter.year + 1, 0, 1)))
+  }
+  if (filter.opponentDivisionId != null) {
+    query = query.where(opponentDivisionId, '=', filter.opponentDivisionId)
   }
   if (filter.playedBy != null) {
     query = query.where('games.start_at', '<=', filter.playedBy)
@@ -369,4 +398,114 @@ export async function statRows(
       }
     ]
   })
+}
+
+/** What `gameStatRules` reads about the games a stats answer covers. */
+export interface GameStatRules {
+  byGame: Map<string, GameStatRule>
+  /** The union over every game asked about. */
+  statFlags: StatFlags
+  /** The union over the rule sets that hold one of `ids`; Baseball's for none. */
+  flagsOf: (ids: Iterable<string>) => StatFlags
+}
+
+/**
+ * The locked rules a stats answer needs, for its games: which are softball,
+ * and the stat flags. One query on the games' key, whatever the count; the
+ * flags are read once per distinct rule set, never once a game or a row. A
+ * game never locked reads as Baseball.
+ */
+export async function gameStatRules(
+  db: Kysely<Database>,
+  gameIds: Iterable<string>
+): Promise<GameStatRules> {
+  const ids = [...new Set(gameIds)]
+  if (ids.length === 0)
+    return {
+      byGame: new Map(),
+      statFlags: { ...BASEBALL_STAT_FLAGS },
+      flagsOf: () => ({ ...BASEBALL_STAT_FLAGS })
+    }
+  const sets = await db
+    .selectFrom('games')
+    .select([
+      sql`games.locked_rules->'rules'`.as('rules'),
+      sql`games.locked_rules->'homeRunLimit'`.as('limits'),
+      sql<string[]>`array_agg(games.id)`.as('gameIds')
+    ])
+    .where('id', '=', anyOf(ids))
+    .groupBy(sql`1, 2`)
+    .execute()
+  const flagged = sets.map(set => ({
+    flags:
+      set.rules == null
+        ? { ...BASEBALL_STAT_FLAGS }
+        : statFlagsOf(set.rules, set.limits ?? undefined),
+    gameIds: set.gameIds
+  }))
+  const byGame = new Map<string, GameStatRule>(
+    flagged.flatMap(({ flags, gameIds: held }) =>
+      held.map(id => [id, { softball: flags.mba }] as const)
+    )
+  )
+  return {
+    byGame,
+    statFlags: unionStatFlags(flagged.map(set => set.flags)),
+    flagsOf: (asked: Iterable<string>) => {
+      const wanted = new Set(asked)
+      return unionStatFlags(
+        flagged
+          .filter(set => set.gameIds.some(id => wanted.has(id)))
+          .map(set => set.flags)
+      )
+    }
+  }
+}
+
+/** A game's Team lines, as the stats builder stored them. */
+export interface TeamStatRow {
+  teamId: string
+  r: number
+  er: number
+  autoOuts: number
+}
+
+export async function teamStatRows(
+  db: Kysely<Database>,
+  gameId: string
+): Promise<TeamStatRow[]> {
+  const rows = await db
+    .selectFrom('game_team_stats')
+    .select(['team_id', 'pitch_r', 'pitch_er', 'extra'])
+    .where('game_id', '=', gameId)
+    .orderBy('team_id')
+    .execute()
+  return rows.map(row => {
+    const extra = row.extra as { autoOuts?: unknown } | null
+    const autoOuts = extra?.autoOuts
+    return {
+      teamId: row.team_id,
+      r: row.pitch_r,
+      er: row.pitch_er,
+      autoOuts:
+        typeof autoOuts === 'number' && Number.isSafeInteger(autoOuts)
+          ? autoOuts
+          : 0
+    }
+  })
+}
+
+/**
+ * What a game's box score reads of its stats, all at once, since none waits
+ * on another: its stat rows, its rules and its Team lines.
+ */
+export async function boxScoreStatReads(
+  db: Kysely<Database>,
+  gameId: string
+): Promise<[StatRowWithGame[], GameStatRules, TeamStatRow[]]> {
+  return await Promise.all([
+    statRows(db, { gameId }),
+    gameStatRules(db, [gameId]),
+    teamStatRows(db, gameId)
+  ])
 }
