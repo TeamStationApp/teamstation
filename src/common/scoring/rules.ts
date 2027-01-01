@@ -1,4 +1,9 @@
-import { fieldersOf, freeFoulOf, STRIKES_FOR_OUT } from '../gameRules/play'
+import {
+  fieldersOf,
+  freeFoulOf,
+  startCountOf,
+  STRIKES_FOR_OUT
+} from '../gameRules/play'
 import { type GameRules, isSoftball } from '../gameRules/types'
 import type {
   PitchCall,
@@ -6,6 +11,7 @@ import type {
   ScoringAction,
   Trajectory
 } from './actions'
+import { SETUP_CODES } from './gameLength'
 import { type GameRulesForGame, rulesOf } from './gameRules'
 import {
   addPlayer,
@@ -15,6 +21,7 @@ import {
   battingSide,
   begun,
   canSwitchBatter,
+  emptySpotWaits,
   fieldingSide,
   freshGame,
   newSetup,
@@ -53,6 +60,7 @@ export {
   battersOf,
   battingSide,
   canSwitchBatter,
+  emptySpotWaits,
   fieldingSide,
   freshGame,
   homeRunKind,
@@ -548,13 +556,18 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
   const line = state.liveData.linescore
   if (state.final) return 'The game is over'
   if (state.pending != null) return 'Finish the current play first'
-  if (!line.isTopInning) return 'Available only at the start of a top inning'
+  const { rules } = rulesOf(state)
+  const softball = isSoftball(rules)
+  if (!softball && !line.isTopInning)
+    return 'Available only at the start of a top inning'
   const { currentPlay, allPlays } = state.liveData.plays
+  const start = startCountOf(rules)
   if (
-    line.balls !== 0 ||
-    line.strikes !== 0 ||
+    line.balls !== start.balls ||
+    line.strikes !== start.strikes ||
     allPlays.some(
       play =>
+        play.result.eventType !== 'ts_automatic_out' &&
         play.about.inning === line.currentInning &&
         play.about.halfInning === (line.isTopInning ? 'top' : 'bottom')
     ) ||
@@ -563,9 +576,10 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
         currentPlay.playEvents.some(
           event =>
             event.isSubstitution !== true &&
-            !['placed_runner', 'runner_placed', 'ts_batting_order'].includes(
-              event.details.code
-            )
+            // Baseball's inning has started once a pinch runner is in.
+            (!SETUP_CODES.has(event.details.code) ||
+              (!softball && event.details.code === 'ts_courtesy_runner')) &&
+            event.details.code !== 'runner_placed'
         )))
   )
     return 'Available only before the inning starts'

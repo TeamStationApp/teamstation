@@ -1,5 +1,6 @@
 import { shortName } from '../../common/scoring/actions'
 import { moreEligibility as gameEligibility } from '../../common/scoring/rules'
+import { withAutomaticOutsTaken } from '../../common/scoring/session'
 import { moreEvents } from './scoringContract'
 import { accepted, act, settleRunners } from './scoringFlow'
 import { checkpointsFor, draftAt } from './scoringMachine'
@@ -75,7 +76,8 @@ export function moreReducer(
       ? `Place ${runner == null ? `Player ${playerId}` : (runner.fullName ?? shortName(runner))} on ${bases[base! - 1]}`
       : action
   return accepted(state, label, next => {
-    const batter = next.session.liveData.plays.currentPlay!.matchup.batter.id
+    const batter = withAutomaticOutsTaken(next.session).liveData.plays
+      .currentPlay!.matchup.batter.id
     if (action === 'Place a Runner (Tiebreaker)') {
       act(next, {
         type: 'gameFlow',

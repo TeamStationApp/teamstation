@@ -8,7 +8,7 @@ import type {
 } from '../../common/scoring/actions'
 import { overrideOf } from '../../common/scoring/rules'
 import { applyAction } from '../../common/scoring/session'
-import { setupOf } from '../../common/scoring/state'
+import { copyState, setupOf } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
@@ -30,6 +30,15 @@ import { playerRef } from './scoringSelectors'
 import type { ScoringState } from './scoringTypes'
 
 describe('setup history descriptions', () => {
+  it('says a batter left with nobody in the spot', () => {
+    const before = scoringSession(gameFixture)
+    const action = { type: 'lineup', kind: 'vacate', player: 3 } as const
+    const after = copyState(before)
+    after.liveData.boxscore.teams.away.battingOrder[2] = -1
+    expect(describePlay(before, [action], after)?.primary).match(
+      /^Player 3.* out of the lineup, the spot left empty$/
+    )
+  })
   it('identifies the runner and base, and distinguishes outs-only changes from other corrections', () => {
     const before = scoringSession(gameFixture)
     const placed = applyAction(before, {

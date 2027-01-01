@@ -1391,6 +1391,13 @@ export const enUs = {
   scoring_control_undo: 'UNDO',
   scoring_in_play: 'IN PLAY',
   scoring_out_zone: 'OUT ZONE',
+  scoring_empty_spot: 'Empty — automatic out',
+  scoring_empty_spot_remove: 'Remove empty spot %s',
+  scoring_left_no_substitute: '%s left the game with no substitute',
+  scoring_lineup_short_one:
+    '%1$s in lineup. The empty spot is an automatic out.',
+  scoring_lineup_short:
+    '%1$s in lineup. The %2$s empty spots are automatic outs.',
   scoring_no_plays: 'No plays yet',
   scoring_history_hint: 'Your last action appears here',
   scoring_undo_hint: 'Undo last action',

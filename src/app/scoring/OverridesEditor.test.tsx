@@ -482,3 +482,18 @@ describe('override settings motion', function () {
     }
   })
 })
+
+describe('the batter list of a short lineup', () => {
+  it('draws an empty spot in its place, with nothing to tap', async () => {
+    const state = stateOf()
+    state.session.liveData.boxscore.teams.away.battingOrder[2] = -1
+    await mount(state)
+    await tap('Batter')
+    expect(document.body.textContent).includes('3. Empty — automatic out')
+    expect(
+      [...document.querySelectorAll('[role="button"]')].filter(each =>
+        (each.textContent ?? '').includes('Empty — automatic out')
+      )
+    ).length(0)
+  })
+})

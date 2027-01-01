@@ -126,6 +126,16 @@ describe('the plays stream', function () {
     expect(lines(stream(plays))[0].atBatIndex).equals(1)
   })
 
+  it('says an empty spot’s automatic out with nobody as its batter', function () {
+    const plays = copy(final.plays)
+    plays[0].result.eventType = 'ts_automatic_out'
+    plays[0].matchup = {}
+    const line = lineAt(stream(plays), 0)
+    expect(line.sentence).equals('Empty spot — automatic out.')
+    // Bold, as every finished play's headline.
+    expect(line.lead).equals(line.sentence)
+  })
+
   it('says each play from the side at bat: the batter, then each runner', function () {
     const halves = stream(final.plays)
     expect(lineAt(halves, 2).sentence).equals(

@@ -22,8 +22,10 @@ import {
   ALL_POSITIONS,
   asSessionId,
   copyState,
+  EMPTY_SPOT,
   type GamePlayer,
   type GameState,
+  isEmptySpot,
   type Position,
   positionsFor,
   type Side,
@@ -430,7 +432,17 @@ const APPLY: {
   setLineup(staging, command) {
     const order = [...new Set(command.order.map(id => member(staging, id)))]
     if (order.length === 0) refuse('Name the batters in order')
-    staging.state.liveData.boxscore.teams[staging.side].battingOrder = order
+    const team = staging.state.liveData.boxscore.teams[staging.side]
+    // The spots nobody was named for stay empty where they stand; more
+    // batters than before fill the first of them.
+    const empty = team.battingOrder.flatMap((id, index) =>
+      isEmptySpot(id) ? [index] : []
+    )
+    const left = Math.max(0, team.battingOrder.length - order.length)
+    const spots = [...order]
+    for (const index of empty.slice(Math.max(0, empty.length - left)))
+      spots.splice(Math.min(index, spots.length), 0, EMPTY_SPOT)
+    team.battingOrder = spots
     staging.lines.push(
       `Lineup: ${order.map(id => nameOf(staging.state, id)).join(', ')}`
     )
@@ -448,13 +460,42 @@ const APPLY: {
     // as 3, 4 and 5" puts them there whatever places they held; then each
     // takes his place in turn from the top, and a place past the end, or
     // `end`, is the end.
-    const order = team.battingOrder.filter(id => !places.has(id))
+    let order = team.battingOrder.filter(id => !places.has(id))
     const numbered = [...places].filter(
       (place): place is [number, number] => place[1] !== 'end'
     )
-    for (const [player, slot] of numbered.sort((a, b) => a[1] - b[1]))
+    // A newcomer takes the empty spot he is put in, the first one at the end,
+    // or one of them for a place between batters; anyone else moves in
+    // between. The spots taken go first, all of them, so everybody bats at the
+    // number said.
+    const isNew = (player: number): boolean =>
+      !team.battingOrder.includes(player)
+    const fills = (player: number, index: number): boolean =>
+      isNew(player) && isEmptySpot(order[index])
+    numbered.sort((a, b) => a[1] - b[1])
+    const spots = order.map((id, at) => ({ id, at }))
+    const taken = new Set<number>()
+    for (const [player, slot] of numbered) {
+      const index = Math.min(slot - 1, spots.length)
+      if (isNew(player)) {
+        const next = spots.findIndex(
+          ({ id }, at) => at >= index && isEmptySpot(id)
+        )
+        const spot =
+          next >= 0 ? next : spots.findLastIndex(({ id }) => isEmptySpot(id))
+        if (spot >= 0) taken.add(spots.splice(spot, 1)[0].at)
+      }
+      spots.splice(index, 0, { id: player, at: -1 })
+    }
+    order = order.filter((_, at) => !taken.has(at))
+    for (const [player, slot] of numbered)
       order.splice(Math.min(slot - 1, order.length), 0, player)
-    for (const [player, slot] of places) if (slot === 'end') order.push(player)
+    for (const [player, slot] of places) {
+      if (slot !== 'end') continue
+      const empty = order.findIndex(isEmptySpot)
+      if (empty >= 0 && fills(player, empty)) order[empty] = player
+      else order.push(player)
+    }
     team.battingOrder = order
     for (const player of places.keys())
       staging.lines.push(
@@ -500,7 +541,7 @@ const APPLY: {
       state.liveData.linescore.offense.batter?.id ??
       team.battingOrder[team.battingIndex]
     const slot = due == null ? -1 : team.battingOrder.indexOf(due)
-    if (slot < 0) refuse('Nobody is due up')
+    if (slot < 0 || isEmptySpot(due)) refuse('Nobody is due up')
     team.battingOrder[slot] = player
     staging.nextBatter = player
     staging.lines.push(

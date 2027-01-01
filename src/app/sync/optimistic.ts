@@ -7,7 +7,7 @@ import {
   sameScoringMutation,
   type ScoringMutation
 } from '../../common/scoring/scoringMutation'
-import { POSITIONS } from '../../common/scoring/state'
+import { EMPTY_SPOT, POSITIONS } from '../../common/scoring/state'
 import { namesIn, withNames } from '../../common/scoring/storedNames'
 import { userIdOfGumbo } from '../../common/userId'
 
@@ -635,7 +635,9 @@ export function withServerIds(
         raw.every(item => typeof item === 'number') &&
         raw.some(item => landed.has(item))
       )
-        return [...new Set(mapped)]
+        return mapped.filter(
+          (item, at) => item === EMPTY_SPOT || mapped.indexOf(item) === at
+        )
       return mapped
     }
     if (raw == null || typeof raw !== 'object') return raw

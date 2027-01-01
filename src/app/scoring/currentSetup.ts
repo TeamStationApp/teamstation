@@ -132,7 +132,8 @@ export function lineupCountMessage(count: number): string {
     'five',
     'six',
     'seven',
-    'eight'
+    'eight',
+    'nine'
   ]
   return count === 0
     ? 'No players in lineup'

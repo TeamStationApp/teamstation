@@ -4481,6 +4481,10 @@ export function leadRunnersFirst(
   return ordered
 }
 
+/** Words that say an empty spot's automatic out and nothing else. */
+const ONLY_AUTOMATIC_OUT =
+  /^(?=.*\b(?:auto|automatic|empty)\b)(?:[\s.,;:!–—-]|\b(?:a|an|and|another|are|auto|automatic|away|because|empty|fifth|first|for|fourth|he['’]?s|in|is|it['’]?s|lineup|ninth|no one|nobody|now|of|one|order|outs?|second|seventh|sixth|eighth|slot|so|spot|takes?|tenth|that['’]?s|the|then|there|there['’]?s|third|three|to|two|up|was|with)\b)*$/i
+
 /** Only words unambiguously belonging to the play being completed. */
 function completionWords(
   initial: GameState,
@@ -4488,11 +4492,15 @@ function completionWords(
   sentence: readonly ScoringAction[],
   transcript: string
 ): string {
-  const index =
-    current.liveData.plays.allPlays.length -
-    initial.liveData.plays.allPlays.length
+  // An empty spot's out between two batters is nobody's words.
+  const batted = (state: GameState): number =>
+    state.liveData.plays.allPlays.filter(
+      play => play.result.eventType !== 'ts_automatic_out'
+    ).length
+  const index = batted(current) - batted(initial)
   const parts = transcript.split(/\b(?:next|following)\s+(?:batter|hitter)\b/i)
-  if (parts.length > 1) return parts[index] ?? ''
+  if (parts.length > 1)
+    return parts.filter(part => !ONLY_AUTOMATIC_OUT.test(part))[index] ?? ''
   // Without a clear spoken boundary, keep canonical fielders and normal
   // base coverage rather than borrowing a receiver from another batter.
   return index > 0 ||

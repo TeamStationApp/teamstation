@@ -9,6 +9,7 @@ import { trajectoryOf } from '../scoring/rules'
 import {
   copyGame,
   type FielderRef,
+  type GamePlay,
   type GameState,
   type Side
 } from '../scoring/state'
@@ -151,6 +152,23 @@ function eventTypeOf(
 interface Said {
   parts: string[]
   excited: boolean
+}
+
+/**
+ * The latest play `batter` batted in, in the game after the step: the
+ * current play, or the last one filed when the step closed it. Read from
+ * the end, so a long game is not walked.
+ */
+function batterPlay(
+  after: GameState,
+  batter: number | undefined
+): GamePlay | undefined {
+  if (batter == null) return undefined
+  const { currentPlay, allPlays } = after.liveData.plays
+  if (currentPlay?.matchup.batter.id === batter) return currentPlay
+  for (let i = allPlays.length - 1; i >= 0; i--)
+    if (allPlays[i].matchup.batter.id === batter) return allPlays[i]
+  return undefined
 }
 
 function pitchSentence(
@@ -406,6 +424,13 @@ function positionName(position: string | undefined): string {
   return position == null ? 'a new position' : (field[position] ?? position)
 }
 
+function automaticOutSentence(play: GamePlay): string {
+  const { outs } = play.count
+  const said = 'An empty spot in the order is an automatic out.'
+  // The third out is said as the half ends.
+  return outs >= 3 ? said : `${said} ${outs === 1 ? 'One out' : 'Two outs'}.`
+}
+
 function halfSentence(
   transition: Extract<Transition, { type: 'halfEnded' }>,
   after: GameState
@@ -477,6 +502,30 @@ export function narrateStep(
   const delivery = step.actions.find(
     action => action.type === 'pitch' || action.type === 'ballInPlay'
   )
+  // The outs of empty spots are filed before the pitch to the batter after
+  // them, or once the play before them is done.
+  const played = after.liveData.plays.allPlays.slice(
+    before.liveData.plays.allPlays.length
+  )
+  const half = before.liveData.linescore
+  const ownPlay = (): GamePlay | undefined => batterPlay(after, batterId)
+  // Those before the play of the batter the step is about came up first.
+  const own =
+    delivery == null && played.at(0)?.result.eventType !== 'ts_automatic_out'
+      ? -1
+      : (ownPlay()?.about.atBatIndex ?? Infinity)
+  const automaticIn = (same: boolean, when?: 'before' | 'after'): string[] =>
+    played
+      .filter(
+        ({ about, result }) =>
+          result.eventType === 'ts_automatic_out' &&
+          (when == null || (when === 'before') === about.atBatIndex < own) &&
+          same ===
+            (about.inning === half.currentInning &&
+              about.halfInning === (half.isTopInning ? 'top' : 'bottom'))
+      )
+      .map(automaticOutSentence)
+  said.parts.push(...automaticIn(true, 'before'))
   if (delivery?.type === 'pitch' && firstPitch)
     said.parts.push(`${batter} steps in.`)
   if (delivery?.type === 'pitch') {
@@ -526,9 +575,11 @@ export function narrateStep(
     said.excited = true
     said.parts.push(teamSaying(after))
   }
+  said.parts.push(...automaticIn(true, 'after'))
   for (const transition of transitions)
     if (transition.type === 'halfEnded' && !after.final)
       said.parts.push(halfSentence(transition, after))
+  said.parts.push(...automaticIn(false))
   if (
     transitions.some(t => t.type === 'gameEnded') ||
     (after.final && !before.final)
