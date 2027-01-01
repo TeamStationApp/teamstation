@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  type LayoutChangeEvent,
   Platform,
   Pressable,
   ScrollView,
   useWindowDimensions,
-  type View
+  View
 } from 'react-native'
 import Animated, {
   useAnimatedReaction,
@@ -60,6 +61,8 @@ export function trayItems(
 
 /** Longer than a phone takes to scroll to the end. */
 const SCROLLED_MS = 600
+/** Longer than a tile takes to fade, and those after it to slide over. */
+const MOVED_MS = 300
 
 /**
  * Where an overflowing tray is scrolled to. A tile that comes brings the end
@@ -75,6 +78,10 @@ function useTrayScroll(tray: {
   gap: number
 }): {
   props: React.ComponentProps<typeof ScrollView>
+  /** For the view that is as wide as there is room. */
+  handleRoom: (event: LayoutChangeEvent) => void
+  /** How wide the tiles are, those on their way out included. */
+  filled: number
   /** The least its content is wide. */
   held: number | undefined
   /** For the view around its tiles. */
@@ -88,13 +95,25 @@ function useTrayScroll(tray: {
   const width = Math.max(0, count * (side + gap) - gap)
   const [drawn, setDrawn] = useState({ keys, width })
   const [held, setHeld] = useState<number>()
+  const [was, setWas] = useState(0)
   // Reads where it is scrolled to in the render that would cut it short.
   if (drawn.keys !== keys || drawn.width !== width) {
     setDrawn({ keys, width })
     const { offset, room } = at.current
     const short = room > 0 && offset + room > width + 0.5
     setHeld(short && width < drawn.width ? offset + room : undefined)
+    setWas(drawn.width)
   }
+  const wider = was > width
+  useEffect(() => {
+    if (!wider) return
+    const timer = setTimeout(() => {
+      setWas(0)
+    }, MOVED_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [wider, was])
   const ease = useEasedScroll(list, at)
   const seen = useSharedValue(1)
   const style = useAnimatedStyle(() => ({ opacity: seen.value }))
@@ -144,12 +163,13 @@ function useTrayScroll(tray: {
   }, [held])
   return {
     held,
+    filled: Math.max(width, was),
     style,
+    handleRoom: event => {
+      at.current.room = event.nativeEvent.layout.width
+    },
     props: {
       ref: list,
-      onLayout: event => {
-        at.current.room = event.nativeEvent.layout.width
-      },
       onContentSizeChange: () => {
         if (!ends.current) return
         ends.current = false
@@ -260,7 +280,7 @@ export function AttachmentTray(props: AttachmentTrayProps): React.ReactElement {
     stood.current = items.length > 0
   })
   const { onScroll } = scroll.props
-  return (
+  const list = (
     <ScrollView
       {...scroll.props}
       onScroll={event => {
@@ -270,6 +290,11 @@ export function AttachmentTray(props: AttachmentTrayProps): React.ReactElement {
       testID="chat-attachment-tray"
       // Beside its tiles, a message under it can be pressed.
       pointerEvents={Platform.OS === 'web' ? 'box-none' : undefined}
+      // Android's list takes each touch within it: there it is no wider than
+      // its tiles.
+      style={
+        Platform.OS === 'android' && [styles.filled, { width: scroll.filled }]
+      }
       horizontal
       showsHorizontalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
@@ -342,6 +367,15 @@ export function AttachmentTray(props: AttachmentTrayProps): React.ReactElement {
       </Animated.View>
     </ScrollView>
   )
+  return (
+    <View
+      testID="chat-attachment-room"
+      pointerEvents="box-none"
+      onLayout={scroll.handleRoom}
+    >
+      {list}
+    </View>
+  )
 }
 
 /**
@@ -370,6 +404,7 @@ function TrayTile(props: {
       <ChatMediaTile
         testID="chat-preparing-tile"
         side={side}
+        nameFill
         name={preparation?.name}
         busy={preparation?.status === 'running'}
         failed={preparation?.status === 'failed'}
@@ -392,6 +427,7 @@ function TrayTile(props: {
           : 'chat-draft-photo'
       }
       side={side}
+      nameFill
       kind={
         file.contentType.startsWith('image/')
           ? 'photo'
@@ -404,7 +440,6 @@ function TrayTile(props: {
       bytes={file.bytes.length}
       remove={{
         label: sprintf(lstrings.chat_remove_attachment, file.fileName),
-        nameFill
         onPress: props.onRemove
       }}
     />
@@ -413,14 +448,14 @@ function TrayTile(props: {
 
 const getStyles = cacheStyles((theme: Theme) => ({
   row: { flexDirection: 'row', gap: theme.rem(theme.spaceSmRem) },
+  filled: { flexGrow: 0, maxWidth: '100%' },
   add: {
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 2,
     borderColor: theme.defaultBorderColor,
+    backgroundColor: theme.containerBackgroundColor,
     borderRadius: theme.rem(theme.radiusRem)
   },
   pressed: { opacity: 0.6 }
 }))
-      nameFill
-    backgroundColor: theme.containerBackgroundColor,

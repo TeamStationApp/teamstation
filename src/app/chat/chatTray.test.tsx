@@ -332,7 +332,7 @@ describe('the tray of a draft', () => {
     )
     await render(<Drafting attachments={files.slice(0, 3)} />)
     const tray = get('chat-attachment-tray')
-    await wide(tray, 358)
+    await wide(get('chat-attachment-room'), 358)
     expect(asked, 'a restored draft stands at its start').deep.equals([])
     await render(<Drafting attachments={files} />)
     await watch(() => undefined, 350)
@@ -359,9 +359,29 @@ describe('the tray of a draft', () => {
       staged(`${name}.pdf`, `${at}:0`)
     )
     await render(<Drafting attachments={files} />)
-    await wide(get('chat-attachment-tray'), 358)
+    await wide(get('chat-attachment-room'), 358)
     await render(<Drafting attachments={files.slice(1)} />)
     expect(asked).deep.equals([])
+  })
+
+  it('is no wider than its tiles on Android, once one that goes has gone', async () => {
+    platform('android')
+    const files = ['a', 'b'].map((name, at) => staged(`${name}.pdf`, `${at}:0`))
+    const width = (): string => get('chat-attachment-tray').style.width
+    await render(<Drafting attachments={files.slice(1)} />)
+    await wide(get('chat-attachment-room'), 358)
+    // A tile of 130, a gap of 8 and the add tile.
+    expect(width()).equals('268px')
+    expect(
+      getComputedStyle(get('chat-attachment-tray')).maxWidth,
+      'nor than its room'
+    ).equals('100%')
+    await render(<Drafting attachments={files} />)
+    expect(width()).equals('406px')
+    await render(<Drafting attachments={files.slice(1)} />)
+    expect(width(), 'the tiles still move').equals('406px')
+    await watch(() => undefined, 400)
+    expect(width()).equals('268px')
   })
 })
 
