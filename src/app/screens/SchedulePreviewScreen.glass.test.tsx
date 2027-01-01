@@ -284,9 +284,26 @@ describe('the weeks of a schedule preview turned back to', () => {
       expect(rows(), 'turning').equals(platform === 'web' ? 14 : 4)
       await settle(600)
       expect(rows(), 'turned').equals(14)
-      // A filter, chosen further down the page, draws them all at once.
+      // Another filter draws those in sight and half a screen more, and the
+      // rest once the pills have settled: each of two chosen one after another.
+      const few = platform === 'web' ? 14 : 7
+      const shown = (): number =>
+        standing('[data-testid="preview-calendar"]')
+          .at(0)!
+          .querySelectorAll('[data-testid="preview-week-row"]').length
       await tapLabel('Majors')
-      expect(rows(), 'filtered').equals(14)
+      expect(shown(), 'filtered').equals(few)
+      await settle(600)
+      expect(rows(), 'filtered and settled').equals(14)
+      await tapLabel('All divisions')
+      expect(shown(), 'back').equals(few)
+      await settle(60)
+      await tapLabel('Majors')
+      await settle(60)
+      await tapLabel('All divisions')
+      await settle(900)
+      expect(heads(), 'changed during a change').equals(14)
+      expect(rows(), 'changed during a change').equals(14)
     })
 })
 

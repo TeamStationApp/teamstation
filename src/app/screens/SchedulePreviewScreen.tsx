@@ -104,6 +104,7 @@ import {
 import { markLeagueChanged } from '../scheduling/schedulerRun'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {
+  type Brief,
   CalendarRows,
   type FollowedPage,
   useBlockPlace,
@@ -715,14 +716,17 @@ const mondayOf = (week: WeekWords): string => week.monday
  * with its last.
  *
  * Every week's head is there, and the rows near the screen (`CalendarRows`).
- * On a phone, drawing those holds up the turn to their page (`turning`): it
- * draws the first screen of them, and the rest once it has turned.
+ * On a phone, drawing those holds up what moves: the turn to their page
+ * (`turning`), or the pills and the heights as another option or filter takes
+ * its place (`before`). It draws one screen of them, and the rest once that
+ * has settled.
  */
 const PreviewCalendar = memo(function PreviewCalendar({
   weeks,
   width,
   scrollX,
   turning,
+  before,
   page,
   headPin,
   onReject
@@ -732,6 +736,8 @@ const PreviewCalendar = memo(function PreviewCalendar({
   scrollX: React.RefObject<number>
   /** Set as its tab is chosen; the first calendar drawn since clears it. */
   turning: React.RefObject<boolean>
+  /** The rows of the calendar drawn last, whose place the next one takes. */
+  before: React.RefObject<CalendarRows | undefined>
   /** The page it scrolls with. */
   page: FollowedPage
   /** What holds a week's header under the pinned rows. */
@@ -749,7 +755,11 @@ const PreviewCalendar = memo(function PreviewCalendar({
   const { height } = useWindowDimensions()
   const block = useRef<React.ComponentRef<typeof View>>(null)
   const place = useBlockPlace(page, block)
-  const [brief] = useState(() => turning.current && Platform.OS !== 'web')
+  const [brief] = useState<Brief | undefined>(() => {
+    if (Platform.OS === 'web') return undefined
+    if (turning.current) return 'top'
+    return before.current == null ? undefined : 'sight'
+  })
   const [drawn] = useState(
     () =>
       new CalendarRows(
@@ -759,7 +769,8 @@ const PreviewCalendar = memo(function PreviewCalendar({
           weekGap: theme.rem(WEEK_GAP_REM),
           place
         },
-        brief
+        brief,
+        brief === 'sight' ? before.current : undefined
       )
   )
   drawn.show(weeks, height)
@@ -774,16 +785,18 @@ const PreviewCalendar = memo(function PreviewCalendar({
   }, [drawn, place])
   useEffect(() => {
     turning.current = false
-  }, [turning])
+    before.current = drawn
+  }, [turning, before, drawn])
   const moves = usePageMoves()
   const [due] = useState(() => Date.now() + PAGE_MS)
   useEffect(() => {
-    if (!brief || moves) return
+    if (brief == null || moves) return
     const timer = setTimeout(
       () => {
         drawn.fill()
       },
-      Math.max(0, due - Date.now())
+      // What moves beside another option or filter starts once this is drawn.
+      brief === 'sight' ? PAGE_MS : Math.max(0, due - Date.now())
     )
     return () => {
       clearTimeout(timer)
@@ -899,6 +912,7 @@ export function SchedulePreviewScreen({
   // the first page comes.
   const [turned, setTurned] = useState(false)
   const turning = useRef(false)
+  const calendarBefore = useRef<CalendarRows>(undefined)
   const reduced = useMotionPreference(true)
   const [chosen, setChosen] = useState<PreviewFilter>(ALL_EVENTS)
   const [fairnessDivision, setFairnessDivision] = useState<string>()
@@ -1628,6 +1642,7 @@ export function SchedulePreviewScreen({
                                         width={calendarWidth}
                                         scrollX={scrollX}
                                         turning={turning}
+                                        before={calendarBefore}
                                         page={page}
                                         headPin={weekHeadPin}
                                         onReject={handleReject}
