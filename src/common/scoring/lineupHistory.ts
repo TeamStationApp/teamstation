@@ -99,10 +99,11 @@ export interface SideLineups {
   arranged?: boolean
   /**
    * What neither `current` nor `changes` shows of the side, told apart but not
-   * told: a digest of who has joined or left its players since the record
-   * opened, its pinch runners who keep the order, its batter due out of turn
-   * and its lineups held until the play ends. Null when there is none of it.
-   * Absent for a record that does not replay, and from an older server.
+   * told: a digest of each player taken off it or given another number since
+   * the record opened, its pinch runners who keep the order, its batter due
+   * out of turn and its lineups held until the play ends. A player who only
+   * joined is not in it. Null when there is none of it. Absent for a record
+   * that does not replay, and from an older server, which counts him too.
    */
   unshown?: string | null
 }
@@ -718,13 +719,21 @@ export function readLineups(
   }
   let problem: string | null = null
   let replayed: ReturnType<typeof replayPlays> | null = null
+  const lost: Record<Side, LostPlayer[]> = { away: [], home: [] }
   try {
-    replayed = replayPlays(stored, {
-      gamePk: context.gamePk,
-      teams: context.teams,
-      setup: context.setup ?? firstRecord.setupBefore,
-      fenceDistanceFt: context.fenceDistanceFt
-    })
+    replayed = replayPlays(
+      stored,
+      {
+        gamePk: context.gamePk,
+        teams: context.teams,
+        setup: context.setup ?? firstRecord.setupBefore,
+        fenceDistanceFt: context.fenceDistanceFt
+      },
+      (after, _atBatIndex, _time, _action, before) => {
+        for (const side of ['away', 'home'] as const)
+          lost[side].push(...lostPlayers(before, after, side))
+      }
+    )
     if (replayed.problems.length > 0) problem = replayed.problems[0].message
   } catch (error) {
     problem = error instanceof Error ? error.message : String(error)
@@ -748,7 +757,7 @@ export function readLineups(
   const courtesy = courtesyOf(played, players)
   const due = dueOf(state, stored)
   const unshown = (side: Side): string | null =>
-    unshownOf(state, firstRecord.setupBefore, side, courtesy, due)
+    unshownOf(state, side, lost[side], courtesy, due)
   return {
     sides: sidesOf(
       changesOf(played, context, players),
@@ -769,6 +778,33 @@ export function readLineups(
   }
 }
 
+/** A player taken off a side, by his id, or given another number on it. */
+type LostPlayer = [id: number] | [id: number, jersey: string | undefined]
+
+/**
+ * Who of the players `side` had before an action it took off, or gave another
+ * number. One it adds is not among them: nobody's lineup loses by him, and a
+ * screen that reads the team rosters adds him with no person's doing. Each
+ * action is asked, and not the record's two ends, so that a player who joined
+ * and was taken off since is told of.
+ */
+function lostPlayers(
+  before: GameState,
+  after: GameState,
+  side: Side
+): LostPlayer[] {
+  const stays = new Set(after.liveData.boxscore.teams[side].players)
+  return before.liveData.boxscore.teams[side].players.flatMap(
+    (id): LostPlayer[] => {
+      if (!stays.has(id)) return [[id]]
+      const jersey = after.gameData.players[id]?.jersey
+      return jersey === before.gameData.players[id]?.jersey
+        ? []
+        : [[id, jersey]]
+    }
+  )
+}
+
 /**
  * What neither the lineup nor the changes of `side` show, as
  * `SideLineups.unshown` says, or null. People are told by id and jersey, and
@@ -778,8 +814,8 @@ export function readLineups(
  */
 function unshownOf(
   state: GameState,
-  opening: GameSetup,
   side: Side,
+  lost: readonly LostPlayer[],
   courtesy: readonly CourtesyRunner[],
   due: DueBatter | null
 ): string | null {
@@ -788,19 +824,8 @@ function unshownOf(
     person == null ? null : [person.gumboId ?? person.name, person.jersey]
   const isHis = ({ gumboId }: LineupPerson): boolean =>
     gumboId != null && players[gumboId]?.teamId === teams[side].id
-  const listed = (
-    people: GameSetup['players'],
-    ids: readonly number[]
-  ): string =>
-    JSON.stringify(
-      [...ids].sort((a, b) => a - b).map(id => [id, people[id]?.jersey])
-    )
-  const roster = listed(players, state.liveData.boxscore.teams[side].players)
   const parts = {
-    roster:
-      roster === listed(opening.players, opening.sides[side].players)
-        ? null
-        : roster,
+    lost,
     courtesy: courtesy
       .filter(({ player }) => isHis(player))
       .map(each => [each.atBatIndex, key(each.player), key(each.replaced)]),
@@ -808,7 +833,7 @@ function unshownOf(
       due != null && isHis(due.player) ? [due.awaiting, key(due.player)] : null,
     deferred: deferredFor(state, side).map(actionWithoutNames)
   }
-  return parts.roster == null &&
+  return parts.lost.length === 0 &&
     parts.courtesy.length === 0 &&
     parts.due == null &&
     parts.deferred.length === 0

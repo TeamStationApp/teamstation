@@ -4021,6 +4021,75 @@ describe('another device’s lineups under a coach’s staged change', function 
     await click('Save Rosters')
     expect(held.saved[0].base).equals('theirs')
   })
+
+  it('tells changes apart from a read that landed under his change and left his lineup as it was', async function () {
+    const game = await shared()
+    const { held, tell } = await open(frame('first'), undefined, {
+      source: game.source
+    })
+    // The same lineup, now with the substitution announced that made it.
+    const his = { order: HAWKS, changes: [pinchHitter('')] }
+    let answer = (): void => undefined
+    const read = held.client.gameLineups.bind(held.client)
+    held.client.gameLineups = async id => {
+      await new Promise<void>(resolve => {
+        answer = resolve
+      })
+      return await read(id)
+    }
+    await tell(frame('announced', { home: his }))
+    await stageLast()
+    held.client.gameLineups = read
+    await act(async () => {
+      answer()
+    })
+    await eased()
+    const theirs = { order: moved(OWLS) }
+    await tell(frame('theirs', { home: his, away: theirs }))
+    expect(warned()).equals(false)
+    // His own team's is still told apart from it.
+    await tell(
+      frame('again', { home: { ...his, order: moved(HAWKS) }, away: theirs })
+    )
+    expect(warned()).equals(true)
+    expect(await savedOn(held)).equals('theirs')
+  })
+
+  it('draws no older read once a sheet closes over a lineup put back since', async function () {
+    const game = await shared()
+    const { tell } = await open(frame('first'), undefined, {
+      source: game.source
+    })
+    const lineup = (): string[] =>
+      [...document.querySelectorAll('[aria-label^="Reorder "]')].map(
+        row => row.getAttribute('aria-label') ?? ''
+      )
+    await click('Lineup', 'tab')
+    const opened = lineup()
+    expect(opened).has.length(9)
+    await click('Roster', 'tab')
+    await click('Create Player')
+    expect(node('First Name')).not.equals(null)
+    for (const [digest, order] of [
+      ['moved', moved(HAWKS)],
+      ['back', HAWKS]
+    ] as const) {
+      const reads = game.reads()
+      await game.scorekeeperSaves('home', [...order])
+      await tell(frame(digest, { home: { order: [...order] } }))
+      expect(game.reads()).greaterThan(reads)
+    }
+    const cancels = document.querySelectorAll<HTMLElement>(
+      '[aria-label="Cancel"]'
+    )
+    await act(async () => {
+      cancels[cancels.length - 1].click()
+    })
+    await eased(SHEET_MS)
+    expect(node('First Name')).equals(null)
+    await click('Lineup', 'tab')
+    expect(lineup()).deep.equals(opened)
+  })
 })
 
 /**
@@ -4225,6 +4294,66 @@ describe('whose team others’ first saves changed', function () {
         expect(judged.warned).greaterThan(2)
         expect(judged.quiet).greaterThan(2)
       })
+
+  for (const [what, off, warns] of [
+    ['a player who joined his team', false, false],
+    ['a player who joined his team and was taken off it since', true, true]
+  ] as const)
+    it(`${warns ? 'warns' : 'says nothing'} when a save of the opponent carries ${what}`, async function () {
+      const games: Games = new Map()
+      const open = async (): Promise<ScoringSession> =>
+        await ScoringSession.open(memoryStore(games), 'g1', {
+          gamePk: 'g1',
+          teams,
+          setup: setupFor({})
+        })
+      /** Saves the visitors with two batters swapped, and the hosts' list. */
+      const saves = async (at: number, joined: boolean): Promise<void> => {
+        const session = await open()
+        const draft = copyState(session.state)
+        const { away, home } = draft.liveData.boxscore.teams
+        away.battingOrder = swap(away.battingOrder, at)
+        home.players = home.players.filter(id => id !== 250)
+        if (joined) {
+          const [first] = home.players
+          draft.gameData.players[250] = {
+            ...draft.gameData.players[first],
+            id: 250,
+            fullName: 'Mookie Betts',
+            jersey: '50'
+          }
+          home.players.push(250)
+          if (!draft.meta.tagOrder.includes(250)) draft.meta.tagOrder.push(250)
+        }
+        const { problems } = session.apply({
+          type: 'lineup',
+          kind: 'roster',
+          setup: setupOf(draft)
+        })
+        expect(problems).deep.equals([])
+        await session.flush()
+      }
+      const read = async (): Promise<GameLineupsResponse> => {
+        const { sides, unshown } = readLineups(
+          await memoryStore(games).load('g1'),
+          { gamePk: 'g1', teams }
+        )
+        const side = (which: Side): GameLineupsResponse['home'] => ({
+          ...sides[which],
+          unshown: unshown?.[which],
+          teamId: which,
+          teamName: which
+        })
+        return { away: side('away'), home: side('home'), digest: 'd' }
+      }
+      await saves(0, off)
+      const held = await read()
+      const opened = (await open()).state
+      await saves(2, !off)
+      const heard = await read()
+      expect(heard.home.current).deep.equals(held.home.current)
+      expect(onlyOtherSideChanged(heard, held, opened, 'home')).equals(!warns)
+    })
 })
 
 describe('a coach’s lineup save', function () {

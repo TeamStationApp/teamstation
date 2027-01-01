@@ -336,8 +336,9 @@ function withRefused(
  * Anything else the digest counts (a bench, a pinch runner who keeps the
  * order, a chosen next batter, a lineup held until the play ends) shows in
  * neither side. The server says whether any of it changed for `side`, and not
- * which, and then `side` has changed whatever came with it. An older server
- * says nothing of it.
+ * which, and then `side` has changed whatever came with it. A player who only
+ * joined `side` is no such change: his save loses nothing by him. An older
+ * server says nothing of it.
  */
 export function onlyOtherSideChanged(
   heard: RosterLineups,
@@ -776,8 +777,12 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
       // the editor, so its scroll and gestures stay. The state prop above
       // still updates validation for the current batter and runners.
       const shown = mountedOn.current
-      if (shown != null && sameValue(setupOf(shown), setupOf(next.session)))
+      if (shown != null && sameValue(setupOf(shown), setupOf(next.session))) {
+        // It stands on this read already, and not on one still to be drawn.
+        if (waits) hold()
+        heldRedraw.current = undefined
         return true
+      }
       const redraw = (): void => {
         if (waits) hold()
         mountedOn.current = next.session

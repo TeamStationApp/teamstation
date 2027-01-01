@@ -3364,12 +3364,12 @@ export function openApiDocument(version: string): OpenApiDocument {
               type: ['string', 'null'],
               description:
                 'A digest of what neither `current` nor `changes` shows of ' +
-                'the side: who has joined or left its players since the ' +
-                'record opened, its pinch runners who keep the batting ' +
-                'order, its batter due out of turn and its lineups held ' +
-                'until the play ends. It tells that one of them changed, and ' +
-                'not what. Null when there is none of it. Absent for a game ' +
-                'whose record no longer replays.'
+                'the side: each player taken off it or given another number ' +
+                'since the record opened, and not one who only joined; its ' +
+                'pinch runners who keep the order, its batter due out of ' +
+                'turn and its lineups held until the play ends. It tells ' +
+                'that one of them changed, not what. Null when there is ' +
+                'none of it. Absent for a game whose record does not replay.'
             }
           }
         },

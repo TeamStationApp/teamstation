@@ -640,17 +640,38 @@ describe('what of a side its lineup does not show', function () {
     expect(unshown(kept)).deep.equals({ away: null, home: null })
   })
 
-  it('tells a player who joined the team that has him', async function () {
-    const { kept } = await scored([
-      saving(made => {
-        made.players[250] = { ...made.players[201], id: 250, jersey: '50' }
+  it('tells a player taken off a team or given another number, of that team, and not one who only joined', async function () {
+    const joins =
+      (jersey: string) =>
+      (made: GameSetup): void => {
+        made.players[250] = { ...made.players[201], id: 250, jersey }
         made.sides.home.players.push(250)
         made.tagOrder.push(250)
+      }
+    const said = async (...actions: ScoringAction[]): Promise<Said> =>
+      unshown((await scored(actions)).kept)
+    const joined = saving(joins('50'))
+    expect(await said(joined)).deep.equals({ away: null, home: null })
+    // Taken off again, though the record opened without him.
+    const without = saving(() => undefined)
+    const gone = await said(joined, without)
+    expect(gone.away).equals(null)
+    expect(gone.home).includes('250')
+    // Back once more, he is one who joined: nothing more is told.
+    expect(await said(joined, without, joined)).deep.equals(gone)
+    const numbered = await said(joined, saving(joins('51')))
+    expect(numbered.away).equals(null)
+    expect(numbered.home).includes('51')
+    // One the record opened with, from the bench.
+    const benched = await said(
+      saving(made => {
+        made.sides.away.players = made.sides.away.players.filter(
+          id => id !== 110
+        )
       })
-    ])
-    const { away, home } = unshown(kept)
-    expect(away).equals(null)
-    expect(home).includes('250')
+    )
+    expect(benched.away).includes('110')
+    expect(benched.home).equals(null)
   })
 
   it('tells a lineup held until the play ends of the side it names, and not its names', async function () {

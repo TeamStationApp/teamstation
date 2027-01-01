@@ -45,8 +45,8 @@ export function changesKey(changes: SideLineups['changes']): string {
  * as he sees it. Otherwise it is compared with the server's lineups before,
  * which word and number everybody as these do; with none saved yet, with those
  * a save that left the side alone gives it. What the lineup does not show
- * (`SideLineups.unshown`) can be his own doing, as a player just created is,
- * so a difference in it alone tells nothing.
+ * (`SideLineups.unshown`) can be his own doing, as a pinch runner he has just
+ * sent is, so a difference in it alone tells nothing.
  */
 export function sideHeard(
   { was, now }: HeardLineups,
