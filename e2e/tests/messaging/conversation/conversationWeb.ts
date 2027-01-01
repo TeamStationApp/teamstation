@@ -35,7 +35,11 @@ export type WebUi = Pick<
 >
 
 export interface WebSteps {
-  /** Opens `path` in a fresh document; `beforeLaunch` runs between the old document and the new one. */
+  /**
+   * Opens `path` in a fresh document; `beforeLaunch` runs between the old
+   * document and the new one. It returns once the new document has loaded;
+   * after a `beforeLaunch`, the page's requests may still be under way.
+   */
   coldOpen: Chat2UI['coldOpen']
   resize: (width: number, height: number) => Promise<void>
   captureImage: (destination: string) => Promise<Json>
@@ -214,6 +218,70 @@ export async function textPoint(
   return { x, y }
 }
 
+/** Where the page is: its document's origin and state, whether it is the browser's own error page, and that page's words. */
+const READ_DOCUMENT =
+  'const failed=location.protocol==="chrome-error:";return {origin:location.origin,state:document.readyState,failed,left:window.__coldOpenLeft===true,words:failed&&document.body!==null?document.body.innerText:""}'
+
+/** How long one read of the page may take while its document changes. */
+const DOCUMENT_READ_MS = 5000
+
+/**
+ * Has the page open `link`, and returns once the new document has loaded.
+ * It waits for none of the page's requests, as `openLink` does. When the
+ * browser shows its error page instead, it navigates once more `againMs`
+ * later, as the harness's `retryNavigation` does; a second error page, or
+ * `limitMs` spent, throws an error that is no failed check of the app.
+ * It answers how often it navigated.
+ */
+export async function openFromPage(
+  ui: Pick<Chat2UI, 'dom' | 'deadline'>,
+  link: string,
+  { limitMs = 30_000, pauseMs = 200, againMs = 2000 } = {}
+): Promise<number> {
+  const { origin } = new URL(link)
+  const end = Date.now() + limitMs
+  // Scheduled, so the script answers before its document goes. The mark tells
+  // an error page the page is leaving from a new one.
+  const navigate = async (): Promise<void> => {
+    await ui.dom(
+      `window.__coldOpenLeft=true;setTimeout(()=>{location.assign(${scriptLiteral(link)})},0);return {opening:true}`
+    )
+  }
+  await navigate()
+  let navigations = 1
+  let last = 'the page was not read'
+  while (Date.now() < end) {
+    ui.deadline.throwIfAborted()
+    let read: Json | undefined
+    try {
+      read = await ui.dom(
+        READ_DOCUMENT,
+        AbortSignal.any([ui.deadline, AbortSignal.timeout(DOCUMENT_READ_MS)])
+      )
+      last = JSON.stringify(read)
+    } catch (error) {
+      // A read fails when its document goes: the next one reads the new document.
+      last = String(error)
+    }
+    if (read?.state === 'complete') {
+      if (read.origin === origin) return navigations
+      if (read.failed === true && read.left !== true) {
+        if (navigations === 2)
+          throw new Error(
+            `The navigation to ${link} failed twice: ${/ERR_[A-Z_]+/.exec(String(read.words))?.[0] ?? 'the browser shows its error page'}`
+          )
+        await new Promise(resolve => setTimeout(resolve, againMs))
+        await navigate()
+        navigations++
+      }
+    }
+    await new Promise(resolve => setTimeout(resolve, pauseMs))
+  }
+  throw new Error(
+    `The navigation to ${link} did not load within ${limitMs} ms; last read: ${last}`
+  )
+}
+
 /** The browser's steps for `ui`, whose page was given `opened`; `onFrame` hears each size the page takes after it. */
 export function webSteps(
   m: MaestroDevice,
@@ -245,21 +313,22 @@ export function webSteps(
       // `beforeLaunch` may have the page's first requests held. `openLink`
       // waits 5 s for a page's requests to end, and the app shows itself
       // offline once one has had no answer for 10 s (`REQUEST_DEADLINE_MS`):
-      // the page opens the link itself, so the check has that time.
+      // the page opens the link itself, so the check has that time. A held
+      // request does not keep the document from loading.
       const at = new Date().toISOString()
       await m.openLink({ link: 'about:blank' })
       await beforeLaunch()
-      const link = ui.fixture.webUrl.replace(/\/$/, '') + path
-      // Scheduled, so the script answers before its document goes.
-      await ui.dom(
-        `setTimeout(()=>{location.assign(${scriptLiteral(link)})},0);return {opening:true}`
+      const navigations = await openFromPage(
+        ui,
+        ui.fixture.webUrl.replace(/\/$/, '') + path
       )
       ui.steps.push({
         name: 'Real cold workspace lifecycle',
         at,
         platform: ui.surface,
         path,
-        keysReset: false
+        keysReset: false,
+        navigations
       })
     },
 

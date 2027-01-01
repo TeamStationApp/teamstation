@@ -12,9 +12,10 @@ import type {
   NetworkLog,
   NetworkRequestEntry
 } from '../../../core/networkLog'
-import { BlockedError } from '../../../core/result'
+import { BlockedError, isAssertion } from '../../../core/result'
 import {
   fingerSwipe,
+  openFromPage,
   pageRequests,
   type PointerSteps,
   submitWhileBusy,
@@ -32,6 +33,15 @@ type Json = Record<string, unknown>
 /** A PNG of one colour, `width` by `height`. */
 const picture = (width: number, height: number): Buffer =>
   PNG.sync.write(new PNG({ width, height }))
+
+/** What a page that has loaded the app answers of its document. */
+const LOADED: Json = {
+  origin: 'https://app.example.test',
+  state: 'complete',
+  failed: false,
+  left: false,
+  words: ''
+}
 
 interface Page {
   steps: WebSteps
@@ -104,6 +114,7 @@ function page(
         sent.push({ script })
         return { opening: true }
       }
+      if (script.includes('readyState')) return LOADED
       if (script.includes('prefers-color-scheme'))
         return {
           dark: media['prefers-color-scheme'] === 'dark',
@@ -338,7 +349,7 @@ describe('conversationWeb: a browser page through Mason', function () {
         'held',
         {
           script:
-            'setTimeout(()=>{location.assign("https:\\u002f\\u002fapp.example.test\\u002fchat\\u002fcnv_a")},0);return {opening:true}'
+            'window.__coldOpenLeft=true;setTimeout(()=>{location.assign("https:\\u002f\\u002fapp.example.test\\u002fchat\\u002fcnv_a")},0);return {opening:true}'
         }
       ])
       expect(ui.steps).to.have.length(1)
@@ -346,7 +357,8 @@ describe('conversationWeb: a browser page through Mason', function () {
         name: 'Real cold workspace lifecycle',
         platform: 'web-touch',
         path: '/chat/cnv_a',
-        keysReset: false
+        keysReset: false,
+        navigations: 1
       })
     })
 
@@ -366,6 +378,110 @@ describe('conversationWeb: a browser page through Mason', function () {
       const { steps, sent } = page()
       await steps.coldOpen('/chat')
       expect(sent).deep.equals([{ settled: '/chat' }])
+    })
+  })
+
+  describe('openFromPage', function () {
+    const LINK = 'https://app.example.test/chat/cnv_a'
+    const BLANK = { ...LOADED, origin: 'null', left: true }
+    const ERROR_PAGE = {
+      ...LOADED,
+      origin: 'null',
+      failed: true,
+      words: 'This site can’t be reached\nERR_CONNECTION_REFUSED'
+    }
+
+    /** A page whose document reads answer `documents` in turn, the last one for good; it counts both kinds of script. */
+    const pageOf = (
+      ...documents: Array<Json | Error>
+    ): {
+      open: (limitMs?: number) => Promise<number>
+      reads: () => number
+      navigations: () => number
+      stop: AbortController
+    } => {
+      let reads = 0
+      let navigations = 0
+      const stop = new AbortController()
+      const ui = {
+        deadline: stop.signal,
+        dom: async (script: string) => {
+          if (script.includes('location.assign')) {
+            navigations++
+            return { opening: true }
+          }
+          const answer = documents[Math.min(reads++, documents.length - 1)]
+          if (answer instanceof Error) throw answer
+          return answer
+        }
+      }
+      return {
+        open: async (limitMs = 5000) =>
+          await openFromPage(ui, LINK, { limitMs, pauseMs: 1, againMs: 1 }),
+        reads: () => reads,
+        navigations: () => navigations,
+        stop
+      }
+    }
+
+    it('waits while the page is still at about:blank, then for its document to load', async function () {
+      const page = pageOf(BLANK, BLANK, { ...LOADED, state: 'loading' }, LOADED)
+      expect(await page.open()).equals(1)
+      expect(page.reads()).equals(4)
+      expect(page.navigations()).equals(1)
+    })
+
+    it('reads again after a read its document took with it', async function () {
+      const page = pageOf(new Error('Execution context was destroyed'), LOADED)
+      expect(await page.open()).equals(1)
+      expect(page.reads()).equals(2)
+    })
+
+    it('navigates once more from an error page, which it may still read while it leaves', async function () {
+      const page = pageOf(
+        BLANK,
+        ERROR_PAGE,
+        { ...ERROR_PAGE, left: true },
+        LOADED
+      )
+      expect(await page.open()).equals(2)
+      expect(page.navigations()).equals(2)
+    })
+
+    for (const [words, named] of [
+      [ERROR_PAGE.words, 'ERR_CONNECTION_REFUSED'],
+      ['', 'the browser shows its error page']
+    ])
+      it(
+        'names the navigation that failed twice, as no failed check: ' + named,
+        async function () {
+          const page = pageOf({ ...ERROR_PAGE, words })
+          const error = await failure(page.open())
+          expect(error.message).equals(
+            `The navigation to ${LINK} failed twice: ${named}`
+          )
+          expect(isAssertion(error)).equals(false)
+          expect(page.navigations()).equals(2)
+        }
+      )
+
+    it('gives up at its limit, as no failed check, with what it last read', async function () {
+      for (const [last, words] of [
+        [BLANK, '"origin":"null"'],
+        [new Error('the page is gone'), 'the page is gone']
+      ] as const) {
+        const error = await failure(pageOf(last).open(20))
+        expect(error.message).contains('did not load within 20 ms')
+        expect(error.message).contains(words)
+        expect(isAssertion(error)).equals(false)
+      }
+    })
+
+    it('ends with the run’s deadline', async function () {
+      const page = pageOf(BLANK)
+      page.stop.abort(new Error('the run is over'))
+      expect((await failure(page.open())).message).equals('the run is over')
+      expect(page.reads()).equals(0)
     })
   })
 
