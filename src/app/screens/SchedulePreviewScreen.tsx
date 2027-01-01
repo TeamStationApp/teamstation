@@ -781,7 +781,7 @@ const PreviewCalendar = memo(function PreviewCalendar({
   // Before it is painted: a page scrolled down shows other rows than the first.
   useLayoutEffect(() => {
     drawn.refresh()
-    return place.watch(drawn.refresh)
+    return place.watch(drawn.scrolled)
   }, [drawn, place])
   useEffect(() => {
     turning.current = false

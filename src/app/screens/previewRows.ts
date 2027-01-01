@@ -78,6 +78,12 @@ export class CalendarRows {
   private waiting = false
   /** How far past its top the page stood, until it has a place of its own. */
   private stood: number | undefined
+  /**
+   * Once filled in, the first row it had drawn and where the page stood: the
+   * rows above wait until the page moves up. Drawn while it stands still, each
+   * that is not as high as its blank would move the rows in sight.
+   */
+  private held: { from: number; past: number } | undefined
 
   constructor(
     private readonly options: {
@@ -137,8 +143,17 @@ export class CalendarRows {
     if (this.divide(enough ? near : { from, to })) this.tell()
   }
 
+  /** The page has been scrolled. */
+  readonly scrolled = (): void => {
+    if (this.held != null && this.options.place.past() < this.held.past)
+      this.held = undefined
+    this.refresh()
+  }
+
   /** Draws the rest of the rows near the screen. */
   fill(): void {
+    if (this.brief === 'sight')
+      this.held = { from: this.near.from, past: this.options.place.past() }
     this.brief = undefined
     this.refresh()
   }
@@ -182,11 +197,15 @@ export class CalendarRows {
     const { tops, screen } = this
     if (this.brief === 'top') return rowsBetween(tops, 0, screen)
     const past = this.stood ?? this.options.place.past()
-    if (this.brief == null) return rowsNear(tops, past, screen)
+    const near = rowsNear(tops, past, screen)
+    if (this.brief == null && this.held == null) return near
     // A phone's page says where it is each half a screen. One past the end of
     // these weeks moves up to it.
     const at = Math.min(past, Math.max(0, tops[tops.length - 1] - screen))
-    return rowsBetween(tops, at - screen / 2, at + screen * 1.5)
+    const sight = rowsBetween(tops, at - screen / 2, at + screen * 1.5)
+    if (this.held == null) return sight
+    const from = Math.min(this.held.from, sight.from)
+    return { from: Math.max(near.from, from), to: near.to }
   }
 
   /** Gives each week its part; whether any has another than it had. */
