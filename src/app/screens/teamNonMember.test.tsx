@@ -521,11 +521,12 @@ describe('the team card’s right-hand column', function () {
     )!
     expect(getComputedStyle(gear).position).not.equals('absolute')
     expect(getComputedStyle(gear).alignSelf).equals('flex-start')
-    // The team's name keeps the rest of the row.
-    const name = [...document.querySelectorAll<HTMLElement>('div')].find(
+    // The team's name keeps the rest of the row: its column is the outermost
+    // element that holds it alone.
+    const column = [...document.querySelectorAll<HTMLElement>('div')].find(
       node => node.textContent === 'Demo Hawks'
     )!
-    expect(getComputedStyle(name.parentElement!).flexGrow).equals('1')
+    expect(getComputedStyle(column).flexGrow).equals('1')
   })
 
   it('stacks the place over Follow for a non-member, and the place alone for a member', async function () {

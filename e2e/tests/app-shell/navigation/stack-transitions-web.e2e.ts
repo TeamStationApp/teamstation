@@ -320,6 +320,9 @@ export default defineHarness({
         await home()
         await tapCss(session, `[role="button"][aria-label^="${ids.teamAName}"]`)
         await settle(session, ids.teamAName)
+        // The pills are there while the team is still read; its pages, which
+        // slide, come after.
+        await waitForCss(session, PAGES, { timeout: 15000 })
         const pill = async (
           name: string,
           direction: 'right' | 'left',

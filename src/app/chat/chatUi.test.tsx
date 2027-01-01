@@ -11,6 +11,7 @@ import type {
 import type { AttachmentRef } from '../../common/chatContent'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
+import { animationsEnd } from '../../test/gameFormDom'
 import { fakeWindowSize } from '../../test/windowSize'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -1948,8 +1949,11 @@ describe('starting a direct message', function () {
     await until('no match', () => text().includes('Nobody matches that name.'))
     expect(text()).contains('Matches')
     await typeInto('Search for an adult', 'Hank')
-    await until('Hank', () => text().includes('Hank C'))
-    expect(text()).not.contains('Glen G')
+    // The suggestions, Hank among them, fade out where they stood.
+    await until(
+      'Hank alone',
+      () => text().includes('Hank C') && !text().includes('Glen G')
+    )
     await press('Include Hank C')
     await press('Do not include Hank C')
     await press('Include Hank C')
@@ -2020,10 +2024,8 @@ describe('starting a direct message', function () {
       text().includes('The conversation could not be started.')
     )
     await press('Cancel')
-    await until(
-      'the sheet to go',
-      () => !text().includes('Include another adult')
-    )
+    await animationsEnd()
+    expect(text()).not.contains('Include another adult')
   })
 })
 

@@ -1,17 +1,22 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import {
   asPersonProfile,
+  type MessageReach,
   type PersonProfile,
   type ProfileSection,
   type TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
+import { TestChatAge } from '../../test/chatAgeTesting'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { propsAbove } from '../../test/fiberProps'
+import { rememberMotion, restoreMotion } from '../../test/motionPreference'
+import { Reveal } from '../components/Reveal'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PersonProfileScreen } from './PersonProfileScreen'
 
@@ -97,6 +102,8 @@ async function render(
     staleManager?: boolean
     /** Gives the screen a DM opener, the person being one the reader can message. */
     messages?: boolean
+    /** Has no age on file, and answers each read of the reach once asked. */
+    ask?: () => Promise<MessageReach | null>
   } = {}
 ): Promise<Calls> {
   const calls: Calls = {
@@ -108,7 +115,10 @@ async function render(
   }
   const kind = options.kind ?? 'team'
   const client = {
-    dmReach: async () => 'direct' as const,
+    dmReach: options.ask ?? (async () => 'direct' as const),
+    createDm: async () => {
+      throw new Error('offline')
+    },
     personProfile: async (asked: string, id: string, userId: string) => {
       expect([asked, id, userId]).deep.equals([
         kind,
@@ -149,18 +159,20 @@ async function render(
   await act(async () => {
     root!.render(
       <ThemeProvider>
-        <CoverableScene>
-          <PersonProfileScreen
-            client={client}
-            kind={kind}
-            id="grp_one"
-            userId={userIdOfGumbo(203)}
-            onOpenPlayer={(userId, name, from) => {
-              calls.players.push([userId, name, from])
-            }}
-            onOpenChat={options.messages === true ? () => {} : undefined}
-          />
-        </CoverableScene>
+        <TestChatAge access={options.ask == null ? 'allowed' : 'ask'}>
+          <CoverableScene>
+            <PersonProfileScreen
+              client={client}
+              kind={kind}
+              id="grp_one"
+              userId={userIdOfGumbo(203)}
+              onOpenPlayer={(userId, name, from) => {
+                calls.players.push([userId, name, from])
+              }}
+              onOpenChat={options.messages === true ? () => {} : undefined}
+            />
+          </CoverableScene>
+        </TestChatAge>
       </ThemeProvider>
     )
     await delay(10)
@@ -179,6 +191,14 @@ function rowOf(level: string, role: string): HTMLElement {
 function buttonIn(node: HTMLElement): HTMLElement | null {
   return node.querySelector<HTMLElement>('[role="switch"]')
 }
+const message = (): HTMLElement | null =>
+  document.querySelector<HTMLElement>('[data-testid="person-message"]')
+async function until(met: () => boolean): Promise<void> {
+  for (let tries = 0; tries < 150 && !met(); tries++)
+    await act(async () => {
+      await delay(20)
+    })
+}
 async function click(node: HTMLElement): Promise<void> {
   await act(async () => {
     node.click()
@@ -187,6 +207,14 @@ async function click(node: HTMLElement): Promise<void> {
 }
 
 describe('the person profile', function () {
+  // The test page's own answer is to reduce motion.
+  beforeEach(async () => {
+    await rememberMotion(false)
+  })
+  afterEach(async () => {
+    await restoreMotion()
+  })
+
   afterEach(async function () {
     await act(async () => {
       root?.unmount()
@@ -268,9 +296,8 @@ describe('the person profile', function () {
 
   it('puts the Message pill at the hero card’s bottom right, under the name’s row', async function () {
     await render([profile()], { messages: true })
-    const pill = document.querySelector<HTMLElement>(
-      '[data-testid="person-message"]'
-    )
+    await until(() => message() != null)
+    const pill = message()
     expect(pill?.getAttribute('aria-label')).equals('Message Pat Neshek')
     const heading = [
       ...document.querySelectorAll<HTMLElement>('[role="heading"]')
@@ -278,11 +305,29 @@ describe('the person profile', function () {
     // Not in the row with the photo and name, but in the same card, after it.
     const row = heading.parentElement!.parentElement!
     expect(row.contains(pill)).equals(false)
-    const line = pill!.parentElement!.parentElement!
-    expect(line.parentElement).equals(row.parentElement)
-    expect(line.previousElementSibling).equals(row)
-    expect(getComputedStyle(line).alignSelf).equals('flex-end')
+    // The column in the copy that the refusal fades over, in the row.
+    const line =
+      pill!.parentElement!.parentElement!.parentElement!.parentElement!
+    expect(row.nextElementSibling?.contains(line)).equals(true)
+    // Each box around it spans the card, and has the pill at its right.
+    for (const box of [pill!.parentElement!, line]) {
+      const { alignSelf, alignItems } = getComputedStyle(box)
+      expect([alignSelf, alignItems]).deep.equals(['stretch', 'flex-end'])
+    }
     expect(text().indexOf('Message')).lessThan(text().indexOf('TEAM ROLES'))
+  })
+
+  it('eases the page down for the Message pill and for its failure line', async function () {
+    await render([profile()], { messages: true })
+    await until(() => message() != null)
+    await click(message()!)
+    const failed = document.querySelector('[role="alert"]')!
+    expect(failed.textContent).equals('The conversation could not be started.')
+    // Both in the one box that eases its height, where the line fades.
+    const [line, row] = propsAbove<object>(failed, Reveal)
+    expect(line).includes({ shown: true, still: true })
+    expect(row).includes({ shown: true, resizes: true })
+    expect(propsAbove<object>(message()!, Reveal)[0]).equals(row)
   })
 
   it('draws no Message pill without a DM opener', async function () {

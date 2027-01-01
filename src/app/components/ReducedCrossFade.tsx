@@ -1,12 +1,4 @@
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type LayoutChangeEvent,
   type StyleProp,
@@ -19,7 +11,6 @@ import Animated, {
   cubicBezier
 } from 'react-native-reanimated'
 
-import { FADE_OUT } from './presenceMotion'
 import { useLeaving } from './Reveal'
 import { useMotionPreference } from './useMotionPreference'
 
@@ -45,20 +36,6 @@ const LATE_MS = 400
 
 const same = (key: string): string => key
 
-/** Whether what is drawn here goes with the whole drawing it is in. */
-const Going = createContext(false)
-
-/**
- * The `exiting` of a view that fades out in place as a render takes it away
- * (`FADE_OUT`), but none inside a drawing that `ReducedCrossFade` fades out:
- * that drawing fades it already, and on the web Reanimated would play its
- * exit once more as the drawing is taken away, as a copy of it at full
- * opacity over the page.
- */
-export function useFadeOut(): typeof FADE_OUT | undefined {
-  return useContext(Going) ? undefined : FADE_OUT
-}
-
 /**
  * With Reduce Motion on, what it holds is drawn anew when `shows` changes:
  * the old stays where it stood, out of the page's flow, and fades out over
@@ -71,8 +48,7 @@ export function useFadeOut(): typeof FADE_OUT | undefined {
  * through Reanimated's `exiting`: on the web that would also play the
  * `exiting` of every view inside it, each taken out of its place. Until it
  * has gone, it holds the page at its height, so a shorter new one never cuts
- * it short, and the views inside it give up their own `exiting`
- * (`useFadeOut`).
+ * it short.
  */
 export function ReducedCrossFade({
   shows,
@@ -197,7 +173,7 @@ function Layer({
       ]}
       onCSSAnimationEnd={end}
     >
-      <Going.Provider value={!shown}>{children}</Going.Provider>
+      {children}
     </Animated.View>
   )
 }

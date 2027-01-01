@@ -31,6 +31,8 @@ import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks, TestChatAge } from '../../test/chatAgeTesting'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
+import { leaves, standingText } from '../../test/fadingCopy'
+import { animationsEnd } from '../../test/gameFormDom'
 import { expectSpacedRows } from '../../test/listGaps'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { endFades, growing, leaving, pageSays } from '../../test/revealTesting'
@@ -311,41 +313,8 @@ async function settleMotionPreference(): Promise<void> {
   })
 }
 
-/**
- * Whether a view fades in: Reanimated on the web draws one with `entering`
- * hidden, then names its animation; jsdom never starts it, so it stays so.
- */
-function fadesIn(node: Element): boolean {
-  const { style } = node as HTMLElement
-  return style.visibility === 'hidden' || style.animationName !== ''
-}
-
-/**
- * The `exiting` the `Animated.View` that drew a node is given now: what
- * Reanimated plays as a render takes it away.
- */
-function exitingOf(node: Element): unknown {
-  const keys = Object.keys(node)
-  const own = node as unknown as Record<string, unknown>
-  interface Fiber {
-    return: Fiber | null
-    alternate: Fiber | null
-    stateNode: unknown
-    memoizedProps?: Record<string, unknown>
-  }
-  const fiberKey = keys.find(each => each.startsWith('__reactFiber$'))!
-  const propsKey = keys.find(each => each.startsWith('__reactProps$'))!
-  // The current fiber: the one drawn with the node's props now.
-  let fiber = own[fiberKey] as Fiber | null
-  if (fiber != null && fiber.memoizedProps !== own[propsKey])
-    fiber = fiber.alternate ?? fiber
-  for (; fiber != null; fiber = fiber.return) {
-    if (fiber.stateNode instanceof Element && fiber.stateNode !== node) break
-    const props = fiber.memoizedProps
-    if (props != null && 'exiting' in props) return props.exiting
-  }
-  throw new Error('No Animated.View drew this node')
-}
+/** Taken away, or fading out over what took its place. */
+const gone = (node: Element): boolean => !node.isConnected || leaves(node)
 
 /** A view's own opacity, as Reanimated last drew it. */
 function opacityOf(node: Element): number {
@@ -647,7 +616,7 @@ describe('a player’s filters', function () {
       />
     )
     expect(asked.highlights).deep.equals([{ before: undefined, teamId: 't1' }])
-    expect(asked.stats).deep.equals([{ teamId: 't1' }])
+    expect(asked.stats).deep.equals([{ teamId: 't1', advanced: true }])
     // The pill says what the list is narrowed to.
     expect(find('Filter videos')?.textContent).equals('filter_altHawks')
     await press('Stats')
@@ -665,7 +634,7 @@ describe('a player’s filters', function () {
       />
     )
     expect(asked.highlights).deep.equals([{ before: undefined }])
-    expect(asked.stats).deep.equals([{}])
+    expect(asked.stats).deep.equals([{ advanced: true }])
     expect(find('Filter videos')?.textContent).equals('filter_altCareer')
     await press('Stats')
     expect(find('Filter stats')?.textContent).equals('filter_altCareer')
@@ -684,7 +653,9 @@ describe('a player’s filters', function () {
       />
     )
     expect(asked.highlights).deep.equals([{ before: undefined, year: 2026 }])
-    expect(asked.stats).deep.equals([{ divisionId: 's1', teamId: 't1' }])
+    expect(asked.stats).deep.equals([
+      { divisionId: 's1', teamId: 't1', advanced: true }
+    ])
   })
 
   it('narrows Videos from the pill, and pages through what it narrowed to', async function () {
@@ -752,7 +723,7 @@ describe('a player’s filters', function () {
       CARD_GAP_REM
     )
     // The Stats tab keeps its own filter.
-    expect(asked.stats).deep.equals([{ teamId: 't1' }])
+    expect(asked.stats).deep.equals([{ teamId: 't1', advanced: true }])
   })
 
   it('clears an empty Videos filter back to a career', async function () {
@@ -2382,6 +2353,7 @@ describe('asking to be a player’s guardian', function () {
     )
     // Closing the sheet sends nothing.
     await press('Cancel')
+    await animationsEnd()
     expect(sent).deep.equals([])
     expect(text()).not.includes('Ask to be Jordan P’s guardian?')
     await press('Request to be a guardian')
@@ -2425,12 +2397,12 @@ describe('asking to be a player’s guardian', function () {
     expect(requestButton()?.textContent).equals('Request to be a guardian')
     await press('Request to be a guardian')
     await press('Send request')
-    expect(text()).includes('You can ask again on October 13, 2026.')
-    expect(text()).not.includes('You have 5 guardian requests waiting')
+    expect(standingText()).includes('You can ask again on October 13, 2026.')
+    expect(standingText()).not.includes('You have 5 guardian requests waiting')
     await press('Request to be a guardian')
     await press('Send request')
     expect(requestButton()?.textContent).equals('Guardian request sent')
-    expect(text()).not.includes('You can ask again')
+    expect(standingText()).not.includes('You can ask again')
     expect(new Set(sent.map(body => body.idempotencyKey)).size).equals(1)
   })
 
@@ -4220,13 +4192,10 @@ describe('a player’s stats tables', function () {
       expect(table(0).figures[0]).includes('SB')
       const keyed = key()
       const careerColumns = columnsView()
-      // First drawn, it stands there at once.
-      expect(fadesIn(careerColumns)).equals(false)
       /** The key's own view, keyed by the flags it explains. */
       const keyView = (): Element =>
         key().firstElementChild!.firstElementChild!.firstElementChild!
       const careerKey = keyView()
-      expect(fadesIn(careerKey)).equals(false)
       expect(careerKey.textContent).includes('Stolen bases')
 
       await press('Filter stats')
@@ -4238,14 +4207,12 @@ describe('a player’s stats tables', function () {
       if (going != null)
         expect(going.getAttribute('aria-hidden')).equals('true')
       // New columns: a new view, which fades in; the old one fades out.
-      expect(careerColumns.isConnected).equals(false)
+      expect(gone(careerColumns)).equals(true)
       expect(columnsView().textContent).not.includes('SB')
-      expect(fadesIn(columnsView())).equals(true)
       // The key loses its steals: its new labels fade in over the old,
       // rather than swapping at full opacity, as its height eases.
-      expect(careerKey.isConnected).equals(false)
+      expect(gone(careerKey)).equals(true)
       expect(keyView().textContent).not.includes('Stolen bases')
-      expect(fadesIn(keyView())).equals(true)
       await settle()
       expect(opponents()).equals(null)
       expect(key()).equals(keyed)
@@ -4255,7 +4222,6 @@ describe('a player’s stats tables', function () {
       await press('Show these')
       // Back to the columns it was first drawn with, the table fades in too.
       expect(columnsView()).not.equals(careerColumns)
-      expect(fadesIn(columnsView())).equals(true)
       expect(opponents()).not.equals(null)
       expect(opponents()!.getAttribute('aria-hidden')).not.equals('true')
       expect(
@@ -4272,7 +4238,7 @@ describe('a player’s stats tables', function () {
       expect(key()).equals(keyed)
     })
 
-    it('gives the split’s table no exit of its own as it shrinks out, so no copy of it comes back over the page', async function () {
+    it('keeps the split’s table as it was while it shrinks out, and leaves no copy of it over the page', async function () {
       await prefer(false)
       // The split laid out, as a browser lays out the page, so it shrinks
       // from a height rather than going at once. Only the split: jsdom lays
@@ -4322,24 +4288,21 @@ describe('a player’s stats tables', function () {
           document.querySelector<HTMLElement>(
             '[data-testid="opponent-division"]'
           )
-        /** The table's own view, which `Redrawn` keys by what it shows. */
+        /** The table's own view. */
         const tableView =
           opponents()!.firstElementChild!.firstElementChild!.firstElementChild!
-        // On show, a change of what it shows fades the old table out.
-        expect(exitingOf(tableView)).not.equals(undefined)
 
         await press('Filter stats')
         await press('Spring 2026')
         await press('Show these')
-        // Going, it is drawn as it was while the split shrinks it out; taken
-        // away, it leaves with the split, with no exit of its own.
+        // Going, it is drawn as it was while the split shrinks it out.
         expect(opponents()!.getAttribute('aria-hidden')).equals('true')
         expect(tableView.isConnected).equals(true)
-        expect(exitingOf(tableView)).equals(undefined)
         await act(async () => {
           await delay(400)
         })
         expect(opponents()).equals(null)
+        expect(tableView.isConnected).equals(false)
       } finally {
         Object.defineProperty(proto, 'offsetParent', parent)
         Object.defineProperty(proto, 'offsetHeight', height)
@@ -4391,7 +4354,6 @@ describe('a player’s stats tables', function () {
         keyReveal(),
         shownIn(keyReveal())
       ]
-      expect(fadesIn(rows)).equals(false)
 
       await press('Filter stats')
       await press('Spring 2026')
@@ -4399,8 +4361,11 @@ describe('a player’s stats tables', function () {
       // The table stays and eases its height; its rows are drawn anew and
       // fade in over the old.
       expect(opponents()).equals(standing)
-      expect(rows.isConnected).equals(false)
-      expect(fadesIn(shownIn(opponents()))).equals(true)
+      expect(gone(rows)).equals(true)
+      // Once the old tables have faded out.
+      await act(async () => {
+        await delay(400)
+      })
       expect(table(1).names.slice(1)).deep.equals([
         'Division A',
         'Spring 2026 West',
@@ -4556,14 +4521,12 @@ describe('a player’s stats tables', function () {
       await showCareer()
       const before = { batting: shown('batting'), pitching: shown('pitching') }
       const [standing, keyed] = [cards(), key()]
-      expect(fadesIn(before.batting)).equals(false)
       expect(table(0).names[0]).equals('Team')
 
       await chooseSpring()
       expect(table(0).names[0]).equals('Game')
       for (const kind of ['batting', 'pitching'] as const) {
-        expect(before[kind].isConnected, kind).equals(false)
-        expect(fadesIn(shown(kind)), kind).equals(true)
+        expect(gone(before[kind]), kind).equals(true)
       }
       // With motion on the tables ease their own heights (`Reveal`), moving
       // what is below them; nothing else is drawn anew.

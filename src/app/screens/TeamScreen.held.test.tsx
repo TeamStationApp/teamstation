@@ -1,11 +1,22 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
 import { asTeamSummary, type GamesPageQuery } from '../../common/api'
 import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
-import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import { propsAbove } from '../../test/fiberProps'
+import {
+  layOutAll,
+  mount,
+  press,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
+import { rememberMotion, restoreMotion } from '../../test/motionPreference'
 import { pageOfGames } from '../../test/pageOf'
+import { statesSeen } from '../../test/statesSeen'
+import { Reveal } from '../components/Reveal'
 import {
   HELD_TEAM_CONSEQUENCE,
   USE_SERVER_COPY
@@ -81,9 +92,54 @@ function phone(summary: OutboxSummary): {
 const notice = (): HTMLElement | null =>
   document.querySelector('[data-testid="heldTeamNotice"]')
 
+/** Until `met`, or four seconds: a loaded machine draws in its own time. */
+async function until(met: () => boolean): Promise<void> {
+  for (let tries = 0; tries < 200 && !met(); tries++) await settle(20)
+}
+
 describe("a held team's page", () => {
+  // The test page's own answer is to reduce motion.
+  beforeEach(async () => {
+    await rememberMotion(false)
+  })
+  afterEach(async () => {
+    await restoreMotion()
+  })
+
+  beforeEach(async () => {})
   afterEach(async () => {
     await unmount()
+  })
+
+  it('takes the notice out through its `Reveal`, as it was, and brings it back', async () => {
+    const dead = held({ tem_home: { state: 'dead', message: null } })
+    const { client, set } = phone(dead)
+    await mount(
+      <TeamScreen
+        client={client}
+        team={team}
+        initialTab="roster"
+        onOpenGame={() => undefined}
+      />
+    )
+    const words = notice()!.textContent
+    const shown = (): boolean | undefined =>
+      propsAbove<{ shown?: boolean }>(notice()!, Reveal)[0].shown
+    expect(shown()).equals(true)
+    await layOutAll()
+    const seen = statesSeen(document.body, () =>
+      notice() == null ? 'gone' : `${shown()} ${notice()!.textContent}`
+    )
+    await act(async () => {
+      set(held({}))
+    })
+    await until(() => seen.at(-1) === 'gone')
+    expect(seen.splice(0)).deep.equals([`false ${words}`, 'gone'])
+    await act(async () => {
+      set(dead)
+    })
+    await until(() => seen.length > 0)
+    expect(seen).deep.equals([`true ${words}`])
   })
 
   it('says its new players were not saved, and takes the server’s copy and roster from the notice', async () => {

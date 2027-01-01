@@ -1939,7 +1939,15 @@ export const enUs = {
   node_models_failed: 'The AI models could not be saved. Retry.',
   /** After a save whose slugs, listed here, Anthropic could not be asked about. */
   node_models_unchecked:
-    'Could not be checked with Anthropic, so check the spelling: %s.'
+    'Could not be checked with Anthropic, so check the spelling: %s.',
+  stats_advanced: 'Advanced',
+  stats_simple: 'Simple',
+  stats_advanced_batting: 'Show advanced batting stats',
+  stats_advanced_pitching: 'Show advanced pitching stats',
+  stats_simple_batting: 'Show simple batting stats',
+  stats_simple_pitching: 'Show simple pitching stats',
+  stats_scoring_position: 'Scoring position',
+  team_stats_empty: 'No plays have been ingested for this team yet.'
 }
 
 export type StringKey = keyof typeof enUs

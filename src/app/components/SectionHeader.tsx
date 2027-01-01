@@ -3,8 +3,11 @@ import { Pressable, Text, View } from 'react-native'
 
 import { pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { type HeaderAction, HeaderPill } from './HeaderPill'
 import { InPlaceFade } from './InPlaceFade'
 import { CarriedFade } from './Moved'
+
+export type { HeaderAction }
 
 export interface SectionHeaderProps {
   title: string
@@ -42,14 +45,6 @@ export interface SectionHeaderProps {
   uppercase?: boolean
   /** Its title crosses to a new one where it stands, as its count always does. */
   crosses?: boolean
-}
-
-/** A small header pill, naming its section in its accessible label. */
-export interface HeaderAction {
-  label: string
-  accessibilityLabel?: string
-  testID?: string
-  onPress: () => void
 }
 
 /**
@@ -92,14 +87,15 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
    * The pills at one place as one group: a new set (Sort and Add for Cancel
    * and Done) fades in where the old one fades out, drawn over it, so nothing
    * beside them moves while they cross. As tall with none (a save under way),
-   * so the old ones fade where they stood.
+   * so the old ones fade where they stood. A pill whose label changes under
+   * one `id` is the same pill, and stays.
    */
   const pills = (
     from: 'note' | 'end',
     set: HeaderAction[]
   ): React.ReactElement => (
     <InPlaceFade
-      id={set.map(action => action.label).join('\n')}
+      id={set.map(pillKey).join('\n')}
       // Pills that join a header already drawn fade in too.
       appear={drawn.current}
       anchor="end"
@@ -107,41 +103,11 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     >
       <View style={styles.right}>
         {set.map(action => (
-          <React.Fragment key={action.label}>
-            {pillBody(from, action)}
-          </React.Fragment>
+          <HeaderPill key={pillKey(action)} action={action} from={from} />
         ))}
       </View>
     </InPlaceFade>
   )
-  function pillBody(
-    from: 'note' | 'end',
-    action: HeaderAction
-  ): React.ReactElement {
-    return (
-      <Pressable
-        testID={action.testID}
-        accessibilityRole="button"
-        accessibilityLabel={action.accessibilityLabel ?? action.label}
-        onPress={() => {
-          action.onPress()
-        }}
-        hitSlop={8}
-        style={({ pressed }) => [styles.target, pressed && styles.pressed]}
-      >
-        <View
-          testID={
-            from === 'note'
-              ? 'settings-pill-note-action'
-              : 'settings-pill-header-action'
-          }
-          style={styles.smallPill}
-        >
-          <Text style={styles.smallPillText}>{action.label}</Text>
-        </View>
-      </Pressable>
-    )
-  }
 
   // The same elements while they read the same, so an `InPlaceFade` has nothing
   // new to draw as the header's host draws again.
@@ -226,6 +192,8 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
   )
 }
 
+const pillKey = (action: HeaderAction): string => action.id ?? action.label
+
 const getStyles = cacheStyles((theme: Theme) => ({
   row: {
     flexDirection: 'row',
@@ -281,21 +249,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     minHeight: theme.rem(2.75),
     justifyContent: 'center' as const
   },
-  smallPill: {
-    backgroundColor: theme.containerBackgroundColor,
-    borderRadius: theme.radiusPill,
-    paddingHorizontal: pillPadding(theme.rem(1.75)),
-    height: theme.rem(1.75),
-    minHeight: theme.rem(1.75),
-    justifyContent: 'center' as const
-  },
   target: { minHeight: 48, justifyContent: 'center' as const },
-  smallPillText: {
-    fontFamily: theme.semiBoldTextFont,
-    fontSize: theme.rem(0.8125),
-    fontWeight: '600',
-    color: theme.activeColor
-  },
   pressed: {
     opacity: 0.6
   }
