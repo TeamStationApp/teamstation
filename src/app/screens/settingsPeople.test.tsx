@@ -4,13 +4,19 @@ import React, { act } from 'react'
 
 import { asInvite, asManagePage, TeamStationClient } from '../../common/api'
 import { parseEmailList } from '../../common/emailList'
-import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
+import {
+  asGroupDetail,
+  asPublicGroup,
+  type PublicGroup
+} from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   animationsEnd,
   fill,
   find,
+  layOutAll,
   mount,
+  preferMotion,
   press,
   settle,
   text,
@@ -88,7 +94,12 @@ function page(pending = true): ReturnType<typeof asManagePage> {
   })
 }
 describe('settings people flows', function () {
-  afterEach(unmount)
+  let restoreMotion: (() => void) | undefined
+  afterEach(async () => {
+    await unmount()
+    restoreMotion?.()
+    restoreMotion = undefined
+  })
   it('hides the previous group’s editable child screen while a new group is loading', async () => {
     for (const location of [true, false]) {
       const api = client()
@@ -147,6 +158,91 @@ describe('settings people flows', function () {
       expect(text()).includes('Only a current administrator')
       await unmount()
     }
+  })
+  it('shrinks away a parent the team left, and the section with its last one', async () => {
+    restoreMotion = preferMotion(false)
+    const league = (id: string, name: string): PublicGroup =>
+      asPublicGroup({
+        kind: 'league',
+        id,
+        name,
+        imageUrl: null,
+        locality: null
+      })
+    const both = [
+      league('harbor', 'Harbor League'),
+      league('bay', 'Bay League')
+    ]
+    let show: (parents: PublicGroup[]) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [parents, setParents] = React.useState(both)
+      show = setParents
+      return (
+        <ParentOrganizations
+          client={client()}
+          teamId={group.id}
+          teamName="Bluebirds"
+          parents={parents}
+          onLeft={() => undefined}
+        />
+      )
+    }
+    await mount(<Host />)
+    await layOutAll()
+    await act(async () => {
+      show(both.slice(1))
+    })
+    // Still drawn, as it shrinks.
+    expect(find('Leave Harbor League')).not.equals(undefined)
+    expect(find('Leave Bay League')).not.equals(undefined)
+    await settle(600)
+    expect(find('Leave Harbor League')).equals(undefined)
+    await act(async () => {
+      show([])
+    })
+    expect(text()).includes('PARENT ORGANIZATIONS')
+    await settle(600)
+    expect(text()).equals('')
+    await act(async () => {
+      show(both.slice(0, 1))
+    })
+    await settle(600)
+    expect(find('Leave Harbor League')).not.equals(undefined)
+    expect(find('Leave Bay League')).equals(undefined)
+  })
+  it('says under the parents why leaving one could not be reviewed, and nothing is left', async () => {
+    const api = client()
+    let left = 0
+    api.parentPreview = async () => {
+      throw new Error('No connection')
+    }
+    await mount(
+      <ParentOrganizations
+        client={api}
+        teamId={group.id}
+        teamName="Bluebirds"
+        parents={[
+          asPublicGroup({
+            kind: 'league',
+            id: 'harbor',
+            name: 'Harbor League',
+            imageUrl: null,
+            locality: null
+          })
+        ]}
+        onLeft={() => {
+          left++
+        }}
+      />
+    )
+    expect(document.querySelector('[role="alert"]')).equals(null)
+    await press('Leave Harbor League')
+    await settle()
+    expect(document.querySelector('[role="alert"]')?.textContent).equals(
+      'No connection'
+    )
+    expect(find('Leave Harbor League')).not.equals(undefined)
+    expect(left).equals(0)
   })
   it('ignores parent-removal completion after leaving the settings visit', async () => {
     const api = client()

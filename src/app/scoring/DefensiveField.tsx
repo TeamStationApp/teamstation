@@ -1,6 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PixelRatio, Platform, Pressable, Text, View } from 'react-native'
-
 import { FadingOver } from '../components/FadeLayers'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'

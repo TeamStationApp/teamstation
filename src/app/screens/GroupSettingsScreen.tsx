@@ -19,6 +19,7 @@ import {
 } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DateRangeRow } from '../components/DateRangeRow'
+import { HeldThroughSwap } from '../components/HeldThroughSwap'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
 import { LocationRow } from '../components/LocationRow'
 import {
@@ -40,6 +41,7 @@ import {
   type UmpireSettingsDestination
 } from '../umpires/UmpireSettingsCard'
 import { DivisionParticipations } from './DivisionParticipations'
+import { gameRulesRowLabel } from './gameRulesDraft'
 import { GroupGameSchedule } from './GroupGameSchedule'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { ManagementCard, type ManagementCardProps } from './ManagementCard'
@@ -62,6 +64,7 @@ export function GroupSettingsScreen({
   onRequest,
   onLocation,
   onOpenPlayingTime,
+  onOpenGameRules,
   onAddPeople,
   onInvites,
   onPromote,
@@ -78,6 +81,8 @@ export function GroupSettingsScreen({
   onLocation?: (ref: GroupRef) => void
   /** A division's or team's Playing Time Rules row: opens the rules. */
   onOpenPlayingTime?: (ref: { kind: 'division' | 'team'; id: string }) => void
+  /** The Game Rules row, where this level sets rules: opens them. */
+  onOpenGameRules?: (ref: GroupRef) => void
   onAddPeople?: (ref: GroupRef) => void
   onInvites?: (ref: GroupRef) => void
   onUmpires?: (screen: UmpireSettingsDestination) => void
@@ -301,6 +306,21 @@ export function GroupSettingsScreen({
     setSeasonError('')
     setChoosingSeason(true)
   }
+  // The Game Rules row, where this level has rules of its own to set: a
+  // team's comes as it leaves its last division or its league, and goes as it
+  // joins one. Its words cross-fade when the set or where it comes from
+  // changes.
+  const gameRulesLabel =
+    detail?.gameRules === undefined || detail.resolvedGameRules == null
+      ? undefined
+      : gameRulesRowLabel(detail.resolvedGameRules, detail.group.kind)
+  const rulesRow = useLeaving(
+    useMemo(
+      () => (gameRulesLabel == null ? [] : [gameRulesLabel]),
+      [gameRulesLabel]
+    ),
+    gameRulesRowKey
+  )
   return (
     <Screen onScroll={handoff.handleScroll}>
       <View style={styles.page}>
@@ -418,7 +438,7 @@ export function GroupSettingsScreen({
                     />
                   )}
                   {kind === 'division' && detail.canChangeSeason && (
-                    <View>
+                    <HeldThroughSwap shows={inSeason ? 'remove' : 'add'}>
                       {/* The row's words cross-fade when the division moves. */}
                       <Animated.View
                         key={inSeason ? 'remove' : 'add'}
@@ -439,7 +459,7 @@ export function GroupSettingsScreen({
                         />
                       </Animated.View>
                       <RowError message={seasonError} />
-                    </View>
+                    </HeldThroughSwap>
                   )}
                   {kind === 'division' && (
                     <View>
@@ -526,6 +546,37 @@ export function GroupSettingsScreen({
                       }}
                     />
                   )}
+                  {rulesRow.entries.map(entry => (
+                    <Reveal
+                      key={entry.key}
+                      shown={entry.shown}
+                      appear={entry.fresh}
+                      onGone={() => {
+                        rulesRow.gone(entry.key)
+                      }}
+                    >
+                      <HeldThroughSwap shows={entry.item}>
+                        <Animated.View
+                          key={entry.item}
+                          entering={FADE_IN}
+                          exiting={FADE_OUT}
+                        >
+                          <ListRow
+                            title={lstrings.game_rules_title}
+                            subtitle={entry.item}
+                            subtitleNumberOfLines={0}
+                            disabled={busy}
+                            onPress={() => {
+                              onOpenGameRules?.({
+                                kind: detail.group.kind,
+                                id: detail.group.id
+                              })
+                            }}
+                          />
+                        </Animated.View>
+                      </HeldThroughSwap>
+                    </Reveal>
+                  ))}
                 </ListCard>
               </View>
               <ManagementCard
@@ -697,6 +748,8 @@ export function GroupSettingsScreen({
 }
 /** A line under a row is the only one of its kind there. */
 const line = (): string => 'line'
+/** The Game Rules row, the same one whatever its words. */
+const gameRulesRowKey = (): string => 'game-rules'
 
 /** The detail line of the Playing Time Rules row: whose rules apply. */
 export function playingTimeRowDetail(detail: GroupDetail): string {
