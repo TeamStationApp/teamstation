@@ -1,9 +1,8 @@
 import { readFileSync } from 'node:fs'
-
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import { after, TEAMS } from '../../test/scoringGames'
+import { BASEBALL_GAME_RULES } from '../gameRules/forGame'
 import type { GumboPlay } from '../gumboPlay'
 import type { ScoringAction } from '../scoring/actions'
 import { currentDocumentOf, finalDocumentOf } from '../scoring/document'
@@ -52,7 +51,9 @@ function start(): GameState {
         gumboId: userId,
         shortName: `Home ${i + 1}`
       }))
-    })
+    }),
+    undefined,
+    BASEBALL_GAME_RULES
   )
 }
 

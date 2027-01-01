@@ -908,6 +908,7 @@ describe('a league’s seasons', function () {
   it('copies another season’s divisions, their settings and their schedule settings, and nothing else', async function () {
     const source = await makeSeason('Demo Source', '2032-03-01', '2032-05-31')
     const rules = { measuredIn: 'innings' }
+    const gameRules = { set: 'ipride', homeRunLimit: 3 }
     const majors = await addDivision(source, 'Demo Source Majors', {
       age_group: '12U',
       logo_path: 'catalog/sports/demo-majors',
@@ -917,6 +918,7 @@ describe('a league’s seasons', function () {
       picture_catalog_id: 'demo-majors',
       term: 'Spring',
       playing_time_rules: JSON.stringify(rules),
+      game_rules: JSON.stringify(gameRules),
       fence_distance_ft: 200,
       era_innings: 6,
       spectator_access: 'division',
@@ -1013,6 +1015,7 @@ describe('a league’s seasons', function () {
       timezone: 'UTC'
     })
     expect(row.playing_time_rules).deep.equals(rules)
+    expect(row.game_rules).deep.equals(gameRules)
     expect(row.logo_updated_at?.toISOString()).equals(
       '2032-01-01T00:00:00.000Z'
     )

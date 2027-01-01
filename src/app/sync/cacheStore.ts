@@ -205,6 +205,8 @@ export interface CacheTransaction {
   forget: (key: string) => Promise<void>
   /** Every queued write, oldest first. */
   outbox: () => Promise<OutboxRow[]>
+  /** The newest write queued in `chain`, or the newest one queued before `seq`. */
+  newestOf: (chain: string, seq?: number) => Promise<OutboxRow | undefined>
   /** Queues a write after every other, as `pending`. */
   enqueue: (row: NewOutboxRow) => Promise<OutboxRow>
   update: (
@@ -669,6 +671,14 @@ function transactionOf(tx: SqlTransaction): CacheTransaction {
     },
     outbox: async () =>
       (await tx.execute('SELECT * FROM outbox ORDER BY seq')).map(outboxRowOf),
+    newestOf: async (chain, seq = Number.MAX_SAFE_INTEGER) =>
+      (
+        await tx.execute(
+          `SELECT * FROM outbox WHERE chain = ? AND seq < ?
+           ORDER BY seq DESC LIMIT 1`,
+          [chain, seq]
+        )
+      ).map(outboxRowOf)[0],
     enqueue: async row => {
       const [last] = await tx.execute(
         'SELECT COALESCE(MAX(seq), 0) AS seq FROM outbox'

@@ -1,3 +1,7 @@
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../gameRules/forGame'
 import type { ScoringAction } from '../scoring/actions'
 import { recordOf, replayPlays, storedRecordOf } from '../scoring/gumbo'
 import type { SessionContext, StoredGame } from '../scoring/session'
@@ -188,8 +192,8 @@ export function hasRecords(stored: StoredGame): boolean {
 }
 
 /**
- * The teams, lineups and fence a replay opens a game with: the app's twin of
- * the server's `contextOf`. Null when nothing TeamStation scored is stored.
+ * The teams, lineups, fence and rules a replay opens a game with: the app's
+ * twin of the server's `contextOf`. Null when nothing TeamStation scored is stored.
  */
 export function replayContextOf(
   game: {
@@ -201,6 +205,8 @@ export function replayContextOf(
     awayLogoUrl?: string | null
     homeLogoUrl?: string | null
     fenceDistanceFt?: number
+    /** The game's rules, as `GET /games/:gameId` serves them; Baseball without. */
+    rules?: GameRulesForGame
   },
   stored: StoredGame
 ): SessionContext | null {
@@ -227,7 +233,8 @@ export function replayContextOf(
       }
     },
     setup: first.setupBefore,
-    fenceDistanceFt: game.fenceDistanceFt
+    fenceDistanceFt: game.fenceDistanceFt,
+    rules: game.rules ?? BASEBALL_GAME_RULES
   }
 }
 

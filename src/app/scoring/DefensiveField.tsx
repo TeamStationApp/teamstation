@@ -1,17 +1,17 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PixelRatio, Platform, Pressable, Text, View } from 'react-native'
-
 import { FadingOver } from '../components/FadeLayers'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { DefensiveFieldArt } from './DefensiveFieldArt'
 import { RosterDrag } from './RosterDrag'
 import { useScoringSheetTheme } from './scoringSheetTheme'
-import { type Position, POSITIONS } from './scoringTypes'
+import type { Position } from './scoringTypes'
 
 /**
  * Position centres as percentages of the top-down field, on six rows (CF;
- * LF RF; SS 2B; 3B 1B; P; C) 16 apart, so no row ever holds three cards.
+ * LF RF; SS 2B; 3B 1B; P; C) 16 apart, so no row of the nine ever holds
+ * three cards. Softball's short fielder stands in shallow left-centre.
  */
 export const DEFENSE_LOCATIONS: Record<Position, readonly [number, number]> = {
   CF: [50, 8],
@@ -22,7 +22,30 @@ export const DEFENSE_LOCATIONS: Record<Position, readonly [number, number]> = {
   '3B': [17, 56],
   '1B': [83, 56],
   P: [50, 73],
-  C: [50, 90]
+  C: [50, 90],
+  SF: [34, 16]
+}
+
+/**
+ * A ten-fielder field's places. Four 30% cards cannot stand in one row, so
+ * the outfield takes two rows of two: SF left-centre and CF right-centre on
+ * the top row, LF and RF below; the infield, P and C as the nine's. Six rows
+ * (SF CF; LF RF; SS 2B; 3B 1B; P; C), none of three.
+ */
+export const TEN_FIELDER_LOCATIONS: Record<
+  Position,
+  readonly [number, number]
+> = {
+  ...DEFENSE_LOCATIONS,
+  SF: [33, 8],
+  CF: [67, 8]
+}
+
+/** Where a field of these positions draws its cards: the ten's places when SF fields. */
+export function fieldLocations(
+  positions: readonly Position[]
+): Record<Position, readonly [number, number]> {
+  return positions.includes('SF') ? TEN_FIELDER_LOCATIONS : DEFENSE_LOCATIONS
 }
 
 /** How far above its centre a card's top sits, in percent of the field. */
@@ -106,17 +129,21 @@ export function fieldCardMetrics(
 
 /**
  * The cards whose vertical extents overlap, grouped top to bottom and each
- * group left to right, for a card `cardHeightPercent` of the field tall.
+ * group left to right, for a card `cardHeightPercent` of the field tall, one
+ * card per position of `positions`.
  */
 export function fieldRows(
   locations: Record<Position, readonly [number, number]>,
-  cardHeightPercent: number
+  cardHeightPercent: number,
+  positions: readonly Position[]
 ): Position[][] {
-  const cards = POSITIONS.map(position => {
-    const [x, y] = locations[position]
-    const top = y - CARD_TOP_OFFSET
-    return { position, x, top, bottom: top + cardHeightPercent }
-  }).sort((a, b) => (a.top === b.top ? a.x - b.x : a.top - b.top))
+  const cards = positions
+    .map(position => {
+      const [x, y] = locations[position]
+      const top = y - CARD_TOP_OFFSET
+      return { position, x, top, bottom: top + cardHeightPercent }
+    })
+    .sort((a, b) => (a.top === b.top ? a.x - b.x : a.top - b.top))
   const rows: Array<{ bottom: number; positions: Position[] }> = []
   for (const card of cards) {
     const row = rows[rows.length - 1]
@@ -155,6 +182,7 @@ export function defenseControlsPlacement(
  */
 export function DefensiveField({
   defense,
+  positions,
   compact = false,
   roomToCome,
   display,
@@ -166,6 +194,8 @@ export function DefensiveField({
   onClearAll
 }: {
   defense: Partial<Record<Position, number | null>>
+  /** The game's positions, one card each. */
+  positions: readonly Position[]
   compact?: boolean
   /**
    * How much taller its room is still easing to be: its cards and controls
@@ -302,7 +332,7 @@ export function DefensiveField({
           }}
         >
           <DefensiveFieldArt />
-          {POSITIONS.map(position => {
+          {positions.map(position => {
             const id = defense[position]
             const [x, y] = DEFENSE_LOCATIONS[position]
             const assigned = id != null

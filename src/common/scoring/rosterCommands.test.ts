@@ -1,9 +1,10 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import { after, ball, TEAMS, walk } from '../../test/scoringGames'
+import { softballGame } from '../../test/softballRules'
 import { userIdOfGumbo } from '../userId'
 import type { JsonSchema } from './actions'
+import { BASEBALL_GAME_RULES, type GameRulesForGame } from './gameRules'
 import { freshGame, newSetup, type RosterPlayer } from './lineup'
 import {
   applyRosterCommands,
@@ -25,7 +26,7 @@ import {
   rosterToolSchema,
   type StagedRoster
 } from './rosterCommands'
-import type { GameState } from './state'
+import { type GameState, POSITIONS } from './state'
 
 /**
  * Ten a side, the tenth on the bench. The visitors are ids 1-10 and bat 1-9;
@@ -58,7 +59,13 @@ const HOME = [
 const id = (name: string): number =>
   AWAY.includes(name) ? AWAY.indexOf(name) + 1 : HOME.indexOf(name) + 11
 
-function pregame(): GameState {
+/** Ten fielders: the nine and a short fielder. */
+const TEN = softballGame({
+  startCount: '0-0',
+  missingBatter: 'skipped'
+})
+
+function pregame(rules: GameRulesForGame = BASEBALL_GAME_RULES): GameState {
   const roster = (names: string[], first: number): RosterPlayer[] =>
     names.map((shortName, i) => ({
       userId: userIdOfGumbo(first + i),
@@ -66,13 +73,18 @@ function pregame(): GameState {
       shortName,
       jersey: String(i + 2)
     }))
-  const setup = newSetup(TEAMS, {
-    away: roster(AWAY, 1),
-    home: roster(HOME, 11)
-  })
+  const setup = newSetup(
+    TEAMS,
+    {
+      away: roster(AWAY, 1),
+      home: roster(HOME, 11)
+    },
+    false,
+    rules.rules
+  )
   for (const side of ['away', 'home'] as const)
     setup.sides[side].battingOrder = setup.sides[side].battingOrder.slice(0, 9)
-  return freshGame('g1', TEAMS, setup)
+  return freshGame('g1', TEAMS, setup, undefined, rules)
 }
 /** After the first pitch: Judge up, nobody on. */
 const live = (): GameState => after(pregame(), ball)
@@ -288,6 +300,32 @@ describe('roster commands: lineups, defenses and players (U1)', function () {
     expect(order(result)).deep.equals(AWAY.slice(0, 9))
     expect(order(result)).not.include('Lindor')
     expect(result.lines).deep.equals(['Lindor to SS', 'Freeman off the field'])
+  })
+
+  it('places a player at SF only in a game that fields one', function () {
+    const places: RosterCommand = {
+      type: 'setPositions',
+      side: 'away',
+      places: [
+        { player: id('Soto'), position: 'SS' },
+        { player: id('Betts'), position: 'SF' }
+      ]
+    }
+    const baseball = pregame()
+    const before = structuredClone(baseball.liveData.boxscore.teams.away)
+    expect(refused(baseball, [places])).equals(
+      'SF is not a position in this game'
+    )
+    expect(baseball.liveData.boxscore.teams.away).deep.equals(before)
+    expect(Object.keys(before.defense).sort()).deep.equals(
+      [...POSITIONS].sort()
+    )
+
+    const result = staged(pregame(TEN), [places])
+    const defense = result.draft.liveData.boxscore.teams.away.defense
+    expect(defense.SF).equals(id('Betts'))
+    expect(defense.SS).equals(id('Soto'))
+    expect(result.lines).include('Betts to SF')
   })
 
   it('adds a player to the roster, with a jersey and without', function () {

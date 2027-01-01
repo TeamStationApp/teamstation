@@ -1796,6 +1796,10 @@ export const enUs = {
   tess_step_running: '%s, in progress',
   tess_step_done: '%s, done',
   tess_step_failed: '%s, failed',
+  remote_log_pitch_own_ball: 'Hit by own ball',
+  scoring_rule_choices_message: 'Select game rule choices',
+  scoring_rule_choices_theirs:
+    'Another scorer chose the home run limit first; theirs is used.',
   /** The Anthropic models section of a node administrator's settings. */
   node_models_title: 'AI models',
   node_models_hint:

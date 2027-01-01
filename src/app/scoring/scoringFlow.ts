@@ -6,6 +6,7 @@ import {
   type RunnerReason,
   type ScoringAction
 } from '../../common/scoring/actions'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { revealedSides } from '../../common/scoring/lineupHistory'
 import {
   callsAfterThirdOut,
@@ -24,7 +25,7 @@ import {
   runnerReasons as gameRunnerReasons
 } from '../../common/scoring/rules'
 import { type Applied, applyAction } from '../../common/scoring/session'
-import { setupOf } from '../../common/scoring/state'
+import { positionsFor, setupOf } from '../../common/scoring/state'
 import { BASES, type GroundPoint } from '../field/fieldModel'
 import { advanceReel, holdForLaterBeat } from './dictatedReel'
 import {
@@ -709,7 +710,14 @@ function validDefender(
   state: ScoringState,
   id: FielderRef | undefined
 ): id is FielderRef {
-  return id != null && canField(state.session.liveData.linescore.defense, id)
+  return (
+    id != null &&
+    canField(
+      state.session.liveData.linescore.defense,
+      id,
+      positionsFor(rulesOf(state.session).rules)
+    )
+  )
 }
 
 /**

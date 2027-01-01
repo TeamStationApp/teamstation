@@ -6,6 +6,7 @@ import type { ScoringAction } from '../../common/scoring/actions'
 import { FINAL_INDEX } from '../../common/scoring/document'
 import endHalfSteals from '../../common/scoring/fixtures/endHalfSteals.game.json'
 import thirdOutChoice from '../../common/scoring/fixtures/thirdOutChoice.games.json'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { foldPlay, recordOf, replayPlays } from '../../common/scoring/gumbo'
 import {
   type GameState,
@@ -67,7 +68,8 @@ function replayed(fixture: Fixture): GameState {
   const result = replayPlays(fixture.stored, {
     gamePk: 'g1',
     teams: fixture.teams,
-    setup: first!.setupBefore
+    setup: first!.setupBefore,
+    rules: BASEBALL_GAME_RULES
   })
   expect(result.problems).deep.equals([])
   return result.state

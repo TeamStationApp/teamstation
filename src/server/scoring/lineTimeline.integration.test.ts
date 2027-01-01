@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 import { sql } from 'kysely'
 import { after, before, beforeEach, describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -97,7 +98,7 @@ describe('the line timeline (U2)', function () {
     const session = await ScoringSession.open(
       store,
       gameId,
-      { gamePk: gameId, ...context },
+      { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
       {
         now: () => new Date(clock),
         setTimer: () => null,
@@ -123,7 +124,13 @@ describe('the line timeline (U2)', function () {
     actions: ScoringAction[],
     times: number[]
   ): Array<{ at: number; line: BoardLine }> {
-    let state = freshGame(gameId, context.teams, context.setup)
+    let state = freshGame(
+      gameId,
+      context.teams,
+      context.setup,
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     const out: Array<{ at: number; line: BoardLine }> = []
     actions.forEach((action, i) => {
       state = applyAction(state, action).state

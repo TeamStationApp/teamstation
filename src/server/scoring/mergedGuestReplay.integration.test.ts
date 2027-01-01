@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { replayPlays } from '../../common/scoring/gumbo'
 import { newSetup } from '../../common/scoring/lineup'
 import {
@@ -77,7 +78,12 @@ describe('saved lineup changes after account merges', function () {
         }
       },
       'gam_merged_fielders',
-      { gamePk: 'gam_merged_fielders', teams, setup },
+      {
+        gamePk: 'gam_merged_fielders',
+        teams,
+        setup,
+        rules: BASEBALL_GAME_RULES
+      },
       {
         requireCurrentSetup: true,
         setTimer: () => null,
@@ -196,7 +202,12 @@ describe('saved lineup changes after account merges', function () {
             }
           }
         }
-        const context = { gamePk: 'gam_merge_guest', teams, setup }
+        const context = {
+          gamePk: 'gam_merge_guest',
+          teams,
+          setup,
+          rules: BASEBALL_GAME_RULES
+        }
         const before = structuredClone(stored)
         expect(replayPlays(stored, context).problems).deep.equals([])
         await closeInto(

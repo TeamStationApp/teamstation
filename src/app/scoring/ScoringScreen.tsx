@@ -18,7 +18,6 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
-
 import {
   type DictationModel,
   REQUEST_DEADLINE_MS,
@@ -31,6 +30,7 @@ import type { TagTarget } from '../../common/eventTags'
 import { gamePlayerNames } from '../../common/replay/replayNames'
 import { managesRoster } from '../../common/roles'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { begun } from '../../common/scoring/lineup'
 import { undoLength } from '../../common/scoring/lineupHistory'
 import {
   type PlaysLost,
@@ -223,8 +223,8 @@ import {
 } from './scoringSource'
 import {
   type HistoryEntry,
+  isPosition,
   type Position,
-  POSITIONS,
   type ScoringEvent,
   type Side
 } from './scoringTypes'
@@ -3960,14 +3960,13 @@ function ScoringPanel(props: {
         onPlayerTap: id => {
           if (!canEditDefense) return
           const player = players.find(item => item.id === id)
-          if (player == null || !POSITIONS.includes(player.label as Position))
-            return
+          if (player == null || !isPosition(player.label)) return
           // The sheet opens at once over the game as this screen holds it;
           // the server's copy is read behind it, and closes it when the
           // game has moved past what it may change.
           setRosterProblem(undefined)
           const side = fieldingSide(session)
-          setDefensiveSlot({ position: player.label as Position, side })
+          setDefensiveSlot({ position: player.label, side })
           refreshSetup(true)
             .then(fresh => {
               if (

@@ -1,16 +1,18 @@
 import type { AddressInfo } from 'node:net'
-
 import { expect } from 'chai'
 import express from 'express'
 import type { Insertable, Kysely } from 'kysely'
 import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 import { Client, Pool } from 'pg'
-
 import {
   asDjGame,
   asGameLineupsResponse,
   type SaveLineupsBody
 } from '../../common/api'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
 import { storedGuests } from '../../common/guests'
 import {
   asPostEventsBody,
@@ -322,7 +324,7 @@ describe('the lineup routes (U11)', function () {
         }
       },
       scored,
-      { gamePk: scored, teams: TEAMS, setup }
+      { gamePk: scored, teams: TEAMS, setup, rules: BASEBALL_GAME_RULES }
     )
     guestId = (
       await createGuestPlayer(
@@ -1320,7 +1322,8 @@ describe("saving a side's lineup (U8)", function () {
   async function scoring(
     gameId: string,
     /** The scorer's clock, when not the server's. */
-    now?: () => Date
+    now?: () => Date,
+    rules: GameRulesForGame = BASEBALL_GAME_RULES
   ): Promise<ScoringSession> {
     const database = db!
     return await ScoringSession.open(
@@ -1358,7 +1361,12 @@ describe("saving a side's lineup (U8)", function () {
         }
       },
       gameId,
-      { gamePk: gameId, teams: TEAMS, setup: setup() },
+      {
+        gamePk: gameId,
+        teams: TEAMS,
+        setup: setup(),
+        rules
+      },
       { requireCurrentSetup: true, ...(now == null ? {} : { now }) }
     )
   }
@@ -1631,9 +1639,7 @@ describe("saving a side's lineup (U8)", function () {
     })
     const reversed: Lineup = {
       batters: [...order].reverse().map(person),
-      defense: Object.fromEntries(
-        POSITIONS.map(position => [position, null])
-      ) as Lineup['defense']
+      defense: Object.fromEntries(POSITIONS.map(position => [position, null]))
     }
     await db!
       .updateTable('teams')
@@ -1715,7 +1721,7 @@ describe("saving a side's lineup (U8)", function () {
             const id = team.defense[position]
             return [position, id == null ? null : personOf(id)]
           })
-        ) as Lineup['defense']
+        )
       }
     }
     const storedAt = new Date().toISOString()
@@ -1834,7 +1840,7 @@ describe("saving a side's lineup (U8)", function () {
             const id = team.defense[position]
             return [position, id == null ? null : personOf(id)]
           })
-        ) as Lineup['defense']
+        )
       }
     }
     const storedAt = new Date().toISOString()
@@ -1954,7 +1960,7 @@ describe("saving a side's lineup (U8)", function () {
           const id = team.defense[position]
           return [position, id == null ? null : personOf(id)]
         })
-      ) as Lineup['defense']
+      )
     }
     await db!
       .updateTable('teams')
@@ -2435,7 +2441,7 @@ describe("saving a side's lineup (U8)", function () {
           const id = team.defense[position]
           return [position, id == null ? null : personOf(id)]
         })
-      ) as Lineup['defense']
+      )
     }
     await db!
       .updateTable('teams')
@@ -2536,7 +2542,7 @@ describe("saving a side's lineup (U8)", function () {
           const id = team.defense[position]
           return [position, id == null ? null : personOf(id)]
         })
-      ) as Lineup['defense']
+      )
     }
     await db!
       .updateTable('teams')
@@ -2629,7 +2635,7 @@ describe("saving a side's lineup (U8)", function () {
           const id = team.defense[position]
           return [position, id == null ? null : personOf(id)]
         })
-      ) as Lineup['defense']
+      )
     }
     await db!
       .updateTable('teams')

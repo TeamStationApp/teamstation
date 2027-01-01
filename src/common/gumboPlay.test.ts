@@ -1,6 +1,5 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import { liveEventsBody } from './api'
 import { MLB_EVENT_TYPES, STORED_EVENT_TYPES } from './gumbo/reference'
 import {
@@ -240,11 +239,14 @@ describe("MLB's event types", function () {
       expect(MLB_EVENT_TYPES.has(code), code).equals(false)
     expect([...GUMBO_EXTENSION_EVENT_TYPES].sort()).deep.equals([
       'final_score',
+      'illegal_pitch',
       'score_correction',
       'ts_at_bat_ended',
+      'ts_automatic_out',
       'ts_batter_out',
       'ts_batting_order',
       'ts_courtesy_runner',
+      'ts_hr_over_limit',
       'ts_manual_placement'
     ])
   })

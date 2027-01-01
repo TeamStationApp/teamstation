@@ -11,6 +11,13 @@ import {
   type TagDocument,
   tagMetadata
 } from '../../common/eventTags'
+import {
+  answeredRules,
+  asGameRulesForGame,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
+import type { HomeRunAnswer } from '../../common/gameRules/stored'
+import { rulesSummary } from '../../common/gameRules/summary'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import { playerAddToldWords } from '../../common/notifications'
 import {
@@ -20,6 +27,7 @@ import {
 import { PLAYER_NAME_PRIVACY } from '../../common/playerNamePrivacy'
 import type { NewRosterPlayer } from '../../common/playerSettings'
 import { FOLD_VERSION } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { FINAL_INDEX } from '../../common/scoring/gumbo'
 import {
   sameScoringMutation,
@@ -33,8 +41,17 @@ import {
   type SessionLog,
   type StoredGame
 } from '../../common/scoring/session'
+import { pregameRecord } from '../../common/scoring/sideSwap'
 import { swappedDocuments } from '../../common/scoring/swapDocuments'
+import {
+  asGameRulesAnswer,
+  checkHomeRunAnswer,
+  foldsAlike,
+  foldsLikeBaseball,
+  type GameRulesAnswer
+} from '../../common/servedGameRules'
 import { userIdOfGumbo } from '../../common/userId'
+import { lstrings } from '../locales/strings'
 import {
   type CacheTransaction,
   type DocumentStore,
@@ -49,6 +66,7 @@ import {
   eventsKey,
   fullRosterKey,
   gameKey,
+  gameRulesKey,
   lineupsKey,
   rosterKey
 } from './documentKeys'
@@ -190,6 +208,16 @@ export type QueuedCall =
       body: unknown
     }
   | {
+      /**
+       * Whose home run limit applies, answered at game start: `PUT`, on the
+       * game's chain, ahead of the plays scored under it.
+       */
+      kind: 'rulesChoice'
+      gameId: string
+      path: string
+      body: unknown
+    }
+  | {
       /** A tag put on a play or one of its events, or taken off (`DELETE`). */
       kind: 'eventTag'
       gameId: string
@@ -205,6 +233,7 @@ const EVENTS_PATH = /^(\/games\/([^/?]+)\/events)(?:\?answer=edits)?$/
 const GUEST_PATH = /^\/games\/([^/?]+)\/guest-players\/([^/?]+)$/
 const GUESTS_PATH = /^\/games\/([^/?]+)\/guest-players$/
 const UNROSTER_PATH = /^\/games\/([^/?]+)\/unroster$/
+const RULES_CHOICE_PATH = /^\/games\/([^/?]+)\/rules\/choices$/
 const SWAP_PATH = /^\/games\/([^/?]+)\/swap-sides$/
 const TAG_PATH = /^\/games\/([^/?]+)\/tags\/([^/?]+)$/
 
@@ -219,8 +248,8 @@ function decoded(id: string): string | undefined {
 /**
  * The queued write `method path` is, or none for a call that is not one:
  * a `POST` of a roster player, a lineup or a live post, or the `PUT` of a
- * game-only player's name. `names` are the device's names kept beside it.
- * `background`, from a screen that does not wait for the server, also
+ * game-only player's name or of the answer at game start. `names` are the
+ * device's names kept beside it. `background`, from a screen that does not wait for the server, also
  * queues a player left off a game or put back (`unroster`), a game-only
  * player made (`guestPlayer`) and a person who already exists added
  * (`existingPlayer`); without it those go to the server as before. A tag
@@ -285,6 +314,10 @@ export function queuedCallOf(
       }
   }
   if (method === 'PUT') {
+    const choice = RULES_CHOICE_PATH.exec(path)
+    const choiceGame = choice == null ? undefined : decoded(choice[1])
+    if (choiceGame != null)
+      return { kind: 'rulesChoice', gameId: choiceGame, path, body }
     const guest = GUEST_PATH.exec(path)
     const gameId = guest == null ? undefined : decoded(guest[1])
     const userId = guest == null ? undefined : decoded(guest[2])
@@ -334,7 +367,9 @@ export function queuedCallOf(
 /** The method a queued write is sent with. */
 export function methodOf(call: QueuedCall): 'POST' | 'PUT' | 'DELETE' {
   if (call.kind === 'eventTag') return call.method
-  return call.kind === 'guestRename' || call.kind === 'unroster'
+  return call.kind === 'guestRename' ||
+    call.kind === 'unroster' ||
+    call.kind === 'rulesChoice'
     ? 'PUT'
     : 'POST'
 }
@@ -602,9 +637,10 @@ export interface OutboxOptions {
   owns?: () => boolean
   /**
    * Reads `path` from the server into its document: what a discard or a
-   * reused key dropped comes back from there. Throws when it does not.
+   * reused key dropped comes back from there. Throws when it does not;
+   * `signal` aborts it, as `giveUp`'s deadline does.
    */
-  read?: (path: string) => Promise<void>
+  read?: (path: string, signal?: AbortSignal) => Promise<void>
   /**
    * Whether a save of a game's plays a build of fold `foldVersion` queued may go as
    * it was queued: whether that build folded the game as this one does
@@ -620,14 +656,20 @@ export interface OutboxOptions {
   /**
    * The game as this build folds it once the log a save kept beside it is
    * played again on the server's plays (`rebuildGameEvents`), or null when
-   * the server's log is not where that one began. A save an older build
-   * queued with its log is sent as this; without this, it waits, parked.
+   * the server's log is not where that one began. Folded with `rules` when
+   * given, else with the rules of the phone's copy of the game, and posting
+   * them. A save an older build queued with its log, or one refused for
+   * rules the game no longer folds with, is sent as this; without this, it
+   * waits, parked. Played on the game with `homeTeamId` at home when given:
+   * a swap queued behind the log has already turned the phone's copy round.
    * Throws as a send would when it cannot read the server.
    */
   rebuildEvents?: (
     gameId: string,
     log: SessionLog,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    rules?: GameRulesForGame,
+    homeTeamId?: string
   ) => Promise<SaveChange | null>
   /**
    * A fresh server read, bypassing pending optimistic documents; `signal`
@@ -664,7 +706,16 @@ type Outcome =
   | { kind: 'retry'; network: boolean; shared?: boolean }
   | { kind: 'auth' }
   | { kind: 'update' }
-  | { kind: 'park'; message: string }
+  /**
+   * Held. `rulesChanged`: the game locked other rules than the save was
+   * folded with, which `rules` are.
+   */
+  | {
+      kind: 'park'
+      message: string
+      reason?: 'rulesChanged'
+      rules?: GameRulesForGame
+    }
   | { kind: 'dead'; message: string }
   | { kind: 'reused' }
 
@@ -687,7 +738,15 @@ function outcomeOf(error: unknown, call: QueuedCall): Outcome {
   // it. Not a refusal to show, and not one to send again.
   if (error.code === 'idempotencyKeyReused') return { kind: 'reused' }
   const details = error.details as
-    { stale?: unknown; retry?: unknown; newer?: unknown } | null | undefined
+    | {
+        stale?: unknown
+        retry?: unknown
+        newer?: unknown
+        reason?: unknown
+        rules?: unknown
+      }
+    | null
+    | undefined
   // A lineup changed later on another device than this one was: the
   // server's stands, and this write is dropped, not held.
   if (error.code === 'conflict' && details?.newer === true)
@@ -697,8 +756,17 @@ function outcomeOf(error: unknown, call: QueuedCall): Outcome {
   if (error.code === 'conflict' && details?.retry === true)
     return { kind: 'retry', network: false }
   const stale = details?.stale === true
-  if (error.code === 'conflict' && stale && call.kind !== 'roster')
-    return { kind: 'park', message: error.message }
+  if (error.code === 'conflict' && stale && call.kind !== 'roster') {
+    // The game locked other rules than the save was folded with: the ones
+    // it holds come with the refusal, to rebuild the save under.
+    const rules =
+      details?.reason === 'rulesChanged'
+        ? asGameRulesForGame(details.rules)
+        : null
+    return rules == null
+      ? { kind: 'park', message: error.message }
+      : { kind: 'park', message: error.message, reason: 'rulesChanged', rules }
+  }
   return { kind: 'dead', message: error.message }
 }
 
@@ -892,6 +960,8 @@ function namesOfRow(row: OutboxRow): DeviceNames | undefined {
 interface OlderVerdict {
   change?: SaveChange | null
   alike?: boolean
+  /** The rules it was rebuilt under, when not the phone's copy's. */
+  rules?: GameRulesForGame
 }
 
 /** The session log a queued save of plays kept, when it kept a readable one. */
@@ -900,6 +970,39 @@ function logOfRow(row: OutboxRow): SessionLog | undefined {
   const raw = parsed(row.log) as Partial<SessionLog>
   if (!Array.isArray(raw.actions) || !Array.isArray(raw.times)) return undefined
   return { actions: raw.actions, times: raw.times }
+}
+
+/**
+ * Whether a queued row swaps a game's sides, by its path alone: a save's body
+ * holds the game's every play so far, too much to parse for its kind.
+ */
+const isSwapRow = (row: Pick<OutboxRow, 'method' | 'path'>): boolean =>
+  row.method === 'POST' && SWAP_PATH.test(row.path)
+
+/** Whether a queued row is a save of plays, told without reading its body. */
+const isEventsRow = (row: Pick<OutboxRow, 'method' | 'path'>): boolean =>
+  row.method === 'POST' && EVENTS_PATH.test(row.path)
+
+/** The first swap queued behind `row` in its chain's `rows`, if any. */
+const swapBehind = (
+  rows: OutboxRow[],
+  row: Pick<OutboxRow, 'id'>
+): OutboxRow | undefined =>
+  rows.slice(rows.findIndex(({ id }) => id === row.id) + 1).find(isSwapRow)
+
+/** The `rows` of `row`'s chain on its side of the next swap behind it. */
+const aheadOfSwap = (
+  rows: OutboxRow[],
+  row: Pick<OutboxRow, 'id'>
+): OutboxRow[] => {
+  const swap = swapBehind(rows, row)
+  return swap == null ? rows : rows.slice(0, rows.indexOf(swap))
+}
+
+/** The home team a queued swap was made from. */
+function homeBefore(swap: OutboxRow | undefined): string | undefined {
+  const home = swap == null ? undefined : parsed(swap.body).homeTeamId
+  return typeof home === 'string' ? home : undefined
 }
 
 /** The call a queued row is. */
@@ -919,8 +1022,21 @@ function callOfRow(row: OutboxRow): QueuedCall {
     'swap'
   ) ?? queuedCallOf(row.method, row.path, body, names, true))!
   if (call.kind === 'events' && row.lineupRecovery != null)
-    call.lineupRecovery = JSON.parse(row.lineupRecovery) as LineupRecovery
+    call.lineupRecovery = recoveryOfRow(row.lineupRecovery)
   return call
+}
+
+/**
+ * A row's lineup recovery. One queued before games carried rules has a
+ * context without them, and its game is baseball.
+ */
+function recoveryOfRow(text: string): LineupRecovery {
+  const recovery = JSON.parse(text) as LineupRecovery
+  const context: Partial<LineupRecovery['context']> | undefined =
+    recovery.context
+  if (context == null) return recovery
+  const rules = context.rules ?? BASEBALL_GAME_RULES
+  return { ...recovery, context: { ...recovery.context, rules } }
 }
 
 /** The gumbo id a rename names, and the name it gives him. */
@@ -956,18 +1072,45 @@ function documentsOf(call: QueuedCall): Array<{ key: string; path: string }> {
   const game = `/games/${encodeURIComponent(call.gameId)}`
   if (call.kind === 'unroster')
     return [{ key: gameKey(call.gameId), path: game }]
-  if (call.kind === 'swapSides') return gameDocuments(call.gameId)
+  if (call.kind === 'rulesChoice')
+    return [
+      { key: gameKey(call.gameId), path: game },
+      { key: gameRulesKey(call.gameId), path: `${game}/rules` }
+    ]
+  if (call.kind === 'swapSides')
+    return [
+      ...gameDocuments(call.gameId),
+      { key: gameRulesKey(call.gameId), path: `${game}/rules` }
+    ]
   return call.kind === 'lineups'
     ? [{ key: lineupsKey(call.gameId), path: `${game}/lineups` }]
     : [{ key: eventsKey(call.gameId), path: `${game}/events` }]
 }
 
-/** A game's three documents, and the read that fills each. */
+/** What `GET /games/:gameId/rules` answers for a game with nothing scored. */
+const unlockedAnswer = (rules: GameRulesForGame): GameRulesAnswer => ({
+  locked: false,
+  rules,
+  summary: rulesSummary(rules.rules, rules.homeRunLimit)
+})
+
+/** The other order's rules on a game's copy, under the game's answer. */
+function answeredOther(
+  document: Json,
+  answer: HomeRunAnswer | null
+): { swappedRules?: GameRulesForGame } {
+  const other = asGameRulesForGame(document.swappedRules)
+  return other == null || answer == null
+    ? {}
+    : { swappedRules: answeredRules(other, answer) }
+}
+
 /** The path a game's plays are read from. */
 function eventsPathOf(gameId: string): string {
   return `/games/${encodeURIComponent(gameId)}/events`
 }
 
+/** A game's three documents, and the read that fills each. */
 function gameDocuments(gameId: string): Array<{ key: string; path: string }> {
   const game = `/games/${encodeURIComponent(gameId)}`
   return [
@@ -1062,6 +1205,16 @@ function foldedPlays(changes: SaveChange[]): {
   }
   return { plays: [...plays.values()], remove: [...remove] }
 }
+
+/**
+ * What a rebuilt save scores: its plays, removals and at-bat in progress,
+ * without the tag identities each fold gives its events afresh.
+ */
+const scoredOf = (change: SaveChange): string =>
+  JSON.stringify(
+    [change.plays, change.remove, change.currentPlay ?? null],
+    (key, value: unknown) => (key === 'tagTargets' ? undefined : value)
+  )
 
 /**
  * A run of a game's queued saves (`pick`) as one save: built on what the
@@ -1664,8 +1817,14 @@ export class Outbox {
       for (const doc of documentsOf(callOfRow(row)))
         if (!stillWritten.has(doc.key)) reads.set(doc.key, doc.path)
     }
-    for (const key of reads.keys()) {
+    for (const key of [...reads.keys()]) {
       const held = await tx.read(key)
+      // The rules' own copy, which nothing dropped had written (a baseball
+      // game's, or a game's whose other rules the phone wasn't served).
+      if (/^\/games\/[^/]+\/rules$/.test(key) && held?.pending !== true) {
+        reads.delete(key)
+        continue
+      }
       if (held == null) continue
       // Unheld first: `forget` keeps a document a queued write holds.
       if (held.pending) await tx.write(key, { ...held, pending: false })
@@ -1838,6 +1997,35 @@ export class Outbox {
       if (!queued) return undefined
       const made = await tx.localPlayers()
       return new Map(made.map(player => [player.localId, player.serverId]))
+    })
+  }
+
+  /**
+   * The rules the newest unsent save of `gameId` that holds anything scored
+   * was folded with, queued or held; nothing once none is left. Plays from
+   * before a swap or a reset queued behind them are not the game's any more.
+   */
+  async scoredRules(gameId: string): Promise<GameRulesForGame | undefined> {
+    const store = await this.options.store()
+    return await store?.atomically(async tx => {
+      // One row at a time, newest first: each save holds the game's every play
+      // so far, and the newest is nearly always the answer.
+      const chain = `game:${gameId}`
+      for (
+        let row = await tx.newestOf(chain);
+        row != null;
+        row = await tx.newestOf(chain, row.seq)
+      ) {
+        if (isSwapRow(row)) return undefined
+        if (!EVENTS_PATH.test(row.path)) continue
+        const { plays, currentPlay, rules } = parsed(row.body)
+        if (
+          (Array.isArray(plays) && plays.length > 0) ||
+          !pregameRecord(currentPlay)
+        )
+          return asGameRulesForGame(rules) ?? undefined
+      }
+      return undefined
     })
   }
 
@@ -2445,11 +2633,15 @@ export class Outbox {
       return undefined
     }
     const log = logOf(call)
-    // A game's newest log holds every earlier one: only it is kept.
-    if (log != null)
-      for (const other of rows)
-        if (other.chain === chainOf(call) && other.log != null)
-          await tx.update(other.id, { log: null })
+    // A game's newest log holds every earlier one, back to the last queued
+    // swap: only it is kept, and the newest ahead of each swap, which the
+    // saves there are rebuilt from (`recoverRules`).
+    if (log != null) {
+      const own = rows.filter(other => other.chain === chainOf(call))
+      const swap = own.findLastIndex(isSwapRow)
+      for (const other of own.slice(swap + 1))
+        if (other.log != null) await tx.update(other.id, { log: null })
+    }
     await tx.enqueue({
       id: written.id ?? this.makeId(),
       idempotencyKey: key,
@@ -2519,6 +2711,7 @@ export class Outbox {
     if (call.kind === 'roster') return await this.localPlayer(tx, call)
     if (call.kind === 'guestRename') return await this.renamed(tx, call)
     if (call.kind === 'unroster') return await this.unrostered(tx, call)
+    if (call.kind === 'rulesChoice') return await this.answeredChoice(tx, call)
     if (call.kind === 'guestPlayer') return await this.localGuest(tx, call)
     if (call.kind === 'existingPlayer')
       return await this.existingEntry(tx, call)
@@ -2564,8 +2757,20 @@ export class Outbox {
       swapEffectOf(call),
       `${LOCAL_PREFIX}${this.makeId()}`
     )
+    // Its rules are those the server served for the other order, and these
+    // the other order's from now on, a locked game's too: a swap of it
+    // resets it, and its next save locks what it was scored under. A copy
+    // without them keeps none, as a swap exchanges only the sides' own
+    // fields: a session opened on it folds as the read-side default and posts
+    // no rules, and the server locks its own of the new sides.
+    const { rules: before, swappedRules, ...bare } = done.game
+    const rules = asGameRulesForGame(swappedRules)
+    const swappedGame =
+      rules == null ? bare : { ...bare, rules, swappedRules: before }
+    if (rules != null)
+      await this.keepRules(tx, call.gameId, game, unlockedAnswer(rules))
     for (const [key, held, body] of [
-      [gameKey(call.gameId), game, done.game],
+      [gameKey(call.gameId), game, swappedGame],
       [lineupsKey(call.gameId), lineups, done.lineups],
       [eventsKey(call.gameId), events, done.events]
     ] as const)
@@ -2578,9 +2783,30 @@ export class Outbox {
     return {
       answer: {
         ...done.answer,
-        documents: { game: done.game, events: done.events }
+        documents: { game: swappedGame, events: done.events }
       }
     }
+  }
+
+  /**
+   * The rules' own copy, which the scoring screen reads first, held while the
+   * write that gave `answer` waits. Made from the `game`'s where the phone has
+   * none, as for a game kept for offline scoring: a read the server answers
+   * before the write lands would put the other sides, or the question, back.
+   */
+  private async keepRules(
+    tx: CacheTransaction,
+    gameId: string,
+    game: StoredDocument,
+    answer: GameRulesAnswer
+  ): Promise<void> {
+    const key = gameRulesKey(gameId)
+    const held = await tx.read(key)
+    await tx.write(key, {
+      ...(held ?? { ...game, serverDigest: null, serverBody: null }),
+      body: JSON.stringify(answer),
+      pending: true
+    })
   }
 
   /**
@@ -2670,6 +2896,51 @@ export class Outbox {
         name
       )
     }
+  }
+
+  /**
+   * The answer at game start, on whichever of the phone's copies of the game
+   * and of its rules it has: the rules `PUT /games/:gameId/rules/choices`
+   * would answer, worked out as the server does, and a copy of the rules made
+   * where it has only the game's. None when the phone has the game's rules in
+   * neither.
+   */
+  private async answeredChoice(
+    tx: CacheTransaction,
+    call: Extract<QueuedCall, { kind: 'rulesChoice' }>
+  ): Promise<{ answer: GameRulesAnswer } | undefined> {
+    const chosen = checkHomeRunAnswer(call.body)
+    let answer: GameRulesAnswer | undefined
+    // The rules' own copy last: where there are both, the answer is its.
+    for (const key of [gameKey(call.gameId), gameRulesKey(call.gameId)]) {
+      const held = await tx.read(key)
+      if (held == null) continue
+      const document = parsed(held.body)
+      const asked = asGameRulesForGame(document.rules)
+      if (asked == null) continue
+      answer = unlockedAnswer(answeredRules(asked, chosen))
+      await tx.write(key, {
+        ...held,
+        body: JSON.stringify(
+          key === gameKey(call.gameId)
+            ? {
+                ...document,
+                rules: answer.rules,
+                ...answeredOther(document, chosen)
+              }
+            : { ...document, ...answer }
+        ),
+        pending: true
+      })
+    }
+    const game = await tx.read(gameKey(call.gameId))
+    if (
+      answer != null &&
+      game != null &&
+      (await tx.read(gameRulesKey(call.gameId))) == null
+    )
+      await this.keepRules(tx, call.gameId, game, answer)
+    return answer == null ? undefined : { answer }
   }
 
   /**
@@ -3129,6 +3400,10 @@ export class Outbox {
       await this.landedUnroster(tx, call, answer)
       return
     }
+    if (call.kind === 'rulesChoice') {
+      await this.landedChoice(tx, call, row, sent, answer, later, landing)
+      return
+    }
     if (call.kind === 'guestPlayer' || call.kind === 'existingPlayer') {
       await this.landedGuest(tx, call, row, answer, later, landing)
       return
@@ -3317,6 +3592,15 @@ export class Outbox {
       if (held?.pending === true)
         await tx.write(doc.key, { ...held, pending: false })
     }
+    // The rules' own copy goes, unless an answer queued after the swap holds
+    // it: the game just asked for carries the same, as the server has them.
+    const rulesKey = gameRulesKey(call.gameId)
+    const ofRules = written.has(rulesKey) ? undefined : await tx.read(rulesKey)
+    if (ofRules != null) {
+      // Unheld first: `forget` keeps a document a queued write holds.
+      await tx.write(rulesKey, { ...ofRules, pending: false })
+      await tx.forget(rulesKey)
+    }
     // With no write of the plays queued after it, the swap is the game's
     // last: canonical scoring is readable once the read again lands, as
     // after a game's last queued save, and a scoring input the server
@@ -3369,6 +3653,74 @@ export class Outbox {
         await tx.update(other.id, {
           rejectedScoring: JSON.stringify(rejectedScoring)
         })
+  }
+
+  /**
+   * The answer at game start landed: the phone's copies of the game and of
+   * its rules take the rules the server says it has, another scorer's where
+   * theirs came first, which the scorer is told. With a swap queued behind it
+   * both copies are of the new sides, and wait for the swap's own landing: an
+   * answer sent at once is only then written on them. An open scoring screen
+   * reads the game again once no save of its plays is left behind it: with
+   * some, the last one's landing says so.
+   */
+  private async landedChoice(
+    tx: CacheTransaction,
+    call: Extract<QueuedCall, { kind: 'rulesChoice' }>,
+    row: OutboxRow | undefined,
+    sent: unknown,
+    answer: unknown,
+    later: OutboxRow[],
+    landing: Landing
+  ): Promise<void> {
+    const taken = asGameRulesAnswer(answer)
+    const { rules } = taken
+    const rulesKey = gameRulesKey(call.gameId)
+    const swapped = later.some(isSwapRow)
+    // A save of plays writes neither document below, and holds the whole
+    // game: only the few other writes are read.
+    const writing = later
+      .filter(other => !isEventsRow(other) && !isSwapRow(other))
+      .flatMap(other => documentsOf(callOfRow(other)).map(doc => doc.key))
+    const direct = row != null && this.direct.has(row.id)
+    const otherwise = rules.answer !== checkHomeRunAnswer(sent)
+    if (swapped && direct && rules.answer != null)
+      await this.answeredChoice(tx, {
+        ...call,
+        body: { homeRuns: rules.answer }
+      })
+    for (const key of [gameKey(call.gameId), rulesKey]) {
+      const held = await tx.read(key)
+      if (held == null || swapped) continue
+      const served = (body: string): string => {
+        const document = parsed(body)
+        return JSON.stringify(
+          key === rulesKey
+            ? { ...document, ...taken }
+            : { ...document, rules, ...answeredOther(document, rules.answer) }
+        )
+      }
+      await tx.write(key, {
+        ...held,
+        body: served(held.body),
+        serverBody: held.serverBody == null ? null : served(held.serverBody),
+        pending: writing.includes(key)
+      })
+    }
+    if (otherwise && rules.answer != null)
+      landing.notices.push({
+        gameId: call.gameId,
+        message: lstrings.scoring_rule_choices_theirs
+      })
+    // The other order's rules on the copy are under the answer sent.
+    if (otherwise && row != null && !direct && !swapped)
+      landing.reads.push(`/games/${encodeURIComponent(call.gameId)}`)
+    if (row != null && !direct && !later.some(isEventsRow))
+      landing.notices.push({
+        gameId: call.gameId,
+        message: '',
+        reconcileScoring: true
+      })
   }
 
   /**
@@ -3581,8 +3933,9 @@ export class Outbox {
             seq: other.seq
           })
         }
-        // The game's kept session log sits on its newest save, which need not
-        // name him: it names the placeholder too.
+        // The game's kept session logs, one ahead of each queued swap and one
+        // on its newest save, need not sit on a save that names the player:
+        // they name the placeholder too.
         const swapped = new Set(rows.map(other => other.id))
         for (const other of await tx.outbox())
           if (
@@ -3884,7 +4237,9 @@ export class Outbox {
    */
   private async pick(
     tx: CacheTransaction,
-    skipped: ReadonlySet<string> = new Set()
+    skipped: ReadonlySet<string> = new Set(),
+    /** The rules of each game this drain read from the server; null for none. */
+    rulesRead: ReadonlyMap<string, GameRulesForGame | null> = new Map()
   ): Promise<{
     row?: OutboxRow
     /** The saves sent together, the first `row`, each with its sent body. */
@@ -3893,6 +4248,18 @@ export class Outbox {
     key?: string
     call?: QueuedCall
     body?: unknown
+    /**
+     * A save of plays with no rules for a game whose rules (`rules`) do not
+     * fold like Baseball: it was folded as Baseball, and is judged as a
+     * save an older build queued is.
+     */
+    unruled?: boolean
+    rules?: GameRulesForGame
+    /**
+     * A save of plays with no rules for a game whose rules the phone does
+     * not know: the drain reads them before it judges it.
+     */
+    rulesUnread?: boolean
     changed: boolean
     leaseEnds?: number
   }> {
@@ -4004,11 +4371,40 @@ export class Outbox {
       text = withMarks(parsed(text), marks)
       run = [{ ...row, body: text }]
     }
+    // The game's rules, where the phone knows them: as this drain read them,
+    // else as its copy of the game holds them; null where the server served
+    // none. Looked up once, and only for a save with none, which was folded
+    // as Baseball: a pick whose saves all name theirs reads no game.
+    let known: { rules: GameRulesForGame | null | undefined } | undefined
+    const rulesOfGame = async (): Promise<
+      GameRulesForGame | null | undefined
+    > => {
+      if (call.kind !== 'events') return undefined
+      known ??= {
+        rules: rulesRead.has(call.gameId)
+          ? rulesRead.get(call.gameId)
+          : (asGameRulesForGame(
+              parsed((await tx.read(gameKey(call.gameId)))?.body ?? '{}').rules
+            ) ?? undefined)
+      }
+      return known.rules
+    }
+    /** Whether the game's rules are known to fold like Baseball, or the server served none. */
+    const baseballLike = (
+      rules: GameRulesForGame | null | undefined
+    ): boolean => rules === null || (rules != null && foldsLikeBaseball(rules))
+    const ruleless = call.kind === 'events' && head.rules === undefined
+    const gameRules = ruleless ? await rulesOfGame() : undefined
+    const rulesUnread = ruleless && gameRules === undefined
+    const unruled = ruleless && gameRules != null && !baseballLike(gameRules)
     // A head an older build folded is judged on its own first: its runs go
     // again once it is this build's, and none of them waits in flight on it.
     const older =
       call.kind === 'events' &&
-      ((row.foldVersion ?? 0) < FOLD_VERSION || missingScoringBase(row))
+      ((row.foldVersion ?? 0) < FOLD_VERSION ||
+        missingScoringBase(row) ||
+        unruled ||
+        rulesUnread)
     // Answered as built on another scorer's write: the newest of them goes
     // again as it went, under its key, and grows by nothing queued since.
     const replayed =
@@ -4019,6 +4415,7 @@ export class Outbox {
     } else if (!older) this.recovering.delete(row.chain)
     if (
       key == null &&
+      !older &&
       call.kind === 'events' &&
       head.scoringMutation != null &&
       head.scoringBase !== undefined &&
@@ -4028,6 +4425,18 @@ export class Outbox {
       !this.unmerged.has(row.chain)
     ) {
       const lineupsBase = parsed(text).lineupsBase
+      // The rules a save was folded with: its own, or, where it names none,
+      // Baseball, for a game known to fold like it; null where it cannot be
+      // told. The server takes a run's last rules for every play in it.
+      const foldedWith = async (
+        body: Json
+      ): Promise<GameRulesForGame | null> =>
+        body.rules !== undefined
+          ? asGameRulesForGame(body.rules)
+          : baseballLike(await rulesOfGame())
+            ? BASEBALL_GAME_RULES
+            : null
+      const headFold = await foldedWith(head)
       for (const next of rows) {
         if (next.chain !== row.chain || next.seq <= row.seq) continue
         const previous = parsed(run[run.length - 1].body)
@@ -4055,6 +4464,12 @@ export class Outbox {
           ) ||
           next.dependsOn.some(id => byId.has(id) || unmade(id))
         )
+          break
+        // A save folded otherwise than the head goes after it, on its own,
+        // as one with no rules does where the game is not known to fold
+        // like Baseball.
+        const fold = await foldedWith(body)
+        if (fold == null || headFold == null || !foldsAlike(fold, headFold))
           break
         const prepared = JSON.stringify(
           await this.prepared(tx, callOfRow(next), body)
@@ -4093,6 +4508,16 @@ export class Outbox {
       end = resolve
     })
     this.drainSend = { chain: row.chain, done, end }
+    if (rulesUnread) return { row, call, rulesUnread, changed }
+    if (unruled && gameRules != null)
+      return {
+        row,
+        call,
+        body: onTheWire(call, JSON.parse(text)),
+        unruled,
+        rules: gameRules,
+        changed
+      }
     if (run.length === 1)
       return { row, call, body: onTheWire(call, JSON.parse(text)), changed }
     const together = mergeRun(run)
@@ -4142,6 +4567,9 @@ export class Outbox {
     // What this drain made of each game's older saves, read once for all of
     // a game's rows.
     const verdicts = new Map<string, OlderVerdict>()
+    // The rules of each game this drain read from the server, for its saves
+    // with none; null where the server served none.
+    const rulesRead = new Map<string, GameRulesForGame | null>()
     // Chains a 5xx sent back this time: they wait, and the others go on, as
     // every write is queued and a game's trouble is its own. No signal
     // stops them all.
@@ -4164,7 +4592,7 @@ export class Outbox {
       if (store == null) return
       const waiting = this.waitingChains(skipped)
       const picked = await store.atomically(
-        async tx => await this.pick(tx, waiting.chains)
+        async tx => await this.pick(tx, waiting.chains, rulesRead)
       )
       if (picked.changed) this.notify()
       const { row, call } = picked
@@ -4197,14 +4625,88 @@ export class Outbox {
           .catch(() => undefined)
         return
       }
+      // A save of plays with no rules for a game whose rules the phone does
+      // not know: they are read first, and the save picked again.
+      if (picked.rulesUnread === true && call.kind === 'events') {
+        // A read of the chain's, which `giveUp`'s deadline aborts like its
+        // sends.
+        const read = this.chainRead(row)
+        let failed: Outcome | undefined
+        try {
+          // The game alone, into the phone's copy of it: a later drain finds
+          // its rules there, and reads nothing.
+          await this.options.read?.(
+            `/games/${encodeURIComponent(call.gameId)}`,
+            read.signal
+          )
+          // As the server served them, should a queued write hold the copy.
+          // None served is Baseball: the save goes as it was queued.
+          rulesRead.set(
+            call.gameId,
+            asGameRulesForGame(
+              parsed(
+                serverBodyOf(await store.read(gameKey(call.gameId))) ?? '{}'
+              ).rules
+            )
+          )
+        } catch (error: unknown) {
+          if (read.signal.aborted) {
+            await this.cutRead(store, row)
+            continue
+          }
+          // A read that failed as a send would waits as one; any other
+          // leaves the game's rules unknown, and the save goes as queued.
+          const outcome = outcomeOf(error, call)
+          if (
+            outcome.kind === 'retry' ||
+            outcome.kind === 'auth' ||
+            outcome.kind === 'update'
+          )
+            failed = outcome
+          else rulesRead.set(call.gameId, null)
+        } finally {
+          read.end()
+        }
+        if (failed != null) {
+          const go = await this.settle(
+            store,
+            row,
+            call,
+            parsed(row.body),
+            failed
+          )
+          this.notify()
+          if (!go) {
+            if (failed.kind !== 'retry' || failed.network) return
+            skipped.add(row.chain)
+          }
+          continue
+        }
+        // Picked again, its game's rules known.
+        await store
+          .atomically(async tx => {
+            await tx.update(row.id, { state: 'pending', leaseUntil: null })
+          })
+          .catch(() => undefined)
+        continue
+      }
       // A save of plays an older build folded goes as this build folds it
       // where its game kept a log, and as it was queued only where that
-      // build folded the game as this one does.
+      // build folded the game as this one does. So does one with no rules
+      // for a game whose rules do not fold like Baseball, folded under them.
       if (
         call.kind === 'events' &&
-        ((row.foldVersion ?? 0) < FOLD_VERSION || missingScoringBase(row))
+        ((row.foldVersion ?? 0) < FOLD_VERSION ||
+          missingScoringBase(row) ||
+          picked.unruled === true)
       ) {
-        const go = await this.judgeOlder(store, row, call, verdicts)
+        const go = await this.judgeOlder(
+          store,
+          row,
+          call,
+          verdicts,
+          picked.unruled === true ? picked.rules : undefined
+        )
         this.notify()
         if (!go) return
         continue
@@ -4278,28 +4780,37 @@ export class Outbox {
    * would; any other holds the save, parked. What this drain made of a game
    * an older build folded alike is kept in `verdicts` for the rest of its
    * rows. Answers whether the drain goes on.
+   *
+   * A save with no rules for a game whose rules do not fold like Baseball
+   * (`rules`, the game's) was folded as Baseball, by a build before games
+   * carried rules or on a copy of the game that carried none: it is judged
+   * so too, rebuilt under the game's rules and sent carrying them, and held
+   * where it cannot be. That a build folded the game alike says nothing of
+   * its rules, so such a save never goes as it was queued.
    */
   private async judgeOlder(
     store: DocumentStore,
     row: OutboxRow,
     call: Extract<QueuedCall, { kind: 'events' }>,
-    verdicts: Map<string, OlderVerdict>
+    verdicts: Map<string, OlderVerdict>,
+    rules?: GameRulesForGame
   ): Promise<boolean> {
     const needsBase = missingScoringBase(row)
-    let verdict = verdicts.get(row.chain)
+    const needsRules = rules != null
+    // The saves behind a queued swap are of the other sides, judged apart.
+    const swap = await this.nextSwap(store, row)
+    const side = JSON.stringify([row.chain, swap?.id ?? null])
+    let verdict = verdicts.get(side)
+    // Made under other rules, it is made again.
+    if (
+      verdict != null &&
+      (verdict.rules == null || rules == null
+        ? verdict.rules !== rules
+        : !foldsAlike(verdict.rules, rules))
+    )
+      verdict = undefined
     if (verdict == null) {
-      // The newest log the game's chain holds covers every save before it,
-      // with the server's ids for the players the phone made that landed, as
-      // a body is sent.
-      const log = await store.atomically(async tx => {
-        const kept = (await tx.outbox()).filter(
-          other => other.chain === row.chain && other.log != null
-        )
-        const newest = kept.length === 0 ? undefined : logOfRow(kept.at(-1)!)
-        return newest == null
-          ? undefined
-          : (withServerIds(newest, await this.landedIds(tx)) as SessionLog)
-      })
+      const log = await this.newestLog(store, row)
       // Reads of the chain's, which `giveUp`'s deadline aborts like its
       // sends (`chainRead`).
       const read = this.chainRead(row)
@@ -4310,7 +4821,9 @@ export class Outbox {
             : ((await this.options.rebuildEvents?.(
                 call.gameId,
                 log,
-                read.signal
+                read.signal,
+                rules,
+                homeBefore(swap)
               )) ?? null)
         // A game the log cannot be played on again still goes as it was
         // queued where that build folded it as this one does.
@@ -4320,6 +4833,7 @@ export class Outbox {
             : {
                 alike:
                   !needsBase &&
+                  !needsRules &&
                   ((await this.options.olderSave?.(
                     call.gameId,
                     row.foldVersion,
@@ -4343,26 +4857,34 @@ export class Outbox {
       } finally {
         read.end()
       }
-      verdicts.set(row.chain, verdict)
+      verdicts.set(side, rules == null ? verdict : { ...verdict, rules })
     }
     const { change, alike } = verdict
     await store.atomically(async tx => {
       if (change != null && (!needsBase || change.scoringBase !== undefined)) {
         const { plays, remove, currentPlay, fenceDistanceFt } = change
-        // The rebuilt game covers every save of it an older build queued.
-        // The last of them sends it, in its place, on what it was built on,
-        // so a lineup change queued between them still goes before it; the
-        // earlier ones go.
-        const older = (await tx.outbox()).filter(
+        // The rebuilt game covers every save of it an older build queued,
+        // and every one with no rules of a game whose rules it was rebuilt
+        // under. The last of them sends it, in its place, on what it was
+        // built on, so a lineup change queued between them still goes
+        // before it; the earlier ones go.
+        const older = aheadOfSwap(
+          (await tx.outbox()).filter(other => other.chain === row.chain),
+          row
+        ).filter(
           other =>
-            other.chain === row.chain &&
             callOfRow(other).kind === 'events' &&
             ((other.foldVersion ?? 0) < FOLD_VERSION ||
-              missingScoringBase(other))
+              missingScoringBase(other) ||
+              (needsRules && parsed(other.body).rules === undefined))
         )
         const last = older.at(-1) ?? row
         for (const other of older)
           if (other.id !== last.id) await tx.remove(other.id)
+        // The rules it was rebuilt under, posted; none where it folded on
+        // a copy of the game the server served none in.
+        const { rules: _rules, ...kept } = parsed(last.body)
+        const folded = change.rules ?? rules
         await tx.update(last.id, {
           // This is a verified conditional write with a new wire contract.
           // The old request may already own its key after a lost response.
@@ -4370,11 +4892,12 @@ export class Outbox {
             ? { idempotencyKey: this.makeId() }
             : {}),
           body: JSON.stringify({
-            ...parsed(last.body),
+            ...kept,
             plays,
             remove,
             ...(currentPlay === undefined ? {} : { currentPlay }),
             ...(fenceDistanceFt === undefined ? {} : { fenceDistanceFt }),
+            ...(folded === undefined ? {} : { rules: folded }),
             ...(change.scoringBase === undefined
               ? {}
               : {
@@ -4388,7 +4911,7 @@ export class Outbox {
           state: 'pending',
           leaseUntil: null
         })
-      } else if (alike === true && !needsBase)
+      } else if (alike === true && !needsBase && !needsRules)
         await tx.update(row.id, {
           foldVersion: FOLD_VERSION,
           state: 'pending',
@@ -4402,6 +4925,174 @@ export class Outbox {
           needsBase ? UNVERIFIED_SCORING_HELD : OLDER_SAVE_HELD
         )
     })
+    return true
+  }
+
+  /**
+   * The newest session log `row`'s chain holds on its side of a queued swap
+   * of the game's sides, which covers every save before it back to the swap
+   * before, with the server's ids for the players the phone made that landed,
+   * as a body is sent; none when no such row kept one.
+   */
+  private async newestLog(
+    store: DocumentStore,
+    row: OutboxRow
+  ): Promise<SessionLog | undefined> {
+    return await store.atomically(async tx => {
+      const kept = aheadOfSwap(
+        (await tx.outbox()).filter(other => other.chain === row.chain),
+        row
+      ).filter(other => other.log != null)
+      const newest = kept.length === 0 ? undefined : logOfRow(kept.at(-1)!)
+      return newest == null
+        ? undefined
+        : (withServerIds(newest, await this.landedIds(tx)) as SessionLog)
+    })
+  }
+
+  /** The swap of the game's sides queued next behind `row`, if any. */
+  private async nextSwap(
+    store: DocumentStore,
+    row: OutboxRow
+  ): Promise<OutboxRow | undefined> {
+    return await store.atomically(async tx =>
+      swapBehind(
+        (await tx.outbox()).filter(other => other.chain === row.chain),
+        row
+      )
+    )
+  }
+
+  /**
+   * A queued save the server refused because the game locked other rules
+   * than it was folded with (`rulesChanged`, `rules` the locked ones):
+   * rebuilt from the newest session log the game's chain kept, under the
+   * locked rules, and sent again, where the rebuild scores the game as the
+   * scorer saw it. The chain is played again twice on the server's plays,
+   * under the rules the save posted and under the locked ones; where the two
+   * differ in a play, a removal or the at-bat in progress, or either cannot
+   * be played, the rules would score the game otherwise, and the chain waits,
+   * held, for the scorer to see. Otherwise the chain's saves with other rules
+   * give way to the last of them, which carries the rebuilt game, the locked
+   * rules and a new key, in its place in the queue, and the game is read
+   * again so the next session opens on its rules. A save that posted no
+   * rules was folded as Baseball, and is rebuilt as one that posted it. A
+   * refusal for rules that fold as the save's do is not this, and is held.
+   * The saves behind a queued swap are of the other sides, under rules of
+   * their own: only those ahead of it are rebuilt, on the sides it was made
+   * from. Answers whether it rebuilt the chain; a read that fails for want of
+   * the signal, a sign-in or an update throws, as a send would.
+   */
+  private async recoverRules(
+    store: DocumentStore,
+    row: OutboxRow,
+    call: QueuedCall,
+    sent: unknown,
+    rules: GameRulesForGame | undefined
+  ): Promise<boolean> {
+    const rebuild = this.options.rebuildEvents
+    if (call.kind !== 'events' || rules == null || rebuild == null) return false
+    const given = (sent as Json | null)?.rules
+    const posted =
+      given === undefined ? BASEBALL_GAME_RULES : asGameRulesForGame(given)
+    if (posted == null || foldsAlike(posted, rules)) return false
+    const homeTeamId = homeBefore(await this.nextSwap(store, row))
+    const log = await this.newestLog(store, row)
+    if (log == null) return false
+    // Reads of the chain's, which `giveUp`'s deadline aborts like its sends.
+    const out = this.chainRead(row)
+    let before: SaveChange | null
+    let after: SaveChange | null
+    try {
+      ;[before, after] = await Promise.all(
+        [posted, rules].map(
+          async under =>
+            await rebuild(call.gameId, log, out.signal, under, homeTeamId)
+        )
+      )
+    } catch (error) {
+      if (!out.signal.aborted) throw error
+      return await this.cutRead(store, row)
+    } finally {
+      out.end()
+    }
+    if (
+      before == null ||
+      after == null ||
+      scoredOf(before) !== scoredOf(after) ||
+      (await this.options.store()) !== store ||
+      this.options.owns?.() === false
+    )
+      return false
+    const locked = after
+    const { plays, remove, currentPlay, fenceDistanceFt } = locked
+    await store.atomically(async tx => {
+      const chain = aheadOfSwap(
+        (await tx.outbox()).filter(other => other.chain === row.chain),
+        row
+      )
+      const otherRules = (other: OutboxRow): boolean => {
+        const own = asGameRulesForGame(parsed(other.body).rules)
+        return own == null || !foldsAlike(own, rules)
+      }
+      const refused = chain.filter(
+        other => callOfRow(other).kind === 'events' && otherRules(other)
+      )
+      const last = refused.at(-1) ?? row
+      for (const other of refused)
+        if (other.id !== last.id) await tx.remove(other.id)
+      const { rules: _rules, ...kept } = parsed(last.body)
+      await tx.update(last.id, {
+        // The server refused the body this key went with: the rebuilt one
+        // is another request, with a key of its own.
+        idempotencyKey: this.makeId(),
+        body: JSON.stringify({
+          ...kept,
+          plays,
+          remove,
+          ...(currentPlay === undefined ? {} : { currentPlay }),
+          ...(fenceDistanceFt === undefined ? {} : { fenceDistanceFt }),
+          rules: locked.rules ?? rules,
+          ...(locked.scoringBase === undefined
+            ? {}
+            : {
+                scoringBase: locked.scoringBase,
+                scoringMutation: locked.scoringMutation,
+                scoringHistory: locked.scoringHistory
+              })
+        }),
+        names: JSON.stringify(locked.names ?? {}),
+        foldVersion: FOLD_VERSION,
+        state: 'pending',
+        leaseUntil: null
+      })
+      // A save left in the chain that rebases on lineups that moved does so
+      // under the locked rules.
+      for (const other of chain) {
+        if (other.lineupRecovery == null) continue
+        if (other.id !== last.id && refused.includes(other)) continue
+        const recovery = JSON.parse(other.lineupRecovery) as LineupRecovery
+        if (recovery.context == null) continue
+        await tx.update(other.id, {
+          lineupRecovery: JSON.stringify({
+            ...recovery,
+            context: { ...recovery.context, rules }
+          })
+        })
+      }
+    })
+    // The game as the server holds it now, its locked rules included, for
+    // the next session that opens on it. The rebuilt save goes either way.
+    // A read of the chain's, which `giveUp`'s deadline aborts like its
+    // sends: the drain's send is still open, and a give-up waits for it.
+    const again = this.chainRead(row)
+    try {
+      await this.options
+        .read?.(`/games/${encodeURIComponent(call.gameId)}`, again.signal)
+        .catch(() => undefined)
+    } finally {
+      again.end()
+    }
     return true
   }
 
@@ -4491,9 +5182,19 @@ export class Outbox {
         typeof game.fenceDistanceFt !== 'number'
       )
         return false
+      // The winner's plays are folded under the game's rules, which the read
+      // brought, so the rebuilt save is folded and named under them too: the
+      // phone may have scored under another answer at game start. A refused
+      // body that named none was folded as Baseball, and names none still: a
+      // context a row kept from before games carried rules is Baseball by
+      // default, never rules the server served.
+      const named = (sent as Json | null)?.rules !== undefined
       const context = {
         ...recovery.context,
-        fenceDistanceFt: game.fenceDistanceFt
+        fenceDistanceFt: game.fenceDistanceFt,
+        rules:
+          (named ? asGameRulesForGame(game.rules) : null) ??
+          recovery.context.rules
       }
       const desired = appliedEvents(
         {
@@ -4528,9 +5229,13 @@ export class Outbox {
       // The server definitively rejected this body. The rebuilt request is
       // a different operation, with its own key; ambiguous retries never
       // pass through this path.
+      const { rules: _rules, ...rebuilt } = liveEventsBody({
+        ...reconciled,
+        generation: winner.generation
+      }) as Json
       await tx.update(row.id, {
         body: JSON.stringify(
-          liveEventsBody({ ...reconciled, generation: winner.generation })
+          named ? { ...rebuilt, rules: context.rules } : rebuilt
         ),
         idempotencyKey: this.makeId(),
         state: 'pending',
@@ -4632,12 +5337,27 @@ export class Outbox {
         this.outdated.add(row.chain)
         return true
       case 'park':
-        if (call.kind === 'guestRename') return await this.dropAlone(store, row)
+        // Neither ever holds the plays behind it: each save names the rules
+        // it was scored under.
+        if (call.kind === 'guestRename' || call.kind === 'rulesChoice')
+          return await this.dropAlone(store, row)
         try {
-          if (await this.recoverLineup(store, row, call, sent)) return true
+          // Refused for rules the game no longer folds with: rebuilt under
+          // the ones it locked. Any other stale refusal: rebased on the
+          // lineups that moved.
+          if (
+            outcome.reason === 'rulesChanged'
+              ? await this.recoverRules(store, row, call, sent, outcome.rules)
+              : await this.recoverLineup(store, row, call, sent)
+          )
+            return true
         } catch (error) {
           const failed = outcomeOf(error, call)
-          if (failed.kind === 'retry' || failed.kind === 'auth')
+          if (
+            failed.kind === 'retry' ||
+            failed.kind === 'auth' ||
+            (failed.kind === 'update' && outcome.reason === 'rulesChanged')
+          )
             return await this.settle(store, row, call, sent, failed)
         }
         await store.atomically(async tx => {
@@ -4645,7 +5365,10 @@ export class Outbox {
         })
         return true
       case 'dead':
-        if (call.kind === 'guestRename') return await this.dropAlone(store, row)
+        // Neither ever holds the plays behind it: each save names the rules
+        // it was scored under.
+        if (call.kind === 'guestRename' || call.kind === 'rulesChoice')
+          return await this.dropAlone(store, row)
         if (call.kind === 'existingPlayer') {
           // Somebody who exists the server would not add: he goes from the
           // phone, and what was scored with him plays a placeholder, as an

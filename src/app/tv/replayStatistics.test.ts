@@ -1,12 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import {
   asGameDetail,
   type GameLineupsResponse,
   type TeamLineups,
   type TeamStationClient
 } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { freshGame } from '../../common/scoring/lineup'
 import { lineupOf } from '../../common/scoring/lineupHistory'
 import { lineupsOf } from '../../common/scoring/state'
@@ -39,7 +39,13 @@ const game = asGameDetail({
   ingestMessage: null,
   videos: []
 })
-const initial = freshGame(game.id, context.teams, context.setup)
+const initial = freshGame(
+  game.id,
+  context.teams,
+  context.setup,
+  undefined,
+  BASEBALL_GAME_RULES
+)
 const side = (which: 'away' | 'home'): TeamLineups => ({
   teamId: context.teams[which].id,
   teamName: game[which === 'away' ? 'awayTeamName' : 'homeTeamName'],

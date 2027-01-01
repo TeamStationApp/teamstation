@@ -62,6 +62,7 @@ const COPIED_COLUMNS = [
   'picture_catalog_id',
   'term',
   'playing_time_rules',
+  'game_rules',
   'fence_distance_ft',
   'era_innings',
   'spectator_access',

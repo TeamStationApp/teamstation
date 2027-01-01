@@ -12,7 +12,6 @@ import {
   type Cleaner,
   type ObjectCleaner
 } from 'cleaners'
-
 import {
   type AccountPicture,
   type AccountSettings,
@@ -84,6 +83,8 @@ import {
   type PlanColumnCell
 } from './gamePlan'
 import { asGameRecap, type GameRecap } from './gameRecap'
+import { asGameRulesForGame, type GameRulesForGame } from './gameRules/forGame'
+import type { StoredGameRules } from './gameRules/stored'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from './gameSocket'
 import type { GameStatistics, StatisticsQuery } from './gameStatistics'
 import {
@@ -188,11 +189,11 @@ import {
 import { asReplayBoxScore } from './replay/replayBoxSchema'
 import { asRole, asRoleFlag, type Role, type RoleFlag } from './roles'
 import type { ClearReview, ClearSelection } from './scheduleClearing'
-import { asPreparedPreview } from './schedulePreviews'
 import {
   type AddedGame,
   asGameToReschedule,
   asLatestPreview,
+  asPreparedPreview,
   asPublication,
   asSchedulePreview,
   type BuildSession,
@@ -238,7 +239,7 @@ import type {
   SessionLog,
   StoredGame
 } from './scoring/session'
-import { type Position, POSITIONS, type Side } from './scoring/state'
+import { ALL_POSITIONS, type Position, type Side } from './scoring/state'
 import { SCORING_FEATURE_HEADER } from './scoring/teamRecord'
 import { SEARCH_RESULTS_MAX } from './search/types'
 import {
@@ -259,6 +260,7 @@ import {
   type SeasonRef,
   type UpdateSeason
 } from './seasons'
+import { asGameRulesAnswer, type GameRulesAnswer } from './servedGameRules'
 import { type ServerSentEvent, serverSentEvents } from './serverSentEvents'
 import type {
   GameSponsors,
@@ -1300,7 +1302,7 @@ function asGameLine(raw: unknown): {
   }
 }
 
-export const asGameDetail = withEventMetadata(
+const asGameDetailFields = withEventMetadata(
   asObject({
     umpires: asOptional(
       asEither(
@@ -1438,7 +1440,38 @@ export const asGameDetail = withEventMetadata(
     videos: asArray(asVideoSummary)
   })
 )
-export type GameDetail = ReturnType<typeof asGameDetail>
+export type GameDetail = ReturnType<typeof asGameDetailFields> & {
+  /**
+   * The rules the game is played under: the locked ones once it has stored
+   * anything scored, else what it resolves to today. Absent from a server
+   * from before Game Rules, from a detail that does not clean, and from a
+   * game a phone swapped whose `swappedRules` it did not have; a reader that
+   * folds then takes `BASEBALL_GAME_RULES`, and the app posts no rules for it.
+   */
+  rules?: GameRulesForGame
+  /**
+   * The rules with home and away the other way round, which the phone gives
+   * the game when it swaps them with no connection. Only a reader who may
+   * score it is served them, and only where either order is a softball game.
+   */
+  swappedRules?: GameRulesForGame
+}
+
+/** A game's detail; its rules are left out when absent or not valid. */
+export function asGameDetail(raw: unknown): GameDetail {
+  const detail = asGameDetailFields(raw)
+  const { rules, swappedRules } = raw as {
+    rules?: unknown
+    swappedRules?: unknown
+  }
+  const own = asGameRulesForGame(rules)
+  const other = asGameRulesForGame(swappedRules)
+  return {
+    ...detail,
+    ...(own == null ? {} : { rules: own }),
+    ...(other == null ? {} : { swappedRules: other })
+  }
+}
 
 export const asHighlight = asObject({
   eventId: asString,
@@ -1963,6 +1996,7 @@ export function liveEventsBody(change: SaveChange): Record<string, unknown> {
     ...(change.fenceDistanceFt === undefined
       ? {}
       : { fenceDistanceFt: change.fenceDistanceFt }),
+    ...(change.rules === undefined ? {} : { rules: change.rules }),
     ...(change.lineupsBase === undefined
       ? {}
       : { lineupsBase: change.lineupsBase }),
@@ -4527,7 +4561,7 @@ const asSaveLineupsShape = asObject({
   battingOrder: asArray(asIndex),
   defense: asObject(
     Object.fromEntries(
-      POSITIONS.map(position => [position, asOptional(asIndex)])
+      ALL_POSITIONS.map(position => [position, asOptional(asIndex)])
     ) as Record<Position, Cleaner<number | undefined>>
   ),
   nextBatter: asOptional(asIndex),
@@ -4560,7 +4594,7 @@ export const asSaveLineupsBody: Cleaner<SaveLineupsBody> = raw => {
         `Player ${index} is not one of the ${body.players.length} players`
       )
   const defense: Partial<Record<Position, number>> = {}
-  for (const position of POSITIONS) {
+  for (const position of ALL_POSITIONS) {
     const index = body.defense[position]
     if (index != null) defense[position] = index
   }
@@ -6440,6 +6474,8 @@ export class TeamStationClient {
       seasonId?: string | null
       /** False takes the season's dates back; an override is set by dates. */
       datesOverridden?: false
+      /** A league's, division's or team's stored Game Rules; null clears them. */
+      gameRules?: StoredGameRules | null
     }
   ): Promise<PublicGroup> {
     return await this.request(
@@ -7947,6 +7983,14 @@ export class TeamStationClient {
     )
   }
 
+  /**
+   * The rules this device's unsent plays of the game were scored under
+   * (`CachingClient`); a plain client keeps none.
+   */
+  async scoredRules(_gameId: string): Promise<GameRulesForGame | undefined> {
+    return undefined
+  }
+
   async game(gameId: string, options?: ReadOptions): Promise<GameDetail> {
     return await this.request(
       'GET',
@@ -7954,6 +7998,15 @@ export class TeamStationClient {
       asGameDetail,
       undefined,
       readOptions(options)
+    )
+  }
+
+  /** The rules a game is played under, and whether its first pitch locked them. */
+  async gameRules(gameId: string): Promise<GameRulesAnswer> {
+    return await this.request(
+      'GET',
+      `/games/${encodeURIComponent(gameId)}/rules`,
+      asGameRulesAnswer
     )
   }
 

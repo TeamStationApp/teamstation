@@ -1,6 +1,5 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import {
   after,
   ball,
@@ -19,6 +18,7 @@ import type { GumboPlay } from '../gumboPlay'
 import { type ScoringAction, toolSchema } from './actions'
 import { applyAction } from './apply'
 import { earnsRbi } from './earnedRuns'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { foldPlay, replayPlays } from './gumbo'
 import { playerRef } from './lineup'
 import { rosterError } from './rules'
@@ -283,7 +283,8 @@ describe('the responsible pitcher (U5)', function () {
     const replayed = replayPlays(stored, {
       gamePk: 'g1',
       teams: { away: live.gameData.teams.away, home: live.gameData.teams.home },
-      setup: setupBefore
+      setup: setupBefore,
+      rules: BASEBALL_GAME_RULES
     })
     expect(replayed.problems).deep.equals([])
     expect(replayed.state.liveData.linescore).deep.equals(

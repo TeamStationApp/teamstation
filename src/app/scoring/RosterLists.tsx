@@ -6,8 +6,7 @@ import Animated, {
   useSharedValue,
   withTiming
 } from 'react-native-reanimated'
-
-import type { GameState } from '../../common/scoring/state'
+import { type GameState } from '../../common/scoring/state'
 import { FadeLayers, Fades } from '../components/FadeLayers'
 import { Reveal, useLeaving } from '../components/Reveal'
 import { CrossFade } from '../components/Swapped'
@@ -37,6 +36,7 @@ import { scoringPlayerCardStyle } from './ScoringPlayerCard'
 import type { Position } from './scoringTypes'
 import { SettledList } from './SettledList'
 import { MOVE } from './useSettledCards'
+import { POSITIONS } from './scoringTypes'
 
 type Names = GameState['gameData']['players']
 type Team = GameState['liveData']['boxscore']['teams']['home']
@@ -289,6 +289,7 @@ export function RosterLists({
       >
         {defense && (
           <DefensiveField
+            positions={POSITIONS}
             defense={team.defense}
             compact={compact}
             roomToCome={fieldRoomToCome}

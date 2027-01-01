@@ -9,9 +9,15 @@ import {
   asString,
   type Cleaner
 } from 'cleaners'
-
 import { asLiteral } from '../asLiteral'
 import { DEFAULT_FENCE_DISTANCE_FT } from '../fenceDistance'
+import {
+  asGameRulesForGame,
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../gameRules/forGame'
+import { fieldersOf } from '../gameRules/play'
+import type { GameRules } from '../gameRules/types'
 import {
   asPlayerNamePrivacy,
   type PlayerNamePrivacy
@@ -36,9 +42,27 @@ export const POSITIONS = [
   'CF',
   'RF'
 ] as const
-export type Position = (typeof POSITIONS)[number]
+/**
+ * Every position a game can field: the nine, then softball's short fielder,
+ * whom a game fields only when its rules say ten.
+ */
+export const ALL_POSITIONS = [...POSITIONS, 'SF'] as const
+export type Position = (typeof ALL_POSITIONS)[number]
 export function isPosition(raw: unknown): raw is Position {
-  return POSITIONS.includes(raw as Position)
+  return ALL_POSITIONS.includes(raw as Position)
+}
+/** The positions a game (or a team) fields under its rules. */
+export function positionsFor(rules: GameRules): readonly Position[] {
+  return ALL_POSITIONS.slice(0, fieldersOf(rules))
+}
+/**
+ * The positions a record holds: the nine, then SF where it has a key for
+ * it. A copy made through it keeps a baseball record's nine keys.
+ */
+export function positionsIn(defense: object): readonly Position[] {
+  return ALL_POSITIONS.filter(
+    (position, index) => index < POSITIONS.length || position in defense
+  )
 }
 export function asPosition(raw: unknown): Position {
   if (!isPosition(raw)) throw new TypeError('Expected a fielding position')
@@ -106,6 +130,19 @@ const asAnsweredChoice = asObject({
 
 export const asPlayerRef = asObject({ id: asSessionId, fullName: asString })
 export type PlayerRef = ReturnType<typeof asPlayerRef>
+/**
+ * The stand-in for a team that pitches to itself: a reserved scoring id no
+ * real player has (saved setups take ids above 0). Only a game whose rules do
+ * not fold like Baseball may put it at P. Runners who reach against it are
+ * charged to the fielding team, not to a pitcher, and it has no pitch count
+ * and no pitching line.
+ */
+export const SELF_PITCH_ID = 0
+export const SELF_PITCH: PlayerRef = { id: SELF_PITCH_ID, fullName: 'Team' }
+
+/** Whether who a side's defense, or the field's copy of it, holds is the stand-in. */
+export const isSelfPitch = (id: number | null | undefined): boolean =>
+  id === SELF_PITCH_ID
 const asCount = asObject({ balls: asNumber, strikes: asNumber, outs: asNumber })
 type CreditKind =
   | 'f_assist'
@@ -276,11 +313,51 @@ const asPlayEvent = exactly(
   })
 ) as Cleaner<PlayEvent>
 
-const asDefense = asObject(
-  Object.fromEntries(
-    POSITIONS.map(position => [position, asNullable(asSessionId)])
-  ) as Record<Position, Cleaner<number | null>>
-)
+/**
+ * A defence keyed by position: the nine required, SF optional. An SF
+ * cleaned to `undefined` is left out (this level only), so a baseball
+ * record comes back with exactly its nine keys whether or not `exactly`
+ * wraps it.
+ */
+export function asDefenseOf<T>(
+  asHolder: Cleaner<T>
+): Cleaner<Partial<Record<Position, T>>> {
+  // Not `asOptional`, which reads an empty SF (`null`) as absent.
+  const asExtra = (raw: unknown): T | undefined =>
+    raw === undefined ? undefined : asHolder(raw)
+  const asHolders = asObject({
+    ...(Object.fromEntries(
+      POSITIONS.map(position => [position, asHolder])
+    ) as Record<(typeof POSITIONS)[number], Cleaner<T>>),
+    SF: asExtra
+  })
+  return raw => {
+    const { SF, ...nine } = asHolders(raw)
+    const defense: Partial<Record<Position, T>> = nine
+    if (SF !== undefined) defense.SF = SF
+    return defense
+  }
+}
+
+/**
+ * A copy of a setup's two sides whose defences keep only their keys in
+ * `positions`: a key outside them is dropped, none is added.
+ */
+export function defensesWithin<
+  S extends { defense: Partial<Record<Position, unknown>> }
+>(sides: Record<Side, S>, positions: readonly Position[]): Record<Side, S> {
+  const within = (side: S): S => ({
+    ...side,
+    defense: Object.fromEntries(
+      Object.entries(side.defense).filter(([position]) =>
+        positions.includes(position as Position)
+      )
+    )
+  })
+  return { away: within(sides.away), home: within(sides.home) }
+}
+
+const asDefense = asDefenseOf(asNullable(asSessionId))
 /** Each side's batting order and fielders at one moment of the game. */
 const asSideLineup = asObject({
   battingOrder: asArray(asSessionId),
@@ -497,7 +574,7 @@ export interface GameSide {
   players: number[]
   battingOrder: number[]
   battingIndex: number
-  defense: Record<Position, number | null>
+  defense: Partial<Record<Position, number | null>>
   pitchCounts: Record<number, number>
 }
 
@@ -664,6 +741,11 @@ export interface GameState {
      * has none, and is played to the default.
      */
     venue?: { fieldInfo: FieldInfo }
+    /**
+     * The rules the game is played under. Nothing changes them once the game
+     * is made, so every copy of it holds the same object.
+     */
+    rules: GameRulesForGame
   }
   liveData: {
     linescore: {
@@ -685,7 +767,7 @@ export interface GameState {
         /** Each runner on base who reached on an error, as `RunnerCharge` says. */
         reachedOnError?: Record<BaseKey, boolean>
       }
-      defense: Record<Position, PlayerRef | null>
+      defense: Partial<Record<Position, PlayerRef | null>>
       /** Absent until the engine first sees the half. */
       errorlessOuts?: ErrorlessOuts
     }
@@ -779,6 +861,17 @@ function copyRecord(
 const finishedPlays = new WeakSet<object>()
 
 /**
+ * A deep copy of a whole state. Nothing changes a game's rules, so the copy
+ * holds the same ones instead of copying them each time an action applies.
+ */
+export function copyGameState(state: GameState): GameState {
+  if (!('rules' in state.gameData)) return copyState(state)
+  const { rules, ...gameData } = state.gameData
+  const copy = copyState({ ...state, gameData })
+  return { ...copy, gameData: { ...copy.gameData, rules } }
+}
+
+/**
  * A copy of a game, as `copyState` makes one, that shares the finished plays
  * an earlier copy made rather than copying them again. They are nearly the
  * whole of a game (97% of one 70 plate appearances long), so copying them for
@@ -786,9 +879,10 @@ const finishedPlays = new WeakSet<object>()
  */
 export function copyGame(game: GameState): GameState {
   const { plays } = game.liveData
-  const copy = copyState<GameState>({
+  const allPlays: GamePlay[] = []
+  const copy = copyGameState({
     ...game,
-    liveData: { ...game.liveData, plays: { ...plays, allPlays: [] } }
+    liveData: { ...game.liveData, plays: { ...plays, allPlays } }
   })
   copy.liveData.plays.allPlays = plays.allPlays.map(play => {
     if (finishedPlays.has(play)) return play
@@ -1058,7 +1152,10 @@ export const asGameState: Cleaner<GameState> = exactly(
             rightLine: asNumber
           })
         })
-      )
+      ),
+      // A game a session kept before games carried rules is baseball.
+      rules: (raw: unknown): GameRulesForGame =>
+        asGameRulesForGame(raw) ?? BASEBALL_GAME_RULES
     }),
     liveData: asObject({
       linescore: asObject({

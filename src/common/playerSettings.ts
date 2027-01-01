@@ -1,18 +1,32 @@
 import { asArray } from 'cleaners'
 
 import { asBats, asThrows } from './api'
+import type { GameRules } from './gameRules/types'
 import { asPlayerSettingsName } from './playerName'
-import { POSITIONS } from './scoring/state'
+import { ALL_POSITIONS, POSITIONS, positionsFor } from './scoring/state'
 
 export { asPlayerSettingsName, PLAYER_NAME_MAX_LENGTH } from './playerName'
 
 /**
- * The positions a coach may give a player: the nine on the field, in the
- * scoring library's order, and the designated hitter, who bats and never
- * fields. Gumbo's abbreviations, so a lineup can read them as they are.
+ * The positions a coach may give a baseball player: the nine on the field,
+ * in the scoring library's order, and the designated hitter, who bats and
+ * never fields. Gumbo's abbreviations, so a lineup can read them as they
+ * are.
  */
 export const PLAYER_POSITIONS = [...POSITIONS, 'DH'] as const
-export type PlayerPosition = (typeof PLAYER_POSITIONS)[number]
+/**
+ * Every position a player's settings can store: the ten a game can field
+ * and DH.
+ */
+export const STORED_PLAYER_POSITIONS = [...ALL_POSITIONS, 'DH'] as const
+export type PlayerPosition = (typeof STORED_PLAYER_POSITIONS)[number]
+
+/** The positions a coach may give a player of a team playing by `rules`. */
+export function playerPositionsFor(
+  rules: GameRules
+): readonly PlayerPosition[] {
+  return [...positionsFor(rules), 'DH']
+}
 
 /** The longest jersey number a roster row has room for. */
 export const JERSEY_MAX_LENGTH = 3
@@ -34,16 +48,16 @@ export function asJersey(raw: unknown): string | null {
   return jersey
 }
 
-/** Positions, each once, in `PLAYER_POSITIONS` order. */
+/** Positions, each once, in `STORED_PLAYER_POSITIONS` order. */
 export function asPlayerPositions(raw: unknown): PlayerPosition[] {
   const listed = asArray(raw => {
-    if (!PLAYER_POSITIONS.includes(raw as PlayerPosition)) {
+    if (!STORED_PLAYER_POSITIONS.includes(raw as PlayerPosition)) {
       throw new TypeError(`Not a position: ${String(raw)}`)
     }
     return raw as PlayerPosition
   })(raw)
   const chosen = new Set(listed)
-  return PLAYER_POSITIONS.filter(position => chosen.has(position))
+  return STORED_PLAYER_POSITIONS.filter(position => chosen.has(position))
 }
 
 /**

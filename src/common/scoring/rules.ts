@@ -213,13 +213,14 @@ export const GROUND_OUTS: readonly string[] = ['Ground Out', 'Out at First']
 
 /**
  * Whether `id` can field a ball: a player on defense, or a stand-in at a
- * position nobody plays.
+ * position of the game (`positions`) nobody plays.
  */
 export function canField(
   defense: Readonly<Partial<Record<Position, { id: number } | null>>>,
-  id: FielderRef
+  id: FielderRef,
+  positions: readonly Position[]
 ): boolean {
-  if (isPosition(id)) return defense[id] == null
+  if (isPosition(id)) return positions.includes(id) && defense[id] == null
   return Object.values(defense).some(player => player?.id === id)
 }
 

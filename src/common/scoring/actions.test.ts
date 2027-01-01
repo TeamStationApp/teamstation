@@ -1,6 +1,5 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import { GUMBO_EVENT_TYPES } from '../gumboEventTypes'
 import {
   ACTION_TYPES,
@@ -33,6 +32,7 @@ import {
   RUNNER_REASONS,
   type ScoringAction,
   shortName,
+  SPOKEN_RUNNER_REASONS,
   taggedAction,
   THIRD_OUT_CHOICE_SINCE,
   toolSchema,
@@ -45,6 +45,7 @@ import {
   withoutBlankPlayers
 } from './actions'
 import { storedEventType } from './document'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { PITCH_HEIGHTS, PITCH_SIDES } from './pitchLocation'
 import { isPitchTypeCode, PITCH_TYPE_NAMES, pitchTypeOf } from './pitchType'
 import { fieldingIds, taggedIds, tagOf } from './playerTags'
@@ -85,7 +86,7 @@ export function sampleGame(): GameState {
       battingIndex: 0,
       defense: Object.fromEntries(
         POSITIONS.map((position, index) => [position, ids[index]])
-      ) as GameState['liveData']['boxscore']['teams']['away']['defense'],
+      ),
       pitchCounts: {}
     }
   }
@@ -102,7 +103,8 @@ export function sampleGame(): GameState {
         away: { id: 'team-away', name: 'Visitors' },
         home: { id: 'team-home', name: 'Hosts' }
       },
-      players
+      players,
+      rules: BASEBALL_GAME_RULES
     },
     liveData: {
       linescore: {
@@ -120,7 +122,7 @@ export function sampleGame(): GameState {
         offense: { batter: ref(4), first: null, second: ref(3), third: null },
         defense: Object.fromEntries(
           POSITIONS.map((position, index) => [position, ref(10 + index)])
-        ) as GameState['liveData']['linescore']['defense']
+        )
       },
       boxscore: { teams: { away, home } },
       plays: { allPlays: [], currentPlay: null }
@@ -296,6 +298,10 @@ describe('scoring actions', function () {
     expect(cleanAction(copyState(outAtFirst))).deep.equals({
       action: outAtFirst
     })
+    // A batter hit by his own ball is a call the cleaner keeps in any game.
+    expect(cleanAction({ type: 'pitch', call: 'U' })).deep.equals({
+      action: { type: 'pitch', call: 'U' }
+    })
   })
 
   it('carries a whole setup on a roster change', function () {
@@ -369,7 +375,11 @@ describe('scoring actions', function () {
       name: string
     ): Record<string, { enum?: readonly unknown[] }> =>
       tools.find(tool => tool.name === name)?.input_schema.properties ?? {}
-    expect(props('pitch').call.enum).deep.equals(PITCH_CALLS)
+    // Baseball's calls: a batter hit by his own ball is softball's.
+    expect(props('pitch').call.enum).deep.equals(
+      PITCH_CALLS.filter(call => call !== 'U')
+    )
+    expect(props('pitch').call.enum).deep.equals(['B', 'C', 'S', 'F', 'T', 'L'])
     expect(props('ballInPlay').contact.enum).deep.equals(CONTACTS)
     expect(props('ballInPlay').trajectory.enum).deep.equals(TRAJECTORIES)
     expect(props('ballInPlay').homeRunKind.enum).deep.equals(HOME_RUN_KINDS)
@@ -392,6 +402,9 @@ describe('scoring actions', function () {
       /A hit already moves the batter and every runner/
     )
     expect(props('runnerMovement').to.enum).deep.equals(DESTINATIONS)
+    expect(props('runnerMovement').reason.enum).deep.equals(
+      SPOKEN_RUNNER_REASONS
+    )
     expect(props('runnerMovement').reason.enum).deep.equals(
       RUNNER_REASONS.filter(
         reason => !['Ground Out', 'Out at First', 'Tag Out'].includes(reason)

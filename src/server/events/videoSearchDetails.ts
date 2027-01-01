@@ -27,6 +27,8 @@ export async function videoSearchDetails(
       'games.away_team_id',
       'games.currentPlay',
       'games.pregame',
+      'games.locked_rules',
+      'games.locked_at',
       'divisions.name as divisionName',
       'leagues.name as leagueName'
     ])

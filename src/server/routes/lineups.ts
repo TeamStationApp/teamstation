@@ -1,9 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
-
 import { asArray, asObject, asOptional, asString } from 'cleaners'
 import { Router } from 'express'
 import type { Kysely, Transaction } from 'kysely'
-
 import {
   asSaveLineupsBody,
   asUnrosterBody,
@@ -34,6 +32,7 @@ import {
   asRosterPlayerBody
 } from '../../common/playerSettings'
 import type { Problem, ScoringAction } from '../../common/scoring/actions'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { addPlayer, pitchThrown } from '../../common/scoring/lineup'
 import {
   type Lineup,
@@ -57,10 +56,11 @@ import {
 } from '../../common/scoring/session'
 import { startingSetup, teamsOf } from '../../common/scoring/startingSetup'
 import {
+  ALL_POSITIONS,
   type GameSetup,
   type GameState,
   type Position,
-  POSITIONS,
+  positionsFor,
   setupOf,
   type Side
 } from '../../common/scoring/state'
@@ -93,6 +93,7 @@ import {
   storedLineupsDigest,
   type TeamSideLineups
 } from '../events/teamLineups'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import { ensureExternalGuests } from '../games/externalGuests'
 import { fenceDistanceFor, gameHasPlays } from '../games/fenceDistance'
 import {
@@ -884,7 +885,8 @@ async function saveSide(
  * screen of somebody who `sees` the teams it does opens it: the teams'
  * rosters as they stand, never topped up with made-up players, each arranged
  * as its team's default lineup when he may see that team (as
- * `GET /teams/:teamId/default-lineup` asks), else in roster order.
+ * `GET /teams/:teamId/default-lineup` asks), else in roster order, fielding
+ * the positions the game's rules have.
  */
 export async function startingContext(
   db: Trx,
@@ -903,6 +905,7 @@ export async function startingContext(
     .select(['id', 'name', 'logo_path', 'default_lineup'])
     .where('id', 'in', [game.home_team_id, game.away_team_id])
     .execute()
+  const rules = await loadGameRules(db, gameId)
   const row = (id: string): (typeof rows)[number] | undefined =>
     rows.find(item => item.id === id)
   const teams = {
@@ -944,9 +947,11 @@ export async function startingContext(
             )?.lineup
           : null
       },
-      false
+      false,
+      rules.rules
     ),
-    fenceDistanceFt: await fenceDistanceFor(db, gameId)
+    fenceDistanceFt: await fenceDistanceFor(db, gameId),
+    rules
   }
 }
 
@@ -1033,7 +1038,7 @@ function sideActions(
     const other = setup.sides[side === 'away' ? 'home' : 'away']
     other.players = other.players.filter(held => held !== id)
     other.battingOrder = other.battingOrder.filter(held => held !== id)
-    for (const position of POSITIONS)
+    for (const position of ALL_POSITIONS)
       if (other.defense[position] === id) other.defense[position] = null
   }
   const ids: number[] = []
@@ -1088,7 +1093,7 @@ function sideActions(
   team.players = ids
   team.battingOrder = body.battingOrder.map(index => ids[index])
   team.defense = Object.fromEntries(
-    POSITIONS.map(position => {
+    positionsFor(rulesOf(state).rules).map(position => {
       const index = body.defense[position]
       return [position, index == null ? null : ids[index]]
     })

@@ -21,6 +21,7 @@ import {
   type ScoringAuthorship
 } from './authorship'
 import { fenceOf, foldInputsOf, type PlayFolder } from './document'
+import { type GameRulesForGame, rulesOf } from './gameRules'
 import {
   FINAL_INDEX,
   foldFinal,
@@ -47,6 +48,7 @@ import {
 } from './scoringMutation'
 import {
   copyGame,
+  copyGameState,
   copyState,
   type GamePlay,
   type GameSetup,
@@ -226,6 +228,12 @@ export interface SaveChange {
    */
   fenceDistanceFt?: number
   /**
+   * The rules the plays were folded with: the game's, as the session opened
+   * it. A store whose game locked other rules that fold otherwise refuses the
+   * change (409, `details.reason` `rulesChanged`).
+   */
+  rules?: GameRulesForGame
+  /**
    * The lineups digest the change was built on. A store whose lineups have
    * moved on since refuses the change as stale (409, `details.stale`).
    */
@@ -286,6 +294,8 @@ export interface SessionContext {
    * ball. `DEFAULT_FENCE_DISTANCE_FT` when not given.
    */
   fenceDistanceFt?: number
+  /** The rules the game is played under. */
+  rules: GameRulesForGame
 }
 export interface LineupRecovery {
   /** Original rejected scoring identity, retained through lineup-only retries. */
@@ -1701,7 +1711,7 @@ export class ScoringSession {
     // actions already in this session qualify; edited/new actions stay strict.
     const history = new Set(preserveHistory ? this.log : [])
     if (preserveHistory) {
-      let trial = copyState(this.base)
+      let trial = copyGameState(this.base)
       for (const action of target) {
         const applied = applyAction(trial, action, {
           inPlace: true,
@@ -2845,7 +2855,8 @@ export class ScoringSession {
           .filter(index => !picture.plays.has(index) && index !== reopened)
           .sort((a, b) => a - b),
         currentPlay: picture.current,
-        fenceDistanceFt: fenceOf(this.game)
+        fenceDistanceFt: fenceOf(this.game),
+        rules: rulesOf(this.game)
       })
     )
   }
@@ -2900,7 +2911,8 @@ export class ScoringSession {
       ...(current === this.postedCurrent
         ? {}
         : { currentPlay: picture.current }),
-      fenceDistanceFt: fenceOf(this.game)
+      fenceDistanceFt: fenceOf(this.game),
+      rules: rulesOf(this.game)
     }
   }
 

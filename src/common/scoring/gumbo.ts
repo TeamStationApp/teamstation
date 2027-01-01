@@ -5,7 +5,6 @@ import {
   asUnknown,
   type Cleaner
 } from 'cleaners'
-
 import { asLiteral } from '../asLiteral'
 import { eventTypeName } from '../gumboEventTypes'
 import { type CurrentPlay, type GumboPlay, isRealPlay } from '../gumboPlay'
@@ -24,6 +23,7 @@ import {
   PlayFolder,
   type PlayStamp
 } from './document'
+import type { GameRulesForGame } from './gameRules'
 import { upgradeRecord } from './legacyRecord'
 import {
   freshGame,
@@ -37,7 +37,7 @@ import {
   asGamePlay,
   asGameSetup,
   copyGame,
-  copyState,
+  copyGameState,
   type GamePlay,
   type GameSetup,
   type GameState,
@@ -354,6 +354,7 @@ export function replayPlays(
     teams: Record<Side, GameTeam>
     setup: GameSetup
     fenceDistanceFt?: number
+    rules: GameRulesForGame
   },
   onAction?: (
     state: GameState,
@@ -380,7 +381,8 @@ export function replayPlays(
     context.gamePk,
     context.teams,
     setup,
-    context.fenceDistanceFt
+    context.fenceDistanceFt,
+    context.rules
   )
   if (prefix.length > 0) state = fromDocuments(state, prefix)
   const base = state
@@ -497,7 +499,7 @@ function appearedInDocument(
  * the game's list so the next play takes the next index.
  */
 function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
-  const state = copyState(start)
+  const state = copyGameState(start)
   const line = state.liveData.linescore
   let half: 'top' | 'bottom' = 'top'
   let inning = 1

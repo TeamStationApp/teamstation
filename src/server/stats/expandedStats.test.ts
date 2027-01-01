@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { mapPlayers, type ScoringAction } from '../../common/scoring/actions'
 import { foldPlay } from '../../common/scoring/gumbo'
@@ -76,7 +76,10 @@ describe('expanded game statistics', function () {
           return id
         }) as ScoringAction
     )
-    const state = after(freshGame('g1', TEAMS, setup), ...actions)
+    const state = after(
+      freshGame('g1', TEAMS, setup, undefined, BASEBALL_GAME_RULES),
+      ...actions
+    )
     const plays = state.liveData.plays.allPlays.map(play =>
       foldPlay(state, play, { setupBefore: setupOf(state), actions })
     )

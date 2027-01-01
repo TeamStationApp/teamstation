@@ -212,7 +212,15 @@ async function gameParticipants(
       .execute(),
     db
       .selectFrom('games')
-      .select(['id', 'home_team_id', 'away_team_id', 'currentPlay', 'pregame'])
+      .select([
+        'id',
+        'home_team_id',
+        'away_team_id',
+        'currentPlay',
+        'pregame',
+        'locked_rules',
+        'locked_at'
+      ])
       .where('id', 'in', gameIds)
       .execute()
   ])

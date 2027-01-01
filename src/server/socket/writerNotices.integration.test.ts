@@ -128,8 +128,15 @@ describe('notices from the writes', function () {
    * tells, so a screen subscribed after this hears nothing written before.
    * The worker starts each notice's delivery in commit order, and a delivery
    * chooses its screens before it reads anything: once this notice's frame
-   * reaches the probe, each before it has chosen.
+   * reaches the probe, each before it has chosen. A window already held open
+   * on the barrier game (a team's move tells that game's readers) would take
+   * the barrier in and end before the notices committed after it, so the
+   * windows open now pass first.
    */
+  /** Longer than the worker's window, which `quiet` waits out too. */
+  const windowsPassed = async (): Promise<void> => {
+    await new Promise(resolve => setTimeout(resolve, 400))
+  }
   const screensSettled = async (): Promise<void> => {
     if (probe == null) {
       probe = await scopeSocket(101)
@@ -141,6 +148,7 @@ describe('notices from the writes', function () {
         })
       ).deep.include({ type: 'subscribed', scope: 'event' })
     }
+    await windowsPassed()
     const from = probe.frames.length
     await f.h.db.transaction().execute(async trx => {
       await announceNotedScopes(trx, { gameId: barrierGame })

@@ -1,10 +1,9 @@
 import { readFileSync } from 'node:fs'
-
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import { asGumboPlay, type GumboPlay } from '../gumboPlay'
 import { usesOverrideSlots } from './actions'
+import { BASEBALL_GAME_RULES, type GameRulesForGame } from './gameRules'
 import { replayPlays, type TeamStationRecord } from './gumbo'
 import {
   type ImportedContext,
@@ -163,12 +162,17 @@ function play(spec: PlaySpec): GumboPlay {
   })
 }
 
-function context(plays: GumboPlay[], final = false): ImportedContext {
+function context(
+  plays: GumboPlay[],
+  final = false,
+  rules: GameRulesForGame = BASEBALL_GAME_RULES
+): ImportedContext {
   return {
     gamePk: 'gam_invented',
     teams: TEAMS,
     setup: importedSetup(plays, ROSTERS, TEAMS),
-    final
+    final,
+    rules
   }
 }
 
@@ -398,6 +402,23 @@ describe('records for imported plays', function () {
       ?.actions.flatMap(a => (a.type === 'pitch' ? [a.call] : []))
     expect(calls).deep.equals(['C', 'S', 'F', 'F', 'F', 'T'])
     expect(pitchesOf(converted.state)).deep.equals(storedPitches(plays))
+  })
+
+  it('reads a batter hit by his own ball, U, back as that call', function () {
+    const plays = [
+      play({
+        index: 0,
+        batter: 1,
+        eventType: 'strikeout',
+        outs: 1,
+        events: [pitch('C'), pitch('U'), pitch('C')],
+        runners: [runner({ id: 1, out: true, event: 'strikeout' })]
+      })
+    ]
+    const calls = convert(plays)
+      .records.get(0)
+      ?.actions.flatMap(a => (a.type === 'pitch' ? [a.call] : []))
+    expect(calls).deep.equals(['C', 'U', 'C'])
   })
 
   it('awards first for a hit batter, an intentional walk and interference', function () {
@@ -1243,7 +1264,8 @@ describe('a game that names nobody', function () {
     const ctx = {
       gamePk: 'gam_feed',
       teams: TEAMS,
-      setup: importedSetup(plays, { away: [], home: [] }, TEAMS)
+      setup: importedSetup(plays, { away: [], home: [] }, TEAMS),
+      rules: BASEBALL_GAME_RULES
     }
     const records = [
       ...importedRecords({ plays, currentPlay: null }, ctx).records.values(),
@@ -1457,7 +1479,8 @@ describe('an outside feed', function () {
       gamePk: 'gam_feed',
       teams: TEAMS,
       setup: importedSetup(plays, { away: [], home: [] }, TEAMS),
-      final: true
+      final: true,
+      rules: BASEBALL_GAME_RULES
     }
     const out = importedRecords({ plays, currentPlay: null }, ctx)
     expect(out.records.size).equals(77)

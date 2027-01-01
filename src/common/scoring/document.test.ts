@@ -1,8 +1,6 @@
 import { readFileSync } from 'node:fs'
-
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-
 import {
   after,
   ball,
@@ -40,6 +38,7 @@ import {
   sprayCoordinates,
   storedEventType
 } from './document'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { freshGame, newSetup } from './lineup'
 import { PARK } from './park'
 import { type GamePlay, type GameState, setupOf } from './state'
@@ -675,7 +674,9 @@ interface StoredEvent {
 function eventsOf(play: GumboPlay): StoredEvent[] {
   return (play.playEvents ?? []) as unknown as StoredEvent[]
 }
-const pitchCall = (call: 'B' | 'C' | 'S' | 'F' | 'T' | 'L'): ScoringAction => ({
+const pitchCall = (
+  call: 'B' | 'C' | 'S' | 'F' | 'T' | 'L' | 'U'
+): ScoringAction => ({
   type: 'pitch',
   call
 })
@@ -867,6 +868,23 @@ describe('pitch events (U12)', function () {
       end: '1B',
       isOut: false
     })
+  })
+
+  it('codes a batter hit by his own ball U, a strike', function () {
+    const own = stored(after(game(), ball, pitchCall('U')))
+    expect(codes(own)).deep.equals(['B', 'U'])
+    expect(counts(own)).deep.equals(['1-0', '1-1'])
+    expect(pitchDetails(eventsOf(own)[1].details)).deep.equals({
+      call: { code: 'U', description: 'Batter Hit by Own Ball' },
+      code: 'U',
+      description: 'Batter Hit by Own Ball',
+      isInPlay: false,
+      isStrike: true,
+      isBall: false,
+      isOut: false,
+      hasReview: false
+    })
+    expect(gumboViolations(own)).deep.equals([])
   })
 
   it('codes the in-play pitch E on a sacrifice fly, X on a ground-ball double play and D on a single', function () {
@@ -1411,7 +1429,13 @@ describe('hit data (U17)', function () {
       after(
         fenceDistanceFt == null
           ? game()
-          : freshGame('g1', TEAMS, setupOf(game()), fenceDistanceFt),
+          : freshGame(
+              'g1',
+              TEAMS,
+              setupOf(game()),
+              fenceDistanceFt,
+              BASEBALL_GAME_RULES
+            ),
         ball,
         { type: 'ballInPlay', contact: 'swing', ...ballInPlay },
         {
@@ -2450,7 +2474,9 @@ describe('the matchup', function () {
       newSetup(teams, {
         away: [{ gumboId: 1, shortName: 'Lefty', bats: 'left' }],
         home: [{ gumboId: 2, shortName: 'Southpaw', throws: 'left' }]
-      })
+      }),
+      undefined,
+      BASEBALL_GAME_RULES
     )
     expect(stored(handed).matchup).deep.equals({
       batter: { id: 1, fullName: 'Lefty' },

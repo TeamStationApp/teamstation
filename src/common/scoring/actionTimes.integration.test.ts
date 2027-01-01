@@ -9,6 +9,7 @@ import type { PitchCall, ScoringAction } from './actions'
 import { keyOf, matchTimes, REPLACED_KEEPS_TIME_MS } from './actionTimes'
 import { applyAction } from './apply'
 import { comparablePlay } from './comparable'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { storedRecordOf } from './gumbo'
 import { forPlayback } from './playbackTimes'
 import {
@@ -63,7 +64,12 @@ class Clock {
   }
 }
 
-const context = { gamePk: 'g1', teams: TEAMS, setup: setupOf(game()) }
+const context = {
+  gamePk: 'g1',
+  teams: TEAMS,
+  setup: setupOf(game()),
+  rules: BASEBALL_GAME_RULES
+}
 const pitch = (call: PitchCall): ScoringAction => ({ type: 'pitch', call })
 const ball = pitch('B')
 const strike = pitch('C')

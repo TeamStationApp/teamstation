@@ -24,6 +24,7 @@ import {
 import { PARK } from './park'
 import { GROUND_OUTS, nextPitchAfter, trajectoryOf } from './rules'
 import {
+  ALL_POSITIONS,
   fenceOf,
   type GamePlay,
   type GameSetup,
@@ -32,7 +33,6 @@ import {
   type PlayEvent,
   type Point,
   type Position,
-  POSITIONS,
   RUNNER_OUT_EVENT,
   type RunnerCredit,
   type Side,
@@ -417,12 +417,20 @@ const CALL_DESCRIPTIONS: Record<string, string> = {
   F: 'Foul',
   T: 'Foul Tip',
   L: 'Foul Bunt',
+  U: 'Batter Hit by Own Ball',
   H: 'Hit By Pitch',
   X: 'In play, out(s)',
   D: 'In play, no out',
   E: 'In play, run(s)'
 }
-const STRIKE_CALLS: ReadonlySet<string> = new Set(['C', 'S', 'F', 'T', 'L'])
+const STRIKE_CALLS: ReadonlySet<string> = new Set([
+  'C',
+  'S',
+  'F',
+  'T',
+  'L',
+  'U'
+])
 const BALL_CALLS: ReadonlySet<string> = new Set(['B', 'H'])
 
 /** The event types of what a play came to without a pitch, by the engine's name. */
@@ -1160,7 +1168,7 @@ function fielded(
   cast.pinch.delete(id)
   const codes = cast.codes[sideOfPlayer(state, setup, id)]
   const slot = slotOf(event)
-  const position = POSITIONS.find(known => known === event.position)
+  const position = ALL_POSITIONS.find(known => known === event.position)
   if (event.details.code !== 'defensive_switch') {
     if (fresh && slot > 0) enteringCode(codes, id, slot)
     return event
@@ -1780,7 +1788,9 @@ export const HIGHLIGHT_CREDITED = {
     'ts_batting_order',
     'ts_courtesy_runner',
     'ts_at_bat_ended',
-    'final_score'
+    'final_score',
+    'illegal_pitch',
+    'ts_automatic_out'
   ])
 } as const satisfies Record<string, ReadonlySet<string>>
 
