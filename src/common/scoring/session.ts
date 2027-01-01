@@ -3,6 +3,7 @@ import { HttpError, isUpdateRequired } from '../errors'
 import {
   eventSignature,
   historyTargets,
+  newTagTargetId,
   type TagDocument,
   TagIdentityRegistry,
   type TagMetadata,
@@ -15,6 +16,7 @@ import { actionFingerprint, actionKey } from './actionChain'
 import type { Problem, ScoringAction } from './actions'
 import { keyOf, matchTimes, REPLACED_KEEPS_TIME_MS } from './actionTimes'
 import { type Applied, applyAction } from './apply'
+import { authoredScoringMutation } from './authoredMutation'
 import {
   alignAuthors,
   type RemovalRecord,
@@ -40,7 +42,6 @@ import type { SwapEffect } from './playsLost'
 import { type RosterChange, setupWithWaiting } from './rosterAvailability'
 import { awaitingResult, closesFirst, nextDecision } from './rules'
 import {
-  authoredScoringMutation,
   MAX_SCORING_TIME,
   sameScoringMutation,
   type ScoringMutation
@@ -89,6 +90,9 @@ function attributionOf(play: GamePlay): string {
     }))
   })
 }
+
+/** How many ids for new plays and events are made ahead of a change. */
+const TAG_IDS_AHEAD = 32
 
 /**
  * A game being scored, and kept on the server as it is scored.
@@ -694,6 +698,7 @@ export class ScoringSession {
 
   /** Capture the calibrated time of input before rendering or animation runs. */
   captureScoringAction(at = this.now().getTime()): ScoringMutation {
+    this.reserveTagIds()
     // Calibration may move wall time backwards. Keep local action identities
     // increasing; the server resolves conflicts against the observed base.
     this.lastAuthoredAt = Math.min(
@@ -708,15 +713,39 @@ export class ScoringSession {
     return authoredScoringMutation(this.lastAuthoredAt)
   }
 
-  private authorMutation(automatic = false, at?: number): void {
+  /**
+   * The identity the next change goes by, null for an automatic one with no
+   * change before it. Made before the change is: it throws when the device
+   * cannot make one, and the game then stays as it was.
+   */
+  private nextMutation(
+    automatic: boolean,
+    at?: number
+  ): ScoringMutation | null {
+    if (!automatic) return this.captureScoringAction(at)
     const original = this.authoredMutation ?? this.knownMutation
-    this.mutationPending = !automatic || original != null
-    if (automatic && original != null)
-      this.authoredMutation = {
-        ...original,
-        revision: original.revision + 1
-      }
-    else if (!automatic) this.authoredMutation = this.captureScoringAction(at)
+    return original == null
+      ? null
+      : { ...original, revision: original.revision + 1 }
+  }
+
+  /**
+   * Makes the ids a change's plays and events will need, before the change:
+   * made after it, one the device could not make would leave it in the game
+   * and not in the save. It throws only when few are left.
+   */
+  private reserveTagIds(): void {
+    try {
+      while (this.tagIds.length < TAG_IDS_AHEAD)
+        this.tagIds.push(newTagTargetId())
+    } catch (error: unknown) {
+      if (this.tagIds.length < TAG_IDS_AHEAD / 2) throw error
+    }
+  }
+
+  private authorMutation(next: ScoringMutation | null): void {
+    this.mutationPending = next != null
+    if (next != null) this.authoredMutation = next
   }
 
   private log: ScoringAction[] = []
@@ -732,6 +761,9 @@ export class ScoringSession {
   /** Set while `sync` applies a run of actions, which it matches once. */
   private holding = false
   private tagIdentities = new TagIdentityRegistry()
+  /** Secure ids made ahead of the plays and events they will name. */
+  private readonly tagIds: string[] = []
+  private readonly tagId = (): string => this.tagIds.pop() ?? newTagTargetId()
   private tagSnapshot = 0
   private readonly importedDocuments = new Map<number, GumboPlay>()
   /** The log as far as the server has acknowledged it. */
@@ -1058,7 +1090,7 @@ export class ScoringSession {
       if (session.derivedIndexes.has(play.about.atBatIndex))
         session.importedDocuments.set(
           play.about.atBatIndex,
-          session.tagIdentities.decorate(play, true)
+          session.tagIdentities.decorate(play, true, session.tagId)
         )
     }
     session.log = replayed.segments.flatMap(segment => segment.actions)
@@ -1223,12 +1255,15 @@ export class ScoringSession {
           : (picture.plays.get(index) ?? this.importedDocuments.get(index))
       const identities = new TagIdentityRegistry()
       if (source != null) identities.restore(source)
+      // Only compared with the stored ids, and never kept.
+      let unstored = 0
       const folder =
         this.foldedPlays?.folder.continuing(state) ?? playFolder(state)
       documents.push(
         identities.decorate(
           folder.current(state.liveData.plays.currentPlay, this.segment),
-          false
+          false,
+          () => `unstored_${++unstored}`
         )
       )
     }
@@ -1273,7 +1308,7 @@ export class ScoringSession {
     for (const [index, document] of this.importedDocuments)
       this.importedDocuments.set(
         index,
-        this.tagIdentities.decorate(document, true)
+        this.tagIdentities.decorate(document, true, this.tagId)
       )
     // Scoring can continue after an editor is dismissed while its request is
     // in flight. A tag acknowledgment never acknowledges those newer actions.
@@ -1590,6 +1625,14 @@ export class ScoringSession {
     // its event is recorded, now, as it enters the log after what was
     // logged meanwhile, so the log's play times run forward.
     const now = this.now().toISOString()
+    const authored = save && action.type !== 'lineup'
+    if (save) this.reserveTagIds()
+    const mutation = authored
+      ? this.nextMutation(
+          action.type === 'gameFlow' && action.kind === 'closePlay',
+          Date.parse(time ?? now)
+        )
+      : null
     this.log.push(action)
     this.actionTimes.push(time ?? now)
     this.playbackTimes.push(now)
@@ -1601,11 +1644,7 @@ export class ScoringSession {
     this.blocked = false
     this.dropped = null
     if (save) {
-      if (action.type !== 'lineup')
-        this.authorMutation(
-          action.type === 'gameFlow' && action.kind === 'closePlay',
-          Date.parse(time ?? now)
-        )
+      if (authored) this.authorMutation(mutation)
       this.changed()
     }
     return applied
@@ -1649,6 +1688,7 @@ export class ScoringSession {
     const length = undoLength(this.log)
     if (length === 0)
       return unchanged({ code: 'notNow', message: 'Nothing to undo' })
+    this.reserveTagIds()
     // An Undo puts nothing back, so what it took off within the minute is let
     // go at once (`settle`).
     if (this.log.slice(length - 1).some(action => action.type !== 'lineup')) {
@@ -1656,9 +1696,8 @@ export class ScoringSession {
         authorship != null &&
         authorship.id !== (this.authoredMutation ?? this.knownMutation)?.id
       ) {
-        this.authoredMutation = { ...authorship }
-        this.mutationPending = true
-      } else this.authorMutation(authorship != null)
+        this.authorMutation({ ...authorship })
+      } else this.authorMutation(this.nextMutation(authorship != null))
     }
     const taken = this.log[length - 1]
     const passed = this.log.slice(length)
@@ -1775,6 +1814,14 @@ export class ScoringSession {
     // but a roster-only save does not author it as a new scoring decision.
     const rosterCompletion =
       automatic && target.slice(same).some(action => action.type === 'lineup')
+    const authors = authored && !rosterCompletion
+    if (same < this.log.length || same < target.length) this.reserveTagIds()
+    const mutation = !authors
+      ? null
+      : authorship != null &&
+          authorship.id !== (this.authoredMutation ?? this.knownMutation)?.id
+        ? { ...authorship }
+        : this.nextMutation(authorship === undefined ? automatic : true)
     const appended = target.slice(same)
     // A screen that kept its history across a read hands back its own log
     // without the rosters the read added after it (`reconcileSetup`).
@@ -1850,7 +1897,7 @@ export class ScoringSession {
                   : [{ ...identity, index }]
               })
             const substitutions = tagMetadata(
-              this.tagIdentities.decorate(after, true)
+              this.tagIdentities.decorate(after, true, this.tagId)
             ).events.filter(
               event =>
                 (after.playEvents as Array<Record<string, unknown>>)[
@@ -1864,16 +1911,7 @@ export class ScoringSession {
           }
         }
         this.picture()
-        if (authored && !rosterCompletion) {
-          if (
-            authorship != null &&
-            authorship.id !== (this.authoredMutation ?? this.knownMutation)?.id
-          ) {
-            this.authoredMutation = { ...authorship }
-            this.mutationPending = true
-          } else
-            this.authorMutation(authorship === undefined ? automatic : true)
-        }
+        if (authors) this.authorMutation(mutation)
         this.changed()
       }
     }
@@ -2767,13 +2805,13 @@ export class ScoringSession {
       const plays = new Map(
         [...raw.plays].map(([index, play]) => [
           index,
-          this.tagIdentities.decorate(play, true)
+          this.tagIdentities.decorate(play, true, this.tagId)
         ])
       )
       const current =
         raw.current == null
           ? null
-          : this.tagIdentities.decorate(raw.current, false)
+          : this.tagIdentities.decorate(raw.current, false, this.tagId)
       this.tagIdentities.retain([
         ...this.importedDocuments.keys(),
         ...plays.keys(),

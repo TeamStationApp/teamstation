@@ -59,6 +59,7 @@ import {
 import type { DefaultLineups } from '../../common/scoring/startingSetup'
 import { type GameState, setupOf } from '../../common/scoring/state'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
+import { SecureRandomUnavailable } from '../../common/secureRandom'
 import type { WalkUpSong } from '../../common/walkUpSong'
 import {
   type ModalPresence,
@@ -178,7 +179,7 @@ import type { RunnerDragView } from './runnerDrag'
 import { RunnerDragTargets } from './RunnerDragTargets'
 import { scoringAudio } from './scoringAudio'
 import { runnerDecisionError } from './scoringFlow'
-import { ScoringFollow } from './scoringFollow'
+import { authoredScoringEvent, ScoringFollow } from './scoringFollow'
 import {
   actsOnOpening,
   atRest,
@@ -1739,11 +1740,12 @@ function ScoringPanel(props: {
     (event: ScoringEvent | SavedUndone): void => {
       if (!accepting.current) return
       const observing = follow.current.observing
-      const authored = follow.current.input(event)
-      const authorship =
-        authored && event.type !== 'GESTURE'
-          ? props.game.captureScoringAction()
-          : undefined
+      // Before the screen stops following another scorer: without an identity
+      // nothing is scored, and it throws here.
+      const authorship = authoredScoringEvent(event)
+        ? props.game.captureScoringAction()
+        : undefined
+      follow.current.input(event)
       if (authorship != null) latestInput.current = authorship
       reduceEvent({
         event,
@@ -1926,8 +1928,14 @@ function ScoringPanel(props: {
       return
     }
     refreshedLog.current = undefined
-    if (state.log !== openedLog.current)
+    if (state.log === openedLog.current) return
+    try {
       props.game.sync(state.log, [], false, model.authorship ?? null)
+    } catch (error: unknown) {
+      // What the scorer did was identified as it was tapped, so this is a
+      // play that closed by itself. The next change takes it along.
+      if (!(error instanceof SecureRandomUnavailable)) throw error
+    }
   }, [props.game, state.log, model.authorship])
   // A sync that took back actions behind a read's rosters reconciles them
   // again after the screen's log (`sync`): once the screen is quiet — at
@@ -2641,8 +2649,10 @@ function ScoringPanel(props: {
     }
     // Scored before this screen opened: the game steps back one action, and
     // on past any step the screen cannot rest on, as an Undo tap does.
-    props.game.sync(state.log)
-    const undone = undoSavedScoring(props.game)
+    // One identity for the whole step back, made before its first action goes.
+    const authorship = props.game.captureScoringAction()
+    props.game.sync(state.log, [], false, authorship)
+    const undone = undoSavedScoring(props.game, authorship)
     if (undone == null) return null
     dispatch({ type: 'RESET', ...undone })
     // The Undo can put a new roster on the end, so what it removed is told by
@@ -3172,7 +3182,14 @@ function ScoringPanel(props: {
         ...event,
         column: planRowsIn(event.column, playersMadeBy(client), battingOrder)
       }
-      if (scoringReducer(now, own) !== now) dispatch(own)
+      if (scoringReducer(now, own) === now) return true
+      try {
+        dispatch(own)
+      } catch (error: unknown) {
+        // Not scored, so still held: nobody pressed anything to be told.
+        if (error instanceof SecureRandomUnavailable) return false
+        throw error
+      }
       return true
     },
     scoring: state
@@ -3568,6 +3585,8 @@ function ScoringPanel(props: {
         defensiveSlotRef.current !== slot
       )
         return
+      // A player is made only for a placement that can be identified.
+      props.game.captureScoringAction()
       const add = await prepare(fresh, slot.side)
       if (
         attempt !== defensiveCreation.current ||
@@ -3579,8 +3598,8 @@ function ScoringPanel(props: {
         throw new Error('The current defense has changed.')
       const draft = copyState(current)
       add(draft)
-      currentSetup.current = draft
       dispatch({ type: 'ROSTER', draft })
+      currentSetup.current = draft
     } finally {
       if (attempt === defensiveCreation.current)
         creatingDefender.current = false
