@@ -15,6 +15,7 @@ import { storedRecordOf } from '../../common/scoring/gumbo'
 import { baseIds, freshGame, overrideOf } from '../../common/scoring/rules'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
+import { SecureRandomUnavailable } from '../../common/secureRandom'
 import { userIdOfGumbo } from '../../common/userId'
 import { pass, untilGone } from '../../test/easedIn'
 import { propsOf } from '../../test/fiberProps'
@@ -28,6 +29,11 @@ import {
 import { leaveRosters } from '../../test/rosterSheet'
 import { F } from '../../test/scoringGames'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import {
+  refusingSource,
+  reportedErrors,
+  withSecureSource
+} from '../../test/secureSource'
 import { steadily } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
 import { ENTER_MS } from '../components/stateMotion'
@@ -229,6 +235,169 @@ async function mount(
   await render({})
   return render
 }
+
+describe('scoring without a secure source', function () {
+  /** `run` with no source: everything it asks for fails by that alone. */
+  async function refused(
+    run: () => Promise<void>,
+    options?: { mathRandom: boolean }
+  ): Promise<void> {
+    await withSecureSource(
+      refusingSource,
+      async () => {
+        const errors = await reportedErrors(async () => {
+          try {
+            await run()
+          } catch (error: unknown) {
+            expect(error).instanceOf(SecureRandomUnavailable)
+          }
+        })
+        for (const error of errors)
+          expect(error).instanceOf(SecureRandomUnavailable)
+      },
+      options
+    )
+  }
+  const game = (
+    session: ScoringSession,
+    store: ReturnType<typeof memoryStore>
+  ): string =>
+    JSON.stringify([
+      session.actions,
+      session.pending,
+      [...session.picture().plays],
+      session.picture().current,
+      [...store.games]
+    ])
+  function counted(store: ReturnType<typeof memoryStore>): () => number {
+    let saves = 0
+    const save = store.save.bind(store)
+    store.save = async (id, change) => {
+      saves++
+      return await save(id, change)
+    }
+    return () => saves
+  }
+
+  it('leaves the game and the screen as they are for a tap, an Undo and a dictated Undo, and takes each after', async function () {
+    const store = memoryStore()
+    const live = ScoringSession.start(store, 'g1', scoringSession(gameFixture))
+    live.apply({ type: 'pitch', call: 'B' })
+    await live.flush()
+    const saves = counted(store)
+    await mount({ open: async () => live })
+    const shown = (): string | null => document.body.textContent
+    const tries: Array<[() => void, string]> = [
+      [
+        () => {
+          props().onPitch('ball')
+        },
+        '2 balls'
+      ],
+      [
+        () => {
+          props().onUndo?.()
+        },
+        '1 balls'
+      ],
+      [
+        () => {
+          dictate('Undo', [], true)
+        },
+        '0 balls'
+      ]
+    ]
+    for (const [tap, after] of tries) {
+      const before = [game(live, store), shown(), saves()]
+      await refused(async () => {
+        await step(tap)
+        await live.flush()
+      })
+      expect([game(live, store), shown(), saves()]).deep.equals(before)
+      await step(tap)
+      await live.flush()
+      expect(props().summary).includes(after)
+      expect(saves()).equals((before[2] as number) + 1)
+    }
+    expect(live.actions).deep.equals([])
+  })
+
+  it('leaves a runner of an earlier play where he is, and sends him back after', async function () {
+    const { session, store } = priorRunnerFixture('first')
+    await session.flush()
+    const saves = counted(store)
+    await mount(
+      { persistent: false, open: async () => session },
+      { away: priorRunnerRoster('away'), home: priorRunnerRoster('home') }
+    )
+    const sendBack = async (): Promise<void> => {
+      await step(() =>
+        field().onRunnerDrop?.(
+          'offense-100',
+          1,
+          'safe',
+          field().interaction!.generation
+        )
+      )
+    }
+    const before = [game(session, store), document.body.textContent]
+    await refused(sendBack)
+    await session.flush()
+    expect([game(session, store), document.body.textContent]).deep.equals(
+      before
+    )
+    expect(saves()).equals(0)
+    await sendBack()
+    await session.flush()
+    expect(baseIds(session.state)[0]).equals(100)
+    expect(saves()).equals(1)
+  })
+
+  it('keeps the roster sheet and its edit, saying why, and saves it after', async function () {
+    const opening = scoringSession(gameFixture)
+    opening.liveData.boxscore.teams.away.battingOrder = []
+    const store = memoryStore()
+    const live = ScoringSession.start(
+      store,
+      'g1',
+      freshGame(opening.gamePk, opening.gameData.teams, setupOf(opening))
+    )
+    const saves = counted(store)
+    await mount({ open: async () => live })
+    await step(() => props().setupToast?.onSetLineup?.())
+    const press = async (label: string): Promise<void> => {
+      const control = document.querySelector<HTMLElement>(
+        `[aria-label="${label}"]`
+      )
+      expect(control, label).not.equals(null)
+      await step(() => {
+        control!.click()
+      })
+    }
+    await press('Add Player 1 to Lineup')
+    const sentence =
+      'This device could not make a secure random number. Try again.'
+    expect(document.body.textContent).not.includes(sentence)
+    // The sheet's list samples its own drawing with `Math.random`.
+    await refused(
+      async () => {
+        await press('Save Rosters')
+      },
+      { mathRandom: true }
+    )
+    await live.flush()
+    expect(live.actions).deep.equals([])
+    expect(saves()).equals(0)
+    expect(document.body.textContent).includes(sentence)
+    await press('Save Rosters')
+    await live.flush()
+    expect(live.state.liveData.boxscore.teams.away.battingOrder).deep.equals([
+      1
+    ])
+    expect(live.actions).has.length(1)
+    expect(saves()).equals(1)
+  })
+})
 
 describe('scoring screen field wiring', function () {
   it('restores a saved unfinished pitch on a dictated Undo of End Game', async function () {

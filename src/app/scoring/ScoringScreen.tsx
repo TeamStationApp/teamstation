@@ -59,6 +59,7 @@ import {
 import type { DefaultLineups } from '../../common/scoring/startingSetup'
 import { type GameState, setupOf } from '../../common/scoring/state'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
+import { SecureRandomUnavailable } from '../../common/secureRandom'
 import type { WalkUpSong } from '../../common/walkUpSong'
 import {
   type ModalPresence,
@@ -178,7 +179,7 @@ import type { RunnerDragView } from './runnerDrag'
 import { RunnerDragTargets } from './RunnerDragTargets'
 import { scoringAudio } from './scoringAudio'
 import { runnerDecisionError } from './scoringFlow'
-import { ScoringFollow } from './scoringFollow'
+import { authoredScoringEvent, ScoringFollow } from './scoringFollow'
 import {
   actsOnOpening,
   atRest,
@@ -1739,11 +1740,12 @@ function ScoringPanel(props: {
     (event: ScoringEvent | SavedUndone): void => {
       if (!accepting.current) return
       const observing = follow.current.observing
-      const authored = follow.current.input(event)
-      const authorship =
-        authored && event.type !== 'GESTURE'
-          ? props.game.captureScoringAction()
-          : undefined
+      // Before the screen stops following another scorer: without an identity
+      // nothing is scored, and it throws here.
+      const authorship = authoredScoringEvent(event)
+        ? props.game.captureScoringAction()
+        : undefined
+      follow.current.input(event)
       if (authorship != null) latestInput.current = authorship
       reduceEvent({
         event,
@@ -3172,7 +3174,14 @@ function ScoringPanel(props: {
         ...event,
         column: planRowsIn(event.column, playersMadeBy(client), battingOrder)
       }
-      if (scoringReducer(now, own) !== now) dispatch(own)
+      if (scoringReducer(now, own) === now) return true
+      try {
+        dispatch(own)
+      } catch (error: unknown) {
+        // Not scored, so still held: nobody pressed anything to be told.
+        if (error instanceof SecureRandomUnavailable) return false
+        throw error
+      }
       return true
     },
     scoring: state

@@ -15,6 +15,7 @@ import { actionFingerprint, actionKey } from './actionChain'
 import type { Problem, ScoringAction } from './actions'
 import { keyOf, matchTimes, REPLACED_KEEPS_TIME_MS } from './actionTimes'
 import { type Applied, applyAction } from './apply'
+import { authoredScoringMutation } from './authoredMutation'
 import {
   alignAuthors,
   type RemovalRecord,
@@ -40,7 +41,6 @@ import type { SwapEffect } from './playsLost'
 import { type RosterChange, setupWithWaiting } from './rosterAvailability'
 import { awaitingResult, closesFirst, nextDecision } from './rules'
 import {
-  authoredScoringMutation,
   MAX_SCORING_TIME,
   sameScoringMutation,
   type ScoringMutation
@@ -708,15 +708,25 @@ export class ScoringSession {
     return authoredScoringMutation(this.lastAuthoredAt)
   }
 
-  private authorMutation(automatic = false, at?: number): void {
+  /**
+   * The identity the next change goes by, null for an automatic one with no
+   * change before it. Made before the change is: it throws when the device
+   * cannot make one, and the game then stays as it was.
+   */
+  private nextMutation(
+    automatic: boolean,
+    at?: number
+  ): ScoringMutation | null {
+    if (!automatic) return this.captureScoringAction(at)
     const original = this.authoredMutation ?? this.knownMutation
-    this.mutationPending = !automatic || original != null
-    if (automatic && original != null)
-      this.authoredMutation = {
-        ...original,
-        revision: original.revision + 1
-      }
-    else if (!automatic) this.authoredMutation = this.captureScoringAction(at)
+    return original == null
+      ? null
+      : { ...original, revision: original.revision + 1 }
+  }
+
+  private authorMutation(next: ScoringMutation | null): void {
+    this.mutationPending = next != null
+    if (next != null) this.authoredMutation = next
   }
 
   private log: ScoringAction[] = []
@@ -1590,6 +1600,13 @@ export class ScoringSession {
     // its event is recorded, now, as it enters the log after what was
     // logged meanwhile, so the log's play times run forward.
     const now = this.now().toISOString()
+    const authored = save && action.type !== 'lineup'
+    const mutation = authored
+      ? this.nextMutation(
+          action.type === 'gameFlow' && action.kind === 'closePlay',
+          Date.parse(time ?? now)
+        )
+      : null
     this.log.push(action)
     this.actionTimes.push(time ?? now)
     this.playbackTimes.push(now)
@@ -1601,11 +1618,7 @@ export class ScoringSession {
     this.blocked = false
     this.dropped = null
     if (save) {
-      if (action.type !== 'lineup')
-        this.authorMutation(
-          action.type === 'gameFlow' && action.kind === 'closePlay',
-          Date.parse(time ?? now)
-        )
+      if (authored) this.authorMutation(mutation)
       this.changed()
     }
     return applied
@@ -1656,9 +1669,8 @@ export class ScoringSession {
         authorship != null &&
         authorship.id !== (this.authoredMutation ?? this.knownMutation)?.id
       ) {
-        this.authoredMutation = { ...authorship }
-        this.mutationPending = true
-      } else this.authorMutation(authorship != null)
+        this.authorMutation({ ...authorship })
+      } else this.authorMutation(this.nextMutation(authorship != null))
     }
     const taken = this.log[length - 1]
     const passed = this.log.slice(length)
@@ -1775,6 +1787,13 @@ export class ScoringSession {
     // but a roster-only save does not author it as a new scoring decision.
     const rosterCompletion =
       automatic && target.slice(same).some(action => action.type === 'lineup')
+    const authors = authored && !rosterCompletion
+    const mutation = !authors
+      ? null
+      : authorship != null &&
+          authorship.id !== (this.authoredMutation ?? this.knownMutation)?.id
+        ? { ...authorship }
+        : this.nextMutation(authorship === undefined ? automatic : true)
     const appended = target.slice(same)
     // A screen that kept its history across a read hands back its own log
     // without the rosters the read added after it (`reconcileSetup`).
@@ -1864,16 +1883,7 @@ export class ScoringSession {
           }
         }
         this.picture()
-        if (authored && !rosterCompletion) {
-          if (
-            authorship != null &&
-            authorship.id !== (this.authoredMutation ?? this.knownMutation)?.id
-          ) {
-            this.authoredMutation = { ...authorship }
-            this.mutationPending = true
-          } else
-            this.authorMutation(authorship === undefined ? automatic : true)
-        }
+        if (authors) this.authorMutation(mutation)
         this.changed()
       }
     }

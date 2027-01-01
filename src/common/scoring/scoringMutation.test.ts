@@ -3,7 +3,6 @@ import { describe, it } from 'mocha'
 
 import {
   asScoringMutation,
-  authoredScoringMutation,
   compareScoringMutations,
   MAX_SCORING_TIME,
   sameScoringMutation,
@@ -54,14 +53,6 @@ describe('scoring authorship', () => {
       { ...stamp, revision: 1 }
     ])
       expect(sameScoringMutation(stamp, other)).equals(false)
-  })
-  it('authors distinct identities even in the same clock millisecond', () => {
-    const a = authoredScoringMutation(1000)
-    const b = authoredScoringMutation(1000)
-    expect(a.at).equals(b.at)
-    expect(a.id).not.equals(b.id)
-    expect(compareScoringMutations(a, b)).below(0)
-    expect(asScoringMutation(a)).deep.equals(a)
   })
   it('fingerprints values independently of property ordering', () => {
     expect(
