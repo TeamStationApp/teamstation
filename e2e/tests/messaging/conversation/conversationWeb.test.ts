@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -47,6 +48,8 @@ function page(
     /** Changes the frame the page takes. */
     takes?: (frame: Json) => Json
     shot?: () => Buffer
+    /** Whether the page ignores this colour scheme. */
+    ignores?: (scheme: string) => boolean
   } = {}
 ): Page {
   const sent: unknown[] = []
@@ -72,12 +75,24 @@ function page(
       mediaFeatures: Record<string, string>
     }) => {
       sent.push(value.mediaFeatures)
+      if (
+        options.ignores?.(value.mediaFeatures['prefers-color-scheme']) === true
+      )
+        return
       Object.assign(media, value.mediaFeatures)
     },
     evalBrowserScript: async ({ script }: { script: string }) =>
       script.includes('innerWidth')
         ? { data: JSON.stringify([sizeOf('width'), sizeOf('height')]) }
-        : { data: '[]' },
+        : {
+            data: JSON.stringify(
+              options.ignores?.(
+                /prefers-color-scheme: (\w+)/.exec(script)?.[1] ?? ''
+              ) === true
+                ? ['(prefers-color-scheme)']
+                : []
+            )
+          },
     screenshot: async () => (options.shot ?? (() => picture(780, 1688)))()
   }
   // `resizePage` reads the size back itself; the faults here are the steps' own to find.
@@ -286,7 +301,39 @@ describe('conversationWeb: a browser page through Mason', function () {
       )
       expect(error.message).equals('the sweep failed')
       expect(sent).deep.equals([LIGHT, LIGHT])
-      expect(ui.steps.at(-1)).not.to.have.property('outcome')
+      expect(ui.steps.at(-1)?.outcome).equals('failed')
+      expect(ui.steps.at(-1)).not.to.have.property('restoreError')
+    })
+
+    it('keeps the sweep’s own error when light is not put back either', async function () {
+      const { steps, ui } = page({ ignores: scheme => scheme === 'light' })
+      const lost = new assert.AssertionError({ message: 'the sweep failed' })
+      const error = await failure(
+        steps.variant('dark', async () => {
+          throw lost
+        })
+      )
+      expect(error).equals(lost)
+      expect(isAssertion(error)).equals(true)
+      expect(String(error.cause)).contains('did not set')
+      expect(ui.steps).length(1)
+      expect(ui.steps[0].outcome).equals('failed')
+      expect(ui.steps[0].restoreError).contains('did not set')
+    })
+
+    it('fails, never Blocked, when the sweep passed and light is not put back', async function () {
+      const { steps, ui } = page({ ignores: scheme => scheme === 'light' })
+      const error = await failure(steps.variant('dark', async () => {}))
+      expect(error).not.instanceOf(BlockedError)
+      expect(error.message).contains('the browser was not put back in light')
+      expect(ui.steps[0].outcome).equals('failed')
+      expect(ui.steps[0]).not.to.have.property('restoredAt')
+    })
+
+    it('stays Blocked when the browser refuses the scheme and is back in light', async function () {
+      const { steps } = page({ ignores: scheme => scheme === 'dark' })
+      const error = await failure(steps.variant('dark', async () => {}))
+      expect(error).instanceOf(BlockedError)
     })
 
     it('refuses the variants no browser takes', async function () {

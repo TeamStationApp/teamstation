@@ -14,6 +14,7 @@ import { emulateMedia, resizePage } from '../../../core/meshSession'
 import { type NetworkLog, sentAmong } from '../../../core/networkLog'
 import { BlockedError } from '../../../core/result'
 import { digest } from '../../../fixtures/chat2Fixture'
+import { withRestore } from '../../../rigs/app/appearance'
 import type { PageRequests } from '../../../rigs/chat/fixtureProxy'
 import type { CaptureViewport } from '../../../rigs/chat2Maestro'
 
@@ -229,7 +230,7 @@ export function webSteps(
         startedAt: new Date().toISOString(),
         platform: ui.surface
       }
-      try {
+      const run = async (): Promise<void> => {
         await emulateMedia(m, { 'prefers-color-scheme': name })
         const actual = await ui.dom(READ_PREFERENCES)
         row.environment = actual
@@ -247,11 +248,26 @@ export function webSteps(
             osPreferenceApplied: true
           })
         await sweep()
+      }
+      const restore = async (): Promise<void> => {
+        try {
+          await emulateMedia(m, { 'prefers-color-scheme': 'light' })
+          row.restoredAt = new Date().toISOString()
+        } catch (error) {
+          row.restoreError = String(error)
+          throw error
+        }
+      }
+      try {
+        await withRestore(run, restore, {
+          failed: 'the browser was not put back in light'
+        })
         row.outcome = 'passed'
+      } catch (error) {
+        row.outcome = 'failed'
+        throw error
       } finally {
         ui.steps.push(row)
-        await emulateMedia(m, { 'prefers-color-scheme': 'light' })
-        row.restoredAt = new Date().toISOString()
       }
     },
 
