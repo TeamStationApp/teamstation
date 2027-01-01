@@ -1573,15 +1573,17 @@ export default defineHarness({
       expect(await visitors()).deep.equals(theirs)
     },
 
-    // The game's first save leaves the coach's team in roster order, and his
-    // default is another: put there by a scorekeeper who was shown that
-    // default, it warns him, and left there by the visitors' coach, who may
-    // not see it, it does not. The visitors' default is not their roster
-    // order either, so each save changes them too in what he can tell.
+    // The game's first save puts a team in roster order, and its default is
+    // another: both teams' defaults are their roster order with the first two
+    // exchanged. The coach's own team, put there by a scorekeeper who was
+    // shown its default, warns him. Left there by the visitors' coach, who may
+    // not see it, it does not, nor does the scorekeeper's save of the visitors
+    // after that, which puts his team back in its default. The visitors, put
+    // there by the scorekeeper, do not either.
     'c15-first-save-in-roster-order': async ctx => {
       const { startingSetup } =
         await import('../../../../src/common/scoring/startingSetup')
-      for (const chosen of [true, false]) {
+      for (const first of ['chosen', 'unseen', 'visitors'] as const) {
         const { fixture, coach } = await setUp(ctx, { observeNetwork: true })
         const saver = new Web(
           ctx,
@@ -1592,43 +1594,57 @@ export default defineHarness({
         try {
           const reader = await clientAs(ctx, fixture, 'scorekeeper')
           const game = await reader.game(fixture.gameId)
-          const { battingOrder, defense } = startingSetup(
+          const { sides } = startingSetup(
             game,
             await reader.roster(game.awayTeamId),
             await reader.roster(game.homeTeamId)
-          ).sides.home
-          const player = (id: number): Player =>
-            fixture.players.home.find(({ gumboId }) => gumboId === id)!
-          const byRoster = battingOrder.map(id => player(id).name)
-          const byDefault = [byRoster[1], byRoster[0], ...byRoster.slice(2)]
-          const person = (id: number | null): unknown =>
-            id == null ? null : { gumboId: id, jersey: player(id).jersey }
-          await stackSql(
-            ctx,
-            'update teams set default_lineup = $1::jsonb where id = $2',
-            [
-              JSON.stringify({
-                lineup: {
-                  batters: byDefault.map(name =>
-                    person(battingOrder[byRoster.indexOf(name)])
-                  ),
-                  defense: Object.fromEntries(
-                    Object.entries(defense).map(([position, id]) => [
-                      position,
-                      person(id)
-                    ])
-                  )
-                },
-                fromGameId: null,
-                setAt: new Date().toISOString()
-              }),
-              fixture.teams.home
-            ]
           )
+          const player = (side: 'away' | 'home', id: number): Player =>
+            fixture.players[side].find(({ gumboId }) => gumboId === id)!
+          const orders = async (
+            side: 'away' | 'home'
+          ): Promise<{ byRoster: string[]; byDefault: string[] }> => {
+            const { battingOrder, defense } = sides[side]
+            const [one, two, ...rest] = battingOrder
+            const person = (id: number | null): unknown =>
+              id == null
+                ? null
+                : { gumboId: id, jersey: player(side, id).jersey }
+            await stackSql(
+              ctx,
+              'update teams set default_lineup = $1::jsonb where id = $2',
+              [
+                JSON.stringify({
+                  lineup: {
+                    batters: [two, one, ...rest].map(person),
+                    defense: Object.fromEntries(
+                      Object.entries(defense).map(([position, id]) => [
+                        position,
+                        person(id)
+                      ])
+                    )
+                  },
+                  fromGameId: null,
+                  setAt: new Date().toISOString()
+                }),
+                fixture.teams[side]
+              ]
+            )
+            const names = (ids: number[]): string[] =>
+              ids.map(id => player(side, id).name)
+            return {
+              byRoster: names(battingOrder),
+              byDefault: names([two, one, ...rest])
+            }
+          }
+          const { byRoster, byDefault } = await orders('home')
+          const visitors = await orders('away')
           const api = await clientAs(ctx, fixture, 'headCoach')
-          const stored = async (): Promise<string[] | undefined> =>
-            (await api.gameLineups(fixture.gameId)).home.current?.batters.map(
-              ({ gumboId }: { gumboId: number }) => player(gumboId).name
+          const stored = async (
+            side: 'away' | 'home' = 'home'
+          ): Promise<string[] | undefined> =>
+            (await api.gameLineups(fixture.gameId))[side].current?.batters.map(
+              ({ gumboId }: { gumboId: number }) => player(side, gumboId).name
             )
           await coach.as('headCoach')
           await coach.coachGame()
@@ -1639,50 +1655,84 @@ export default defineHarness({
           await coach.waitLineup(mine)
           expect(await stored()).equals(undefined)
           const { network } = coach.session
-          await network.settled({ idleMs: 500 })
-          const since = await network.mark()
-          if (chosen) {
+          /** Somebody else's save, heard on the coach's screen. */
+          const heard = async (
+            words: string,
+            save: () => Promise<void>
+          ): Promise<void> => {
+            await network.settled({ idleMs: 500 })
+            const since = await network.mark()
+            await save()
+            await lineupsHeard(network, since, `${words} was heard`)
+            await network.settled({ idleMs: 1000 })
+            expect(await coach.lineup()).deep.equals(mine)
+          }
+          /** The scorekeeper drags a team's first batter below its second. */
+          const scorekeeperSaves = async (
+            side: 'away' | 'home',
+            [one, two, ...rest]: string[]
+          ): Promise<void> => {
             await saver.as('scorekeeper')
             await saver.scoreGame()
             await saver.openRosters()
-            await saver.waitLineup(byDefault)
+            if (side === 'away') await saver.tap('Away Team', 'tab')
+            await saver.waitLineup([one, two, ...rest])
             await saver.dragAfter(0, 1)
-            await saver.waitLineup(byRoster)
+            await saver.waitLineup([two, one, ...rest])
             await saver.tapEnabled('Save Rosters')
             await saver.page.waitForSelector('[aria-label="Save Rosters"]', {
               hidden: true
             })
-          } else {
-            await saver.as('awayCoach')
-            await saver.coachGame()
-            await swapLastBatters(saver.page, async label => {
-              await saver.tap(label)
-            })
-            await saver.tapEnabled('Save Rosters')
-            await saver.waitSave(true)
           }
-          await lineupsHeard(network, since, 'the first save was heard')
-          await network.settled({ idleMs: 1000 })
-          expect(await stored()).deep.equals(byRoster)
-          expect(await coach.lineup()).deep.equals(mine)
-          await coach.shot(
-            `first-save-${chosen ? 'chosen' : 'unseen'}-roster-order.png`
-          )
-          if (chosen) {
+          const notWarned = async (): Promise<void> => {
+            expect(
+              await coach.page.$('[data-testid="Roster conflict"]')
+            ).equals(null)
+          }
+          if (first === 'chosen') {
+            await heard('the first save', async () => {
+              await scorekeeperSaves('home', byDefault)
+            })
+            expect(await stored()).deep.equals(byRoster)
+            await coach.shot('first-save-chosen-roster-order.png')
             await coach.page.waitForSelector('[data-testid="Roster conflict"]')
             await coach.tap('Cancel')
             await coach.waitLineup(byRoster)
             expect(await stored()).deep.equals(byRoster)
-          } else {
-            const warning = await coach.page.$(
-              '[data-testid="Roster conflict"]'
-            )
-            expect(warning).equals(null)
-            await coach.tapEnabled('Save Rosters')
-            await coach.waitSave(true)
-            await network.settled({ idleMs: 1000 })
-            expect(await stored()).deep.equals(mine)
+            continue
           }
+          if (first === 'unseen') {
+            await heard('the first save', async () => {
+              await saver.as('awayCoach')
+              await saver.coachGame()
+              await swapLastBatters(saver.page, async label => {
+                await saver.tap(label)
+              })
+              await saver.tapEnabled('Save Rosters')
+              await saver.waitSave(true)
+            })
+            expect(await stored()).deep.equals(byRoster)
+            await coach.shot('first-save-unseen-roster-order.png')
+            await notWarned()
+            const theirs = (await stored('away'))!
+            await heard('the scorekeeper’s save', async () => {
+              await scorekeeperSaves('away', theirs)
+            })
+            expect(await stored()).deep.equals(byDefault)
+            await coach.shot('second-save-back-to-default.png')
+          } else {
+            await heard('the first save', async () => {
+              await scorekeeperSaves('away', visitors.byDefault)
+            })
+            expect(await stored('away')).deep.equals(visitors.byRoster)
+            expect(await stored()).deep.equals(byDefault)
+            await coach.shot('first-save-visitors-to-roster-order.png')
+          }
+          await notWarned()
+          await coach.tapEnabled('Save Rosters')
+          await coach.waitSave(true)
+          await network.settled({ idleMs: 1000 })
+          expect(await stored()).deep.equals(mine)
         } finally {
           await coach.session.close()
           await saver.session.close()

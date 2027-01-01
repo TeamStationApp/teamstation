@@ -24,13 +24,23 @@ import type { GameSocketEvent } from '../../common/gameSocket'
 import { EMPTY_PLAN_SAME_DAY } from '../../common/planWarnings'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import {} from '../../common/scoring/gumbo'
+import {
+  confirmedSides,
+  placeholderSidesOf,
+  readLineups
+} from '../../common/scoring/lineupHistory'
 import { ScoringSession } from '../../common/scoring/session'
+import {
+  lineupIn,
+  withVisibleDefaults
+} from '../../common/scoring/startingSetup'
 import {
   copyState,
   type GameState,
   isPosition,
   POSITIONS,
-  setupOf
+  setupOf,
+  type Side
 } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
@@ -70,7 +80,12 @@ import { initialScoringState, scoringReducer } from '../scoring/scoringMachine'
 import { DevelopmentScoringSource, memoryStore } from '../scoring/scoringSource'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
-import { battingOrders, CoachGameScreen, lineupsBody } from './CoachGameScreen'
+import {
+  battingOrders,
+  CoachGameScreen,
+  lineupsBody,
+  onlyOtherSideChanged
+} from './CoachGameScreen'
 import { GameScreen } from './GameScreen'
 
 let root: Root | undefined
@@ -3687,6 +3702,21 @@ describe('another device’s lineups under a coach’s staged change', function 
     expect(warned()).equals(false)
   })
 
+  /** His team's default, its roster order the other way round. */
+  const withOwnDefault = (held: Server): void => {
+    held.client.defaultLineup = async teamId => ({
+      lineup:
+        teamId === 'home'
+          ? {
+              ...lineupOfIds({ order: HAWKS }),
+              batters: lineupOfIds({ order: [...HAWKS].reverse() }).batters
+            }
+          : null,
+      fromGameId: null,
+      setAt: null
+    })
+  }
+
   // The first save leaves his team as its default has it, or, saved by
   // somebody who may not read that default, in roster order. Somebody who may
   // can choose the roster order too, which the server then says.
@@ -3698,19 +3728,7 @@ describe('another device’s lineups under a coach’s staged change', function 
     ['another order, as the server says', moved(HAWKS), true, true]
   ] as const)
     it(`${warns ? 'warns' : 'says nothing'} when the first save left his team, shown in his own default, in ${left}`, async function () {
-      const { tell } = await open(frame('first', UNSAVED), held => {
-        held.client.defaultLineup = async teamId => ({
-          lineup:
-            teamId === 'home'
-              ? {
-                  ...lineupOfIds({ order: HAWKS }),
-                  batters: lineupOfIds({ order: [...HAWKS].reverse() }).batters
-                }
-              : null,
-          fromGameId: null,
-          setAt: null
-        })
-      })
+      const { tell } = await open(frame('first', UNSAVED), withOwnDefault)
       await click('Lineup', 'tab')
       await click('Remove Hawk 1')
       await tell(
@@ -3721,6 +3739,46 @@ describe('another device’s lineups under a coach’s staged change', function 
       )
       expect(warned()).equals(warns)
     })
+
+  it('says nothing when the opponent’s second save puts his team back as he opened it', async function () {
+    const { held, tell } = await open(frame('first', UNSAVED), withOwnDefault)
+    await click('Lineup', 'tab')
+    await click('Remove Hawk 1')
+    // Their coach, who may not read his default, leaves him in roster order.
+    await tell(frame('blind', { away: { order: moved(OWLS) } }))
+    expect(warned()).equals(false)
+    // A scorekeeper, shown that default, changes them again.
+    const back = { order: [...HAWKS].reverse() }
+    await tell(frame('seen', { away: { order: OWLS }, home: back }))
+    expect(warned()).equals(false)
+    await click('Save Rosters')
+    expect(held.saved.map(({ base }) => base)).deep.equals(['seen'])
+  })
+
+  for (const arranged of [true, undefined])
+    it(`${arranged ? 'says nothing of a first save that put the opponent in its roster order' : 'warns of a first save that shows in neither lineup'}`, async function () {
+      const { held, tell } = await open(frame('first', UNSAVED))
+      await stageLast()
+      await tell(frame('theirs', { away: { order: OWLS, arranged } }))
+      expect(warned()).equals(arranged !== true)
+      expect(await savedOn(held)).equals(arranged ? 'theirs' : 'first')
+    })
+
+  it('warns when his own save is undone to what he first opened, before the game is read again', async function () {
+    const { held, tell } = await open(frame('first'))
+    await stageLast()
+    held.answer = async () =>
+      frame('mine', { home: { order: HAWKS.slice(0, 8) } })
+    // The read behind his save does not land.
+    held.client.gameLineups = async () =>
+      await new Promise<GameLineupsResponse>(() => undefined)
+    expect(await savedOn(held)).equals('first')
+    await click('Remove Hawk 8')
+    await tell(frame('undone', { away: { order: moved(OWLS) } }))
+    expect(warned()).equals(true)
+    await click('Save Rosters')
+    expect(held.saved[1].base).equals('mine')
+  })
 
   it('says nothing of the first save when he had left a player out of the game', async function () {
     const { tell } = await open(frame('first', UNSAVED), held => {
@@ -3805,6 +3863,24 @@ describe('another device’s lineups under a coach’s staged change', function 
     }
   }
 
+  it('warns when a lineup he took with Cancel is undone to what he first opened', async function () {
+    const game = await shared()
+    const { tell } = await open(frame('first'), undefined, {
+      source: game.source
+    })
+    await stageLast()
+    const his = [...HAWKS.slice(0, 8).reverse(), 209]
+    await game.scorekeeperSaves('home', his)
+    await tell(frame('his', { home: { order: his } }))
+    expect(warned()).equals(true)
+    await click('Cancel')
+    await waitFor(() => node('Remove Hawk 9') != null, 'the lineup taken')
+    await eased()
+    await click('Remove Hawk 9')
+    await tell(frame('undone', { away: { order: moved(OWLS) } }))
+    expect(warned()).equals(true)
+  })
+
   it('keeps the Box Score as it was under the opponent’s first save, and lists their order once his change is put back', async function () {
     const game = await shared()
     const { tell } = await open(frame('first', UNSAVED), undefined, {
@@ -3867,6 +3943,197 @@ describe('another device’s lineups under a coach’s staged change', function 
     await click('Save Rosters')
     expect(held.saved[0].base).equals('theirs')
   })
+})
+
+/**
+ * Every run of one or two saves others make under a coach's staged change,
+ * from a game nobody has saved, or one only he has. Each goes into a stored
+ * game as the server or the scoring screen writes it, and the lineups are read
+ * back from there, so what they say of a side is what the server would.
+ */
+describe('whose team others’ first saves changed', function () {
+  type Target = 'another order' | 'roster order' | 'its default'
+  interface Saver {
+    who: string
+    sees: Side[]
+    side: Side
+    /** The scoring screen stores both sides as shown; a coach's save, one. */
+    scores?: boolean
+  }
+  interface Step extends Saver {
+    to: Target
+  }
+  const SAVERS: Saver[] = [
+    {
+      who: 'scorekeeper',
+      sees: ['away', 'home'],
+      side: 'home',
+      scores: true
+    },
+    {
+      who: 'scorekeeper',
+      sees: ['away', 'home'],
+      side: 'away',
+      scores: true
+    },
+    { who: 'visitors’ coach', sees: ['away'], side: 'away' },
+    { who: 'hosts’ assistant', sees: ['home'], side: 'home' }
+  ]
+  const STEPS = SAVERS.flatMap(saver =>
+    (['another order', 'roster order', 'its default'] as const).map(
+      (to): Step => ({ ...saver, to })
+    )
+  )
+  const swap = (order: number[], at: number): number[] => {
+    const next = [...order]
+    next[at] = order[at + 1]
+    next[at + 1] = order[at]
+    return next
+  }
+  const inRoster = (side: Side): number[] =>
+    roster(side).map(({ gumboId }) => Number(gumboId))
+  const teams = teamsOf(gameFixture)
+  const setupFor = (
+    defaults: Partial<Record<Side, Lineup>>
+  ): ReturnType<typeof startingSetup> =>
+    startingSetup(gameFixture, roster('away'), roster('home'), defaults)
+  const DEFAULTS = Object.fromEntries(
+    (['away', 'home'] as const).map(side => {
+      const session = createDevelopmentSession(
+        gameFixture,
+        roster('away'),
+        roster('home')
+      )
+      const team = session.liveData.boxscore.teams[side]
+      team.battingOrder = swap(team.battingOrder, 0)
+      return [side, lineupIn(session, side)]
+    })
+  ) as Record<Side, Lineup>
+  type Games = ReturnType<typeof memoryStore>['games']
+
+  for (const own of [[], ['home'], ['away'], ['away', 'home']] as Side[][])
+    for (const savedFirst of [false, true])
+      it(`warns of his own alone, ${own.length === 0 ? 'no team' : `the ${own.join(' and ')} team`} having a default${savedFirst ? ', after a save of his own' : ''}`, async function () {
+        this.timeout(60000)
+        const seenBy = (sees: Side[]): Partial<Record<Side, Lineup>> =>
+          Object.fromEntries(
+            own
+              .filter(side => sees.includes(side))
+              .map(side => [side, DEFAULTS[side]])
+          )
+        const read = async (games: Games): Promise<GameLineupsResponse> => {
+          const { sides } = readLineups(await memoryStore(games).load('g1'), {
+            gamePk: 'g1',
+            teams
+          })
+          return {
+            away: { ...sides.away, teamId: 'away', teamName: 'Owls' },
+            home: { ...sides.home, teamId: 'home', teamName: 'Hawks' },
+            digest: JSON.stringify([sides.away.current, sides.home.current])
+          }
+        }
+        /** The games once `step` is saved, or nothing when it changes none. */
+        const saved = async (
+          before: Games,
+          { sees, side, scores = false, to }: Step,
+          nth: number
+        ): Promise<{ games: Games; shown: GameState } | undefined> => {
+          const games: Games = new Map(before)
+          const session = await ScoringSession.open(memoryStore(games), 'g1', {
+            gamePk: 'g1',
+            teams,
+            setup: setupFor(seenBy(sees))
+          })
+          const prior = session.actions
+          const shown = withVisibleDefaults(session.state, prior, seenBy(sees))
+          const order = shown.liveData.boxscore.teams[side].battingOrder
+          const next =
+            to === 'another order'
+              ? swap(order, 2 + 2 * nth)
+              : to === 'roster order'
+                ? inRoster(side)
+                : own.includes(side)
+                  ? swap(inRoster(side), 0)
+                  : order
+          if (next.join() === order.join()) return undefined
+          const draft = copyState(scores ? shown : session.state)
+          const team = copyState(shown.liveData.boxscore.teams[side])
+          draft.liveData.boxscore.teams[side] = { ...team, battingOrder: next }
+          const setup = setupOf(draft)
+          const unseen = (['away', 'home'] as const).filter(
+            each => !scores && prior.length === 0 && !sees.includes(each)
+          )
+          const confirmed = scores
+            ? confirmedSides(prior, setup)
+            : placeholderSidesOf(prior).has(side)
+              ? []
+              : [side]
+          const { problems } = session.apply({
+            type: 'lineup',
+            kind: 'roster',
+            setup,
+            ...(unseen.length === 0 ? {} : { unseen }),
+            ...(confirmed.length === 0 ? {} : { confirmed })
+          })
+          expect(problems).deep.equals([])
+          await session.flush()
+          return { games, shown: draft }
+        }
+
+        let games: Games = new Map()
+        let opened = (
+          await ScoringSession.open(memoryStore(new Map()), 'g1', {
+            gamePk: 'g1',
+            teams,
+            setup: setupFor(seenBy(['home']))
+          })
+        ).state
+        if (savedFirst) {
+          const mine = await saved(
+            games,
+            { ...SAVERS[3], to: 'another order' },
+            2
+          )
+          games = mine!.games
+          opened = mine!.shown
+        }
+        const start = await read(games)
+        expect(start.home.current == null).equals(!savedFirst)
+
+        const wrong: string[] = []
+        const judged = { warned: 0, quiet: 0 }
+        const walk = async (
+          before: Games,
+          held: GameLineupsResponse,
+          path: string[]
+        ): Promise<void> => {
+          for (const step of STEPS) {
+            const after = await saved(before, step, path.length)
+            if (after == null) continue
+            const heard = await read(after.games)
+            const name = [...path, `${step.who}: ${step.side} to ${step.to}`]
+            // Roster order chosen over the one a blind save left is stored as
+            // it was: nobody hears of it.
+            if (heard.digest === held.digest) {
+              if (step.to !== 'roster order')
+                wrong.push(`${name.join(', then ')}: not heard`)
+              continue
+            }
+            const warns = !onlyOtherSideChanged(heard, held, opened, 'home')
+            judged[warns ? 'warned' : 'quiet']++
+            if (warns !== (step.side === 'home'))
+              wrong.push(
+                `${name.join(', then ')}: ${warns ? 'warns' : 'quiet'}`
+              )
+            else if (!warns && path.length === 0)
+              await walk(after.games, heard, name)
+          }
+        }
+        await walk(games, start, [])
+        expect(wrong).deep.equals([])
+        expect(judged.warned).greaterThan(2)
+        expect(judged.quiet).greaterThan(2)
+      })
 })
 
 describe('a coach’s lineup save', function () {

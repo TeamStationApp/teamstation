@@ -212,6 +212,11 @@ export function defaultPending(
   return shown !== state && !sameArrangement(arranged(shown), arranged(state))
 }
 
+/** The lineup `side` has in `game`, as it stands. */
+export function lineupIn(game: GameState, side: Side): Lineup {
+  return lineupOf(lineupsOf(game), side, game.gameData.players)
+}
+
 /**
  * The lineups a side of `game`, which nobody has saved yet, is left in by a
  * first save that does not change it: the one it opened with, or the roster
@@ -226,7 +231,7 @@ export function unsavedLineups(
 ): Lineup[] {
   const { teams, players } = game.gameData
   const sides = game.liveData.boxscore.teams
-  const opened = lineupOf(lineupsOf(game), side, players)
+  const opened = lineupIn(game, side)
   return arranged
     ? [opened]
     : [opened, rosterOrderOf(teams, { players, sides }, side)]

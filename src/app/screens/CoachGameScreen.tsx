@@ -43,6 +43,7 @@ import type { StagedRunner } from '../../common/scoring/rosterCommands'
 import type { ScoringSession } from '../../common/scoring/session'
 import {
   defaultPending,
+  lineupIn,
   shownWithDefault,
   unsavedLineups
 } from '../../common/scoring/startingSetup'
@@ -345,10 +346,17 @@ function changesKey(changes: SideLineups['changes']): string {
  * Whether `heard` differs from `held` in the lineup or the announced changes
  * of the side across from `side`, and in neither of `side`'s own. A side
  * `held` has no lineup for, as before the game's first save, is compared with
- * those a save that left it alone gives it (`unsavedLineups`). Anything else
- * the digest counts (a bench, a pinch runner who keeps the order, a chosen
- * next batter, a lineup held until the play ends) shows in neither side, and
- * is not told apart here.
+ * those a save that left it alone gives it (`unsavedLineups`); the other side
+ * also differs when the server says a save `arranged` it, as no save had.
+ *
+ * `opened` is the game his draft was made over. `side` also equals `held` in
+ * the lineup it has there: a save blind to his default leaves roster order,
+ * and the next one, by somebody shown that default, puts it back. His draft
+ * starts from it, so his save replaces nobody's change.
+ *
+ * Anything else the digest counts (a bench, a pinch runner who keeps the
+ * order, a chosen next batter, a lineup held until the play ends) shows in
+ * neither side, and is not told apart here.
  */
 export function onlyOtherSideChanged(
   heard: RosterLineups,
@@ -356,18 +364,23 @@ export function onlyOtherSideChanged(
   opened: GameState,
   side: Side
 ): boolean {
+  const other = side === 'home' ? 'away' : 'home'
   const same = (of: Side): boolean => {
     const [now, before] = [heard[of], held[of]]
     if (changesKey(now.changes) !== changesKey(before.changes)) return false
     if (now.current == null) return before.current == null
+    if (before.current == null && of === other && now.arranged === true)
+      return false
     const key = lineupKey(now.current)
     return (
       before.current == null
         ? unsavedLineups(opened, of, now.arranged)
-        : [before.current]
+        : of === side
+          ? [before.current, lineupIn(opened, of)]
+          : [before.current]
     ).some(lineup => lineupKey(lineup) === key)
   }
-  return same(side) && !same(side === 'home' ? 'away' : 'home')
+  return same(side) && !same(other)
 }
 
 /** A question about leaving over changes not saved, until it is answered. */
@@ -526,7 +539,8 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
   const digest = useRef('')
   // The lineups of that digest: what another device's are told apart from.
   const heldLineups = useRef<RosterLineups | undefined>(undefined)
-  // The game his draft was opened over, for a side they have no lineup for.
+  // The game his draft was made over, as opened, read again or saved: his
+  // own lineup in it, and the other side's while they have none.
   const openedGame = useRef<GameState | undefined>(undefined)
   // His team's default, for a side a save left unseen. Null when he has
   // none or it could not be read.
@@ -1407,6 +1421,9 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     try {
       const lineups = await posted
       holdLineups(lineups)
+      // What he edits next starts from this save, not from what he opened.
+      if (openedNow.current?.session === saving.session)
+        openedGame.current = draft
       heard(lineups, saving.side)
       reload().catch(() => undefined)
       const sent = sendPlan()
