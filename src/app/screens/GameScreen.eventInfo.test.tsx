@@ -368,6 +368,10 @@ describe('the event page’s automatic and explicit sections', () => {
         expect(getComputedStyle(button).flexGrow).equals('1')
         expect(getComputedStyle(button).maxWidth).equals('83.5px')
       }
+      // The same width, rounded another way, draws nothing again.
+      await layOut(390.4)
+      for (const button of buttons())
+        expect(getComputedStyle(button).maxWidth).equals('83.5px')
       // 320 wide holds no four 72-point pills: two to a line, each line
       // centred, each button half the row less half the gap, 140.
       await layOut(320)
