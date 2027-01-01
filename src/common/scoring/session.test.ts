@@ -15,11 +15,18 @@ import { eventTypeCounts, gameStatLines } from '../../server/stats/gumboStats'
 import legacyCrossingRunners from '../../test/fixtures/legacyCrossingRunners.json'
 import legacyDroppedThirdStrike from '../../test/fixtures/legacyDroppedThirdStrike.json'
 import { F, game, TEAMS } from '../../test/scoringGames'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  sourceFor,
+  withSecureSource
+} from '../../test/secureSource'
 import { expectNamesRoundTrip } from '../../test/storedNamesRoundTrip'
 import { asPostedEdits, liveEventsBody } from '../api'
 import { HttpError, updateRequired } from '../errors'
 import { completedPlayTag, historyTargets, withTargetTags } from '../eventTags'
 import { asGumboPlay, type CurrentPlay, type GumboPlay } from '../gumboPlay'
+import { SecureRandomUnavailable } from '../secureRandom'
 import type { ScoringAction } from './actions'
 import { comparablePlay } from './comparable'
 import { PlayFolder } from './document'
@@ -4792,6 +4799,32 @@ describe('a scoring session', function () {
     expect(store.idOf(0)).equals('evt_imported')
   })
 
+  it('shows a tag put on a play it did not score', async function () {
+    const store = new FakeStore()
+    store.plays.set(0, {
+      id: 'evt_imported',
+      play: {
+        about: {
+          atBatIndex: 0,
+          inning: 1,
+          halfInning: 'top',
+          isComplete: true
+        },
+        result: { eventType: 'strikeout', awayScore: 0, homeScore: 0 },
+        count: { outs: 1 }
+      } as unknown as GumboPlay
+    })
+    const { session } = await open(store)
+    const [target] = session.historyTargets
+    expect(target.atBatIndex).equals(0)
+    expect(target.tag ?? null).equals(null)
+    expect(session.setEventTag(target.id, 'great pitch')).equals(true)
+    const [tagged] = session.historyTargets
+    expect(tagged.id).equals(target.id)
+    expect(tagged.tag).equals('great pitch')
+    expect(session.pending).equals(0)
+  })
+
   it('uses real timers and the clock when none are given', async function () {
     const store = new FakeStore()
     const session = await ScoringSession.open(store, 'g1', context)
@@ -5051,6 +5084,179 @@ describe('a scoring session', function () {
       )
       expect(store.current?.playEvents).deep.equals([])
       expect(session.state.liveData.linescore.offense.batter?.id).equals(10)
+    })
+  })
+})
+
+describe('a scoring session without a secure source', function () {
+  const unmade = (run: () => unknown): void => {
+    expect(run).throws(SecureRandomUnavailable)
+  }
+
+  it('opens a game whose every identity is stored, and not one with a play that has none', async () => {
+    const { session: writer, store } = await open()
+    for (const action of [ball, strike]) writer.apply(action)
+    await writer.flush()
+    await withSecureSource(refusingSource, async () => {
+      const { session } = await open(store)
+      expect(session.actions).deep.equals(writer.actions)
+    })
+    delete (store.current as { tagTargets?: unknown }).tagTargets
+    await withSecureSource(refusingSource, async () => {
+      const refused = await open(store).then(
+        () => undefined,
+        (error: unknown) => error
+      )
+      expect(refused).instanceOf(SecureRandomUnavailable)
+    })
+    expect((await open(store)).session.actions).deep.equals(writer.actions)
+  })
+
+  it('leaves the game as it was when no change can be identified, and takes the same change after', async () => {
+    const { session, store } = await open()
+    session.apply(ball)
+    await session.flush()
+    const held = (): string =>
+      JSON.stringify([
+        session.actions,
+        session.state.liveData.linescore,
+        [...session.picture().plays],
+        session.picture().current,
+        session.pending,
+        store.posts.length
+      ])
+    const before = held()
+    await withSecureSource(refusingSource, async () => {
+      unmade(() => session.apply(strike))
+      unmade(() => session.undo())
+      unmade(() => session.sync([ball, strike]))
+      unmade(() => session.sync([]))
+      await session.flush()
+    })
+    expect(held()).equals(before)
+
+    expect(session.apply(strike).problems).deep.equals([])
+    expect(session.sync([ball, strike, ball])).deep.equals([])
+    expect(session.undo().problems).deep.equals([])
+    await session.flush()
+    expect(session.actions).deep.equals([ball, strike])
+    expect((await open(store)).session.actions).deep.equals([ball, strike])
+  })
+
+  it('takes a change whole and saves it, or not at all, wherever the source gives out', async () => {
+    let refused = 0
+    for (let draws = 0; draws <= 40; draws++) {
+      const { session, store } = await open()
+      await withSecureSource(sourceFor(draws), () => {
+        try {
+          session.sync([ball, strike])
+        } catch (error: unknown) {
+          expect(error).instanceOf(SecureRandomUnavailable)
+          refused++
+          expect(session.actions, `${draws} draws`).deep.equals([])
+          expect(session.picture().current?.playEvents ?? []).deep.equals([])
+          expect(session.pending).equals(0)
+        }
+      })
+      const held = [...session.actions]
+      await session.flush()
+      expect((await open(store)).session.actions, `${draws} draws`).deep.equals(
+        held
+      )
+    }
+    expect(refused).greaterThan(0).and.lessThan(41)
+  })
+
+  it('takes a long sentence whole or not at all, wherever the source gives out', async () => {
+    // Ten walks name fifty events and plays, more than are kept ahead.
+    const walks = Array.from({ length: 10 }, (): ScoringAction[] => [
+      ball,
+      ball,
+      ball,
+      ball,
+      { type: 'gameFlow', kind: 'closePlay' }
+    ]).flat()
+    const held = new Set<number>()
+    for (let draws = 0; draws <= 300; draws += 5) {
+      const { session, store } = await open()
+      await withSecureSource(sourceFor(draws), () => {
+        try {
+          session.sync(walks)
+        } catch (error: unknown) {
+          expect(error).instanceOf(SecureRandomUnavailable)
+          expect(session.actions, `${draws} draws`).deep.equals([])
+        }
+      })
+      held.add(session.actions.length)
+      await session.flush()
+      expect((await open(store)).session.actions, `${draws} draws`).deep.equals(
+        session.actions
+      )
+    }
+    expect([...held].sort((a, b) => a - b)).deep.equals([0, walks.length])
+  })
+
+  it('keeps every play a stale save has to put back, says why, and saves them once ids can be made', async () => {
+    const store = new LineupStore()
+    const { session, clock } = await open(store)
+    const walk: ScoringAction[] = [
+      ball,
+      ball,
+      ball,
+      ball,
+      { type: 'gameFlow', kind: 'closePlay' }
+    ]
+    const scored = Array.from({ length: 12 }, () => walk).flat()
+    for (const action of scored)
+      expect(session.apply(action).problems).deep.equals([])
+    const pending = session.pending
+    expect(pending).greaterThan(8)
+    store.lineups = 'theirs'
+    await withSecureSource(refusingSource, async () => {
+      await session.flush()
+      expect(store.refused).equals(1)
+      expect(session.actions).deep.equals(scored)
+      expect(session.pending).equals(pending)
+      expect(session.problem).equals(NO_SECURE_SOURCE_MESSAGE)
+    })
+    // The retry it set itself, with nothing more scored.
+    await clock.tick()
+    await session.flush()
+    expect(session.problem).equals(null)
+    expect(session.pending).equals(0)
+    expect(session.actions).deep.equals(scored)
+    expect((await open(store)).session.actions).deep.equals(scored)
+  })
+
+  it('leaves a play open that would close by itself, and closes it after', async () => {
+    const { session: writer, store } = await open()
+    const struckOut = [strike, strike, strike]
+    for (const action of struckOut) writer.apply(action)
+    await writer.flush()
+    const { session } = await open(store)
+    const closed = [
+      ...session.actions,
+      { type: 'gameFlow', kind: 'closePlay' } as const
+    ]
+    await withSecureSource(refusingSource, () => {
+      unmade(() => session.sync(closed))
+    })
+    expect(session.actions).deep.equals(struckOut)
+    expect(session.pending).equals(0)
+    expect(session.sync(closed)).deep.equals([])
+    await session.flush()
+    expect((await open(store)).session.actions).deep.equals(closed)
+  })
+
+  it('compares an earlier state with the game without an id of its own', async () => {
+    const { session } = await open()
+    session.apply(ball)
+    const { session: other } = await open()
+    other.apply(strike)
+    await withSecureSource(refusingSource, () => {
+      const [target] = session.historyTargetsFor(other.state)
+      expect(target).not.equals(undefined)
+      expect(target.id).not.equals(session.historyTargets[0].id)
     })
   })
 })
