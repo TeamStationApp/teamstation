@@ -777,7 +777,7 @@ export function holdScenarioFetch(
 
 /** A navigation Chrome gave up on before any page answered: a stack that missed a connection. */
 const NAVIGATION_NEVER_ANSWERED =
-  /net::ERR_(TIMED_OUT|CONNECTION_[A-Z_]+|ADDRESS_UNREACHABLE|NAME_NOT_RESOLVED)/
+  /net::ERR_(TIMED_OUT|(SOCKS_)?CONNECTION_[A-Z_]+|ADDRESS_UNREACHABLE|NAME_NOT_RESOLVED)/
 
 /**
  * Makes the browser session's `openLink` navigate once more, `waitMs`
