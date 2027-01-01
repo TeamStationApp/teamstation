@@ -28,11 +28,11 @@ export const hasScoringEventsSql = scoringActivitySql(
  * put right, as one reopened by mistake and ended again, has no play to show.
  */
 export const showsScoringSql = sql<boolean>`(
-    ${hasScoringEventsSql}
-    and (games.status <> 'final'
-      or exists(select 1 from events where events."gameId" = games.id
+    case when games.status = 'final' then
+      exists(select 1 from events where events."gameId" = games.id
         and ts_play_has_started(events.gumbo))
-      or ts_play_has_started(${sql.ref('games.currentPlay')}))
+      or ts_play_has_started(${sql.ref('games.currentPlay')})
+    else ${hasScoringEventsSql} end
   )`
 
 /**
