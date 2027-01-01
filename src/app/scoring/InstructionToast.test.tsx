@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { fadingIn } from '../../test/drawnFade'
 import {
   expectWay,
   framesOf,
@@ -724,4 +725,72 @@ describe('the prompt between its states', function () {
       expectWay(await framesOf(() => strengthOf(done)), 0.5, 1)
     })
   )
+
+  it('cross-fades the home-run kind when the landing changes it, while the trajectory changes in place', async function () {
+    const frame = async (): Promise<void> => {
+      // Reanimated starts a fade in the frame after the commit.
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+    const toast = (status: string, detail: string): React.ReactElement => (
+      <InstructionToast
+        instruction="Drag where the ball was hit"
+        status={status}
+        detail={detail}
+      />
+    )
+    const kind = (): HTMLElement | null =>
+      host.querySelector<HTMLElement>('[data-testid="Home run type value"]')
+    const trajectory = (): HTMLElement | null =>
+      host.querySelector<HTMLElement>('[data-testid="Ball trajectory value"]')
+    await render(toast('In-the-park Home Run', '45° Fly Ball'))
+    await frame()
+    expect(fadingIn(kind())).equals(false)
+    const before = kind()
+    const angle = trajectory()
+    await render(toast('Home Run', '50° Fly Ball'))
+    await frame()
+    // The new kind, named and drawn anew, fades in over the old.
+    expect(kind()).not.equals(before)
+    expect(kind()?.textContent).equals('Home Run')
+    expect(
+      host.querySelector('[aria-label="Home run type: Home Run"]')
+    ).not.equals(null)
+    expect(fadingIn(kind())).equals(true)
+    // The trajectory follows the drag in the node it has.
+    expect(trajectory()).equals(angle)
+    expect(trajectory()?.textContent).equals('50° Fly Ball')
+    expect(fadingIn(trajectory())).equals(false)
+  })
+
+  it('draws a setup toast’s own action label on its filled button, and Set Lineup without one', async function () {
+    const taps: string[] = []
+    await render(
+      <InstructionToast
+        instruction="Select game rule choices"
+        setup={{
+          onSetLineup: () => taps.push('answer'),
+          actionLabel: 'Answer'
+        }}
+      />
+    )
+    expect(host.querySelector('[aria-label="Set Lineup"]')).equals(null)
+    const answer = host.querySelector<HTMLElement>('[aria-label="Answer"]')!
+    expect(answer.textContent).equals('Answer')
+    expect(answer.style.backgroundColor).not.equals('')
+    await act(async () => {
+      answer.click()
+    })
+    expect(taps).deep.equals(['answer'])
+    await render(
+      <InstructionToast
+        instruction="Insufficient batting lineup."
+        setup={{ onSetLineup: () => taps.push('lineup') }}
+      />
+    )
+    expect(host.querySelector('[aria-label="Set Lineup"]')?.textContent).equals(
+      'Set Lineup'
+    )
+  })
 })
