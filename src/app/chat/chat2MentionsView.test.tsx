@@ -947,6 +947,47 @@ describe('current-member mention picker', function () {
     expect(told, 'gone before it was there').deep.equals(['entered', 'closed'])
   })
 
+  for (const os of ['ios', 'android'] as const)
+    it(`is seen to leave though no frame was drawn for a while, on ${os}`, async function () {
+      await withMotion()
+      const saved = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      Object.defineProperty(Platform, 'OS', { configurable: true, value: os })
+      restorePlatform = () => Object.defineProperty(Platform, 'OS', saved)
+      const clock = installFrameClock()
+      restoreAnimation = clock.restore
+      let closed = 0
+      const panel = (closing: boolean): React.ReactElement => (
+        <ChatActionOverlay
+          label="Choose"
+          closing={closing}
+          onClose={() => {}}
+          onClosed={() => closed++}
+        >
+          {null}
+        </ChatActionOverlay>
+      )
+      const node = await render(panel(false))
+      await runFrames(clock, 400)
+      const whole = [...node.querySelectorAll<HTMLElement>('div')].find(
+        view => view.style.transform !== ''
+      )!
+      expect(translationOf(whole).y).equals(0)
+      await render(panel(true))
+      // As with its keyboard up: the first frame is late by three.
+      clock.stall(50)
+      const seen: number[] = []
+      for (let passed = 0; passed < 320; passed += 16) {
+        await runFrames(clock, 16)
+        seen.push(translationOf(whole).y)
+      }
+      const steps = seen.map((at, n) => at - (seen[n - 1] ?? 0))
+      const way = seen.at(-1)!
+      expect(way, 'off the screen').at.least(window.innerHeight)
+      expect(Math.max(...steps) / way, 'the most in one frame').lessThan(0.35)
+      await act(wait)
+      expect(closed).equals(1)
+    })
+
   it('shows searchable rows with avatars and role detail; keyboard arrows skip the search clear control', async function () {
     const picked: string[] = []
     await render(

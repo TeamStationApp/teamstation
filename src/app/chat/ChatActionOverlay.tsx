@@ -18,6 +18,7 @@ import { AppHeader } from '../components/AppHeader'
 import { Button } from '../components/Button'
 import { GlassView } from '../components/GlassView'
 import { useBackOverride } from '../components/headerSlot'
+import { FIRST_STEPS, ONE_FRAME, paced } from '../components/pacedMotion'
 import { useBreakpoint } from '../components/useBreakpoint'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { useHardwareBack } from '../hooks/useHardwareBack'
@@ -282,7 +283,9 @@ function OverlayFrame(props: OverlayFrameProps): React.ReactElement {
  * The overlay's motion: the whole of it slides, its glass at full opacity
  * throughout, since iOS never draws glass made under a transparent parent.
  * With Reduce Motion on its ground is placed at once and the panel on it
- * fades. It stands at once for a caller that waits for no exit.
+ * fades. It stands at once for a caller that waits for no exit. On a phone it
+ * keeps time by the frames drawn: with a keyboard up none is for the first
+ * ones of an exit, which was nearly over when first seen to move.
  */
 function useOverlayMotion(
   props: ChatActionOverlayProps,
@@ -320,7 +323,11 @@ function useOverlayMotion(
     }
     const to = closing ? 0 : 1
     if (reduced) seen.value = withTiming(to, eased(closing ? 120 : 160), done)
-    else place.value = withTiming(to, eased(closing ? 140 : 200), done)
+    else {
+      const slide = withTiming(to, eased(closing ? 140 : 200), done)
+      place.value =
+        Platform.OS === 'web' ? slide : paced(slide, ONE_FRAME, FIRST_STEPS)
+    }
     return () => {
       live = false
     }
