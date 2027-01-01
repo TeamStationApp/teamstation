@@ -476,6 +476,16 @@ one, since iOS 26's glass set on an empty view never draws. Before iOS 26 the
 tint is a wash at 70% over the blur. Android and the web ignore `tint` and
 draw the filled green pill.
 
+A page that waits out of sight on iOS is set beside the screen, never at
+`opacity: 0` (`hiddenScene` in `app/navigation`, for the stack's covered
+pages; `TabPages` for its kept ones). iOS does not draw glass made under a
+transparent parent, and does not draw it once the parent is opaque either, and
+a waiting page's glass can be made while it waits: a full-screen modal takes
+every page out of the window and puts it back, and a page two deep is mounted
+again beneath the top. A simulator draws it all the same: look on an iPhone. A
+page set aside measures beside the screen too, so a place in the window is read
+when it is used, never kept from `onLayout`.
+
 ## Fonts
 
 Built, not downloaded. `app/assets/fonts/README.md` says why in full; the short

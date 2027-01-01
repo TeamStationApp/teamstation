@@ -8882,6 +8882,144 @@
       "file": "e2e/tests/app-shell/maps/frame-policy-keyed.e2e.ts"
     },
     {
+      "id": "app-shell/navigation/pill-after-return#after-save",
+      "title": "A page gone back to on an iPhone keeps the pill behind its selected tab",
+      "kind": "e2e",
+      "covers": [
+        "src/app/navigation/StackNavigator.tsx",
+        "src/app/navigation/hiddenScene.ts",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/GlassView.native.tsx",
+        "src/app/components/PickerScene.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/TeamScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/navigation/pill-after-return",
+      "file": "e2e/tests/app-shell/navigation/pill-after-return.e2e.ts"
+    },
+    {
+      "id": "app-shell/navigation/pill-after-return#drag-back",
+      "title": "A page gone back to on an iPhone keeps the pill behind its selected tab",
+      "kind": "e2e",
+      "covers": [
+        "src/app/navigation/StackNavigator.tsx",
+        "src/app/navigation/hiddenScene.ts",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/GlassView.native.tsx",
+        "src/app/components/PickerScene.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/TeamScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/navigation/pill-after-return",
+      "file": "e2e/tests/app-shell/navigation/pill-after-return.e2e.ts"
+    },
+    {
+      "id": "app-shell/navigation/pill-after-return#two-deep",
+      "title": "A page gone back to on an iPhone keeps the pill behind its selected tab",
+      "kind": "e2e",
+      "covers": [
+        "src/app/navigation/StackNavigator.tsx",
+        "src/app/navigation/hiddenScene.ts",
+        "src/app/components/GlassTabs.tsx",
+        "src/app/components/GlassView.native.tsx",
+        "src/app/components/PickerScene.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/TeamScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "seasonless-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "app-shell/navigation/pill-after-return",
+      "file": "e2e/tests/app-shell/navigation/pill-after-return.e2e.ts"
+    },
+    {
       "id": "app-shell/navigation/scorer-history-phone#scorer-history",
       "title": "A pushed game scrolls from its edge, and the scorer rises over it and leaves by its menu or by Back",
       "kind": "e2e",
@@ -93748,7 +93886,8 @@
       "title": "The iPhone DJ Game jogs a clip finely, walks through Apple Music setup, and opens the walkthrough on a first visit",
       "kind": "e2e",
       "covers": [
-        "src/app/walkup/**"
+        "src/app/walkup/**",
+        "src/app/scoring/RosterSelector.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -93787,7 +93926,8 @@
       "title": "The iPhone DJ Game jogs a clip finely, walks through Apple Music setup, and opens the walkthrough on a first visit",
       "kind": "e2e",
       "covers": [
-        "src/app/walkup/**"
+        "src/app/walkup/**",
+        "src/app/scoring/RosterSelector.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -93826,7 +93966,8 @@
       "title": "The iPhone DJ Game jogs a clip finely, walks through Apple Music setup, and opens the walkthrough on a first visit",
       "kind": "e2e",
       "covers": [
-        "src/app/walkup/**"
+        "src/app/walkup/**",
+        "src/app/scoring/RosterSelector.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -93865,7 +94006,8 @@
       "title": "The iPhone DJ Game jogs a clip finely, walks through Apple Music setup, and opens the walkthrough on a first visit",
       "kind": "e2e",
       "covers": [
-        "src/app/walkup/**"
+        "src/app/walkup/**",
+        "src/app/scoring/RosterSelector.tsx"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -93904,7 +94046,8 @@
       "title": "The iPhone DJ Game jogs a clip finely, walks through Apple Music setup, and opens the walkthrough on a first visit",
       "kind": "e2e",
       "covers": [
-        "src/app/walkup/**"
+        "src/app/walkup/**",
+        "src/app/scoring/RosterSelector.tsx"
       ],
       "stack": "isolated",
       "fixtures": [

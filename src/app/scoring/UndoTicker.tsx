@@ -66,11 +66,12 @@ export function UndoTicker(props: TickerProps): React.ReactElement {
  * the window and, when the viewport is off screen, stays where it is and looks
  * again after `startPause`. So a long list mounts any number of tickers, and
  * only those in view move. The pauses are timers, so no frame is drawn for a
- * line that waits. A screen kept covered under the stack's top still
- * lays out where it was, so it measures as on screen: a ticker on a screen
- * not shown (`useSceneShown`) stands down, and looks again when the screen
- * shows. It stays still under reduced motion, when the text fits,
- * and while not `enabled`.
+ * line that waits. A screen kept covered under the stack's top measures as on
+ * screen where it is hidden in its place (Android, a browser), and as off
+ * screen on iOS, where it waits beside the screen: a ticker on a screen not
+ * shown (`useSceneShown`) stands down, and looks again when the screen shows.
+ * It stays still under reduced motion, when the text fits, and while not
+ * `enabled`.
  *
  * The text's own width comes from a scroll view that lays it out at its
  * natural width: an unseen copy beside it would put the text in the page

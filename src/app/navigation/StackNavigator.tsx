@@ -11,8 +11,7 @@ import {
   Platform,
   StyleSheet,
   useWindowDimensions,
-  View,
-  type ViewStyle
+  View
 } from 'react-native'
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
 import Animated, {
@@ -32,6 +31,7 @@ import { coveredPage } from '../components/coveredPage'
 import { REVERSE_HOLD_MS, useMountOrder } from '../components/mountOrder'
 import { readNow } from '../components/readNow'
 import { useMotionPreference } from '../components/useMotionPreference'
+import { hiddenScene } from './hiddenScene'
 import { usePredictiveBack } from './predictiveBack'
 import type { PredictiveBackHandlers } from './predictiveBackTypes'
 import { type SceneRole, SceneSlot } from './sceneSlot'
@@ -925,6 +925,7 @@ function SceneFrame(props: SceneFrameProps): React.ReactElement {
   })
   const inactive = role !== 'top'
   const hidden = place === 'hidden'
+  const aside = hidden ? hiddenScene(Platform.OS, width) : undefined
   const frame = (
     <Animated.View
       dataSet={{
@@ -938,7 +939,7 @@ function SceneFrame(props: SceneFrameProps): React.ReactElement {
         styles.scene,
         { zIndex: z, pointerEvents: inactive ? 'none' : 'auto' },
         place === 'upper' && presentation === 'push' && styles.edgeShadow,
-        hidden && (Platform.OS === 'web' ? styles.gone : styles.invisible),
+        aside?.scene,
         moving
       ]}
     >
@@ -952,7 +953,7 @@ function SceneFrame(props: SceneFrameProps): React.ReactElement {
   return (
     <View
       pointerEvents={inactive ? 'none' : 'box-none'}
-      style={[styles.sceneClip, { left: props.left, zIndex: z }]}
+      style={[styles.sceneClip, { left: props.left, zIndex: z }, aside?.clip]}
     >
       {Platform.OS === 'web' ? (
         frame
@@ -983,14 +984,6 @@ const styles = StyleSheet.create({
   },
   edgeShadow: {
     boxShadow: '-2px 0 8px rgba(0, 0, 0, 0.18)'
-  },
-  // Hidden, a scene keeps its layout, and with it its scrollers' places: a
-  // browser drops a scroller's offset when it is taken out of layout
-  // (`display: none`), so Back would show the covered screen at its top. A
-  // hidden scene takes no pointer and no Tab focus.
-  gone: { visibility: 'hidden' } as unknown as ViewStyle,
-  invisible: {
-    opacity: 0
   },
   dim: {
     ...StyleSheet.absoluteFill,
