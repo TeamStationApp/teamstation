@@ -136,6 +136,10 @@ export class OfflinePhone {
   aboveTabBar = (n: Node): boolean =>
     (n.bounds?.y ?? 0) < this.screen.height * 0.82
 
+  /** A row whose middle, where it is tapped, is clear of the tab bar. */
+  clearOfTabBar = (n: Node): boolean =>
+    (n.bounds?.y ?? 0) + (n.bounds?.height ?? 0) / 2 < this.screen.height * 0.82
+
   upper =
     (share: number) =>
     (n: Node): boolean =>
@@ -302,7 +306,7 @@ export class OfflinePhone {
   /** Lifts a row hidden under the floating tab bar into reach. */
   async lift(name: RegExp): Promise<void> {
     for (let i = 0; i < 3; i++) {
-      if ((await this.find(name, this.aboveTabBar)) != null) return
+      if ((await this.find(name, this.clearOfTabBar)) != null) return
       if ((await this.find(name)) == null) return
       await this.swipeUp(0.7, 0.45)
     }
@@ -340,7 +344,7 @@ export class OfflinePhone {
         })
         .catch(() => undefined)
     await this.lift(name)
-    if (!(await this.tryTap(name, 3000, this.aboveTabBar)))
+    if (!(await this.tryTap(name, 3000, this.clearOfTabBar)))
       await this.openLink(link)
     if (section != null) {
       const pill = await this.waitFor(
