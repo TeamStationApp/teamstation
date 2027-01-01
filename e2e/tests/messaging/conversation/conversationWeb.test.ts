@@ -362,7 +362,7 @@ describe('conversationWeb: a browser page through Mason', function () {
       })
     })
 
-    it('leaves the page where it was when beforeLaunch fails', async function () {
+    it('never opens the link when beforeLaunch fails', async function () {
       const { steps, ui, sent } = page()
       const error = await failure(
         steps.coldOpen('/chat/cnv_a', () => {
