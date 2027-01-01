@@ -750,7 +750,9 @@ function PoolRows({
         lined={lined}
         scope={shows ? scope : ''}
         heights={heights}
-        paired={paired}
+        // To one that comes or goes alone: a draft that starts would draw
+        // every row again for it.
+        paired={paired && (appear || !open)}
         onOpen={onOpen}
       />
     )

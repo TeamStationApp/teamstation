@@ -5468,6 +5468,37 @@ describe('the draft eases each change on the UI thread (M5)', () => {
     expect(functions.size, 'one onOpen, whichever board drew the row').eq(1)
   })
 
+  it('draws no resting pool row again as the draft starts, and tells the one a pick takes, and brings back, whose clock it is on', async () => {
+    const b = board()
+    b.state = 'setup'
+    b.picks = []
+    const poll = await mountPolled(reading(b))
+    const given = (userId: string): Record<string, unknown> =>
+      fiberPath(
+        document.querySelector(`[data-testid="draft-pool-row-${userId}"]`)!
+      ).findLast(fiber => fiber.memoizedProps?.paired !== undefined)!
+        .memoizedProps!
+    const ids = b.players.map(p => p.userId)
+    const before = ids.map(given)
+    expect(before.map(one => one.paired)).deep.eq(ids.map(() => false))
+    b.state = 'live'
+    b.version++
+    await poll()
+    for (const [at, id] of ids.entries())
+      expect(given(id), id + ' not drawn again').eq(before[at])
+    picked(b)
+    b.version++
+    await poll()
+    // Closing: told in the commit that takes it away.
+    expect(given('ted').open).eq(false)
+    expect(given('ted').paired).eq(true)
+    b.picks = []
+    b.version++
+    await poll()
+    expect(given('ted').open).eq(true)
+    expect(given('ted').paired).eq(true)
+  })
+
   for (const platform of ['android', 'web'] as const)
     it(`on ${platform} draws the pool’s rows with no Expanding until a pick takes one away, which then collapses as it last showed`, async () => {
       const previous = Platform.OS
