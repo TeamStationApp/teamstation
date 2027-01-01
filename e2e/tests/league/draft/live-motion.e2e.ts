@@ -30,6 +30,7 @@ import {
   undoByApi
 } from '../../../rigs/league/draftMotion'
 import { turnIs } from '../../../rigs/league/draftTurn'
+import { pageEndFaults } from '../../../rigs/league/pageEnd'
 import {
   PROGRAM_SEASON,
   programSeason
@@ -1094,6 +1095,70 @@ const placeKept =
       await run.web.close()
     })
   }
+
+/** The farthest the draft page can be scrolled, in px. */
+async function pageEnd(run: MotionRun): Promise<number> {
+  return await run.web.web.evaluate(() => {
+    const page = document.querySelector('[data-testid="draft-page"]')!
+    return page.scrollHeight - page.clientHeight
+  })
+}
+
+/**
+ * At 1440 px by 900 the page ends soon after the pool. With a pick and its
+ * undo behind it and the first row past the top edge, Show picked leaves a
+ * list so much shorter that the page cannot stay where it is: its end takes
+ * it along, on the ease of the swap, and no farther.
+ */
+async function pageEndTakes(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('umpire-league')
+  await logged(
+    ctx,
+    SPEC,
+    'page-end-1440',
+    'page-end-1440',
+    async (log, file) => {
+      const { run, board } = await adminRoom(ctx, world, log, file)
+      await run.web.page.setViewport(WIDE)
+      await startByApi(run.web, board)
+      await turnIs(run.web, 1, 'Demo Hawks')
+      const all = await poolOrder(run)
+      // A pick that stands keeps the history and Show picked on the page.
+      await pickByApi(run.web, board, all[all.length - 1], 'page-end-stands')
+      const order = all.slice(0, -1)
+      await poolRows(run.web, 'available', order)
+      await element(run.web, tab('Show picked'))
+      await atRest(run)
+      await firstRowAt(run, -80)
+      await atRest(run)
+      await pickByApi(run.web, board, order[0], 'page-end-pick')
+      await poolRows(run.web, 'available', order.slice(1))
+      await atRest(run)
+      await undoByApi(run.web, board, 'page-end-pick')
+      await poolRows(run.web, 'available', order)
+      await atRest(run)
+      // Past the time the board holds the page for.
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      const label = 'Show picked, with the page near its end'
+      const endBefore = await pageEnd(run)
+      const offsets = await pageOffsets(run)
+      await eased(
+        run,
+        label,
+        async () => {
+          await clickInPlace(run, tab('Show picked'))
+        },
+        { ignore: PILL_FILL }
+      )
+      const path = await offsets()
+      const endAfter = await pageEnd(run)
+      log.push(`  end ${endBefore} to ${endAfter}, offsets ${path.join(' ')}`)
+      writeFileSync(file, log.join('\n') + '\n')
+      expect(pageEndFaults(path, endBefore, endAfter), label).deep.eq([])
+      await run.web.close()
+    }
+  )
+}
 
 /**
  * With the whole pool past the top edge, and the history's heading under it,
@@ -2649,6 +2714,7 @@ export default defineHarness({
     'place-kept-320': placeKept(SMALLEST),
     'place-kept-390': placeKept(NARROW),
     'place-kept-1440': placeKept(LOW_WIDE),
+    'page-end-1440': pageEndTakes,
     'history-kept-320': historyKept(SMALLEST),
     'history-kept-390': historyKept(NARROW),
     'history-kept-1440': historyKept(LOW_WIDE),
