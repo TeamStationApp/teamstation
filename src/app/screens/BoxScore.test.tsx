@@ -18,6 +18,7 @@ import type { GumboPlay } from '../../common/gumboPlay'
 import { halfOutcomes, lineScore } from '../../common/scoring/linescore'
 import { userIdOfGumbo } from '../../common/userId'
 import { laidOut } from '../../test/laidOut'
+import { MOST_EASED } from '../components/Expanding'
 import { Reveal } from '../components/Reveal'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
@@ -1444,6 +1445,40 @@ describe('the box score of a game that is reopened and ended', function () {
       await wait(200)
       expect(rowsOf().slice(1)).deep.equals(['1 0 1 4 2 3', '0 2 2 5 1 0'])
     })
+
+  it('fades a few lines’ figures in their cells, and the tables as one when many change, with nothing of the new ones fading', async function () {
+    const lines = (hits: number, changed: number): typeof everyone => ({
+      ...everyone,
+      batting: Array.from({ length: MOST_EASED + 2 }, (_, index) => ({
+        ...batter('home', `Batter ${index}`),
+        userId: userIdOfGumbo(100 + index),
+        h: index < changed ? hits : 2
+      }))
+    })
+    const container = await show(counted, lines(2, 0))
+    await show(counted, lines(3, MOST_EASED))
+    // Each in its cell, and the totals' hits and average.
+    expect(going()).length(MOST_EASED + 2)
+    await wait(300)
+    // At rest nothing of the fade is left: every cell is its text again.
+    expect(
+      container.querySelectorAll(
+        '[data-testid="frozen-figures"] [style*="opacity"]'
+      )
+    ).length(0)
+    await show(counted, lines(4, MOST_EASED + 2))
+    expect(going()).deep.equals([])
+    const old = (): HTMLElement[] =>
+      [
+        ...container.querySelectorAll<HTMLElement>('[aria-hidden="true"]')
+      ].filter(
+        node => node.querySelector('[data-testid="frozen-figures"]') != null
+      )
+    expect(old()).length(1)
+    await wait(300)
+    expect(old()).length(0)
+    expect(frozen(container, 'Batter 0')).length(1)
+  })
 
   for (const sideBySide of [false, true])
     it(`takes the tables and the key out with their last lines, and brings them back, ${sideBySide ? 'side by side' : 'in one column'}`, async function () {
