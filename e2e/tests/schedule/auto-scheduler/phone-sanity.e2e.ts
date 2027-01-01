@@ -18,6 +18,7 @@ import {
   boxOf,
   flatten,
   measure,
+  type Node,
   proveLog
 } from '../../../rigs/app/keyboardDock'
 import { easeReach } from '../../../rigs/app/keyboardMotion'
@@ -32,7 +33,7 @@ import {
   refuseLocation,
   sqlRows
 } from '../../../rigs/schedule/divisionStages'
-import { revealCell } from '../../../rigs/schedule/gridOnPhone'
+import { steer } from '../../../rigs/schedule/gridOnPhone'
 import { previewPillsShow } from '../../../rigs/schedule/previewPills'
 import {
   divisionOf,
@@ -146,80 +147,97 @@ async function autoSchedulerSteps(ctx: HarnessContext): Promise<void> {
     maxScrolls: 30
   })
   await m.scrollUntilVisible({ element: { text: 'Build Schedule' } })
-  // Westside alone has nothing to warn of.
-  await keptRun(ctx, world, [])
-  await open(schedulerPath(world))
-  await warningSwaps(ctx, m, world)
+  await warningSwaps(ctx, m, world, open)
 }
 
 /**
- * A division set to no games, and back, with the page's one warning in sight:
- * its card and "No early warnings." take each other's place. The number is
- * taken as its cell is left, which waits until the warnings are scrolled to.
+ * A division with no games, taken out of the run and put back, with the page's
+ * one warning in sight: its card and "No early warnings." take each other's
+ * place. By its box, not by typing a number: a phone's keyboard goes as the
+ * page is dragged, which takes the number before the warnings are in sight.
  */
 async function warningSwaps(
   ctx: HarnessContext,
   m: any,
-  world: FixtureManifest
+  world: FixtureManifest,
+  open: Phone['open']
 ): Promise<void> {
   const NONE = 'No early warnings.'
   const WARNS = '.*Minors.* has no games or practices to schedule\\..*'
-  const { height: tall } = await screenOf(m)
-  const minors = divisionOf(world, 'westside', 'Minors')
-  const cell = `grid-cell-${minors}-regularGames`
-  /** Types a number in Minors' Games, and shows the warnings, still typing. */
-  const typed = async (from: number, to: number): Promise<void> => {
-    await m.scrollUntilVisible({
-      element: { id: 'division-schedule-grid' },
-      direction: 'UP',
-      timeout: 120_000,
-      maxScrolls: 30,
-      centerElement: true
-    })
-    // Its column is past a phone's edge.
-    await revealCell(m, cell)
-    await m.assertVisible({ id: cell, text: `Minors Games: ${from}` })
-    await m.tapOn({ id: cell, retryTapIfNoChange: false })
-    await m.waitForAnimationToEnd()
-    await m.inputText({ text: String(to) })
-    for (let drags = 0; drags < 40; drags++) {
-      const head = await boxNamed(m, 'Early warnings').catch(() => undefined)
-      // The page may end here; the card under it is clear of the keyboard.
-      if (head != null && head.y < tall * 0.45) return
-      await m.swipe({ start: '3%,42%', end: '3%,22%', duration: 300 })
-      await m.waitForAnimationToEnd()
-    }
-    throw new Error('The early warnings were not scrolled to')
-  }
-  const { regularGames } = (
-    await sqlRows(
-      ctx,
-      'select regular_games as "regularGames" from division_schedule_settings where division_id = $1',
-      [minors]
-    )
-  )[0] as { regularGames: number }
-  const swap = async (
-    from: number,
-    to: number,
-    comes: string,
-    name: string
-  ): Promise<void> => {
-    await typed(from, to)
-    const { file } = await recordScreen(m, ctx.runDir, name, async () => {
-      await delay(1000)
-      await m.pressKey({ key: 'Enter' })
-      await m.assertVisible({ text: comes, timeout: 15_000 })
-      await delay(1500)
-    })
-    copyFileSync(file, ctx.artifact(`${name}.mp4`))
-  }
+  const BOX = 'Auto-schedule Minors'
+  await sqlRows(
+    ctx,
+    'update division_schedule_settings set regular_games = 0 where division_id = $1',
+    [divisionOf(world, 'westside', 'Minors')]
+  )
+  await keptRun(ctx, world, [])
+  await open(schedulerPath(world))
   await m.scrollUntilVisible({
-    element: { text: NONE },
+    element: { text: BOX },
     timeout: 120_000,
     maxScrolls: 30
   })
-  await swap(regularGames, 0, WARNS, 'early-warnings-phone')
-  await swap(0, regularGames, NONE, 'early-warnings-phone-back')
+  await m.waitForAnimationToEnd()
+  const { height: tall } = await screenOf(m)
+  const middle = async (): Promise<number> => {
+    const { y, height } = await boxNamed(m, BOX)
+    return (y + height / 2) / tall
+  }
+  // Just under the top bar, the last row of the grid leaves room for the
+  // warnings over the tab bar.
+  const placed = await steer(
+    m,
+    'y',
+    0.03,
+    async () => {
+      const at = await middle()
+      return at >= 0.128 && at <= 0.16 ? 0 : at - 0.144
+    },
+    20
+  )
+  if (!placed) throw new Error('The box was not brought under the top bar')
+  await m.assertVisible({ text: WARNS })
+  const { x, y, width, height } = await boxNamed(m, BOX)
+  // Its lower part, clear of the bar.
+  const point = `${Math.round(x + width / 2)},${Math.round(y + height * 0.8)}`
+  const tells = async (count: string, builds: boolean): Promise<void> => {
+    await m.waitForAnimationToEnd()
+    const nodes: Array<Node & { enabled?: boolean }> = flatten(
+      await m.hierarchy()
+    )
+    const named = (name: string): typeof nodes =>
+      nodes.filter(node => (node.text ?? node.accessibilityText) === name)
+    const heading = boxOf(named('Early warnings')[0])!
+    const beside = named(count).filter(node => {
+      const box = boxOf(node)
+      return box != null && box.y < footOf(heading) && footOf(box) > heading.y
+    })
+    expect(beside.length, `counts ${count} beside its heading`).greaterThan(0)
+    const buttons = named('Build Schedule')
+    expect(buttons.length, 'Build Schedule buttons').greaterThan(0)
+    expect(
+      buttons.every(node => node.enabled !== false),
+      'Build Schedule can be pressed'
+    ).equals(builds)
+  }
+  await tells('1', false)
+  const { file } = await recordScreen(
+    m,
+    ctx.runDir,
+    'early-warnings-phone',
+    async () => {
+      await delay(1000)
+      for (const comes of [NONE, WARNS]) {
+        await m.tapOnPoint({ point })
+        await m.assertVisible({ text: comes, timeout: 15_000 })
+        await delay(1500)
+      }
+    }
+  )
+  copyFileSync(file, ctx.artifact('early-warnings-phone.mp4'))
+  await m.tapOnPoint({ point })
+  await m.assertVisible({ text: NONE, timeout: 15_000 })
+  await tells('0', true)
 }
 
 async function leagueSearch(ctx: HarnessContext): Promise<void> {
