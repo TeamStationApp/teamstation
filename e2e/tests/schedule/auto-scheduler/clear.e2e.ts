@@ -209,7 +209,8 @@ export default defineHarness({
   kind: 'e2e',
   stack: 'isolated',
   fixtures: ['auto-scheduler-division'],
-  exclusive: false,
+  // It counts the whole stack's notices and pushes, so nothing may run beside it.
+  exclusive: true,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },

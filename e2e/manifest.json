@@ -57328,7 +57328,7 @@
       "fixtures": [
         "auto-scheduler-division"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
