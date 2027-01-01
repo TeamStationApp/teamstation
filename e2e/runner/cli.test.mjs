@@ -1409,7 +1409,23 @@ exports.runScenario = async (spec, scenario, handoff) => {
       runSweep,
       print
     })
+    assert.equal('appAtBuildRef' in asked.at(-1), false)
     assert.equal(asked.pop().buildRef, 'paul/b')
+    await main(
+      [
+        'sweep',
+        '--app-at-build-ref',
+        '--build-ref',
+        'beef000',
+        '--secrets',
+        '-'
+      ],
+      { runSweep, print }
+    )
+    assert.deepEqual(
+      [asked.at(-1).buildRef, asked.pop().appAtBuildRef],
+      ['beef000', true]
+    )
     // A size is checked when it is read, before the sweep makes anything.
     said = []
     assert.equal(
@@ -1618,6 +1634,57 @@ exports.runScenario = async (spec, scenario, handoff) => {
       'blocked: --exclude-devices takes <id>@<node>,…, not B'
     )
     assert.equal(asked.length, 2)
+  })
+
+  it('hands --app-at-build-ref to the run, and refuses it without --build-ref on run and sweep, and on any other command', async () => {
+    const ts = fakeCheckout()
+    const run = async flags =>
+      await main(
+        [
+          'run',
+          join(ts, 'e2e', 'tests', 'a', 'b', 'c.e2e.ts'),
+          '--surface',
+          'ios-app',
+          '--run-dir',
+          join(dir, 'run'),
+          ...flags
+        ],
+        {
+          print,
+          run: {
+            checkout: ts,
+            env: { HOME: dir },
+            secrets: {},
+            config: {
+              runsDir: dir,
+              stateDir: join(dir, 'state'),
+              ledger: join(dir, 'l')
+            }
+          }
+        }
+      )
+    await run(['--build-ref', 'beef000', '--app-at-build-ref'])
+    assert.ok(
+      said.some(line =>
+        line.endsWith(' --build-ref beef000 --app-at-build-ref')
+      ),
+      said.join('\n')
+    )
+    said.length = 0
+    await run(['--build-ref', 'beef000'])
+    assert.ok(said.some(line => line.endsWith(' --build-ref beef000')))
+    const refused =
+      'blocked: --app-at-build-ref needs --build-ref <commit>, the commit the app is built at'
+    said.length = 0
+    assert.equal(await run(['--app-at-build-ref']), 2)
+    assert.equal(said.at(-1), refused)
+    const runSweep = async () => assert.fail('swept')
+    assert.equal(
+      await main(['sweep', '--app-at-build-ref'], { runSweep, print }),
+      2
+    )
+    assert.equal(said.at(-1), refused)
+    assert.equal(await main(['devices', '--app-at-build-ref'], { print }), 2)
   })
 
   it('hands each --lease to the run by its role, refuses a malformed one with exit 2, and none is a flag of the sweep', async () => {

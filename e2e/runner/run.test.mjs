@@ -460,8 +460,11 @@ describe('the runner', () => {
     }
   })
 
-  /** `deps` with git answering `heads` (origin's, name to tip), the tracking branches `holding` the commit asked for, and, when `detached`, no branch. */
-  const withGit = (deps, { heads, holding = heads, detached = false }) => {
+  /** `deps` with git answering `heads` (origin's, name to tip), the tracking branches `holding` the commit asked for, `named` the commit a shortened one names here, and, when `detached`, no branch. */
+  const withGit = (
+    deps,
+    { heads, holding = heads, named, detached = false }
+  ) => {
     const exec = deps.exec
     const answer = lines => ({
       code: 0,
@@ -470,6 +473,7 @@ describe('the runner', () => {
     })
     deps.exec = async (file, args) => {
       const ran = await exec(file, args)
+      if (args.includes('--verify') && named != null) return answer([named])
       if (detached && args.includes('--abbrev-ref')) return answer(['HEAD'])
       if (args.includes('ls-remote'))
         return answer(
@@ -963,6 +967,163 @@ describe('the runner', () => {
       const query = new URL(detached.mason.calls[0].url).searchParams
       assert.deepEqual([query.get('branch'), query.get('limit')], [null, '500'])
     })
+
+    describe("an app of another commit than the server's", () => {
+      const AT = OTHER_COMMIT
+      const builtAt = (commit, id, branch = 'develop') => ({
+        ...IOS_BUILD,
+        id,
+        branch,
+        commit,
+        download: `/api/v2/builds/${id}/download`
+      })
+      const gitAt = deps =>
+        withGit(deps, {
+          heads: { develop: AT, 'paul/newFeature': COMMIT },
+          holding: { develop: AT },
+          named: AT
+        })
+
+      it("refuses it, full or short, against a stack's handle or the run's own stack, before a build, a lease or a stack is asked for", async () => {
+        let n = 0
+        for (const stackHandle of [handleAt(STACK_COMMIT), undefined])
+          for (const buildRef of [AT, AT.slice(0, 10)]) {
+            const mason = fakeMason([builtAt(AT, 70)], {
+              runs: { publishes: PUBLISHES }
+            })
+            const ups = []
+            const deps = gitAt(
+              depsOf({
+                needs: stackNeeds(),
+                mason,
+                stackUp: async () => ups.push('up')
+              })
+            )
+            const { code, result } = await runOne(
+              options({
+                stackHandle,
+                buildRef,
+                runDir: join(dir, `no-${n++}`)
+              }),
+              deps
+            )
+            assert.equal(code, 2, said.join('\n'))
+            const server = stackHandle == null ? 'c0ffee0' : 'beef000'
+            assert.ok(
+              result.reason.startsWith(
+                `--build-ref ${buildRef} is at commit d00d000 and the server runs ${server}: `
+              ) && result.reason.endsWith('add --app-at-build-ref'),
+              result.reason
+            )
+            assert.deepEqual(mason.calls, [])
+            assert.deepEqual(ups, [])
+            assert.ok(!deps.maestro.calls.some(call => call[0] === 'lease'))
+          }
+      })
+
+      it('lets a run that installs no app name any commit', async () => {
+        const { code } = await runOne(
+          options({
+            apps: {},
+            stackHandle: handleAt(STACK_COMMIT),
+            buildRef: AT
+          }),
+          depsOf({
+            needs: needsOf({
+              stack: 'isolated',
+              apps: [],
+              surfaces: {
+                'web-chromium': {
+                  devices: [],
+                  browser: { role: 'browser', needs: [] }
+                }
+              }
+            })
+          })
+        )
+        assert.equal(code, 0, said.join('\n'))
+      })
+
+      it("installs with --app-at-build-ref the finished build at exactly the commit named, passing over the server's", async () => {
+        const mason = fakeMason([
+          builtAt(STACK_COMMIT, 71),
+          builtAt(AT, 72, 'paul/b')
+        ])
+        const deps = gitAt(depsOf({ needs: stackNeeds(), mason }))
+        const { code } = await runOne(
+          options({
+            stackHandle: handleAt(STACK_COMMIT),
+            buildRef: AT.slice(0, 10),
+            appAtBuildRef: true
+          }),
+          deps
+        )
+        assert.equal(code, 0, said.join('\n'))
+        assert.equal(
+          deps.maestro.calls.find(call => call[0] === 'installApp')[2].url,
+          'https://mason.test/api/v2/builds/72/download'
+        )
+        assert.ok(mason.calls.every(call => call.method !== 'POST'))
+        const log = readFileSync(join(dir, 'run', 'run.log'), 'utf8')
+        for (const line of [
+          ' --build-ref d00d000123 --app-at-build-ref',
+          'builds: the server at beef000, the app at d00d000, the checkout at c0ffee0, looked up on d00d000, then develop'
+        ])
+          assert.ok(log.includes(line), `${line}\n${log}`)
+      })
+
+      it('requests the commit named when Mason has no build of it, takes the one a sweep obtained there, and is a harness fault for a build published elsewhere', async () => {
+        const runAt = async (name, mason, extra = {}) => {
+          const deps = gitAt(depsOf({ needs: stackNeeds(), mason, ...extra }))
+          const ran = await runOne(
+            options({
+              stackHandle: handleAt(STACK_COMMIT),
+              buildRef: AT,
+              appAtBuildRef: true,
+              runDir: join(dir, name)
+            }),
+            deps
+          )
+          const posts = mason.calls
+            .filter(call => call.method === 'POST')
+            .map(call => [call.body.branch, call.body.commit])
+          return { ...ran, posts }
+        }
+        const made = await runAt(
+          'made',
+          fakeMason([builtAt(STACK_COMMIT, 71)], {
+            runs: { publishes: PUBLISHES }
+          })
+        )
+        assert.equal(made.code, 0, said.join('\n'))
+        assert.deepEqual(made.posts, [['develop', AT]])
+        const wrong = await runAt(
+          'wrong',
+          fakeMason([], {
+            runs: { publishes: [{ ...PUBLISHES[0], commit: STACK_COMMIT }] }
+          })
+        )
+        assert.equal(wrong.code, 3)
+        assert.match(
+          wrong.result.reason,
+          /at beef000, and the run needs d00d000$/
+        )
+        const handed = fakeMason([])
+        const taken = await runAt('handed', handed, {
+          builds: new Map([
+            [
+              `${AT}|app.teamstation.develop|ios`,
+              Promise.resolve({
+                ...builtAt(AT, 73),
+                url: 'https://mason.test/b'
+              })
+            ]
+          ])
+        })
+        assert.equal(taken.code, 0, said.join('\n'))
+        assert.deepEqual(handed.calls, [])
+      })
+    })
   })
 
   describe('app variants and two installs', () => {
@@ -1303,6 +1464,84 @@ describe('the runner', () => {
         [
           ['paul/newFeature', { chatBench: 'true' }],
           ['paul/newFeature', { seat: 'production' }]
+        ]
+      )
+    })
+
+    it('with --app-at-build-ref requests each variant and the fresh second run at the commit named, and the baseline at its pin', async () => {
+      pinBaseline()
+      const AT = 'd00d000123456789d00d000123456789d00d0001'
+      const handle = join(dir, 'pool-04.json')
+      writeFileSync(
+        handle,
+        JSON.stringify({
+          id: 'e2e-stack-x-4',
+          name: 'pool-04',
+          origin: 'https://pool-04.stacks.example.test',
+          services: [],
+          commit: COMMIT
+        })
+      )
+      const requested = async (name, first, second) => {
+        config.stateDir = join(dir, `state-${name}`)
+        let number = 26120810
+        const built = id => ({ ...IOS_BUILD, id, commit: undefined })
+        const mason = fakeMason(
+          [{ ...IOS_BUILD, id: 90, branch: 'develop', commit: AT }],
+          {
+            runs: {
+              publishes: run => [
+                {
+                  ...built(91),
+                  app:
+                    run.workflow === 'icon-fixture'
+                      ? 'app.teamstation.app.icons'
+                      : IOS_BUILD.app,
+                  buildNumber: String(number++)
+                }
+              ]
+            }
+          }
+        )
+        const deps = withGit(
+          withInstalls(
+            { frames: { app: [first, ...(second == null ? [] : [second])] } },
+            { needs: needsOf({ stack: 'isolated' }), mason }
+          ),
+          { heads: { develop: AT }, named: AT }
+        )
+        const { code } = await runOne(
+          options({
+            stackHandle: handle,
+            buildRef: AT,
+            appAtBuildRef: true,
+            runDir: join(dir, name)
+          }),
+          deps
+        )
+        assert.equal(code, 0, said.join('\n'))
+        return posts(mason).map(body => [
+          body.workflow,
+          body.branch,
+          body.commit,
+          body.params
+        ])
+      }
+      assert.deepEqual(await requested('bench', 'teamstation-bench'), [
+        ['build', 'develop', AT, { chatBench: 'true' }]
+      ])
+      assert.deepEqual(await requested('icons', 'button-icons-fixture'), [
+        ['icon-fixture', 'develop', AT, {}]
+      ])
+      assert.deepEqual(await requested('stack', 'teamstation-stack'), [
+        ['build', 'develop', AT, { seat: 'pool-04.stacks.example.test' }]
+      ])
+      // The ordinary build found at the commit is no newer than the baseline's: a fresh run, at the commit too.
+      assert.deepEqual(
+        await requested('fresh', 'teamstation-baseline', 'teamstation'),
+        [
+          ['build', 'develop', BASELINE, { seat: 'production' }],
+          ['build', 'develop', AT, { seat: 'production' }]
         ]
       )
     })

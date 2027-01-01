@@ -364,6 +364,71 @@ describe('the app build a run installs', () => {
     assert.match(said[0], /could not be listed \(git did not finish within/)
   })
 
+  it("refuses a commit other than the server's, full or short, older or newer, naming both and --app-at-build-ref, and with the flag answers exactly that commit", async () => {
+    const older = commit(undefined, ['develop'])
+    const newer = commit(older, ['paul/x'])
+    const s = at => at.slice(0, 7)
+    for (const [serverCommit, app, branches] of [
+      [newer, older, ['develop']],
+      [older, newer, ['paul/x']]
+    ])
+      for (const buildRef of [app, app.slice(0, 10)]) {
+        await assert.rejects(resolve({ serverCommit, buildRef }), {
+          name: 'Blocked',
+          message: `--build-ref ${buildRef} is at commit ${s(app)} and the server runs ${s(serverCommit)}: the app is installed at the server's commit, so leave --build-ref out or name a branch; to run the app of ${s(app)} against this server on purpose, add --app-at-build-ref`
+        })
+        assert.ok(!calls.includes('for-each-ref'))
+        const answer = await resolve({
+          serverCommit,
+          buildRef,
+          atBuildRef: true
+        })
+        assert.equal(answer.commit, app)
+        assert.deepEqual(answer.branches, branches)
+        assert.equal(answer.refs[0], app)
+        for (const command of ['ls-remote', 'for-each-ref'])
+          assert.equal(calls.filter(call => call === command).length, 1)
+      }
+    // HEAD is the checkout's commit, which a stack's handle may not be at.
+    const head = { serverCommit: newer, checkoutCommit: older }
+    await assert.rejects(
+      resolve({ ...head, buildRef: 'HEAD' }),
+      /add --app-at-build-ref$/
+    )
+    assert.equal(
+      (await resolve({ ...head, buildRef: 'HEAD', atBuildRef: true })).commit,
+      older
+    )
+    // The server's own commit is the same with the flag or without.
+    for (const buildRef of [newer, newer.slice(0, 10), newer.toUpperCase()])
+      assert.deepEqual(
+        await resolve({ serverCommit: newer, buildRef, atBuildRef: true }),
+        await resolve({ serverCommit: newer, buildRef })
+      )
+  })
+
+  it('refuses --app-at-build-ref with no --build-ref, or with a branch', async () => {
+    const serverCommit = commit(undefined, ['develop', 'beef0001'])
+    const needs =
+      '--app-at-build-ref needs --build-ref <commit>, the commit the app is built at'
+    for (const buildRef of [undefined, ''])
+      for (const branch of ['paul/x', 'HEAD']) {
+        await assert.rejects(
+          resolve({ serverCommit, branch, buildRef, atBuildRef: true }),
+          { name: 'Blocked', message: needs }
+        )
+        assert.deepEqual(calls, [])
+      }
+    for (const buildRef of ['paul/y', 'beef0001'])
+      await assert.rejects(
+        resolve({ serverCommit, buildRef, atBuildRef: true }),
+        {
+          name: 'Blocked',
+          message: `${needs}, and --build-ref ${buildRef} is a branch`
+        }
+      )
+  })
+
   it('goes by the tips alone for a commit the checkout lacks', async () => {
     commit(undefined, ['develop'])
     const serverCommit = commit(undefined, ['paul/new'], elsewhere)
