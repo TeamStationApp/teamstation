@@ -1,7 +1,12 @@
 import { mapPlayers } from '../../common/scoring/actions'
 import { recordOf, type TeamStationRecord } from '../../common/scoring/gumbo'
 import type { StoredGame } from '../../common/scoring/session'
-import { type GameSetup, positionsIn } from '../../common/scoring/state'
+import {
+  type GameSetup,
+  isEmptySpot,
+  positionsIn,
+  SELF_PITCH_ID
+} from '../../common/scoring/state'
 import {
   isTeamRecordVersion,
   ownTeams,
@@ -62,8 +67,17 @@ function mapSaid(raw: unknown, resolve: (id: number) => number): unknown {
   return out
 }
 
-/** Change only scoring identity fields. Positions, counts, clocks and event ids stay intact. */
-function mapDocument<T>(document: T, resolve: (id: number) => number): T {
+/**
+ * Change only scoring identity fields. Positions, counts, clocks and event
+ * ids stay intact, and so do the self-pitch stand-in and an order's empty
+ * spots, which no account resolves and no lookup is asked for.
+ */
+function mapDocument<T>(
+  document: T,
+  resolveAccount: (id: number) => number
+): T {
+  const resolve = (id: number): number =>
+    id === SELF_PITCH_ID || isEmptySpot(id) ? id : resolveAccount(id)
   const setup = (held: GameSetup): GameSetup => {
     const players: GameSetup['players'] = {}
     const originals = new Map<number, GameSetup['players'][number]>()

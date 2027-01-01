@@ -63,6 +63,7 @@ import {
 } from '../components/contentInset'
 import { EventTagText } from '../components/EventTagText'
 import type { HeroReplayButtonProps } from '../components/HeroReplayButton'
+import { InPlaceFade } from '../components/InPlaceFade'
 import { PagedList } from '../components/PagedList'
 import {
   CardBand,
@@ -72,9 +73,11 @@ import {
 } from '../components/PinnedBands'
 import type { PinnedHead } from '../components/pinnedHead'
 import { SHOW_MOTION } from '../components/presenceMotion'
+import { Reveal } from '../components/Reveal'
 import { useSceneReveals, useSceneShown } from '../components/sceneShown'
 import { useColumnSide, useScreenBottom } from '../components/Screen'
 import { TabPages } from '../components/TabPages'
+import { useBreakpoint } from '../components/useBreakpoint'
 import { usePinnedTabs } from '../components/usePinnedTabs'
 import { useNoticedRead } from '../hooks/useNoticedRead'
 import { useScreenScope } from '../hooks/useScreenScope'
@@ -413,6 +416,58 @@ function PillStripInset(props: {
       {props.children}
     </ContentInsetContext.Provider>
   )
+}
+
+/**
+ * An event's title and, for who may open its settings, the gear beside it.
+ * The gear takes its width at once and keeps it until it has gone: the title
+ * keeps its left edge and eases to the height its words then wrap to, and on
+ * a phone, where they wrap anew, the two wrappings cross-fade.
+ */
+function EventTitleRow({
+  title,
+  onSettings
+}: {
+  title: string | undefined
+  onSettings?: () => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const narrow = useBreakpoint() === 'phone'
+  const [geared, setGeared] = useState(onSettings != null)
+  if (onSettings != null && !geared) setGeared(true)
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
+      <Reveal resizes eases boxStyle={{ flex: 1 }}>
+        <InPlaceFade id={narrow && geared ? 'gear' : ''} anchor="start">
+          <Text accessibilityRole="header" style={styles.eventTitle}>
+            {title}
+          </Text>
+        </InPlaceFade>
+      </Reveal>
+      <Reveal
+        eases
+        shown={onSettings != null}
+        onGone={() => {
+          setGeared(false)
+        }}
+      >
+        <SettingsGear
+          label="Event settings"
+          onPress={() => {
+            onSettings?.()
+          }}
+        />
+      </Reveal>
+    </View>
+  )
+}
+
+/**
+ * A final game's official result, whose scores the hero and the pinned
+ * header show in place of the played ones.
+ */
+function officialOf(game: GameDetail): GameDetail['officialResult'] {
+  return game.status === 'final' ? game.officialResult : null
 }
 
 /**
@@ -824,6 +879,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   const permissionReady = game != null
   const permissionKind = game?.eventKind
   const permissionCanScore = game?.canScore
+  const permissionCanForfeit = game?.canForfeit
   useEffect(() => {
     let active = true
     // Authenticated-only APIs require sign-in regardless of the game projection.
@@ -835,8 +891,9 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     const permission =
       permissionKind === 'event'
         ? client.eventInfo(gameId).then(info => info.canManage)
-        : // A scorekeeper may swap home and away there, if nothing else.
-          permissionCanScore === true
+        : // A scorekeeper may swap home and away there, if nothing else, and
+          // an admin of either team's division may forfeit the game.
+          permissionCanScore === true || permissionCanForfeit === true
           ? Promise.resolve(true)
           : client
               .gameScheduling(gameId)
@@ -858,6 +915,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     permissionReady,
     permissionKind,
     permissionCanScore,
+    permissionCanForfeit,
     permissionVersion,
     props.signedIn
   ])
@@ -1144,12 +1202,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         <HandoffView progress={progress} style={styles.headerScore}>
           <ScoreRow
             name={game.awayTeamName}
-            score={game.awayScore}
+            score={officialOf(game)?.awayScore ?? game.awayScore}
             theme={theme}
           />
           <ScoreRow
             name={game.homeTeamName}
-            score={game.homeScore}
+            score={officialOf(game)?.homeScore ?? game.homeScore}
             theme={theme}
           />
         </HandoffView>
@@ -2861,20 +2919,16 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           still: Platform.OS === 'web' && tab === 'watch'
         }
 
+  // A forfeit's official scores head the page; its played runs are in the
+  // box score's line score.
+  const official = officialOf(game)
   const heroCard =
     game.eventKind === 'event' ? (
       <Card testID="event-hero" style={styles.eventHero}>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-start' }}>
-          <Text
-            accessibilityRole="header"
-            style={[styles.eventTitle, { flex: 1 }]}
-          >
-            {eventName(game)}
-          </Text>
-          {canManageSchedule && props.onSettings != null && (
-            <SettingsGear label="Event settings" onPress={props.onSettings} />
-          )}
-        </View>
+        <EventTitleRow
+          title={eventName(game)}
+          onSettings={canManageSchedule ? props.onSettings : undefined}
+        />
         <Text style={styles.eventHeaderTitle}>{game.homeTeamName}</Text>
         {game.startAt != null &&
           eventHeroLines(
@@ -2903,8 +2957,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         homeTeamId={game.homeTeamId}
         awayName={game.awayTeamName}
         homeName={game.homeTeamName}
-        awayScore={game.awayScore}
-        homeScore={game.homeScore}
+        awayScore={official?.awayScore ?? game.awayScore}
+        homeScore={official?.homeScore ?? game.homeScore}
         status={game.status === 'scheduled' ? '' : gameStatusLine(game)}
         live={game.isGameLive === true}
         // The hero's Live button stands in for the inline label. A game the

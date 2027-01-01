@@ -150,6 +150,10 @@ describe('the teams of several divisions', () => {
       homeScore: 5,
       awayScore: 3,
       exhibition: false,
+      official_result: null,
+      forfeiting_team_id: null,
+      official_home_score: null,
+      official_away_score: null,
       filedIn,
       crossDivisionId,
       countsInBoth
@@ -186,6 +190,7 @@ describe('the teams of several divisions', () => {
           homeScore: 5,
           awayScore: 3,
           exhibition: false,
+          officialResult: null,
           side: 'home'
         })
       }

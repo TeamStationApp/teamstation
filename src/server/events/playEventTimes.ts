@@ -13,6 +13,7 @@ import { lockPlayerEdits } from '../admin/people'
 import { lockGameTeams } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { playedStatus } from '../games/officialResult'
 import { forgetRecap } from '../recap/queue'
 import { assertStoredScoringRoles } from '../scoring/mergeConflicts'
 import { notifyPlaysChanged } from '../socket/gameChanges'
@@ -128,7 +129,8 @@ export async function addPlayEvents(
         'home_team_id',
         'away_team_id',
         'currentPlay',
-        'status'
+        // Its records follow its plays, not a forfeit's final status.
+        playedStatus
       ])
       .where('id', '=', gameId)
       .forUpdate()

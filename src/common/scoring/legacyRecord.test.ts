@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
 import { game, TEAMS } from '../../test/scoringGames'
 import {
   actionFromTagSlots,
@@ -125,7 +126,7 @@ describe('historical scoring identities', function () {
         setup.sides.away.battingOrder.push(0)
       },
       (setup: typeof clean) => {
-        setup.sides.home.defense.P = 0
+        setup.sides.home.defense.C = 0
       },
       (setup: typeof clean) => {
         Object.assign(setup.sides.home.pitchCounts, { '01': 1 })

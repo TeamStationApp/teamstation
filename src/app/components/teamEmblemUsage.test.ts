@@ -29,7 +29,7 @@ describe('group identity composition boundaries', () => {
     ],
     [
       'screens/GameFormScreen.tsx',
-      "kind: 'team',\n          id: choice.group.id,"
+      "kind: 'team',\n            id: choice.group.id,"
     ],
     [
       'screens/HomeScreen.tsx',

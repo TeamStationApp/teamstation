@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import {
   ActivityIndicator,
   Pressable,
@@ -19,12 +19,15 @@ import type {
 } from '../../common/api'
 import type { Side } from '../../common/scoring/state'
 import { FrozenNameTable } from '../components/FrozenNameTable'
+import { InPlaceFade } from '../components/InPlaceFade'
+import { Reveal } from '../components/Reveal'
 import { TickerText } from '../components/TickerText'
 import { usePaneWidth } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
 import { cacheStyles } from '../theme/ThemeContext'
 import type { Theme } from '../theme/types'
 import { battingTotals, pitchingTotals } from './boxScoreTotals'
+import { officialLine } from './format'
 import type { StatColumn } from './statColumns'
 import { StatsKey } from './StatsKey'
 
@@ -88,6 +91,31 @@ export type BattingLine = Omit<BattingRow, 'userId'> & {
 }
 
 /**
+ * What a forfeit made of a finished game, in words. One recorded or undone
+ * while the box is read opens the line or closes it, what is below moving
+ * along, and another result's words fade in where the last ones stood.
+ */
+function OfficialResultLine({
+  game,
+  theme
+}: Pick<BoxScoreProps, 'game' | 'theme'>): React.ReactElement {
+  const styles = getStyles(theme)
+  const result = game.status === 'final' ? game.officialResult : null
+  // Undone, it leaves as it last read.
+  const last = useRef('')
+  if (result != null) last.current = officialLine(result)
+  return (
+    <Reveal eases shown={result != null} gapAfter={theme.rem(theme.spaceMdRem)}>
+      <InPlaceFade id={last.current}>
+        <Text testID="box-official-result" style={styles.notice}>
+          {last.current}
+        </Text>
+      </InPlaceFade>
+    </Reveal>
+  )
+}
+
+/**
  * The box score: the innings across the top, then each side's batting and
  * pitching.
  *
@@ -111,10 +139,14 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
   const { game, box, theme, sideBySide, first, lineups, onOpenPlayer } = props
   const styles = getStyles(theme)
 
+  // A forfeit decides the game whatever the innings say, so it is said first.
+  const official = <OfficialResultLine game={game} theme={theme} />
+
   // The innings and the runs are a non-member's; each side's lines are not.
   if (game.nonMemberView) {
     return (
       <View style={styles.boxScore}>
+        {official}
         <LineScore game={game} theme={theme} />
         {props.membershipAccess ?? (
           <Text accessibilityRole="alert" style={styles.notice}>
@@ -190,6 +222,7 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
   const notStarted = first != null && game.linescore == null
   return (
     <View style={styles.boxScore}>
+      {official}
       <LineScore game={game} theme={theme} empty={notStarted} />
       {notStarted && (
         <Text style={styles.notice}>{lstrings.box_score_not_started}</Text>

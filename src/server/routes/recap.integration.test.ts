@@ -214,6 +214,49 @@ describe('GET /games/:gameId/recap', function () {
     expect(await world.row(gameId)).equals(undefined)
   })
 
+  it('has none while a forfeit stands, and the same one again once it is undone', async function () {
+    const forfeit = async (result: 'forfeit' | null): Promise<void> => {
+      await db
+        .updateTable('games')
+        .set({
+          official_result: result,
+          forfeiting_team_id: result == null ? null : REPLAY_TEAMS.home.id,
+          official_home_score: result == null ? null : 0,
+          official_away_score: result == null ? null : 7
+        })
+        .where('id', '=', gameId)
+        .execute()
+    }
+    const hasRecap = async (): Promise<boolean> => {
+      const response = await f.h.request('GET', `/games/${gameId}`)
+      return asGameDetail(await response.json()).hasRecap
+    }
+    // One still to be written as the forfeit is recorded is not.
+    await world.post(gameId, plays)
+    await forfeit('forfeit')
+    expect(await hasRecap()).equals(false)
+    expect(await read()).deep.equals(nothing('absent'))
+    startWorker()
+    const deadline = Date.now() + 10_000
+    while ((await world.row(gameId)) != null) {
+      if (Date.now() > deadline) throw new Error('The recap still waits')
+      await new Promise(resolve => setTimeout(resolve, 10))
+    }
+    expect(model.calls).lengthOf(0)
+    expect(await read()).deep.equals(nothing('absent'))
+    expect(await world.row(gameId)).equals(undefined)
+
+    // One written before is held back, and stands after the undo.
+    await forfeit(null)
+    expect(await hasRecap()).equals(true)
+    const recap = await untilReady()
+    await forfeit('forfeit')
+    expect(await read()).deep.equals(nothing('absent'))
+    await forfeit(null)
+    expect(await read()).deep.equals(recap)
+    expect(model.calls).lengthOf(1)
+  })
+
   it('has an older game written once, for however many visits at once', async function () {
     await world.post(gameId, plays, { recap: 'forget' })
     const first = await Promise.all(

@@ -62615,6 +62615,100 @@
       "file": "e2e/tests/schedule/divisions/direct-actions.e2e.ts"
     },
     {
+      "id": "schedule/divisions/forfeits#from-game-settings",
+      "title": "A division admin's forfeit and double forfeit count in the standings and read on the game's header, box score and result pill, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/server/routes/forfeit.ts",
+        "src/server/games/officialResult.ts",
+        "src/common/officialResult.ts",
+        "src/common/divisionStandings.ts",
+        "src/server/stats/divisionTeams.ts",
+        "src/server/stats/records.ts",
+        "src/app/screens/format.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/GameForfeitCard.tsx",
+        "src/app/screens/GameForfeitOnly.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/server/seasons/teamDivision.ts",
+        "src/app/screens/BoxScore.tsx",
+        "src/common/scoring/playsLost.ts",
+        "src/server/routes/divisions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "exclusive": false,
+      "spec": "schedule/divisions/forfeits",
+      "file": "e2e/tests/schedule/divisions/forfeits.e2e.ts"
+    },
+    {
+      "id": "schedule/divisions/forfeits#single-and-double",
+      "title": "A division admin's forfeit and double forfeit count in the standings and read on the game's header, box score and result pill, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/server/routes/forfeit.ts",
+        "src/server/games/officialResult.ts",
+        "src/common/officialResult.ts",
+        "src/common/divisionStandings.ts",
+        "src/server/stats/divisionTeams.ts",
+        "src/server/stats/records.ts",
+        "src/app/screens/format.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/GameForfeitCard.tsx",
+        "src/app/screens/GameForfeitOnly.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/server/seasons/teamDivision.ts",
+        "src/app/screens/BoxScore.tsx",
+        "src/common/scoring/playsLost.ts",
+        "src/server/routes/divisions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 25,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "exclusive": false,
+      "spec": "schedule/divisions/forfeits",
+      "file": "e2e/tests/schedule/divisions/forfeits.e2e.ts"
+    },
+    {
       "id": "schedule/divisions/pages-and-game-settings#approvals",
       "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
       "kind": "e2e",
@@ -91792,6 +91886,170 @@
       "file": "e2e/tests/scoring/side-swap/before-first-pitch.e2e.ts"
     },
     {
+      "id": "scoring/softball-rules/game-start-offline#answered-offline",
+      "title": "The home run limit answered at game start and a swap of home and away, both with no connection, are kept with the plays, and the first of two answers is the game’s",
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/outbox.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/scoring/RuleChoicesSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/scoringSource.ts",
+        "src/server/routes/gameRules.ts",
+        "src/server/gameRules/lock.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/game-start-offline",
+      "file": "e2e/tests/scoring/softball-rules/game-start-offline.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/game-start-offline#offline-swap",
+      "title": "The home run limit answered at game start and a swap of home and away, both with no connection, are kept with the plays, and the first of two answers is the game’s",
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/outbox.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/scoring/RuleChoicesSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/scoringSource.ts",
+        "src/server/routes/gameRules.ts",
+        "src/server/gameRules/lock.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/game-start-offline",
+      "file": "e2e/tests/scoring/softball-rules/game-start-offline.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/game-start-offline#two-answers",
+      "title": "The home run limit answered at game start and a swap of home and away, both with no connection, are kept with the plays, and the first of two answers is the game’s",
+      "kind": "e2e",
+      "covers": [
+        "src/app/sync/outbox.ts",
+        "src/app/sync/cachingClient.ts",
+        "src/app/scoring/RuleChoicesSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/scoringSource.ts",
+        "src/server/routes/gameRules.ts",
+        "src/server/gameRules/lock.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/game-start-offline",
+      "file": "e2e/tests/scoring/softball-rules/game-start-offline.e2e.ts"
+    },
+    {
       "id": "scoring/softball-rules/hr-limit#inning-ending-out",
       "title": "A home run limit chosen at game start: a pitch waits for the answer, and one over the limit is the out that ends the inning, with its notice and Undo",
       "kind": "e2e",
@@ -91868,6 +92126,170 @@
       "sendsNoMail": true,
       "spec": "scoring/softball-rules/hr-limit",
       "file": "e2e/tests/scoring/softball-rules/hr-limit.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/short-lineup#automatic-out",
+      "title": "Nine batters accepted for ten, and the empty spot’s automatic out with a notice that leaves by itself",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/currentSetup.ts",
+        "src/app/scoring/InstructionToast.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/scoringNotice.ts",
+        "src/app/scoring/ScoringNoticeBar.tsx",
+        "src/common/scoring/lineup.ts",
+        "src/common/scoring/apply.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/short-lineup",
+      "file": "e2e/tests/scoring/softball-rules/short-lineup.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/slowpitch-count#ipride-c",
+      "title": "An iPride game opens with nothing about rules, counts from 1-1 with a free foul, and has softball’s menus, ten fielders and a runner placed in either half",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringRadioRow.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/field/BaseballScreen.tsx",
+        "src/app/field/fieldModel.ts",
+        "src/app/scoring/ScoringControlAppearance.tsx",
+        "src/app/scoring/OutcomeControls.tsx",
+        "src/app/scoring/OutcomePicker.tsx",
+        "src/app/scoring/OutcomePicker.native.tsx",
+        "src/app/scoring/moreActions.ts",
+        "src/app/scoring/MoreMenu.tsx",
+        "src/app/scoring/MoreMenu.native.tsx",
+        "src/app/scoring/ScoringMenuAppearance.tsx",
+        "src/app/scoring/RunnerControls.tsx",
+        "src/app/scoring/playDescription.ts",
+        "src/app/scoring/DefensiveRosterSheet.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/scoring/PlayerEntrySheet.tsx",
+        "src/app/scoring/PlayerPositionField.tsx",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/TiebreakerSheets.tsx",
+        "src/app/scoring/plan/PlanTab.tsx",
+        "src/app/scoring/plan/PlanFieldPicker.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/app/screens/PlayerSettingsTab.tsx",
+        "src/app/components/PositionFieldPicker.tsx",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/slowpitch-count",
+      "file": "e2e/tests/scoring/softball-rules/slowpitch-count.e2e.ts"
     },
     {
       "id": "scoring/swing-menu/one-drag-outs#ball-caught",

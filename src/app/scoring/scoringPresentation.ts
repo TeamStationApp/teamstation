@@ -86,7 +86,7 @@ export function pitchPresentation(
   const pitcher = play.matchup.pitcher.id
   const catcher = session.liveData.linescore.defense.C?.id ?? pitcher
   const throwSide =
-    session.gameData.players[pitcher].throws === 'left' ? 'L' : 'R'
+    session.gameData.players[pitcher]?.throws === 'left' ? 'L' : 'R'
   // A replayed pitch with nobody on the mound comes from the mound.
   const location = (id: number, spot: 'P' | 'C'): GroundPoint =>
     players.find(player => player.playerId === id)?.position ??
@@ -292,7 +292,7 @@ export function throwSequence(
   // A stand-in at an empty position throws right-handed.
   const throwSide =
     typeof thrower === 'number' &&
-    state.session.gameData.players[thrower].throws === 'left'
+    state.session.gameData.players[thrower]?.throws === 'left'
       ? 'L'
       : 'R'
   const heading = Math.atan2(to.x - from.x, to.z - from.z)

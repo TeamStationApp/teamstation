@@ -365,6 +365,7 @@ const PublicScheduleRow = memo(function PublicScheduleRow(props: {
         withdrawnByTeamName={game.withdrawnByTeamName}
         awayScore={game.awayScore}
         homeScore={game.homeScore}
+        officialResult={game.officialResult}
         videoCount={game.videoCount ?? 0}
         onPress={
           options == null || onOpenGame == null

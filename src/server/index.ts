@@ -110,8 +110,10 @@ import { eventInfoRoutes } from './routes/eventInfo'
 import { eventListRoutes } from './routes/eventList'
 import { eventRoutes } from './routes/events'
 import { followRoutes } from './routes/follows'
+import { forfeitRoutes } from './routes/forfeit'
 import { gameApprovalRoutes } from './routes/gameApprovals'
 import { gamePlanRoutes } from './routes/gamePlans'
+import { gameRulesRoutes } from './routes/gameRules'
 import { eachGameWritten } from './routes/gameWritten'
 import { graphqlRoutes } from './routes/graphql'
 import { groupRoutes } from './routes/groups'
@@ -966,6 +968,8 @@ function runWorker(): void {
     serverConfig.sessionSecret === '' ? mediaSecret : serverConfig.sessionSecret
   )
   app.use('/api/v1', seasonRoutes(db, mediaContext, { cursors }))
+  app.use('/api/v1', gameRulesRoutes(db))
+  app.use('/api/v1', forfeitRoutes(db))
   app.use(
     '/api/v1',
     eventListRoutes(db, mediaContext, { store: scoreboard.store })

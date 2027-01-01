@@ -7,6 +7,11 @@
  */
 
 import { eventName } from '../../common/eventInfo'
+import {
+  officialOutcome,
+  type OfficialResult
+} from '../../common/officialResult'
+import { lstrings } from '../locales/strings'
 import type { EventTabState } from './eventTabPolicy'
 
 export interface ScoredGame extends EventTabState {
@@ -14,6 +19,36 @@ export interface ScoredGame extends EventTabState {
   status: string
   homeScore: number | null
   awayScore: number | null
+  /** A forfeit or double forfeit; it counts only while the game is final. */
+  officialResult?: OfficialResult | null
+}
+
+/** The official result a game counts, or null when it has none or is not final. */
+function countedResult(game: ScoredGame): OfficialResult | null {
+  return game.status === 'final' ? (game.officialResult ?? null) : null
+}
+
+/**
+ * `Forfeit: 7–0`, the winner's official runs first whichever side won, or
+ * `Double forfeit`.
+ */
+export function officialLine(result: OfficialResult): string {
+  if (result.kind === 'doubleForfeit') return 'Double forfeit'
+  const high = Math.max(result.homeScore, result.awayScore)
+  const low = Math.min(result.homeScore, result.awayScore)
+  return `Forfeit: ${high}\u2013${low}`
+}
+
+/**
+ * `FORFEIT 7–0` or `DBL FORFEIT`: an official result as a status, in
+ * capitals like every other status `gameStatusLine` writes. The official
+ * result alone, short enough that a phone's hero keeps its date on one line;
+ * the box score's forfeit line sits over the played innings.
+ */
+export function officialStatus(result: OfficialResult): string {
+  return result.kind === 'doubleForfeit'
+    ? lstrings.forfeit_double_pill
+    : officialLine(result).replace(':', '').toUpperCase()
 }
 
 /** `Wed, May 20` — a date a parent recognises, in their own time zone. */
@@ -113,6 +148,8 @@ export function scheduleDate(iso: string | null): {
  * says the game is still live.
  */
 export function gameStatusLine(game: ScoredGame): string {
+  const official = countedResult(game)
+  if (official != null) return officialStatus(official)
   if (game.isGameLive === true) return 'LIVE'
   if (game.status === 'inProgress') return 'IN PROGRESS'
   if (game.awayScore == null || game.homeScore == null) {
@@ -124,10 +161,18 @@ export function gameStatusLine(game: ScoredGame): string {
 
 /**
  * Which side won, or undefined for a tie, a game still being played, or one
- * not yet played.
+ * not yet played. A forfeit is won by the side that did not forfeit, and a
+ * double forfeit by nobody.
  */
-export function winnerOf(game: ScoredGame): 'away' | 'home' | undefined {
+export function winnerOf(
+  game: ScoredGame & { homeTeamId: string }
+): 'away' | 'home' | undefined {
   if (game.status !== 'final') return undefined
+  const official = countedResult(game)
+  if (official != null) {
+    if (official.kind !== 'forfeit') return undefined
+    return official.forfeitingTeamId === game.homeTeamId ? 'away' : 'home'
+  }
   const { awayScore, homeScore } = game
   if (awayScore == null || homeScore == null) return undefined
   if (awayScore > homeScore) return 'away'
@@ -148,6 +193,8 @@ export function resultFor(
   teamId: string
 ): { label: string; tone: 'win' | 'loss' | 'neutral' } | undefined {
   if (game.status !== 'final') return undefined
+  const official = countedResult(game)
+  if (official != null) return officialResultFor(official, game, teamId)
   const { awayScore, homeScore } = game
   if (awayScore == null || homeScore == null) return undefined
   const isHome = game.homeTeamId === teamId
@@ -157,6 +204,25 @@ export function resultFor(
   return ours > theirs
     ? { label: `W ${ours}–${theirs}`, tone: 'win' }
     : { label: `L ${ours}–${theirs}`, tone: 'loss' }
+}
+
+/**
+ * A pill for a game an official result decides: `W 7–0 · Forfeit`,
+ * `L 0–7 · Forfeit`, or `L · Double forfeit`, a loss for both.
+ */
+function officialResultFor(
+  result: OfficialResult,
+  game: { homeTeamId: string },
+  teamId: string
+): { label: string; tone: 'win' | 'loss' } {
+  if (result.kind === 'doubleForfeit')
+    return { label: 'L \u00b7 Double forfeit', tone: 'loss' }
+  const isHome = game.homeTeamId === teamId
+  const ours = isHome ? result.homeScore : result.awayScore
+  const theirs = isHome ? result.awayScore : result.homeScore
+  return officialOutcome(result, teamId) === 'w'
+    ? { label: `W ${ours}\u2013${theirs} \u00b7 Forfeit`, tone: 'win' }
+    : { label: `L ${ours}\u2013${theirs} \u00b7 Forfeit`, tone: 'loss' }
 }
 
 /** `1h 24m`, `58m`, or nothing. */

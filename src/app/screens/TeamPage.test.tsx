@@ -13,6 +13,7 @@ import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
 import { pageOf, pageOfGames } from '../../test/pageOf'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { eventually } from '../../test/testTime'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { ManagementCard } from './ManagementCard'
 import { TeamPage } from './TeamPage'
@@ -155,7 +156,17 @@ describe('restored access-aware team presentation', () => {
       })
       expect(groups).equals(2)
       expect(games).equals(2)
-      expect(document.body.textContent).not.includes('Pending approval')
+      // The badge fades to the next one before its words are gone.
+      await eventually(
+        'the badge gone',
+        async () => {
+          await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 20))
+          })
+          return document.body.textContent ?? ''
+        },
+        words => !words.includes('Pending approval')
+      )
       expect(document.body.textContent).includes(
         refused ? 'Team membership removed' : 'Canceled'
       )

@@ -6,6 +6,7 @@ import {
   PostgresDialect
 } from 'kysely'
 import { Pool, type PoolClient, type PoolConfig } from 'pg'
+
 import type { RatingDefinition } from '../../common/assessmentRubric'
 import type { AssessmentState } from '../../common/leagueAssessments'
 import type { Role } from '../../common/roles'
@@ -413,6 +414,21 @@ export interface GamesTable {
   /** Each side's division when the rules were locked: history, not references. */
   home_division_id: string | null
   away_division_id: string | null
+  /**
+   * The game's official result, a forfeit or a double forfeit, held only
+   * while it is final (169officialResults), with the team that forfeited
+   * (none for a double forfeit) and the official scores it counts for.
+   */
+  official_result: Generated<'forfeit' | 'doubleForfeit' | null>
+  forfeiting_team_id: Generated<string | null>
+  official_home_score: Generated<number | null>
+  official_away_score: Generated<number | null>
+  /**
+   * The status the game's plays give it under its result, which undoing the
+   * forfeit restores; held only beside a result. Server-internal: no API
+   * shape serves it.
+   */
+  status_before_forfeit: Generated<'scheduled' | 'inProgress' | 'final' | null>
   /** When the starting lineup was taken as the teams' defaults. */
   lineup_started_at: Timestamp | null
   /** A sha256 of both sides' lineups after the last live post. */

@@ -201,6 +201,17 @@ export async function fill(label: string, value: string): Promise<void> {
   })
 }
 
+/** Whether something that says `words` is drawn on its way out: hidden from assistive tech. */
+export function goingOut(words: string): boolean {
+  return [...document.querySelectorAll('[aria-hidden="true"]')].some(node =>
+    [node, ...node.querySelectorAll('*')].some(
+      each =>
+        (each.textContent ?? '').includes(words) ||
+        (each.getAttribute('aria-label') ?? '').includes(words)
+    )
+  )
+}
+
 export function text(): string {
   return document.body.textContent ?? ''
 }
