@@ -2,6 +2,10 @@ import { expect } from 'chai'
 
 import type { Pushed } from '../App'
 import {
+  CHAT_WORKSPACE_KEY,
+  chatSceneKey,
+  type ChatSceneKeys,
+  crossedChatScenes,
   inChatWorkspace,
   keepOpenedAs,
   presentationOf,
@@ -249,6 +253,51 @@ describe('the chat workspace scene', function () {
   it('pushes a chat over the list like any other screen when narrower', function () {
     expect(inChatWorkspace('chat', undefined, false)).equals(false)
     expect(inChatWorkspace('chat', conversation('a'), false)).equals(false)
+  })
+
+  describe('as the width crosses', function () {
+    const own = (id: string): string => `chat:conversation:${id}#0`
+    const keyOf = (keys: ChatSceneKeys, id?: string): string =>
+      id == null
+        ? chatSceneKey(keys, 'chat', undefined, 'chat:root')
+        : chatSceneKey(keys, 'chat', conversation(id), own(id))
+    const cross = (keys: ChatSceneKeys, id?: string): ChatSceneKeys =>
+      id == null
+        ? crossedChatScenes(keys, 'chat', undefined, 'chat:root')
+        : crossedChatScenes(keys, 'chat', conversation(id), own(id))
+
+    it('keeps the chat on top the scene it was, there and back', function () {
+      for (const wide of [false, true]) {
+        const first: ChatSceneKeys = { wide }
+        const key = keyOf(first, 'a')
+        const turned = cross(first, 'a')
+        expect(keyOf(turned, 'a')).equals(key)
+        expect(keyOf(cross(turned, 'a'), 'a')).equals(key)
+      }
+    })
+
+    it('draws the list and every chat as that one scene while it is wide', function () {
+      const wide = cross({ wide: false }, 'a')
+      expect(keyOf(wide)).equals(own('a'))
+      expect(keyOf(wide, 'b')).equals(own('a'))
+    })
+
+    it('gives two chats two keys once it is narrow again, whichever was picked', function () {
+      const narrow = cross(cross({ wide: false }, 'a'), 'b')
+      expect(keyOf(narrow, 'b')).equals(own('a'))
+      expect(keyOf(narrow, 'a')).not.equals(keyOf(narrow, 'b'))
+      expect(keyOf(narrow, 'c')).equals(own('c'))
+      expect(keyOf(narrow)).equals('chat:root')
+      // The one given another key keeps that through the next turn.
+      const again = cross(narrow, 'a')
+      expect(keyOf(again, 'a')).equals(keyOf(narrow, 'a'))
+    })
+
+    it('begins anew where no chat is on top', function () {
+      const wide = cross(cross({ wide: true }, 'a'))
+      expect(wide).deep.equals({ wide: true, kept: undefined })
+      expect(keyOf(wide, 'a')).equals(CHAT_WORKSPACE_KEY)
+    })
   })
 })
 
