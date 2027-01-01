@@ -78,7 +78,7 @@ import { CardSwap } from '../components/CardSwap'
 import { CheckRow } from '../components/CheckRow'
 import { ChoicePage, type ChoicePageProps } from '../components/ChoiceScene'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { EasedHolds } from '../components/EasedHolds'
+import { EasedHolds, useHoldPressable } from '../components/EasedHolds'
 import { CalendarPicker, TimePicker } from '../components/EventScheduleFields'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { MotionListCard } from '../components/MotionListCard'
@@ -336,8 +336,9 @@ function RejectButton({
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   const busy = useContext(Busy)
+  const HoldPressable = useHoldPressable()
   return (
-    <Pressable
+    <HoldPressable
       accessibilityRole="button"
       accessibilityLabel={label}
       disabled={busy}
@@ -351,7 +352,7 @@ function RejectButton({
       <ButtonIcon name="close">
         <Text style={styles.rejectGlyph}>✕</Text>
       </ButtonIcon>
-    </Pressable>
+    </HoldPressable>
   )
 }
 
@@ -845,6 +846,12 @@ function ShortfallScene({
   const theme = useTheme()
   const [count, setCount] = useState(SHORTFALLS_MORE)
   const shown = lines.slice(0, count)
+  const pages = Math.ceil(shown.length / SHORTFALLS_MORE)
+  // On the phones `Show more` goes only once the rows it brings have a height
+  // to grow to: gone before, it would leave the list shorter for a moment, and
+  // a list at its end is pulled down by as much.
+  const [laidOut, setLaidOut] = useState(0)
+  const ready = Platform.OS === 'web' || laidOut >= pages
   return (
     <PickerScene
       visible={visible}
@@ -855,27 +862,33 @@ function ShortfallScene({
       {/* The card grows a few rows at a time and draws the rest at once, which
           would stand at its foot for a frame: each `Show more` is one row. */}
       <MotionListCard>
-        {Array.from({ length: Math.ceil(shown.length / SHORTFALLS_MORE) }).map(
-          (_, page) => (
-            <View key={page}>
-              {shown
-                .slice(page * SHORTFALLS_MORE, (page + 1) * SHORTFALLS_MORE)
-                .map(({ key, text, why }, index) => (
-                  <React.Fragment key={key}>
-                    {index > 0 && <CardDivider />}
-                    <ListRow
-                      title={text}
-                      titleNumberOfLines={0}
-                      subtitle={why}
-                      subtitleNumberOfLines={0}
-                    />
-                  </React.Fragment>
-                ))}
-            </View>
-          )
-        )}
+        {Array.from({ length: pages }).map((_, page) => (
+          <View
+            key={page}
+            onLayout={() => {
+              setLaidOut(most => Math.max(most, page + 1))
+            }}
+          >
+            {shown
+              .slice(page * SHORTFALLS_MORE, (page + 1) * SHORTFALLS_MORE)
+              .map(({ key, text, why }, index) => (
+                <React.Fragment key={key}>
+                  {index > 0 && <CardDivider />}
+                  <ListRow
+                    title={text}
+                    titleNumberOfLines={0}
+                    subtitle={why}
+                    subtitleNumberOfLines={0}
+                  />
+                </React.Fragment>
+              ))}
+          </View>
+        ))}
       </MotionListCard>
-      <Reveal shown={count < lines.length} gapBefore={theme.rem(0.75)}>
+      <Reveal
+        shown={count < lines.length || !ready}
+        gapBefore={theme.rem(0.75)}
+      >
         <Button
           kind="text"
           label="Show more"
@@ -1659,16 +1672,18 @@ export function SchedulePreviewScreen({
                                     </Text>
                                   ) : (
                                     <Busy.Provider value={busy}>
-                                      <PreviewCalendar
-                                        weeks={weeks}
-                                        width={calendarWidth}
-                                        scrollX={scrollX}
-                                        turning={turning}
-                                        before={calendarBefore}
-                                        page={page}
-                                        headPin={weekHeadPin}
-                                        onReject={handleReject}
-                                      />
+                                      <EasedHolds>
+                                        <PreviewCalendar
+                                          weeks={weeks}
+                                          width={calendarWidth}
+                                          scrollX={scrollX}
+                                          turning={turning}
+                                          before={calendarBefore}
+                                          page={page}
+                                          headPin={weekHeadPin}
+                                          onReject={handleReject}
+                                        />
+                                      </EasedHolds>
                                     </Busy.Provider>
                                   )}
                                 </InPlaceFade>
@@ -2346,7 +2361,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'space-between' as const,
     gap: theme.rem(0.75),
     minHeight: theme.rem(3),
-    paddingHorizontal: theme.rem(1)
+    paddingHorizontal: theme.rem(1),
+    // Room over and under three lines or more; fewer fit the least height.
+    paddingVertical: theme.rem(0.375)
   },
   // A long value wraps beside its label.
   formValue: { flexShrink: 1 },

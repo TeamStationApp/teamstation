@@ -4,7 +4,8 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native'
 
-import { layOutEach } from '../../test/revealDom'
+import { layOutEach, onPhone } from '../../test/revealDom'
+import { fakeWindowSize } from '../../test/windowSize'
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { type KeptDialog, PickerDialog, useKeptDialog } from './PickerDialog'
 import { EXIT_MS, stateMotion } from './stateMotion'
@@ -158,6 +159,46 @@ describe('the picker dialog', function () {
       expect(heights).deep.equals(['330px'])
     } finally {
       putBack()
+    }
+  })
+
+  it('on iOS fills the window from its first frame, whichever way the phone is held', async function () {
+    const undo = [fakeWindowSize({ width: 390, height: 844 })]
+    /** The size given to what holds the dialog and its scrim, if any. */
+    const framed = async (): Promise<unknown> => {
+      const host = document.body.appendChild(document.createElement('div'))
+      root = createRoot(host)
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <PickerDialog visible onClose={() => undefined}>
+              <Text testID="picked">A calendar</Text>
+            </PickerDialog>
+          </ThemeProvider>
+        )
+      })
+      let at: Fiber | null | undefined = drawn().find(
+        one => one.type === KeyboardAvoidingView
+      )
+      for (; at != null; at = at.return) {
+        const style = at.memoizedProps?.style as
+          { height?: unknown } | undefined
+        if (style?.height != null) break
+      }
+      const style = at?.memoizedProps?.style
+      await act(async () => {
+        root!.unmount()
+      })
+      root = undefined
+      document.body.innerHTML = ''
+      return style
+    }
+    try {
+      expect(await framed()).equals(undefined)
+      undo.push(onPhone())
+      expect(await framed()).deep.equals({ width: '390px', height: '844px' })
+    } finally {
+      for (const each of undo.reverse()) each()
     }
   })
 

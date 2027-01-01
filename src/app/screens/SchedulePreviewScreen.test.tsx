@@ -39,7 +39,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { layOutEach } from '../../test/revealDom'
+import { layOutEach, onPhone } from '../../test/revealDom'
 import {
   chooseCalendarDate,
   hasLabel,
@@ -867,22 +867,75 @@ describe('a schedule preview', () => {
   it('does not reject while a publish is on its way', async () => {
     const fake = fakeClient(previewOf())
     let finish: () => void = () => undefined
+    let refuse: (why: Error) => void = () => undefined
     const publish = fake.client.publishSchedulePreview.bind(fake.client)
     fake.client.publishSchedulePreview = async (id, chosen) => {
-      await new Promise<void>(resolve => {
+      await new Promise<void>((resolve, reject) => {
         finish = resolve
+        refuse = reject
       })
       return await publish(id, chosen)
     }
+    // With Reduce Motion on, a refusal fades the whole calendar over instead.
+    const undoMotion = preferMotion(false)
     await show(fake.client)
-    await tapText('Publish this option')
+    const press = async (): Promise<void> => {
+      const button = standing('[role="button"]').find(
+        node => node.textContent === 'Publish this option'
+      )!
+      await act(async () => {
+        button.click()
+      })
+    }
     const reject = document.querySelector<HTMLElement>(
       '[aria-label^="Reject "]'
     )!
+    const clock = installFrameClock(performance.now())
+    /** How strong it is in each frame of the next 400 ms. */
+    const strengths = async (): Promise<number[]> => {
+      const seen: number[] = []
+      for (let frame = 0; frame < 25; frame++) {
+        await runFrames(clock, FRAME_MS)
+        seen.push(Number(getComputedStyle(reject).opacity))
+      }
+      return seen
+    }
+    const between = (seen: number[]): number[] =>
+      seen.filter(each => each > 0.41 && each < 0.99)
+    try {
+      await press()
+      // Held at once, and eased to faint and back, as the buttons beside it.
+      expect(reject.getAttribute('aria-disabled')).equals('true')
+      const going = await strengths()
+      expect(between(going)).lengthOf.least(3)
+      expect(going[24]).closeTo(0.4, 0.001)
+      await act(async () => {
+        refuse(new Error('A field was booked since.'))
+      })
+      const coming = await strengths()
+      expect(between(coming)).lengthOf.least(3)
+      expect(coming[24]).closeTo(1, 0.001)
+    } finally {
+      clock.restore()
+      undoMotion()
+    }
+    await press()
     expect(reject.getAttribute('aria-disabled')).equals('true')
-    finish()
+    await act(async () => {
+      finish()
+    })
     await settle(20)
     expect(text()).includes('Published schedule')
+  })
+
+  it('leaves room over and under a long value in Add game, and two lines in the least height', async () => {
+    await show(fakeClient(previewOf()).client)
+    await tapText('Add game')
+    const row = document.querySelector<HTMLElement>('[aria-label^="Home: "]')!
+    const { paddingTop, paddingBottom, minHeight } = getComputedStyle(row)
+    expect([paddingTop, paddingBottom]).deep.equals(['6px', '6px'])
+    // Two lines are 34 px high.
+    expect(Number.parseFloat(minHeight)).least(34 + 12)
   })
 
   it('says when no game matches, and shows fairness one division at a time', async () => {
@@ -2460,7 +2513,8 @@ describe('a schedule preview', () => {
       expect(button('Publish this option')).not.equals(undefined)
     })
 
-    it('has five lines of what a build stopped at its limit left out, and all of them in a scene to read', async () => {
+    /** A preview whose every one of a hundred teams is short of practices. */
+    const showHundredShort = async (): Promise<void> => {
       const clubs = Array.from({ length: 100 }, (_, index) => ({
         id: `tem_${index}`,
         name: `Club ${String(index).padStart(2, '0')}`
@@ -2484,6 +2538,10 @@ describe('a schedule preview', () => {
           both({ shortfalls }, { teams: [...previewOf().teams, ...clubs] })
         ).client
       )
+    }
+
+    it('has five lines of what a build stopped at its limit left out, and all of them in a scene to read', async () => {
+      await showHundredShort()
       const lines = (): string[] =>
         standing('[data-testid="preview-shortfall"]').map(
           node => node.textContent!
@@ -2553,6 +2611,55 @@ describe('a schedule preview', () => {
       expect(propsOf<PickerSceneProps>(PickerScene)[0].visible).equals(false)
       await tapText('Show all 100 shortfalls')
       expect(propsOf<PickerSceneProps>(PickerScene)[0].visible).equals(true)
+    })
+
+    it('on a phone, keeps Show more until the rows it brings have a height to grow to', async () => {
+      await showHundredShort()
+      const putBack = onPhone()
+      try {
+        await tapText('Show all 100 shortfalls')
+        const more = (): HTMLElement | undefined =>
+          [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+            node => node.textContent === 'Show more'
+          )
+        /** Off once it goes, drawn on its way out or not. */
+        const stays = (): boolean => {
+          const now = more()
+          return (
+            now != null &&
+            propsAbove<RevealProps>(now, Reveal)[0].shown !== false
+          )
+        }
+        await act(async () => {
+          more()!.click()
+        })
+        expect(stays()).equals(true)
+        // A second press before then changes nothing.
+        await act(async () => {
+          more()!.click()
+        })
+        expect(stays()).equals(true)
+        const last = [...document.querySelectorAll<HTMLElement>('*')].find(
+          node =>
+            node.childElementCount === 0 &&
+            node.textContent!.startsWith('Club 99')
+        )!
+        const { children } = propsAbove<React.ComponentProps<typeof Expanding>>(
+          last,
+          Expanding
+        )[0]
+        const rows = React.Children.toArray(children).find(
+          (child): child is React.ReactElement<{ onLayout: () => void }> =>
+            React.isValidElement<{ onLayout?: () => void }>(child) &&
+            child.props.onLayout != null
+        )!
+        await act(async () => {
+          rows.props.onLayout()
+        })
+        expect(stays()).equals(false)
+      } finally {
+        putBack()
+      }
     })
 
     /** Fills in Add game's teams, field, size and date. */
