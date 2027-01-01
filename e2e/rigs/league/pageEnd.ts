@@ -13,32 +13,46 @@ const swapped = (ms: number): number => {
 /** The fewest frames an eased end is seen to move in. */
 const FEWEST_STEPS = 3
 
+/** A frame's time, in ms, and the page's offset as it was drawn, in px. */
+export type PageFrame = [ms: number, offset: number]
+
+/** The offsets of `frames` that differ from the one before. */
+export const changedOffsets = (frames: PageFrame[]): number[] =>
+  frames
+    .map(([, y]) => y)
+    .filter((y, at) => at === 0 || y !== frames[at - 1][1])
+
 /**
- * The most a page may move in one frame as the end of a list that gets
- * shorter takes it along for `taken` px. The end itself goes `gone` px, and
- * only reaches the page when `taken` of them are left, so most of the ease, its
- * fastest part often among it, is past by then. From there on no frame is
- * longer than the clock counts it for. With the whole way in one frame, `taken`
- * is more than this unless it is so short that no ease would show.
+ * The most a page may move in a frame `ms` after the one before, as the end of
+ * a list that gets shorter takes it along for `taken` px. The end itself goes
+ * `gone` px, and only reaches the page when `taken` of them are left, so most
+ * of the ease, its fastest part often among it, is past by then. From there on
+ * no frame counts for longer than the clock counts it for.
  */
-export function mostTakenInAFrame(gone: number, taken: number): number {
+export function mostTakenInAFrame(
+  gone: number,
+  taken: number,
+  ms = FRAME_CAP_MS
+): number {
+  const counted = Math.min(ms, FRAME_CAP_MS)
   let from = 0
   while (gone * (1 - swapped(from + 1)) >= taken && from < SWAP_MS) from++
   let most = 0
-  for (let ms = from; ms < SWAP_MS; ms++)
-    most = Math.max(most, swapped(ms + FRAME_CAP_MS) - swapped(ms))
+  for (let at = from; at < SWAP_MS; at++)
+    most = Math.max(most, swapped(at + counted) - swapped(at))
   return Math.min(gone * most, taken)
 }
 
 /**
  * What is wrong with how a page went along with its end, from its offset in
- * each frame that changed it and the farthest it could scroll before and after.
+ * every frame and the farthest it could scroll before and after.
  */
 export function pageEndFaults(
-  offsets: number[],
+  frames: PageFrame[],
   endBefore: number,
   endAfter: number
 ): string[] {
+  const offsets = changedOffsets(frames)
   const from = offsets[0]
   const last = offsets[offsets.length - 1]
   if (from <= endAfter + 1)
@@ -48,16 +62,20 @@ export function pageEndFaults(
     faults.push(`the page ends at ${last}, not at its new end, ${endAfter}`)
   if (Math.min(...offsets) < endAfter - 1)
     faults.push(`the page goes past its new end, ${endAfter}`)
-  const steps = offsets.slice(1).map((y, at) => offsets[at] - y)
-  if (steps.some(step => step < 0)) faults.push('the page goes back')
-  if (steps.length < FEWEST_STEPS)
-    faults.push(`the page moves in ${steps.length} frames`)
-  // An offset is read in whole px.
-  const most = mostTakenInAFrame(endBefore - endAfter, from - endAfter) + 1
-  const fastest = Math.max(...steps, 0)
-  if (fastest > most)
-    faults.push(
-      `the page moves ${fastest} px in a frame, where the ease moves it ${most.toFixed(1)} at most`
-    )
+  if (offsets.some((y, at) => at > 0 && y > offsets[at - 1]))
+    faults.push('the page goes back')
+  if (offsets.length - 1 < FEWEST_STEPS)
+    faults.push(`the page moves in ${offsets.length - 1} frames`)
+  for (const [at, [ms, y]] of frames.entries()) {
+    if (at === 0) continue
+    const [before, was] = frames[at - 1]
+    const gone = endBefore - endAfter
+    // An offset is read in whole px.
+    const most = mostTakenInAFrame(gone, from - endAfter, ms - before) + 1
+    if (was - y > most)
+      faults.push(
+        `the page moves ${was - y} px in a frame of ${(ms - before).toFixed(1)} ms, where the ease moves it ${most.toFixed(1)} at most`
+      )
+  }
   return faults
 }

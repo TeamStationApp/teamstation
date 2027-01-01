@@ -193,6 +193,8 @@ describe('holdScrollAnchor', function () {
     const p = page(1600, 700, 800, 1, true)
     p.scroller.scrollTop = 1500
     p.hold()
+    // A wheel, a touch or a press that moves nothing is not one.
+    expect(p.listeners.size).eq(0)
     // At its end, the shorter page is pulled back before it can follow.
     p.resize(1500)
     p.resize(1300)

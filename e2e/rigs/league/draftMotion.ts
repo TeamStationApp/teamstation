@@ -548,22 +548,29 @@ export async function heldBoard(
   }
 }
 
+/** Fields of a board to answer with, or what makes them of the one answered. */
+type ChangedFields =
+  | Record<string, unknown>
+  | ((answered: Record<string, unknown>) => Record<string, unknown>)
+
 /**
  * Changes what the page's reads of `board` answer: `set` merges its fields
  * into every answer from the next poll on, so a warning the board draws
  * comes and goes on its own, with nothing else on the board changing. A poll
  * asks only for what changed since its board (`since`), and an unchanged one
  * is answered with no board to merge into, so each asks for the whole board.
+ * Given a function, the fields are what it makes of the board answered, so one
+ * can come in the very answer that brings another change.
  */
 export async function changeBoard(
   web: WebSession,
   board: string
 ): Promise<{
-  set: (fields: Record<string, unknown>) => void
+  set: (fields: ChangedFields) => void
   stop: () => Promise<void>
 }> {
   const cdp = await pageFor(web, REQUEST_HOLD_GAP).createCDPSession()
-  let fields: Record<string, unknown> = {}
+  let fields: ChangedFields = {}
   const answer = async (event: {
     requestId: string
     request: { url: string; method: string }
@@ -594,13 +601,15 @@ export async function changeBoard(
     const text = read.base64Encoded
       ? Buffer.from(read.body, 'base64').toString('utf8')
       : read.body
+    const answered = JSON.parse(text) as Record<string, unknown>
+    const merged = typeof fields === 'function' ? fields(answered) : fields
     await cdp.send('Fetch.fulfillRequest', {
       requestId,
       responseCode: 200,
       responseHeaders: [{ name: 'content-type', value: 'application/json' }],
-      body: Buffer.from(
-        JSON.stringify({ ...JSON.parse(text), ...fields })
-      ).toString('base64')
+      body: Buffer.from(JSON.stringify({ ...answered, ...merged })).toString(
+        'base64'
+      )
     })
   }
   cdp.on('Fetch.requestPaused', event => {

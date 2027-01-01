@@ -48,7 +48,9 @@ export interface AnchorObserver {
  * that moved the page since it was last left, as a key's or a flick's that
  * was under way before: the offset is read before each write, and one that
  * is neither where it was left nor pulled back to the page's end is the
- * user's. Returns what lets go early.
+ * user's. A wheel, touch or pointer that moves nothing then lets go of
+ * nothing: a caller that knows of a scroll about to begin lets go itself.
+ * Returns what lets go early.
  */
 export function holdScrollAnchor(
   scroller: AnchorScroller,
@@ -92,7 +94,7 @@ export function holdScrollAnchor(
     watch.observe(content)
     for (const child of Array.from(content.children)) watch.observe(child)
   }
-  const events = ['wheel', 'touchstart', 'pointerdown']
+  const events = yields ? [] : ['wheel', 'touchstart', 'pointerdown']
   let stopTimer = (): void => {}
   const release = (): void => {
     if (done) return

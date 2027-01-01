@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { useInsertionEffect } from 'react'
 import { Platform } from 'react-native'
 
 import { mount, redraw, settle, unmount } from '../../test/gameFormDom'
@@ -34,7 +34,9 @@ const holderOf = (id: string): string | undefined =>
     ? 'draft-pool-table'
     : id === 'pills'
       ? 'draft-pick-history'
-      : undefined
+      : id === 'draft-turn-block' || id === 'draft-commands'
+        ? 'draft-started-block'
+        : undefined
 
 /** Draws the page's blocks: a pool row in its table, the pills in the history. */
 function place(spans: Record<string, Span>): void {
@@ -47,7 +49,7 @@ function place(spans: Record<string, Span>): void {
     const node = document.createElement('div')
     if (id === 'pills') node.setAttribute('role', 'tablist')
     else node.setAttribute('data-testid', id)
-    const block = { node, span }
+    const block = { node, span: [...span] as Span }
     node.getBoundingClientRect = () => inWindow(block.span)
     const holder = blocks.get(holderOf(id) ?? '')?.node ?? content
     holder.append(node)
@@ -64,6 +66,18 @@ function resized(): void {
 function push(id: string, by: number): void {
   const block = blocks.get(id)!
   block.span = [block.span[0] + by, block.span[1] + by]
+  resized()
+}
+
+/** A block has closed, or opened, to `height` px; what is below it moves with it. */
+function resize(id: string, height: number): void {
+  const { span } = blocks.get(id)!
+  const [from, to] = span
+  const by = from + height - to
+  for (const [other, block] of blocks)
+    if (other !== id && block.span[0] >= to)
+      block.span = [block.span[0] + by, block.span[1] + by]
+  span[1] += by
   resized()
 }
 
@@ -97,9 +111,22 @@ const boardOf = (
   }))
 })
 
+/** Tells `target` of an event of the person's, with what it says of itself. */
+function tell(type: string, target: EventTarget, says: object = {}): void {
+  target.dispatchEvent(
+    Object.assign(new window.Event(type, { bubbles: true }), says)
+  )
+}
+
 /** Presses `key` on the page. */
-function press(key: string): void {
-  document.dispatchEvent(Object.assign(new window.Event('keydown'), { key }))
+function press(key: string, on: EventTarget = document): void {
+  tell('keydown', on, { key })
+}
+
+/** What the commit of a board changes after `BoardPlace`, which comes first. */
+function Commits({ now }: { now: (() => void) | undefined }): null {
+  useInsertionEffect(() => now?.(), [now])
+  return null
 }
 
 function Board({
@@ -162,7 +189,10 @@ describe('where a draft page stands as its board changes', function () {
   const held = (): boolean => content.style.overflowAnchor === 'none'
   /** The page's own blocks, the pool under them and the settings last. */
   const BOARD: Record<string, Span> = {
+    'draft-advisory': [20, 90],
     'draft-started-block': [100, 300],
+    'draft-turn-block': [100, 240],
+    'draft-commands': [250, 300],
     'draft-your-turn-motion': [300, 400],
     'draft-pool-table': [600, 900],
     'draft-pool-row-1': [640, 700],
@@ -174,13 +204,22 @@ describe('where a draft page stands as its board changes', function () {
   const change = async (
     offset: number,
     before = boardOf(1),
-    after = boardOf(2)
+    after = boardOf(2),
+    commits?: () => void
   ): Promise<void> => {
     place(BOARD)
     scroller.scrollTop = offset
-    await mount(<Board board={before} />)
+    await mount(
+      <Board board={before}>
+        <Commits now={undefined} />
+      </Board>
+    )
     expect(held()).eq(false)
-    await redraw(<Board board={after} />)
+    await redraw(
+      <Board board={after}>
+        <Commits now={commits} />
+      </Board>
+    )
     expect(held()).eq(true)
     // The page itself is not told: the browser would go back to what it kept.
     expect(scroller.style.overflowAnchor).eq('')
@@ -188,7 +227,7 @@ describe('where a draft page stands as its board changes', function () {
 
   for (const [what, offset] of [
     ['the commands', 280],
-    ['the your-turn card', 399]
+    ['the your-turn card', 390]
   ] as Array<[string, number]>)
     it(`keeps its offset with ${what} at the top edge`, async function () {
       await change(offset)
@@ -197,6 +236,83 @@ describe('where a draft page stands as its board changes', function () {
       await settle(HOLD_MS + 50)
       expect(held()).eq(false)
     })
+
+  for (const shows of [3, 20, 40, 60])
+    it(`moves what is below the your-turn card by the ${shows} px of it that show as it goes`, async function () {
+      const offset = 400 - shows
+      await change(offset)
+      const table = blocks.get('draft-pool-table')!.node
+      const at = (): number => table.getBoundingClientRect().top
+      const from = at()
+      const went: number[] = []
+      for (const height of [75, 50, 25, 0]) {
+        resize('draft-your-turn-motion', height)
+        went.push(Math.round((from - at()) * 1000) / 1000)
+      }
+      expect(went).deep.eq([0.25, 0.5, 0.75, 1].map(part => part * shows))
+      expect(scroller.scrollTop).closeTo(offset - (100 - shows), 0.001)
+    })
+
+  it('keeps its offset as the whole card goes, and as it comes back in sight', async function () {
+    await change(280)
+    resize('draft-your-turn-motion', 0)
+    expect(scroller.scrollTop).eq(280)
+    await redraw(<Board version={3} />)
+    resize('draft-your-turn-motion', 100)
+    expect(scroller.scrollTop).eq(280)
+  })
+
+  for (const [what, offset] of [
+    ['the turn', 200],
+    ['the commands', 280],
+    ['the card', 360],
+    ['the pool’s first row', 650],
+    ['the history’s rows', 1010]
+  ] as Array<[string, number]>)
+    it(`moves nothing on the screen for a notice past the edge: ${what} at the top edge`, async function () {
+      await change(offset)
+      resize('draft-advisory', 0)
+      expect(scroller.scrollTop).eq(offset - 70)
+      resize('draft-advisory', 110)
+      expect(scroller.scrollTop).eq(offset + 40)
+    })
+
+  it('keeps its offset at its top, where a notice opens in sight', async function () {
+    await change(10)
+    resize('draft-advisory', 110)
+    expect(scroller.scrollTop).eq(10)
+  })
+
+  it('moves nothing by what the commit itself puts past the edge', async function () {
+    await change(1010, boardOf(1, ['old']), boardOf(2, ['old', '1']), () => {
+      // Of many picks read at once, those past the tenth come at full height.
+      blocks.get('draft-settings')!.span = [1620, 2120]
+    })
+    resized()
+    expect(scroller.scrollTop).eq(1330)
+    expect(observers.map(one => one.live)).deep.eq([true])
+  })
+
+  it('passes over a pool row nobody sees, in a list that has yet to open', async function () {
+    await change(905, boardOf(1, ['1']), boardOf(2), () => {
+      const node = document.createElement('div')
+      node.setAttribute('data-testid', 'draft-pool-row-far')
+      node.getBoundingClientRect = () => inWindow([880, 2400])
+      blocks.get('draft-pool-table')!.node.append(node)
+    })
+    // The list opens over what is on the screen.
+    push('draft-settings', 1500)
+    expect(scroller.scrollTop).eq(2405)
+  })
+
+  it('passes over one whose box goes on below the list that clips it', async function () {
+    place({ ...BOARD, 'draft-pool-row-3': [905, 980] })
+    scroller.scrollTop = 890
+    await mount(<Board version={1} />)
+    await redraw(<Board version={2} />)
+    push('draft-settings', 300)
+    expect(scroller.scrollTop).eq(1190)
+  })
 
   for (const [what, offset, still] of [
     ['the pool’s table, under Sort’s row,', 400, 'draft-pool-table'],
@@ -365,15 +481,129 @@ describe('where a draft page stands as its board changes', function () {
     expect(held()).eq(false)
   })
 
-  it('gives way to a key that scrolls, before the page has moved, and to no other', async function () {
-    await change(1000)
-    press('a')
-    expect(observers.map(one => one.live)).deep.eq([true])
-    press('PageUp')
-    expect(observers.map(one => one.live)).deep.eq([false])
-    push('draft-settings', 64)
-    expect(scroller.scrollTop).eq(1000)
+  /** Whether the page still keeps a row in place once `act` has been told. */
+  const keepsAfter = async (
+    act: (row: HTMLElement) => void
+  ): Promise<boolean> => {
+    await change(700)
+    act(blocks.get('draft-pool-row-2')!.node)
+    push('draft-pool-row-2', -40)
+    const kept = scroller.scrollTop === 660
+    expect(observers.map(one => one.live)).deep.eq([kept])
+    await unmount()
+    observers = []
+    return kept
+  }
+  const field = (row: HTMLElement): HTMLElement => {
+    const input = document.createElement('input')
+    row.append(input)
+    return input
+  }
+  const touch = (x: number, y: number): object => ({
+    touches: [{ clientX: x, clientY: y }]
   })
+
+  for (const [what, act] of [
+    [
+      'a press',
+      row => {
+        tell('pointerdown', row)
+      }
+    ],
+    [
+      'a tap',
+      row => {
+        tell('touchstart', row, touch(40, 300))
+      }
+    ],
+    [
+      'a finger across the table',
+      row => {
+        tell('touchstart', row, touch(40, 300))
+        tell('touchmove', row, touch(10, 302))
+      }
+    ],
+    [
+      'a wheel across the table',
+      row => {
+        tell('wheel', row, { deltaX: 30, deltaY: 0 })
+      }
+    ],
+    [
+      'a letter',
+      () => {
+        press('a')
+      }
+    ],
+    ...[' ', 'ArrowDown', 'ArrowUp', 'Home', 'End'].map(
+      (key): [string, (row: HTMLElement) => void] => [
+        `“${key}” typed in a field`,
+        row => {
+          press(key, field(row))
+        }
+      ]
+    ),
+    [
+      'a space that presses a button',
+      row => {
+        row.setAttribute('role', 'button')
+        press(' ', row)
+      }
+    ]
+  ] as Array<[string, (row: HTMLElement) => void]>)
+    it(`goes on through what scrolls nothing: ${what}`, async function () {
+      expect(await keepsAfter(act)).eq(true)
+    })
+
+  for (const [what, act] of [
+    [
+      'a key',
+      () => {
+        press('PageUp')
+      }
+    ],
+    [
+      'a space',
+      row => {
+        press(' ', row)
+      }
+    ],
+    [
+      'Page Down in a field',
+      row => {
+        press('PageDown', field(row))
+      }
+    ],
+    [
+      'a wheel',
+      row => {
+        tell('wheel', row, { deltaX: 0, deltaY: 30 })
+      }
+    ],
+    [
+      'a finger up the page',
+      row => {
+        tell('touchstart', row, touch(40, 300))
+        tell('touchmove', row, touch(38, 280))
+      }
+    ],
+    [
+      'a finger on it since before the change',
+      row => {
+        tell('touchmove', row, touch(40, 300))
+        tell('touchmove', row, touch(40, 290))
+      }
+    ],
+    [
+      'the page’s scrollbar',
+      () => {
+        tell('pointerdown', scroller)
+      }
+    ]
+  ] as Array<[string, (row: HTMLElement) => void]>)
+    it(`gives way to what scrolls, before the page has moved: ${what}`, async function () {
+      expect(await keepsAfter(act)).eq(false)
+    })
 
   it('starts anew for a change made while it holds, and lets go with the page', async function () {
     await change(1000)

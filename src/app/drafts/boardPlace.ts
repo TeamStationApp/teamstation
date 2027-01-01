@@ -1,4 +1,4 @@
-import { useEffect, useInsertionEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useInsertionEffect, useRef } from 'react'
 import { Platform } from 'react-native'
 
 import type { DraftBoard } from '../../common/leagueDrafts'
@@ -50,11 +50,11 @@ export const holdAnchor = (
     }
   )
 
-/** What a pick changes above the pool: the turn with the commands, the card. */
-const ABOVE = [
-  '[data-testid="draft-started-block"]',
-  '[data-testid="draft-your-turn-motion"]'
-]
+/** What stands over the pool, whose parts come and go or change their height. */
+const STARTED = '[data-testid="draft-started-block"]'
+const TURN = '[data-testid="draft-turn-block"]'
+const COMMANDS = '[data-testid="draft-commands"]'
+const CARD = '[data-testid="draft-your-turn-motion"]'
 const ROW = '[data-testid^="draft-pool-row-"]'
 const TABLE = '[data-testid="draft-pool-table"]'
 const rowPlayer = (row: Element): string =>
@@ -65,7 +65,7 @@ const PILLS = HISTORY + ' [role="tablist"]'
 /** What stands under everything a pick changes. */
 const SETTINGS = '[data-testid="draft-settings"]'
 
-/** The keys that scroll a page, which tells of no wheel, touch or pointer. */
+/** The keys that scroll a page. */
 const SCROLL_KEYS = new Set([
   ' ',
   'ArrowDown',
@@ -75,6 +75,57 @@ const SCROLL_KEYS = new Set([
   'PageDown',
   'PageUp'
 ])
+const TYPED_IN = 'input, textarea, select, [contenteditable="true"]'
+const PRESSED = 'button, [role="button"], [role="tab"]'
+
+/** Whether `key`, pressed with `on` focused, scrolls the page. */
+function keyScrolls(key: string, on: EventTarget | null): boolean {
+  if (!SCROLL_KEYS.has(key)) return false
+  if (!(on instanceof Element)) return true
+  if (on.closest(TYPED_IN) != null) return key.startsWith('Page')
+  return key !== ' ' || on.closest(PRESSED) == null
+}
+
+/**
+ * Calls `onScroll` as the person starts to scroll the page, which a smooth
+ * scroll tells of only later: a write of the offset would end it. A press, a
+ * tap, a key typed in a field or a move across a wide table scrolls nothing.
+ */
+function watchScrolls(page: HTMLElement, onScroll: () => void): () => void {
+  let from: Touch | undefined
+  const handleKey = ({ key, target }: KeyboardEvent): void => {
+    if (keyScrolls(key, target)) onScroll()
+  }
+  const handleWheel = ({ deltaY }: WheelEvent): void => {
+    if (deltaY !== 0) onScroll()
+  }
+  const handleTouch = ({ type, touches }: TouchEvent): void => {
+    const touch = touches[0]
+    if (type === 'touchstart' || from === undefined) from = touch
+    else if (
+      Math.abs(touch.clientY - from.clientY) >
+      Math.abs(touch.clientX - from.clientX)
+    )
+      onScroll()
+  }
+  // Its scrollbar is no part of what it holds.
+  const handlePointer = ({ target }: PointerEvent): void => {
+    if (target === page) onScroll()
+  }
+  const quiet = { capture: true, passive: true }
+  document.addEventListener('keydown', handleKey, quiet)
+  page.addEventListener('wheel', handleWheel, quiet)
+  page.addEventListener('touchstart', handleTouch, quiet)
+  page.addEventListener('touchmove', handleTouch, quiet)
+  page.addEventListener('pointerdown', handlePointer, quiet)
+  return () => {
+    document.removeEventListener('keydown', handleKey, quiet)
+    page.removeEventListener('wheel', handleWheel, quiet)
+    page.removeEventListener('touchstart', handleTouch, quiet)
+    page.removeEventListener('touchmove', handleTouch, quiet)
+    page.removeEventListener('pointerdown', handlePointer, quiet)
+  }
+}
 
 /** As long as the blocks a change eases may take on a slow page. */
 const HOLD_MS = ENTER_MS + STALL_MS
@@ -94,21 +145,98 @@ function outOf(board: PlacedBoard): Map<string, boolean> {
 }
 
 /**
+ * The point of `block` that stands at the page's top edge, `edge`, as a share
+ * of its height; its top, if that is under the edge. Kept still, all that
+ * changes above the block is made up for, and of a change of the block's own
+ * height the part past the edge: what is below moves by what is seen of it.
+ */
+function pointAt(block: Element, edge: number): AnchorElement {
+  const { top, height } = block.getBoundingClientRect()
+  const share = top < edge ? (edge - top) / height : 0
+  return {
+    get isConnected() {
+      return block.isConnected
+    },
+    getBoundingClientRect: () => {
+      const now = block.getBoundingClientRect()
+      return { top: now.top + share * now.height }
+    }
+  }
+}
+
+/** What of a scrolled page to keep still as a change of its board eases. */
+function whatStays(
+  page: HTMLElement,
+  content: Element,
+  /** Whose rows come or go. */
+  moving: ReadonlySet<string>,
+  /** Whether the history is there before the change and after it. */
+  historyStays: boolean
+): AnchorElement | undefined {
+  const edge = page.getBoundingClientRect().top
+  // A part of a pixel, as a page scrolled by a whole one may leave, is not seen.
+  const shows = (block: Element): boolean =>
+    block.getBoundingClientRect().bottom > edge + 1
+  const find = (css: string): Element | undefined =>
+    page.querySelector(css) ?? undefined
+  const children = [...content.children]
+  // The draft's name and the notices, which come before the started block.
+  const over = children.slice(
+    0,
+    Math.max(
+      children.findIndex(child => child.matches(STARTED)),
+      0
+    )
+  )
+  const above = [...over, ...[TURN, COMMANDS, CARD].map(find)].find(
+    block => block != null && shows(block)
+  )
+  if (above != null) return pointAt(above, edge)
+  const table = find(TABLE)
+  const tableShows = table != null && shows(table)
+  if (tableShows) {
+    const top = table.querySelector(ROW)?.getBoundingClientRect().top ?? edge
+    if (top >= edge) return table
+    // A list that opens or shuts clips its rows, whose boxes go on below it.
+    const { bottom } = table.getBoundingClientRect()
+    const row = [...table.querySelectorAll(ROW)].find(
+      one =>
+        shows(one) &&
+        one.getBoundingClientRect().top < bottom &&
+        !moving.has(rowPlayer(one))
+    )
+    if (row != null) return row
+  }
+  const pills = find(PILLS)
+  if (historyStays && pills != null && shows(pills)) return find(HISTORY)
+  return find(SETTINGS) ?? (tableShows ? table : undefined)
+}
+
+/**
  * On the web, has the board alone decide where a scrolled page stands while a
  * change of a started one (another `version`) eases its blocks. The browser
  * would keep the first thing on the screen still, and take another as the
  * blocks at the top edge close, or none for a frame or more: half-way
  * through, the rows below would stop and go back.
  *
- * So while a block above the pool is on the screen the page keeps its offset,
- * and the rows go straight to their places. With all of them past the top
- * edge, it keeps in place the first thing on the screen that is there both
- * before the change and after it, and neither opens nor closes with it: the
- * pool's table, whatever Sort's row over it does; scrolled into its rows, the
- * first of them whose player does not come or go; then the history's heading
- * and pills, which are its top, so that a new pick's row opens under them. With
- * those past the edge too it is what stands under the picks: the history's
- * older rows move with it, as only its first row comes or goes.
+ * The rule: what changes past the top edge moves nothing on the screen, and
+ * what changes on it moves what is below by the part that was seen. So one
+ * thing keeps its place, the first on the screen as the change comes:
+ * - over the pool, the block at the edge, by the point of it that stands there
+ *   (`pointAt`): a card that closes with a strip of it left takes the rows up
+ *   by that strip;
+ * - the pool's table, whatever Sort's row over it does;
+ * - scrolled into its rows, the first of them whose player does not come or
+ *   go: the gap closes from above;
+ * - the history's heading and pills, which are its top, so that a new pick's
+ *   row opens under them;
+ * - with those past the edge too, or the history coming or going, what stands
+ *   under the picks: the older rows move with it, as only the first row comes
+ *   or goes.
+ *
+ * It is chosen and measured before the change is on the page. After, a list
+ * about to open already has its rows there, unseen and at their full height,
+ * and of many picks at once most have taken their room.
  *
  * A scroll of the person's own ends that, and the rest of the change eases by
  * itself. The browser is told on the page's content, not on the page: that
@@ -133,12 +261,7 @@ export function BoardPlace({
   const out = useRef<Map<string, boolean>>(undefined)
   /** Whose rows come or go in this change, or still do from one before it. */
   const moving = useRef(new Set<string>())
-  /** Whether the history is there before the change and after it. */
-  const historyStays = useRef(false)
   const release = useRef<(() => void) | undefined>(undefined)
-  /** Ends the last following of a thing kept still; once ended, does nothing. */
-  const letGo = useRef<(() => void) | undefined>(undefined)
-  const changed = useRef(false)
   // As the change is being made, before the blocks after it are.
   useInsertionEffect(() => {
     const before = was.current
@@ -148,61 +271,35 @@ export function BoardPlace({
     out.current = outNow
     if (before === undefined || version === undefined || before === version)
       return
-    const content = pageScroller(page)?.firstElementChild
-    if (content == null) return
+    const scroller = pageScroller(page)
+    const content = scroller?.firstElementChild
+    if (scroller == null || content == null) return
     if (release.current == null) moving.current.clear()
     for (const id of new Set([...outBefore.keys(), ...outNow.keys()]))
       if (outBefore.get(id) !== outNow.get(id)) moving.current.add(id)
-    historyStays.current = [outBefore, outNow].every(one =>
+    release.current?.()
+    // Before anything here lays the page out.
+    const goOn = holdScrollAnchoring(content as HTMLElement)
+    const historyStays = [outBefore, outNow].every(one =>
       [...one.values()].includes(true)
     )
-    release.current?.()
-    const goOn = holdScrollAnchoring(content as HTMLElement)
-    const handleKey = ({ key }: KeyboardEvent): void => {
-      if (SCROLL_KEYS.has(key)) letGo.current?.()
-    }
-    document.addEventListener('keydown', handleKey, { capture: true })
+    const still = whatStays(scroller, content, moving.current, historyStays)
+    const letGo =
+      still == null
+        ? undefined
+        : holdAnchor(scroller, still, { ms: HOLD_MS, yields: true })
+    const unwatch = watchScrolls(scroller, () => letGo?.())
     const timer = setTimeout(() => {
       release.current?.()
     }, HOLD_MS)
     release.current = () => {
       release.current = undefined
       clearTimeout(timer)
-      document.removeEventListener('keydown', handleKey, { capture: true })
-      letGo.current?.()
+      unwatch()
+      letGo?.()
       goOn()
     }
-    changed.current = true
-  }, [version])
-  useLayoutEffect(() => {
-    const scroller = pageScroller(page)
-    if (!changed.current || scroller == null) return
-    changed.current = false
-    const edge = scroller.getBoundingClientRect().top
-    const shown = (
-      css: string,
-      counts = (_block: Element): boolean => true
-    ): Element | undefined =>
-      [...scroller.querySelectorAll(css)].find(
-        block => block.getBoundingClientRect().bottom > edge && counts(block)
-      )
-    if (ABOVE.some(css => shown(css) != null)) return
-    const still = ((): Element | null | undefined => {
-      const table = shown(TABLE)
-      const top = table?.querySelector(ROW)?.getBoundingClientRect().top ?? edge
-      if (table != null && top >= edge) return table
-      // One that goes is about to be drawn anew as it closes, and one that
-      // comes has yet to open: neither says where the rest is to stay.
-      const row = shown(ROW, one => !moving.current.has(rowPlayer(one)))
-      if (row != null) return row
-      if (historyStays.current && shown(PILLS) != null)
-        return scroller.querySelector(HISTORY)
-      return scroller.querySelector(SETTINGS) ?? table
-    })()
-    if (still != null)
-      letGo.current = holdAnchor(scroller, still, { ms: HOLD_MS, yields: true })
     // Only a new board moves it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version])
   useEffect(
     () => () => {
