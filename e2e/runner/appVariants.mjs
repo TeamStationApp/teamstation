@@ -32,7 +32,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
+import { FULL_COMMIT } from './buildRefs.mjs'
 import {
+  branchFor,
   BUILD_POLL_MS,
   BUILD_PROJECT,
   BUILD_WAIT_MS,
@@ -67,7 +69,6 @@ export const VARIANT_RUNS_FILE = 'variant-runs.json'
 /** The branch whose build runs release (TeamStation's Masonfile.ts): no variant run is requested on it. */
 export const MASTER = 'master'
 
-const FULL_COMMIT = /^[0-9a-f]{40}$/i
 // buildRuns.mjs's BUILD_WORKFLOW and BUILD_SEAT, spelled here: the table is made as this module loads, and apps.mjs, buildRuns.mjs and this module import one another.
 const BUILD = 'build'
 const PRODUCTION = 'production'
@@ -138,13 +139,16 @@ export function baselineCommit(checkout, name) {
 
 /**
  * The Mason run `kind` needs: `{ kind, appId, platform, workflow, params,
- * commit, branch }`. `commit` and `branch` are the run's own (the stack's
- * commit, the branch a run is requested on), a baseline's its pin and
- * develop; `stackHost` is the run's stack's host, which a per-stack kind's
+ * commit, branches }`. `commit` and `branches` are the run's own (the commit
+ * its app is built at, and the branches a run may be requested on: buildRefs.mjs
+ * resolveAppBuild), a baseline's its pin and develop; `stackHost` is the run's stack's host, which a per-stack kind's
  * seat is. Blocked for a kind the table lacks, a per-stack kind with no
  * stack, and a baseline the checkout does not pin.
  */
-export function variantRequest(kind, { commit, branch, stackHost, checkout }) {
+export function variantRequest(
+  kind,
+  { commit, branches, stackHost, checkout }
+) {
   const entry = APP_VARIANTS[kind]
   if (entry == null)
     throw new Blocked(
@@ -160,13 +164,13 @@ export function variantRequest(kind, { commit, branch, stackHost, checkout }) {
   }
   const at =
     entry.baseline == null
-      ? { commit, branch }
+      ? { commit, branches }
       : {
           commit: baselineCommit(checkout, entry.baseline),
-          branch: BASELINE_BRANCH
+          branches: [BASELINE_BRANCH]
         }
   // Master's production build run goes on to the Masonfile's release stages (TestFlight, Google Play): a variant is never built there.
-  if (at.branch === MASTER)
+  if (at.branches.includes(MASTER))
     throw new Blocked(
       `${kind} is built by a Mason run of its own, and the run's branch is master, whose build runs release to TestFlight and Google Play; a variant run is never requested on master: name another branch with --build-ref <branch>`
     )
@@ -278,11 +282,22 @@ function remember(stateDir, key, id) {
   writeFileSync(file, `${JSON.stringify(held, null, 2)}\n`)
 }
 
-/** Requests the variant's run: `POST /api/v2/runs { project, branch, workflow, params, commit }`, never sent twice. */
-async function requestRun(base, request, { key, keySource, fetchFn, say }) {
+/** Requests the variant's run: `POST /api/v2/runs { project, branch, workflow, params, commit }`, never sent twice, on the branch branchFor chooses. */
+async function requestRun(
+  base,
+  request,
+  { key, keySource, fetchFn, sleep, say }
+) {
   const body = {
     project: BUILD_PROJECT,
-    branch: request.branch,
+    branch: await branchFor(base, {
+      key,
+      fetchFn,
+      sleep,
+      say,
+      workflow: request.workflow,
+      branches: request.branches
+    }),
     workflow: request.workflow,
     params: request.params,
     commit: request.commit
@@ -340,7 +355,8 @@ async function requestRun(base, request, { key, keySource, fetchFn, say }) {
  * platform's stages. `fresh` requests one whatever is remembered. A run that
  * ends other than succeeded or unstable with no such build, or whose
  * platform's stage failed, is Blocked by its reason (gapOf); one still
- * without the build past `waitMs` is a harness fault. A request on master,
+ * queued, or without the build, past `waitMs` is a harness fault
+ * (followForBuild). A request on master,
  * or with no branch, is Blocked: nothing is sent.
  */
 export async function variantRun(
@@ -361,17 +377,12 @@ export async function variantRun(
   }
 ) {
   const base = String(origin).replace(/\/+$/, '')
-  if (
-    request.branch == null ||
-    request.branch === '' ||
-    FULL_COMMIT.test(request.branch)
-  ) {
+  if (request.branches.length === 0)
     throw new Blocked(
-      `${request.kind} is built by a Mason run requested on a branch, and the checkout is at a commit with no branch; name its branch with --build-ref <branch>`
+      `${request.kind} is built by a Mason run requested on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; name one with --build-ref <branch>`
     )
-  }
   // Master's build runs release (variantRequest's rule), and a request made by hand (run.mjs's fresh second build) meets it here too.
-  if (request.branch === MASTER)
+  if (request.branches.includes(MASTER))
     throw new Blocked(
       `${request.kind} is built by a Mason run of its own, and the run's branch is master, whose build runs release to TestFlight and Google Play; no run is requested on master here: name another branch with --build-ref <branch>`
     )
@@ -395,6 +406,7 @@ export async function variantRun(
       key,
       keySource,
       fetchFn,
+      sleep,
       say
     })
     remember(stateDir, runKey, run.id)
@@ -545,8 +557,10 @@ async function listedOf(
  * published without it. The run's other stages are never waited for. A stage
  * of the platform that failed while the run goes on is Blocked at once naming
  * it; a run that ended other than succeeded or unstable with no such build,
- * Blocked by its reason; still without the build past `waitMs`, a harness
- * fault naming the run, which is left running. `blocked(reason, { platform,
+ * Blocked by its reason. Mason runs one run of a workflow per branch at a
+ * time, so a run may wait behind another: one still queued past `waitMs`, or
+ * without the build `waitMs` after it was first seen past queued, is a harness
+ * fault naming the run, which is left as it is. `blocked(reason, { platform,
  * mason, cancelled })` makes the Blocked: gapOf for a variant's run (signing
  * only from what Mason wrote of the platform, never for a cancelled run or
  * stage), a plain Blocked for an ordinary build's (buildRuns.mjs obtainBuild).
@@ -558,7 +572,8 @@ export async function followForBuild(
   { key, fetchFn, sleep, say, clock, pollMs, waitMs, blocked = gapOf }
 ) {
   const asked = { key, fetchFn, sleep, say }
-  const started = clock()
+  // Since when the run has been queued, as far as this follower knows, or has been seen past it.
+  let since = clock()
   let status = run.status
   for (;;) {
     const { rows, build } = await listedOf(base, run, wanted, asked)
@@ -593,16 +608,21 @@ export async function followForBuild(
           cancelled: stage.status === 'cancelled'
         }
       )
-    if (clock() - started >= waitMs)
+    if (clock() - since >= waitMs)
       throw new HarnessFault(
-        `${runName(run)} was still ${run.status} after ${Math.round(waitMs / 60_000)} minutes with no ${wanted.platform} build of ${wanted.appId}; it is left running`
+        run.status === 'queued'
+          ? `${runName(run)} never started: it was still queued after ${Math.round(waitMs / 60_000)} minutes, and another run of its branch may hold it; it is left queued`
+          : `${runName(run)} was still ${run.status} after ${Math.round(waitMs / 60_000)} minutes with no ${wanted.platform} build of ${wanted.appId}; it is left running`
       )
     await sleep(pollMs)
     run = await read(`${base}/api/v2/runs/${encodeURIComponent(run.id)}`, {
       ...asked,
       what: `${runName(run)}`
     })
-    if (run.status !== status) say(`${runName(run)}: ${(status = run.status)}`)
+    if (run.status !== status) {
+      if (status === 'queued') since = clock()
+      say(`${runName(run)}: ${(status = run.status)}`)
+    }
   }
 }
 

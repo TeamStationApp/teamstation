@@ -462,6 +462,7 @@ describe('the runner', () => {
 
   describe("the build at the stack's commit", () => {
     const STACK_COMMIT = 'beef000123456789beef000123456789beef0001'
+    const OTHER_COMMIT = 'd00d000123456789d00d000123456789d00d0001'
     /** A sweep's stack handle at `commit`. */
     const handleAt = commit => {
       const file = join(dir, 'pool-04.json')
@@ -502,13 +503,13 @@ describe('the runner', () => {
       const log = readFileSync(join(dir, 'run', 'run.log'), 'utf8')
       assert.ok(
         log.includes(
-          'builds: the stack at beef000, the checkout at c0ffee0, looked up on paul/newFeature'
+          'builds: the server at beef000, the app at beef000, the checkout at c0ffee0, looked up on paul/newFeature'
         ),
         log
       )
       assert.ok(
         log.includes(
-          'Mason build 43 of app.teamstation.develop (ios, paul/newFeature): 1.2 (7) at beef000, the stack at beef000'
+          'Mason build 43 of app.teamstation.develop (ios, paul/newFeature): 1.2 (7) at beef000, the run needs beef000'
         ),
         log
       )
@@ -559,7 +560,7 @@ describe('the runner', () => {
       )
       const log = readFileSync(join(dir, 'run', 'run.log'), 'utf8')
       for (const line of [
-        'the Mason build of app.teamstation.develop (ios, paul/newFeature) is at c0ffee0, the stack at beef000: a build is requested',
+        'the Mason build of app.teamstation.develop (ios, paul/newFeature) is at c0ffee0, the run needs beef000: a build is requested',
         'requested Mason run #401 (run-1) of teamstation on paul/newFeature at beef000 (seat production) with MASON_BUILD_API_KEY',
         'Mason run #401 (run-1) of teamstation on paul/newFeature at beef000: succeeded',
         'Mason build 44 of app.teamstation.develop (ios) from Mason run #401 (run-1) of teamstation on paul/newFeature at beef000: 1.2 (7)'
@@ -702,6 +703,139 @@ describe('the runner', () => {
       )
     })
 
+    /** `deps` with git answering `heads` (origin's, name to tip), the tracking branches `holding` the commit asked for, and, when `detached`, no branch. */
+    const withGit = (deps, { heads, holding = heads, detached = false }) => {
+      const exec = deps.exec
+      const answer = lines => ({
+        code: 0,
+        stdout: lines.map(line => `${line}\n`).join(''),
+        stderr: ''
+      })
+      deps.exec = async (file, args) => {
+        const ran = await exec(file, args)
+        if (detached && args.includes('--abbrev-ref')) return answer(['HEAD'])
+        if (args.includes('ls-remote'))
+          return answer(
+            Object.entries(heads).map(
+              ([name, tip]) => `${tip}\trefs/heads/${name}`
+            )
+          )
+        if (args.includes('for-each-ref'))
+          return answer(
+            Object.entries(holding).map(
+              ([name, tip]) => `refs/remotes/origin/${name}\t${tip}\t`
+            )
+          )
+        return ran
+      }
+      return deps
+    }
+    const PUBLISHES = [
+      {
+        ...IOS_BUILD,
+        id: 48,
+        commit: undefined,
+        download: '/api/v2/builds/48/download'
+      }
+    ]
+
+    it("requests the server's commit under its branch's name, in full and once, for a shortened --build-ref and for a detached checkout", async () => {
+      const heads = { 'paul/newFeature': STACK_COMMIT, 'paul/b': OTHER_COMMIT }
+      for (const [n, { detached, buildRef }] of [
+        { detached: false, buildRef: STACK_COMMIT.slice(0, 10) },
+        { detached: true, buildRef: undefined }
+      ].entries()) {
+        const mason = fakeMason([], { runs: { publishes: PUBLISHES } })
+        const deps = withGit(depsOf({ needs: stackNeeds(), mason }), {
+          heads,
+          holding: { 'paul/newFeature': STACK_COMMIT },
+          detached
+        })
+        const { code } = await runOne(
+          options({
+            stackHandle: handleAt(STACK_COMMIT),
+            runDir: join(dir, `named-${n}`),
+            buildRef
+          }),
+          deps
+        )
+        assert.equal(code, 0, said.join('\n'))
+        assert.deepEqual(
+          mason.calls
+            .filter(call => call.method === 'POST')
+            .map(call => [call.body.branch, call.body.commit]),
+          [['paul/newFeature', STACK_COMMIT]]
+        )
+        const git = command =>
+          deps.execCalls.filter(call => call.includes(command)).length
+        assert.deepEqual([git('ls-remote'), git('for-each-ref')], [1, 1])
+      }
+    })
+
+    it('blocks a shortened --build-ref that names nothing before it asks Mason for a build, leases or makes a stack', async () => {
+      const mason = fakeMason([])
+      const deps = withGit(depsOf({ needs: stackNeeds(), mason }), {
+        heads: {}
+      })
+      const { code, result } = await runOne(
+        options({
+          stackHandle: handleAt(STACK_COMMIT),
+          buildRef: 'feed000123'
+        }),
+        deps
+      )
+      assert.equal(code, 2)
+      assert.match(
+        result.reason,
+        /^--build-ref feed000123 names no branch on origin/
+      )
+      assert.deepEqual(mason.calls, [])
+      assert.ok(!deps.maestro.calls.some(call => call[0] === 'lease'))
+    })
+
+    it("requests a bench kind's run on develop too, when the checkout's own branch has one under way", async () => {
+      const mason = fakeMason([], {
+        runs: {
+          publishes: PUBLISHES,
+          underWay: [
+            {
+              id: 'run-9',
+              number: 9,
+              workflow: 'build',
+              branch: 'paul/newFeature',
+              status: 'running',
+              commit_sha: OTHER_COMMIT,
+              params: {}
+            }
+          ]
+        }
+      })
+      const deps = withGit(
+        depsOf({
+          needs: needsOf({
+            stack: 'isolated',
+            apps: ['teamstation-bench-ios']
+          }),
+          mason
+        }),
+        { heads: { 'paul/newFeature': STACK_COMMIT, develop: STACK_COMMIT } }
+      )
+      const { code } = await runOne(
+        options({
+          stackHandle: handleAt(STACK_COMMIT),
+          buildRef: STACK_COMMIT.slice(0, 10)
+        }),
+        deps
+      )
+      assert.equal(code, 0, said.join('\n'))
+      assert.deepEqual(
+        mason.calls
+          .filter(call => call.method === 'POST')
+          .map(call => [call.body.branch, call.body.commit, call.body.params]),
+        [['develop', STACK_COMMIT, { chatBench: 'true' }]]
+      )
+    })
+
     it('blocks naming --build-ref, leasing nothing and requesting nothing, when a missing build has no branch to be requested on', async () => {
       const mason = fakeMason([], {
         runs: { publishes: [{ ...IOS_BUILD, id: 47, commit: undefined }] }
@@ -719,7 +853,7 @@ describe('the runner', () => {
       assert.equal(code, 2, said.join('\n'))
       assert.match(
         result.reason,
-        /a build run is requested only on a branch: the checkout is at a commit with no branch; name its branch with --build-ref <branch>$/
+        /a build run is requested only on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; name one with --build-ref <branch>$/
       )
       assert.equal(mason.calls.filter(call => call.method === 'POST').length, 0)
       assert.ok(

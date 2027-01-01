@@ -1,16 +1,16 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
+import { RELEASE_BRANCH } from './buildRefs.mjs'
 import {
+  branchFor,
   BUILD_SEAT,
   BUILD_WORKFLOW,
-  buildBranchOf,
   buildSlot,
   buildsOf,
   endReason,
   obtainBuild,
   obtainOnce,
-  RELEASE_BRANCH,
   TRIGGER_GAP,
   TV_WORKFLOW,
   workflowFor
@@ -44,7 +44,11 @@ const lookupOf = (mason, said = [], extra = {}) => ({
   sleep: async () => {},
   ...extra
 })
-const follow = { branch: 'paul/x', keySource: 'MASON_BUILD_API_KEY', pollMs: 0 }
+const follow = {
+  branches: ['paul/x'],
+  keySource: 'MASON_BUILD_API_KEY',
+  pollMs: 0
+}
 const posts = mason => mason.calls.filter(call => call.method === 'POST')
 
 describe('obtainBuild', () => {
@@ -186,25 +190,26 @@ describe('obtainBuild', () => {
     )
   })
 
-  it('never requests a run without a branch: a ref that is a commit, or none, is Blocked naming --build-ref', async () => {
-    for (const branch of [AT, undefined, 'HEAD']) {
-      const mason = fakeMason([], { runs: { publishes: PUBLISHED } })
-      await assert.rejects(
-        obtainBuild(lookupOf(mason, [], { refs: [AT] }), { ...follow, branch }),
-        error =>
-          error.name === 'Blocked' &&
-          /requested only on a branch/.test(error.message) &&
-          error.message.includes('--build-ref <branch>')
-      )
-      assert.deepEqual(posts(mason), [], String(branch))
-    }
+  it('never requests a run without a branch: a commit no branch holds is Blocked naming --build-ref', async () => {
+    const mason = fakeMason([], { runs: { publishes: PUBLISHED } })
+    await assert.rejects(
+      obtainBuild(lookupOf(mason, [], { refs: [AT] }), {
+        ...follow,
+        branches: []
+      }),
+      error =>
+        error.name === 'Blocked' &&
+        /requested only on a branch/.test(error.message) &&
+        error.message.includes('--build-ref <branch>')
+    )
+    assert.deepEqual(posts(mason), [])
     // A build Mason has at the commit is still found on a commit ref: only a request needs the branch.
     const found = fakeMason([BUILD], { runs: {} })
     assert.equal(
       (
         await obtainBuild(lookupOf(found, [], { refs: [AT] }), {
           ...follow,
-          branch: AT
+          branches: []
         })
       ).id,
       41
@@ -224,7 +229,7 @@ describe('obtainBuild', () => {
       await assert.rejects(
         obtainBuild(
           lookupOf(mason, [], { appId, platform, refs: ['master'] }),
-          { ...follow, branch: 'master', requested }
+          { ...follow, branches: ['master'], requested }
         ),
         error =>
           error.name === 'Blocked' &&
@@ -256,7 +261,7 @@ describe('obtainBuild', () => {
             platform: 'tvos',
             refs: ['master']
           }),
-          { ...follow, branch: 'master' }
+          { ...follow, branches: ['master'] }
         )
       ).id,
       52
@@ -432,7 +437,7 @@ describe('obtainBuild', () => {
       {
         name: 'HarnessFault',
         message:
-          'Mason run #401 (run-1) of teamstation on paul/x at beef000 was still queued after 0 minutes with no ios build of app.x; it is left running'
+          'Mason run #401 (run-1) of teamstation on paul/x at beef000 never started: it was still queued after 0 minutes, and another run of its branch may hold it; it is left queued'
       }
     )
     await assert.rejects(
@@ -718,13 +723,233 @@ describe('obtainBuild', () => {
   })
 })
 
-describe('the builds a run or a sweep obtains once', () => {
-  it('takes the branch from the first ref that names one, never a commit or HEAD', () => {
-    assert.equal(buildBranchOf(AT, 'paul/x'), 'paul/x')
-    assert.equal(buildBranchOf('release/1', 'paul/x'), 'release/1')
-    assert.equal(buildBranchOf(undefined, '', 'HEAD', AT), undefined)
+describe('the build of an app named by its commit', () => {
+  const ON = { ...follow, branches: ['paul/x', 'develop'] }
+  const named = (mason, said, extra) =>
+    lookupOf(mason, said, { refs: [AT, 'paul/x', 'develop'], ...extra })
+  const runOf = (id, branch, extra = {}) => ({
+    id,
+    number: Number(id.slice(4)),
+    workflow: 'build',
+    branch,
+    status: 'running',
+    commit_sha: OTHER,
+    params: { seat: 'production' },
+    ...extra
+  })
+  const listed = mason =>
+    mason.calls
+      .filter(
+        call =>
+          call.method === 'GET' && new URL(call.url).pathname === '/api/v2/runs'
+      )
+      .map(call => Object.fromEntries(new URL(call.url).searchParams))
+
+  it('follows an ordinary run at the exact commit on any branch, queued or running, and never one on master', async () => {
+    for (const status of ['queued', 'running']) {
+      const mason = fakeMason([], {
+        runs: {
+          underWay: [runOf('run-9', 'paul/other', { status, commit_sha: AT })],
+          publishes: PUBLISHED
+        }
+      })
+      assert.equal((await obtainBuild(named(mason), ON)).id, 50, status)
+      assert.deepEqual(posts(mason), [], status)
+      assert.deepEqual(
+        listed(mason),
+        ['queued', 'running'].map(asked => ({
+          project: 'teamstation',
+          workflow: 'build',
+          status: asked,
+          limit: '100'
+        }))
+      )
+    }
+    const master = fakeMason([], {
+      runs: {
+        underWay: [runOf('run-9', 'master', { commit_sha: AT })],
+        publishes: PUBLISHED
+      }
+    })
+    await obtainBuild(named(master), ON)
+    assert.deepEqual(
+      posts(master).map(post => post.body.branch),
+      ['paul/x']
+    )
+    // With no branch to request on, one under way is followed still.
+    const nowhere = fakeMason([], {
+      runs: {
+        underWay: [runOf('run-9', 'paul/other', { commit_sha: AT })],
+        publishes: PUBLISHED
+      }
+    })
+    assert.equal(
+      (await obtainBuild(named(nowhere), { ...follow, branches: [] })).id,
+      50
+    )
   })
 
+  it('follows a run that starts between the two reads, reading the running ones only once the queued ones are in', async () => {
+    // The queued ones are read while it is queued, or just after it left: either way the second read has it.
+    for (const inFirst of [true, false]) {
+      const run = runOf('run-9', 'paul/other', {
+        status: 'queued',
+        commit_sha: AT
+      })
+      const mason = fakeMason([], {
+        runs: { underWay: [run], publishes: PUBLISHED }
+      })
+      let answered = false
+      const fetchFn = async (url, init = {}) => {
+        const status = new URL(url).searchParams.get('status')
+        if (status === 'running')
+          assert.ok(answered, 'sent before the queued ones were read')
+        if (status === 'queued' && !inFirst) run.status = 'running'
+        const reply = await mason.fetchFn(url, init)
+        if (status === 'queued') {
+          await new Promise(resolve => setImmediate(resolve))
+          answered = true
+          run.status = 'running'
+        }
+        return reply
+      }
+      const said = []
+      const build = await obtainBuild(named({ fetchFn }, said), ON)
+      assert.equal(build.id, 50)
+      assert.ok(
+        said.includes(
+          'Mason run #9 (run-9) of teamstation on paul/other at beef000: running'
+        ),
+        said.join('\n')
+      )
+      assert.deepEqual(posts(mason), [])
+    }
+  })
+
+  it('takes neither a build nor a run at a commit that shares its first characters, nor one that lists a shortened commit, and builds it again', async () => {
+    const NEAR = `${AT.slice(0, 10)}${'0'.repeat(30)}`
+    for (const commit of [NEAR, AT.slice(0, 10)]) {
+      const mason = fakeMason([{ ...BUILD, commit }], {
+        runs: {
+          underWay: [runOf('run-9', 'develop', { commit_sha: commit })],
+          publishes: PUBLISHED
+        }
+      })
+      assert.equal((await obtainBuild(named(mason), ON)).id, 50, commit)
+      assert.deepEqual(
+        posts(mason).map(post => [post.body.branch, post.body.commit]),
+        [['paul/x', AT]],
+        commit
+      )
+    }
+  })
+
+  it('finds the exact build filed under a shortened commit with no request', async () => {
+    const mason = fakeMason([{ ...BUILD, branch: AT.slice(0, 10) }], {
+      runs: { publishes: PUBLISHED }
+    })
+    assert.equal((await obtainBuild(named(mason), ON)).id, 41)
+    assert.deepEqual(posts(mason), [])
+  })
+
+  it('requests on develop when the own branch has a run under way and develop has none, else on the own branch, naming the run ahead', async () => {
+    const own = runOf('run-7', 'paul/x', { status: 'queued' })
+    const busy = fakeMason([], {
+      runs: { underWay: [own], publishes: PUBLISHED }
+    })
+    const said = []
+    await obtainBuild(named(busy, said), ON)
+    assert.deepEqual(
+      posts(busy).map(post => post.body.branch),
+      ['develop']
+    )
+    assert.ok(!said.some(line => line.includes('waits behind')))
+    const both = fakeMason([], {
+      runs: {
+        underWay: [
+          own,
+          runOf('run-6', 'paul/x'),
+          runOf('run-5', 'develop', { status: 'queued' })
+        ],
+        publishes: PUBLISHED
+      }
+    })
+    await obtainBuild(named(both, said), ON)
+    assert.deepEqual(
+      posts(both).map(post => post.body.branch),
+      ['paul/x']
+    )
+    assert.ok(
+      said.includes(
+        'a run requested on paul/x waits behind Mason run #6 (run-6) of teamstation on paul/x at c0ffee0, running'
+      ),
+      said.join('\n')
+    )
+    // A key that may not list runs: the first.
+    const blind = fakeMason([], {
+      runs: { listStatus: 403, publishes: PUBLISHED }
+    })
+    await obtainBuild(named(blind), ON)
+    assert.equal(posts(blind)[0].body.branch, 'paul/x')
+    assert.equal(listed(blind).length, 1)
+    // Asked with no runs read and one branch, Mason is not.
+    const silent = fakeMason([], { runs: {} })
+    assert.equal(
+      await branchFor('https://m', {
+        branches: ['paul/x'],
+        workflow: 'build',
+        key: 'k',
+        fetchFn: silent.fetchFn,
+        say: () => {}
+      }),
+      'paul/x'
+    )
+    assert.deepEqual(silent.calls, [])
+  })
+
+  /** obtainBuild of a run that leaves its queue at `starts` and lists its build at `lists` (minutes), polled every ten, with two hours' wait. */
+  const followed = async ({ starts, lists }) => {
+    let now = 0
+    const minutes = () => now / 60_000
+    const run = () =>
+      runOf('run-1', 'paul/x', {
+        commit_sha: AT,
+        status: minutes() < starts ? 'queued' : 'running'
+      })
+    const fetchFn = async (url, init = {}) => {
+      const { pathname, searchParams } = new URL(url)
+      const body =
+        pathname === '/api/v2/runs' && init.method !== 'POST'
+          ? []
+          : pathname.startsWith('/api/v2/runs')
+            ? run()
+            : searchParams.get('run') == null || minutes() < lists
+              ? []
+              : [{ ...PUBLISHED[0], commit: AT, run: 'run-1' }]
+      return new Response(JSON.stringify(body), { status: 200 })
+    }
+    return await obtainBuild(
+      named({ fetchFn }, [], { sleep: async ms => (now += ms) }),
+      { ...ON, clock: () => now, pollMs: 600_000, waitMs: 7_200_000 }
+    )
+  }
+
+  it('counts the two hours from when the run leaves its queue, which has two hours of its own', async () => {
+    assert.equal((await followed({ starts: 110, lists: 200 })).id, 50)
+    await assert.rejects(followed({ starts: Infinity, lists: Infinity }), {
+      name: 'HarnessFault',
+      message:
+        'Mason run #1 (run-1) of teamstation on paul/x at beef000 never started: it was still queued after 120 minutes, and another run of its branch may hold it; it is left queued'
+    })
+    await assert.rejects(followed({ starts: 30, lists: Infinity }), {
+      name: 'HarnessFault',
+      message:
+        'Mason run #1 (run-1) of teamstation on paul/x at beef000 was still running after 120 minutes with no ios build of app.x; it is left running'
+    })
+  })
+})
+
+describe('the builds a run or a sweep obtains once', () => {
   it('obtains each slot once, a failure heard by each who asks and by none who does not', async () => {
     const builds = new Map()
     let asked = 0

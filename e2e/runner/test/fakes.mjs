@@ -460,7 +460,8 @@ export const meshBrowser = (
  * `{ error }`); `GET /api/v2/runs/:id` answers it running, then ended as
  * `ends` (default succeeded, with `reason`, `stages`), when it publishes
  * `publishes` (with the run's id and commit) among the builds;
- * `GET /api/v2/runs` answers `underWay` (or `listStatus`). Without `runs`
+ * `GET /api/v2/runs` answers those of `underWay` at the status and on the
+ * branch asked (or `listStatus`). Without `runs`
  * every runs route answers 403. Each call is recorded with its method and body.
  */
 export function fakeMason(builds = [], { secrets, runs } = {}) {
@@ -506,10 +507,18 @@ export function fakeMason(builds = [], { secrets, runs } = {}) {
         return json(run, 202)
       }
       const id = parsed.pathname.split('/')[4]
-      if (id == null)
-        return runs.listStatus == null
-          ? json(runs.underWay ?? [])
-          : json({ error: 'no' }, runs.listStatus)
+      if (id == null) {
+        if (runs.listStatus != null)
+          return json({ error: 'no' }, runs.listStatus)
+        const only = name => parsed.searchParams.get(name)
+        return json(
+          (runs.underWay ?? []).filter(
+            run =>
+              (only('status') == null || run.status === only('status')) &&
+              (only('branch') == null || run.branch === only('branch'))
+          )
+        )
+      }
       const run =
         made.get(id) ?? (runs.underWay ?? []).find(row => row.id === id)
       if (run == null) return json({ error: 'No such run' }, 404)

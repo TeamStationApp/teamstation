@@ -80,8 +80,8 @@ import {
   CHAT_CRYPTO,
   runDropletPass
 } from '../browserDroplets.mjs'
+import { namedByCommit, refsSaid, resolveAppBuild } from '../buildRefs.mjs'
 import {
-  buildBranchOf,
   buildSlot,
   buildsOf,
   obtainBuild,
@@ -628,10 +628,6 @@ export async function runSweep(options, deps = {}) {
         : items.filter(item => item.placement === 'droplet')
     const toMac = items.filter(item => !toDroplets.includes(item))
     Object.assign(ledger, { ref: branch, commit, stage, items: items.length })
-    // Every run's build ref: --build-ref, else the checkout's branch, else (a detached checkout) its commit.
-    const buildRef =
-      options.buildRef ??
-      (branch == null || branch === '' || branch === 'HEAD' ? commit : branch)
     say(
       `TeamStation ${branch} at ${commit.slice(0, 7)} (${checkout}): ${items.length} item(s), ${toDroplets.length} for ${dropletCount} browser droplet(s), ${toMac.length} for the Mac`
     )
@@ -640,6 +636,26 @@ export async function runSweep(options, deps = {}) {
       save()
       return { code: 0, summary: sweepShortfalls(summarize([], [])), dir }
     }
+    // The app build every Mac run installs (buildRefs.mjs), asked once, when one installs any, before a secret, a build or a stack is: the stacks deploy HEAD.
+    const appBuild = roleInstalls(toMac).some(({ kinds }) => kinds.length > 0)
+      ? await resolveAppBuild({
+          buildRef: options.buildRef,
+          branch,
+          checkoutCommit: commit,
+          serverCommit: commit,
+          checkout,
+          exec,
+          say
+        })
+      : undefined
+    // Every run's build ref: --build-ref, else the checkout's branch, else (a detached checkout) its commit; an app's commit in full.
+    const buildRef =
+      appBuild != null && namedByCommit(appBuild.refs)
+        ? appBuild.commit
+        : (options.buildRef ??
+          (branch == null || branch === '' || branch === 'HEAD'
+            ? commit
+            : branch))
     // 1 (again) the testing secrets every item needs, fetched once; a run whose secret Mason lacks blocks naming it.
     const secrets = await sweepSecrets(items, {
       given,
@@ -707,9 +723,7 @@ export async function runSweep(options, deps = {}) {
       apps,
       target,
       env,
-      commit,
-      buildRef,
-      branch: buildBranchOf(options.buildRef, branch),
+      appBuild,
       stateDir: config.stateDir,
       deps,
       sleep,
@@ -723,8 +737,7 @@ export async function runSweep(options, deps = {}) {
     // Each variant run the Mac's items need at the commit (the bench, baseline and icon-fixture kinds), started now; a per-stack kind's once its stack is up.
     const variantOf = {
       items: toMac,
-      commit,
-      branch: buildBranchOf(options.buildRef, branch),
+      appBuild,
       checkout,
       target,
       env,
@@ -1166,6 +1179,7 @@ export async function runSweep(options, deps = {}) {
                 ...(deps.run ?? {}),
                 held,
                 containment,
+                appBuild,
                 builds,
                 requestedBuilds,
                 variantRuns
@@ -1436,9 +1450,10 @@ export async function sweepSecrets(
 }
 
 /**
- * Each build `items` install (buildsOf), at `commit`, obtained once for the
- * whole sweep, as a run would (buildRuns.mjs obtainBuild: found, else
- * requested on `branch` and followed), started now: `{ builds, requested }`,
+ * Each build `items` install (buildsOf), as `appBuild` has it (buildRefs.mjs
+ * resolveAppBuild: its commit, its refs and the branches a run may be
+ * requested on), obtained once for the whole sweep, as a run would
+ * (buildRuns.mjs obtainBuild: found, else requested and followed), started now: `{ builds, requested }`,
  * which every Mac run is handed, so no build is asked for twice and no run
  * waits on one with a device leased. Without a Mason target or the build
  * key, none is started: each run blocks on its own. `stateDir` is the
@@ -1451,9 +1466,7 @@ export function sweepBuilds(
     apps,
     target,
     env,
-    commit,
-    buildRef,
-    branch,
+    appBuild,
     stateDir,
     deps = {},
     sleep,
@@ -1468,12 +1481,12 @@ export function sweepBuilds(
   if (wanted.length === 0 || target == null || key == null)
     return { builds, requested }
   say(
-    `builds: ${wanted.map(row => `${row.appId} (${row.platform})`).join(', ')} at ${commit.slice(0, 7)}, looked up on ${buildRef}, obtained once before the Mac pass`
+    `builds: ${wanted.map(row => `${row.appId} (${row.platform})`).join(', ')} at ${appBuild.commit.slice(0, 7)}, looked up on ${refsSaid(appBuild)}, obtained once before the Mac pass`
   )
   for (const { appId, platform } of wanted) {
     obtainOnce(
       builds,
-      buildSlot(commit, appId, platform),
+      buildSlot(appBuild.commit, appId, platform),
       async () =>
         await (deps.obtainBuild ?? obtainBuild)(
           {
@@ -1481,15 +1494,15 @@ export function sweepBuilds(
             key: key.key,
             appId,
             platform,
-            refs: [buildRef],
-            commit,
+            refs: appBuild.refs,
+            commit: appBuild.commit,
             stateDir,
             fetchFn: deps.fetchFn ?? fetch,
             say,
             sleep
           },
           {
-            branch,
+            branches: appBuild.branches,
             keySource: key.source,
             requested,
             clock,
@@ -1514,7 +1527,7 @@ export function sweepBuilds(
  * the run ended), before the Mac pass and never waits on a cold Mason build
  * inside its ceiling; a run still building its other platform (an Android
  * stage waiting for a machine) is not waited for. Without `stack`, the kinds
- * made at `commit` (bench, baseline, icon fixture); with a stack's handle, the
+ * made at the app's commit (`appBuild`: bench, baseline, icon fixture); with a stack's handle, the
  * per-stack kinds of the items that have no home yet and that stack may take
  * (its keyed services cover theirs, as StackSlots.tryTake chooses), at the
  * stack's commit with its host as the seat: the stack becomes each one's home
@@ -1527,8 +1540,7 @@ export function sweepBuilds(
 export function sweepVariants({
   items,
   stack,
-  commit,
-  branch,
+  appBuild,
   checkout,
   target,
   env,
@@ -1564,15 +1576,14 @@ export function sweepVariants({
   for (const item of claimed) homes.set(keyOf(item), stack.name)
   const stackHost =
     stack?.origin == null ? undefined : new URL(stack.origin).host
-  const at = stack?.commit ?? commit
   const started = []
   for (const kind of kinds) {
     const what = stack == null ? kind : `${kind} for ${stack.name}`
     let request
     try {
       request = variantRequest(kind, {
-        commit: at,
-        branch,
+        commit: stack?.commit ?? appBuild.commit,
+        branches: appBuild.branches,
         stackHost,
         checkout
       })
