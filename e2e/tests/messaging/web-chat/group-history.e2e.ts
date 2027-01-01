@@ -9,7 +9,6 @@ import {
   membersFixture,
   openWeb,
   SELECT_ALL,
-  tapIfShown,
   WEB_SURFACE,
   webChat
 } from './webChat'
@@ -87,8 +86,8 @@ async function groupHistoryThroughComposer(ctx: HarnessContext): Promise<void> {
       2,
       'The shared native fixture needs two adult peers'
     )
+    // A pick empties the field itself.
     for (const name of people) {
-      await tapIfShown(m, { text: 'Clear Name' }, 3000)
       await m.tapOn({ css: 'input[aria-label="Name"]', timeout: 30000 })
       await m.inputText({ text: name.split(' ')[0] })
       await m.tapOn({ text: 'Pick ' + name, timeout: 30000 })
