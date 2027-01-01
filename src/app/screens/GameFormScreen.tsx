@@ -119,7 +119,11 @@ function reopenQuestion(offer: ReopenOffer): string {
     lstrings.game_reopen_question,
     ...(offer.effect === 'undo' ? [] : [lstrings.game_reopen_totals]),
     ...(offer.effect === 'deletePlays'
-      ? [sprintf(lstrings.game_reopen_deletes, playsLostText(offer))]
+      ? [
+          offer.atBats > 0
+            ? sprintf(lstrings.game_reopen_deletes, playsLostText(offer))
+            : lstrings.game_reopen_deletes_all
+        ]
       : [])
   ].join(' ')
 }
