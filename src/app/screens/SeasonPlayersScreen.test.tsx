@@ -35,6 +35,12 @@ import {
 } from '../../test/gameFormDom'
 import { measureBoxes } from '../../test/measureBoxes'
 import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
+import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
@@ -833,6 +839,12 @@ describe('a season’s Players', function () {
     await show()
     await flip('Hank Aaron')
     await settle(520)
+    await withSecureSource(refusingSource, async () => {
+      await save()
+      await settle(400)
+    })
+    expect(errorLine()).equals(NO_SECURE_SOURCE_MESSAGE)
+    expect(season.saves).deep.equals([])
     for (const [refusal, words] of [
       [
         new HttpError('conflict', 'Hank Aaron: Picked in Spring draft.'),
@@ -860,7 +872,7 @@ describe('a season’s Players', function () {
     for (const sent of season.saves)
       expect(sent).deep.equals({ add: [], remove: [aaron.userId] })
     // One key for them all: a Save whose answer was lost is not made twice.
-    expect(season.keys[0]).matches(/^[0-9a-f-]{36}$/)
+    expect(season.keys[0]).matches(uuidAfter(''))
     expect(new Set(season.keys).size).equals(1)
   })
 
@@ -916,6 +928,11 @@ describe('a season’s Players', function () {
   it('creates the player typed, with one operation id until the dialog closes', async function () {
     await show()
     await type('Rickey Nelson Henderson')
+    await withSecureSource(refusingSource, async () => {
+      await press('Create player')
+    })
+    expect(text()).includes(NO_SECURE_SOURCE_MESSAGE)
+    expect(input('First name')).equals(null)
     await press('Create player')
     expect(input('First name').value).equals('Rickey Nelson')
     expect(input('Last name').value).equals('Henderson')
@@ -930,6 +947,7 @@ describe('a season’s Players', function () {
     await press('Add to season')
     await settle(600)
     expect(season.creates).has.length(2)
+    expect(season.creates[0].operationId).matches(uuidAfter(''))
     expect(season.creates[1]).deep.equals(season.creates[0])
     expect(season.creates[0].name).deep.equals({
       firstName: 'Rickey Nelson',

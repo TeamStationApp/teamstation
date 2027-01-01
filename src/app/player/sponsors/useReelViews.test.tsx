@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import type { AnalyticsClient } from '../../../common/observability/analyticsClient'
 import type { Property } from '../../../common/observability/contract'
+import { secureUuid } from '../../../common/secureRandom'
 import type { GameSponsorReel } from '../../../common/sponsors/types'
 import {
   AnalyticsProvider,
@@ -260,6 +261,7 @@ describe('SponsorReel views', () => {
                 kept.set(key, value)
               }
             }}
+            id={secureUuid}
           >
             <Probe />
             <SponsorReel

@@ -1,8 +1,6 @@
+import { secureUuid } from '../../common/secureRandom'
 import { deviceStorage } from '../platform/deviceStorage'
 import type { PreferenceStorage } from '../scoring/scoringPreferenceStore'
-import { randomUuid } from './randomUuid'
-
-export { randomUuid }
 
 /** Where this install's id is kept. */
 export const DEVICE_ID_KEY = 'phoneStream.deviceId'
@@ -22,34 +20,40 @@ const READ_ATTEMPTS = 3
  * is not written: writing it would put a new identity over the stored one for
  * good, and the server would no longer know this phone's streams as its own —
  * an interrupted take's redial would be refused its own camera's name.
+ *
+ * An id that cannot be made fails the ask, and the next one tries again.
  */
 export function deviceIdStore(
   storage: PreferenceStorage,
-  makeId: () => string = randomUuid
+  makeId: () => string = secureUuid
 ): () => Promise<string> {
   let pending: Promise<string> | undefined
   return async () => {
-    pending ??= (async () => {
-      let read = false
-      for (let attempt = 0; attempt < READ_ATTEMPTS && !read; attempt++) {
-        try {
-          const kept = await storage.getItem(DEVICE_ID_KEY)
-          if (kept != null && UUID.test(kept)) return kept
-          read = true
-        } catch {
-          // Asked again: a busy store usually answers the next time.
-        }
-      }
-      const id = makeId()
-      if (!read) return id
-      try {
-        await storage.setItem(DEVICE_ID_KEY, id)
-      } catch {
-        // Kept for this run only.
-      }
-      return id
-    })()
+    pending ??= ask().catch((error: unknown) => {
+      pending = undefined
+      throw error
+    })
     return await pending
+  }
+  async function ask(): Promise<string> {
+    let read = false
+    for (let attempt = 0; attempt < READ_ATTEMPTS && !read; attempt++) {
+      try {
+        const kept = await storage.getItem(DEVICE_ID_KEY)
+        if (kept != null && UUID.test(kept)) return kept
+        read = true
+      } catch {
+        // Asked again: a busy store usually answers the next time.
+      }
+    }
+    const id = makeId()
+    if (!read) return id
+    try {
+      await storage.setItem(DEVICE_ID_KEY, id)
+    } catch {
+      // Kept for this run only.
+    }
+    return id
   }
 }
 

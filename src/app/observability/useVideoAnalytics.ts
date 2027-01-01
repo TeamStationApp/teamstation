@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useRef } from 'react'
 
+import { secureUuid } from '../../common/secureRandom'
 import type { VideoHandle } from '../player/videoHandle'
-import { randomUuid } from '../stream/deviceId'
 import { useAnalytics } from './AnalyticsContext'
 import { isForeground, observeLifecycle } from './lifecycle'
 import { watchPlayer } from './watchPlayer'
@@ -29,7 +29,7 @@ export function useVideoAnalytics(
       video,
       chosen.current,
       isForeground(),
-      randomUuid,
+      secureUuid,
       (event, properties) => {
         send ??= analytics.capture()
         send(event, properties)

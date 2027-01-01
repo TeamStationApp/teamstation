@@ -7,6 +7,11 @@ import type {
   Property
 } from '../../common/observability/contract'
 import {
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
+import {
   bufferedAheadOf,
   FIRST_FRAME_WAIT_MS,
   HEARTBEAT_MS,
@@ -846,8 +851,27 @@ describe('playback session', () => {
       live: false,
       start: 'start'
     })
-    expect(session?.id).to.match(/^[0-9a-f-]{36}$/)
+    expect(session?.id).to.match(uuidAfter(''))
     session?.detach()
+  })
+
+  it('measures nothing when its id cannot be made, and never stops the player', async () => {
+    await withSecureSource(refusingSource, async () => {
+      const player = new FakePlayer()
+      const sent: unknown[] = []
+      expect(
+        startPlayback(
+          player,
+          { engine: 'hlsjs', surface: 'tile', live: false, start: 'start' },
+          (...row) => sent.push(row),
+          new ManualClock().now
+        )
+      ).equals(undefined)
+      await player.play()
+      player.advance(1)
+      expect(player.paused).equals(false)
+      expect(sent).deep.equals([])
+    })
   })
 })
 
