@@ -3557,7 +3557,8 @@ export function openApiDocument(version: string): OpenApiDocument {
               type: 'object',
               description:
                 'Each position, P, C, 1B, 2B, SS, 3B, LF, CF and RF, and who ' +
-                'plays it, or null.',
+                'plays it, or null. A game whose rules field ten also has SF, ' +
+                'the short fielder.',
               additionalProperties: {
                 oneOf: [
                   { $ref: '#/components/schemas/LineupPerson' },
@@ -7491,7 +7492,9 @@ export function openApiDocument(version: string): OpenApiDocument {
                       type: 'object',
                       description:
                         'Each position held, P, C, 1B, 2B, SS, 3B, LF, CF ' +
-                        'or RF, and the index into `players` of who plays it',
+                        'or RF, or SF (the short fielder) in a game whose ' +
+                        'rules field ten, ' +
+                        'and the index into `players` of who plays it',
                       additionalProperties: { type: 'integer', minimum: 0 }
                     },
                     selfPitch: {

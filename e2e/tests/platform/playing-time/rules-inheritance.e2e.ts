@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
 import { waitForCss } from '../../../core/webReads'
+import { boxNonce } from '../../../rigs/nonceBox'
 import {
   contains,
   signedInPage,
@@ -79,16 +80,22 @@ export default defineHarness({
       const world = await ctx.fixture('group-hierarchy')
       const web = await signedInPage(ctx, 'leagueAdmin')
       await openSettings(ctx, web, 'team', world.ids.teamA)
+      await boxNonce(web, world.nonce)
       await ctx.checkpoint('team-settings', {
         expect: [{ text: 'TEAM DETAILS' }, { text: 'Playing Time Rules' }],
         golden: await stableGolden(web, world.nonce)
       })
       await openSettings(ctx, web, 'division', world.ids.divisionA)
+      await boxNonce(web, world.nonce)
       await ctx.checkpoint('division-settings', {
         expect: [{ text: 'DIVISION DETAILS' }, { text: 'Playing Time Rules' }],
         golden: await stableGolden(web, world.nonce)
       })
       // A division's rules, as they open with nothing set, at their whole length.
+      // The page opens anew first: the nonce's box rewrote what it drew.
+      await web.m.openLink({
+        link: `${ctx.stack.origin}/groups/division/${world.ids.divisionA}/settings`
+      })
       await web.m.tapOn({
         css: '[role="button"][aria-label^="Playing Time Rules"]',
         timeout: 15000

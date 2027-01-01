@@ -10,6 +10,8 @@ import {
   asSessionUser,
   TeamStationClient
 } from '../common/api'
+import { resolveGameRules } from '../common/gameRules/resolve'
+import type { StoredGameRules } from '../common/gameRules/stored'
 import {
   DEFAULT_PLAYING_TIME_RULES,
   type PlayingTimeRules
@@ -19,6 +21,7 @@ import {
   type GroupBrief,
   type GroupDetail
 } from '../common/publicGroups'
+import { servedGameRules } from '../common/servedGameRules'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { candidate, FakeCandidateSearch } from '../test/fakeCandidateClient'
@@ -190,6 +193,131 @@ describe('team route frames', () => {
       window.history.replaceState(null, '', '/')
     }
   }).timeout(20000)
+  it('puts group settings under Game Rules opened by its address', () => {
+    for (const kind of ['league', 'team', 'division'] as const) {
+      const route = { name: 'gameRules' as const, kind, id: 'g1' }
+      const stack = stackFor(route).home!
+      expect(stack.at(-1)).deep.equals(route)
+      expect(stack.at(-2)).deep.equals(
+        stackFor({ name: 'groupSettings', kind, id: 'g1' }).home!.at(-1)
+      )
+    }
+  })
+  it('opens Game Rules from settings and by its address, saves them there, and shows them in the settings it returns to', async () => {
+    const proto = TeamStationClient.prototype
+    const originals = Object.getOwnPropertyDescriptors(proto)
+    let own: StoredGameRules | null = null
+    const league: StoredGameRules = { set: 'ipride' }
+    const read = (): GroupDetail =>
+      asGroupDetail({
+        nonMemberView: false,
+        group: {
+          kind: 'division',
+          id: 'canonical',
+          name: 'Demo Regular',
+          imageUrl: null,
+          locality: null,
+          startsOn: '2027-03-01',
+          endsOn: '2027-05-31'
+        },
+        parents: [],
+        children: [],
+        participatingDivisions: [],
+        competingTeams: [],
+        games: [],
+        staff: [],
+        canViewPrivate: false,
+        canManage: true,
+        playingTimeRules: null,
+        gameRules: own,
+        leagueGameRules: league,
+        resolvedGameRules: servedGameRules(
+          resolveGameRules([
+            { level: 'league', stored: league },
+            { level: 'division', stored: own }
+          ])
+        )
+      })
+    proto.whoAmI = async () =>
+      asSessionUser({
+        id: userIdOfGumbo(1),
+        displayName: 'Demo Admin',
+        isAdmin: false
+      })
+    proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
+    proto.hasNotifications = async () => false
+    proto.group = async () => read()
+    proto.gameProposals = async () => []
+    proto.updateGroup = async (ref, fields) => {
+      own = fields.gameRules ?? null
+      return read().group
+    }
+    const settle = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 60))
+      })
+    }
+    const top = (): string =>
+      document.querySelector('[data-scene-role="top"]')?.textContent ?? ''
+    const press = async (label: string): Promise<void> => {
+      const button = [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-scene-role="top"] [role="button"], [data-scene-role="top"] [role="radio"]'
+        )
+      ].find(node =>
+        [node.getAttribute('aria-label'), node.textContent].some(
+          name => name === label || name?.startsWith(label + ', ') === true
+        )
+      )
+      expect(button, label).not.equals(undefined)
+      await act(async () => {
+        button!.click()
+      })
+      await settle()
+    }
+    const settings = '/groups/division/canonical/settings'
+    let host = document.createElement('div')
+    let root = createRoot(host)
+    const start = async (address: string): Promise<void> => {
+      host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      window.history.replaceState(null, '', address)
+      await act(async () => {
+        root.render(<App />)
+      })
+      await settle()
+    }
+    const stop = async (): Promise<void> => {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+    try {
+      await start(settings)
+      expect(top()).includes('iPride — from league')
+      await press('Game Rules')
+      expect(window.location.pathname).equals(`${settings}/game-rules`)
+      await press('USA Softball')
+      await press('Save')
+      expect(own).deep.equals({ set: 'usaSoftball' })
+      expect(document.body.textContent).includes('Game Rules saved')
+      expect(window.location.pathname).equals(`${settings}/game-rules`)
+      await press('Done')
+      expect(window.location.pathname).equals(settings)
+      expect(top()).includes('USA Softball — set here')
+      await stop()
+      await start(`${settings}/game-rules`)
+      expect(top()).includes('RULE SET')
+      await press('Done')
+      expect(window.location.pathname).equals(settings)
+    } finally {
+      await stop()
+      Object.defineProperties(proto, originals)
+      window.history.replaceState(null, '', '/')
+    }
+  })
   it('reconstructs Settings under every directly opened management child', () => {
     for (const name of [
       'groupLocation',

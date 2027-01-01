@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import type Provider from 'oidc-provider'
 
+import { SETTING_KEYS } from '../common/gameRules/types'
 import {
   HIT_TRAJECTORIES,
   MOVEMENT_REASONS,
@@ -12,6 +13,7 @@ import { idPrefixes, makeId } from '../common/ids'
 import { ROLE_FLAGS, ROLES } from '../common/roles'
 import { SCORING_FEATURES } from '../common/scoring/actions'
 import { PITCH_TYPE_CODES } from '../common/scoring/pitchType'
+import { ALL_POSITIONS, EMPTY_SPOT } from '../common/scoring/state'
 import { SCORING_FEATURE_HEADER } from '../common/scoring/teamRecord'
 import { routesOf } from '../test/routeTable'
 import type { PooledDatabase } from './db/database'
@@ -1256,6 +1258,84 @@ describe('the API document', function () {
     expect(eventsDescription).includes('matchup.pitcher')
     expect(eventsDescription).includes('incomplete')
     expect(eventsDescription).includes('game_player_stats')
+  })
+
+  it('documents a game’s rules, their writes, and the rules each level stores and serves', function () {
+    const document = openApiDocument('0.0.0')
+    const paths = document.paths as Record<string, any>
+    const answer = { $ref: '#/components/schemas/GameRulesAnswer' }
+    for (const [path, method] of [
+      ['/games/{gameId}/rules', 'get'],
+      ['/games/{gameId}/rules/choices', 'put']
+    ]) {
+      const operation = paths[path][method]
+      expect(
+        operation.responses[200].content['application/json'].schema,
+        `${method} ${path}`
+      ).deep.equals(answer)
+      expect(operation.description).includes('Who may call')
+    }
+    for (const path of [
+      '/games/{gameId}/rules',
+      '/games/{gameId}/rules/reapply'
+    ])
+      expect(paths[path]?.put ?? paths[path]?.post, path).equals(undefined)
+    const { schemas } = document.components as unknown as {
+      schemas: Record<string, any>
+    }
+    const [baseball, softball] = schemas.GameRules.oneOf
+    expect(baseball.required).deep.equals(['set'])
+    expect(softball.required).deep.equals(['set', ...SETTING_KEYS])
+    expect(Object.keys(softball.properties)).deep.equals([
+      'set',
+      ...SETTING_KEYS
+    ])
+    expect(schemas.GameRulesForGame.required).include.members([
+      'homeRunLimit',
+      'pending',
+      'answer'
+    ])
+    const stored = {
+      oneOf: [
+        { $ref: '#/components/schemas/StoredGameRules' },
+        { type: 'null' }
+      ]
+    }
+    const written = (path: string): unknown =>
+      paths[path].put.requestBody.content['application/json'].schema.properties
+        .gameRules
+    expect(written('/groups/{kind}/{id}')).deep.include(stored)
+    expect(written('/seasons/{seasonId}')).equals(undefined)
+    for (const path of ['/leagues/{id}', '/divisions/{id}', '/teams/{id}'])
+      expect(paths[path].get.description, path).includes('`resolvedGameRules`')
+  })
+
+  it('says how a lineup holds an empty spot', function () {
+    const document = openApiDocument('0.0.0')
+    const { schemas } = document.components as unknown as {
+      schemas: Record<string, any>
+    }
+    expect(schemas.LineupPerson.properties.empty.type).equals('boolean')
+    const save = (document.paths as Record<string, any>)[
+      '/games/{gameId}/lineups'
+    ].post.requestBody.content['application/json'].schema
+    expect(save.properties.battingOrder.items.minimum).equals(EMPTY_SPOT)
+  })
+
+  it('names every position a lineup’s defense can hold, softball’s short fielder among them', function () {
+    const document = openApiDocument('0.0.0')
+    const { schemas } = document.components as unknown as {
+      schemas: Record<string, any>
+    }
+    const save = (document.paths as Record<string, any>)[
+      '/games/{gameId}/lineups'
+    ].post.requestBody.content['application/json'].schema
+    for (const text of [
+      schemas.Lineup.properties.defense.description,
+      save.properties.defense.description
+    ])
+      for (const position of ALL_POSITIONS)
+        expect(text).match(new RegExp(`\\b${position}\\b`))
   })
 
   it('publishes the replay capabilities for reading and saving scoring records', function () {

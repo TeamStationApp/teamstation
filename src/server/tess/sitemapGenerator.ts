@@ -92,6 +92,7 @@ const SETTINGS_ROUTES = new Set([
   'leagueUmpires',
   'nodeAdministration',
   'playingTimeRules',
+  'gameRules',
   'seasonSettings',
   'teamAddPlayer',
   'teamCreatePlayer',

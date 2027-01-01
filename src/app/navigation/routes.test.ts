@@ -321,6 +321,29 @@ describe('addresses', function () {
       parseRoute('/groups/league/lea1/settings/playing-time', '')
     ).deep.include({ name: 'groupSettings', kind: 'league', id: 'lea1' })
   })
+  it('round-trips each level’s Game Rules, and has none for a season', () => {
+    for (const kind of ['league', 'division', 'team'] as const) {
+      const route: Route = { name: 'gameRules', kind, id: 'g 1' }
+      expect(routePath(route)).equals(
+        `/groups/${kind}/g%201/settings/game-rules`
+      )
+      expect(roundTrip(route)).deep.equals(route)
+    }
+    // `/groups/season/…` is a division's old address.
+    expect(
+      parseRoute(
+        legacyDivisionPath('/groups/season/sea_1/settings/game-rules'),
+        ''
+      )
+    ).deep.equals({ name: 'gameRules', kind: 'division', id: 'sea_1' })
+    const division: Route = { name: 'gameRules', kind: 'division', id: 'g1' }
+    expect(screenIdentity(division)).not.equals(
+      screenIdentity({ name: 'gameRules', kind: 'division', id: 'g2' })
+    )
+    expect(screenIdentity(division)).not.equals(
+      screenIdentity({ name: 'gameRules', kind: 'league', id: 'g1' })
+    )
+  })
   it('round-trips team settings return addresses, including aliases and selected sections', () => {
     for (const address of ['team', 'group'] as const)
       for (const tab of [undefined, 'schedule', 'roster']) {
@@ -1309,6 +1332,10 @@ const OLD_DIVISION_ADDRESSES: Array<[string, string]> = [
   [
     '/groups/season/sea_1/settings/playing-time',
     '/groups/division/sea_1/settings/playing-time'
+  ],
+  [
+    '/groups/season/sea_1/settings/game-rules',
+    '/groups/division/sea_1/settings/game-rules'
   ],
   [
     '/groups/season/sea_1/create-game?game=gam_1',
