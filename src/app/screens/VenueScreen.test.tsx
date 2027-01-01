@@ -3022,9 +3022,9 @@ describe('a venue’s writes that fail', () => {
       if (alert() == null) return rect([0, 0])
       if (this === over(1)) return rect(message)
       // Past the message's `Reveal` and its room: the whole, and the scroll
-      // view that holds it in its content.
+      // view that holds it in its content, with a rem of room all round.
       if (this === over(5)) return rect([32, 704])
-      if (this === over(8)) return rect([32, 608])
+      if (this === over(8)) return rect([16, 624])
       if (inDialog(this) && this.textContent === 'Add field')
         return rect(button)
       return rect([0, 0])
@@ -3056,6 +3056,9 @@ describe('a venue’s writes that fail', () => {
       { message: [500, 576], button: [592, 640], to: 96 },
       // Taller than the window: from its first line.
       { message: [82, 640], button: [656, 704], to: 50 },
+      // In the scroll view, but in the room its dialog keeps clear.
+      { message: [484, 560], button: [576, 624], to: 96 },
+      { message: [468, 544], button: [560, 608], to: null },
       { message: [400, 420], button: [436, 484], to: null }
     ]
     try {
@@ -3129,7 +3132,7 @@ describe('a venue’s writes that fail', () => {
         delete (window.HTMLElement.prototype as Partial<HTMLElement>).scroll
       else Object.defineProperty(window.HTMLElement.prototype, 'scroll', scroll)
     }
-    // Three dialogs, each watched by the clock: long on a busy machine.
+    // Five dialogs, each watched by the clock: long on a busy machine.
   }).timeout(60000)
 })
 

@@ -47499,10 +47499,44 @@
       "file": "e2e/tests/platform/people-affiliations/sections-and-affiliations.e2e.ts"
     },
     {
+      "id": "platform/pickers/tall-dialog#scrolled-and-refused",
+      "title": "A dialog taller than its window scrolls to its own edges, and brings a refusal and its button a rem inside them",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/PickerDialog.tsx",
+        "src/app/screens/VenueScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-division"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "platform/pickers/tall-dialog",
+      "file": "e2e/tests/platform/pickers/tall-dialog.e2e.ts"
+    },
+    {
       "id": "platform/pickers/wheel#privacy-picker",
       "title": "The privacy and time pop-ups use the native wheel where the surface has one and the scrolling column elsewhere, and keep the value chosen",
       "kind": "e2e",
       "covers": [
+        "src/app/components/PickerDialog.tsx",
         "src/app/components/Wheel.tsx",
         "src/app/components/IosWheel.tsx",
         "src/app/components/ScrollWheel.tsx",
@@ -47579,6 +47613,7 @@
       "title": "The privacy and time pop-ups use the native wheel where the surface has one and the scrolling column elsewhere, and keep the value chosen",
       "kind": "e2e",
       "covers": [
+        "src/app/components/PickerDialog.tsx",
         "src/app/components/Wheel.tsx",
         "src/app/components/IosWheel.tsx",
         "src/app/components/ScrollWheel.tsx",

@@ -2,18 +2,22 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform } from 'react-native'
+import { Modal as NativeModal, Platform } from 'react-native'
 
 import {
   type EventScheduleDraft,
   eventScheduleValue,
   newEventSchedule
 } from '../../common/eventSchedule'
+import type { Locality } from '../../common/locality'
 import {
   chooseSchedule,
   pressSchedule,
   typeSchedule
 } from '../../test/eventScheduleDom'
+import { propsOf } from '../../test/fiberProps'
+import { preferMotion } from '../../test/gameFormDom'
+import { endModalAnimations } from '../../test/heldSheets'
 import { steadily } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
@@ -21,15 +25,28 @@ import {
   offsetFromWallClock,
   zoneDetail
 } from './EventScheduleFields'
+import { createModalPresence, ModalPresenceProvider } from './modalPresence'
 
 let root: Root | undefined
 let draft: EventScheduleDraft
-function Harness(): React.ReactElement {
+/** How many times the draft was changed. */
+let changes: number
+type Client = React.ComponentProps<typeof EventScheduleFields>['client']
+function Harness({ client }: { client?: Client }): React.ReactElement {
   const [value, setValue] = useState(() =>
     newEventSchedule('2027-04-10T23:30:00Z', null, 'UTC', 'US/Pacific')
   )
   draft = value
-  return <EventScheduleFields value={value} onChange={setValue} />
+  return (
+    <EventScheduleFields
+      client={client}
+      value={value}
+      onChange={next => {
+        changes++
+        setValue(next)
+      }}
+    />
+  )
 }
 async function render(): Promise<void> {
   const host = document.createElement('div')
@@ -43,6 +60,25 @@ async function render(): Promise<void> {
     )
   })
 }
+/** Rendered under a shell whose modals take `ms` to go. */
+async function renderLeaving(ms: number, client?: Client): Promise<void> {
+  changes = 0
+  const host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => {
+    root!.render(
+      <ThemeProvider>
+        <ModalPresenceProvider presence={createModalPresence(ms)}>
+          <Harness client={client} />
+        </ModalPresenceProvider>
+      </ThemeProvider>
+    )
+  })
+}
+/** Whether each modal drawn is up, or on its way out. */
+const shown = (): unknown[] =>
+  propsOf<{ visible?: boolean }>(NativeModal).map(({ visible }) => visible)
 
 describe('shared calendar, five-minute wheels and timezone autocomplete', () => {
   for (const picker of ['time', 'endTime'] as const)
@@ -195,6 +231,190 @@ describe('shared calendar, five-minute wheels and timezone autocomplete', () => 
     await pressSchedule('Period AM')
     await pressSchedule('Cancel time picker')
     expect(draft).includes({ date: '2027-04-10', time: '23:30' })
+  })
+  it('draws its dialogs and its time zones on their way out', async () => {
+    await renderLeaving(20)
+    for (const [picker, cancel] of [
+      ['date', 'Cancel date picker'],
+      ['time', 'Cancel time picker'],
+      ['timezone', 'Cancel time zone picker']
+    ]) {
+      await pressSchedule(`[data-testid="event-schedule-${picker}"]`)
+      expect(shown()).deep.equals([true])
+      await pressSchedule(cancel)
+      // Still drawn, on its way out.
+      expect(shown()).deep.equals([false])
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 200))
+      })
+      expect(shown()).deep.equals([])
+    }
+  })
+  for (const picker of ['date', 'time', 'timezone'])
+    it(`closes its ${picker} picker on Back or Escape, the value as it was`, async () => {
+      await renderLeaving(20)
+      const before = { ...draft }
+      await pressSchedule(`[data-testid="event-schedule-${picker}"]`)
+      expect(shown()).deep.equals([true])
+      await act(async () => {
+        propsOf<{ onRequestClose: () => void }>(NativeModal)[0].onRequestClose()
+      })
+      expect(shown()).deep.equals([false])
+      expect(draft).deep.equals(before)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 200))
+      })
+      expect(shown()).deep.equals([])
+    })
+  for (const [next, title] of [
+    ['time', 'Choose time'],
+    ['timezone', 'Choose time zone']
+  ])
+    it(`opens the ${next} picker asked for while the date's leaves once that has gone`, async () => {
+      // Far longer than the test: only the modal's own word ends its way out.
+      await renderLeaving(60_000)
+      await pressSchedule('[data-testid="event-schedule-date"]')
+      await pressSchedule('Cancel date picker')
+      await pressSchedule(`[data-testid="event-schedule-${next}"]`)
+      // Never two at once: iOS drops a modal asked for while another leaves.
+      expect(shown()).deep.equals([false])
+      expect(document.body.textContent).includes('Choose date')
+      expect(document.body.textContent).not.includes(title)
+      await act(async () => {
+        endModalAnimations()
+      })
+      expect(shown()).deep.equals([true])
+      expect(document.body.textContent).includes(title)
+      expect(document.body.textContent).not.includes('Choose date')
+    })
+  for (const [picker, use, other] of [
+    ['date', 'Use date', 'Choose 2027-04-12'],
+    ['time', 'Use time', 'Minute 05']
+  ])
+    it(`takes one press of ${use}, though it is pressed again on its way out`, async () => {
+      await renderLeaving(60_000)
+      await pressSchedule(`[data-testid="event-schedule-${picker}"]`)
+      await pressSchedule(use)
+      const chosen = { ...draft }
+      expect(changes).equals(1)
+      await pressSchedule(other)
+      await pressSchedule(use)
+      expect(changes).equals(1)
+      expect(draft).deep.equals(chosen)
+    })
+  it('keeps the picker asked for when the last is cancelled again on its way out', async () => {
+    await renderLeaving(60_000)
+    await pressSchedule('[data-testid="event-schedule-date"]')
+    await pressSchedule('Cancel date picker')
+    await pressSchedule('[data-testid="event-schedule-time"]')
+    await pressSchedule('Cancel date picker')
+    await act(async () => {
+      endModalAnimations()
+    })
+    expect(shown()).deep.equals([true])
+    expect(document.body.textContent).includes('Choose time')
+  })
+  /** Each way out of the time zones. */
+  const ways: Array<[string, () => Promise<void>]> = [
+    [
+      'Escape',
+      async () => {
+        await act(async () => {
+          propsOf<{ onRequestClose: () => void }>(
+            NativeModal
+          )[0].onRequestClose()
+        })
+      }
+    ],
+    [
+      'Cancel',
+      async () => {
+        await pressSchedule('Cancel time zone picker')
+      }
+    ],
+    [
+      'a choice',
+      async () => {
+        await pressSchedule('Use time zone UTC')
+      }
+    ]
+  ]
+  const city = { id: 'city-1', primary: 'Utica', secondary: 'New York' }
+  const wait = async (ms: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
+  }
+  for (const [way, leave] of ways) {
+    it(`asks for no city once its time zones leave by ${way}`, async () => {
+      const searches: string[] = []
+      await renderLeaving(60_000, {
+        citySuggestions: async query => {
+          searches.push(query)
+          return { suggestions: [], provider: 'google', attribution: '' }
+        },
+        location: async () => {
+          throw new Error('no city was pressed')
+        }
+      })
+      await pressSchedule('[data-testid="event-schedule-timezone"]')
+      await typeSchedule('Find time zone', 'UTC')
+      await leave()
+      expect(shown()).deep.equals([false])
+      await wait(400)
+      expect(searches).deep.equals([])
+    })
+    it(`takes no city’s time zone once its time zones leave by ${way}`, async () => {
+      let answer: (value: Locality) => void = () => undefined
+      await renderLeaving(60_000, {
+        citySuggestions: async () => ({
+          suggestions: [city],
+          provider: 'google',
+          attribution: ''
+        }),
+        location: async () =>
+          await new Promise(resolve => {
+            answer = resolve
+          })
+      })
+      await pressSchedule('[data-testid="event-schedule-timezone"]')
+      await typeSchedule('Find time zone', 'UTC')
+      await wait(400)
+      await pressSchedule('Use city Utica, New York')
+      await leave()
+      const left = { ...draft }
+      const before = changes
+      expect(shown()).deep.equals([false])
+      await act(async () => {
+        answer({
+          city: 'Utica',
+          region: 'New York',
+          country: 'US',
+          placeId: city.id,
+          timezone: 'America/New_York'
+        })
+      })
+      expect(draft).deep.equals(left)
+      expect(changes).equals(before)
+    })
+  }
+  it('brings its time zones up with a slide', async () => {
+    const restore = preferMotion(false)
+    try {
+      await render()
+      await pressSchedule('[data-testid="event-schedule-timezone"]')
+      expect(
+        propsOf<{ animationType?: string }>(NativeModal).map(
+          ({ animationType }) => animationType
+        )
+      ).deep.equals(['slide'])
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+    } finally {
+      restore()
+    }
   })
   it('searches timezones and commits only a complete selection', async () => {
     await render()

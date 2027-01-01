@@ -76,7 +76,7 @@ import {
   useErrorLine,
   useMoved
 } from '../components/Moved'
-import { PickerDialog } from '../components/PickerDialog'
+import { DIALOG_ROOM_REM, PickerDialog } from '../components/PickerDialog'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
 import {
@@ -647,6 +647,7 @@ function AskingSheet({
   const theme = useTheme()
   const styles = getStyles(theme)
   const reduced = useMotionPreference(true)
+  const dialogRoom = theme.rem(DIALOG_ROOM_REM)
   const refused = refusal !== ''
   const words = useRef<React.ComponentRef<typeof View>>(null)
   const pressed = useRef<React.ComponentRef<typeof View>>(null)
@@ -675,9 +676,14 @@ function AskingSheet({
       each => each.current
     )
     if (view == null || top == null || foot == null || all == null) return
-    const [seen, message, button, whole] = await Promise.all(
+    const [scrolls, message, button, whole] = await Promise.all(
       [view, top, foot, all].map(placeOf)
     )
+    // The scroller holds the dialog's own room, which stays clear.
+    const seen = {
+      top: scrolls.top + dialogRoom,
+      bottom: scrolls.bottom - dialogRoom
+    }
     // A point of rounding is not a cut.
     if (message.top >= seen.top - 1 && button.bottom <= seen.bottom + 1) return
     // To its end, or as far as leaves the words' first line in view.
@@ -691,7 +697,7 @@ function AskingSheet({
         if (done === true) scheduleOnRN(land, y)
       })
     else scroller.current?.scrollTo({ y, animated: true })
-  }, [scroller, reduced, dip, land])
+  }, [scroller, reduced, dip, land, dialogRoom])
   const wait = useCallback(
     (ms: number) => {
       clearTimeout(timer.current)
