@@ -765,6 +765,41 @@ describe('the app variants', () => {
     )
   })
 
+  it("is a harness fault when the run it followed or remembered is at another commit than the request's", async () => {
+    const request = variantRequest('teamstation-bench-ios', {
+      commit: COMMIT,
+      branches: ['paul/x']
+    })
+    const built = { app: DEVELOP_APP, platform: 'ios', variant: '' }
+    for (const [madeAt, at] of [
+      [BASELINE, '036a132'],
+      [COMMIT.slice(0, 10), 'c0ffee0']
+    ]) {
+      const followed = mason({
+        made: { commit_sha: madeAt, publishes: [{ ...built, id: 22 }] }
+      })
+      const reused = mason({
+        runs: {
+          'run-1': { id: 'run-1', status: 'succeeded', commit_sha: madeAt }
+        },
+        builds: [{ ...built, id: 23, run: 'run-1' }]
+      })
+      // The second finds the first's run-1 remembered.
+      for (const fake of [followed, reused])
+        await assert.rejects(variantRun(request, options(fake)), error => {
+          assert.equal(error.name, 'HarnessFault')
+          assert.ok(
+            error.message.endsWith(
+              `was made for teamstation-bench-ios at ${at}, and the run needs c0ffee0`
+            ),
+            error.message
+          )
+          return true
+        })
+      assert.ok(reused.calls.every(call => call.method === 'GET'))
+    }
+  })
+
   it("takes an iOS run's build once Mason lists it, without waiting for the run's Android stage", async () => {
     const request = variantRequest('teamstation-bench-ios', {
       commit: COMMIT,

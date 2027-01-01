@@ -1,14 +1,14 @@
 // npm run e2e -- <command>: the end-to-end runner and what goes with it.
 //
 //   run <teamstation file> [--scenario s] [--surface s] [--stack <id | <pool name>>] [--fault f]
-//       [--stage s] [--accept-goldens <checkpoint>…] [--label l] [--build-ref r] [--run-dir d]
+//       [--stage s] [--accept-goldens <checkpoint>…] [--label l] [--build-ref r [--app-at-build-ref]] [--run-dir d]
 //       [--artifacts d] [--keep-screens] [--stack-handle <file>] [--run-id id]
 //       [--exclude-devices <id>@<node>,…] [--allow-cloud] [--dev-space <bucket>/<region>]
 //       [--lease [<role>=]<lease id>:<device id>@<node>]…
 //       --app <kind>=<id>… [--secrets -]
 //   sweep [--category c] [--only <spec#scenario[@surface]>…] [--stacks K] [--names <pool name>… | --address-label l]
 //         [--max-devices ios-phone=1,android-phone=1] [--exclude-devices <id>@<node>,…] [--allow-cloud] [--fault f] [--accept-goldens <checkpoint>…]
-//       [--browser-droplets N] [--browser-slots N] [--size s] [--browser-size s] [--stage s] [--build-ref r] [--app <kind>=<id>…]
+//       [--browser-droplets N] [--browser-slots N] [--size s] [--browser-size s] [--stage s] [--build-ref r [--app-at-build-ref]] [--app <kind>=<id>…]
 //       [--dev-space <bucket>/<region>] [--secrets -]
 //   judge-eval [--import-from-store <dir>] [--budget-usd n] [--secrets -]
 //   secrets check [--secrets -]
@@ -78,6 +78,7 @@ import { constants as osConstants, hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { NEEDS_BUILD_REF } from './buildRefs.mjs'
 import { parseLeases } from './callerLeases.mjs'
 import { capabilitiesOf, DEVICE_CLASSES } from './capabilities.mjs'
 import {
@@ -203,7 +204,12 @@ import { checkTools, toolPaths } from './tools.mjs'
 /** Flags that take every value up to the next flag, and those that may come more than once. */
 const LISTS = new Set(['--accept-goldens', '--only', '--names'])
 const REPEATED = new Set(['--app', '--lease'])
-const SWITCHES = new Set(['--dry-run', '--keep-screens', '--allow-cloud'])
+const SWITCHES = new Set([
+  '--dry-run',
+  '--keep-screens',
+  '--allow-cloud',
+  '--app-at-build-ref'
+])
 
 /** The positional words and the flags of a command line. */
 export function parseFlags(argv) {
@@ -237,6 +243,12 @@ export function parseFlags(argv) {
     else flags[arg] = value
   }
   return { words, flags }
+}
+
+/** Refuses --app-at-build-ref with no --build-ref to name the commit. */
+const refuseAppAtBuildRef = flags => {
+  if (flags['--app-at-build-ref'] === true && flags['--build-ref'] == null)
+    throw new Blocked(NEEDS_BUILD_REF)
 }
 
 /** `--app kind=id`, as kind to id. */
@@ -1435,6 +1447,7 @@ export async function main(argv, deps = {}) {
           '--accept-goldens',
           '--label',
           '--build-ref',
+          '--app-at-build-ref',
           '--run-dir',
           '--artifacts',
           '--app',
@@ -1453,6 +1466,7 @@ export async function main(argv, deps = {}) {
         ],
         'run'
       )
+      refuseAppAtBuildRef(flags)
       if (flags['--secrets-file'] != null) throw new Blocked(NO_SECRETS_FILE)
       // What the run holds, which a signal lets go of (stopOnSignals); its id, which the release by label matches.
       const held = new HeldReleases()
@@ -1502,6 +1516,9 @@ export async function main(argv, deps = {}) {
             acceptGoldens: flags['--accept-goldens'] ?? [],
             label: flags['--label'],
             buildRef: flags['--build-ref'],
+            ...(flags['--app-at-build-ref'] === true
+              ? { appAtBuildRef: true }
+              : {}),
             runDir: flags['--run-dir'],
             artifacts:
               flags['--artifacts'] == null
@@ -1577,10 +1594,12 @@ export async function main(argv, deps = {}) {
           '--dev-space',
           '--address-label',
           '--build-ref',
+          '--app-at-build-ref',
           '--seat-command'
         ],
         'sweep'
       )
+      refuseAppAtBuildRef(flags)
       if (flags['--secrets-file'] != null) throw new Blocked(NO_SECRETS_FILE)
       const count = (flag, fallback, least) => {
         if (flags[flag] == null) return fallback
@@ -1597,6 +1616,9 @@ export async function main(argv, deps = {}) {
           ...(flags['--build-ref'] == null
             ? {}
             : { buildRef: flags['--build-ref'] }),
+          ...(flags['--app-at-build-ref'] === true
+            ? { appAtBuildRef: true }
+            : {}),
           category: flags['--category'],
           only: flags['--only'] ?? [],
           // With --names and no --stacks, the sweep's plain stacks take the names its sets of services leave.

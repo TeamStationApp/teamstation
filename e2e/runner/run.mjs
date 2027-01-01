@@ -44,7 +44,8 @@
 //                allows them and the spec needs nothing a cloud phone lacks
 //                (cloud.mjs, --allow-cloud; first, with allowCloud "only"),
 //                else wait and block; the Mason build
-//                made at the stack's commit (else the checkout's), looked up
+//                made at the stack's commit (else the checkout's; with
+//                --app-at-build-ref, the one --build-ref names), looked up
 //                on the refs --build-ref and the checkout's branch give
 //                (buildRefs.mjs, asked once the stack's handle is read),
 //                found with the build key (MASON_BUILD_API_KEY) alone; with
@@ -1026,7 +1027,7 @@ async function runScoped(options, deps, containment) {
     if (stopped())
       throw new Blocked('stopped by a signal before this run began')
     say(
-      `$ npm run e2e -- run ${options.file}${options.scenario == null ? '' : ` --scenario ${options.scenario}`}${options.surface == null ? '' : ` --surface ${options.surface}`}${options.stack == null ? '' : ` --stack ${options.stack}`}${options.stackHandle == null ? '' : ' --stack-handle <file>'}${options.fault == null ? '' : ` --fault ${options.fault}`}${(options.leases ?? []).map(lease => ` --lease ${leaseValue(lease)}`).join('')}`
+      `$ npm run e2e -- run ${options.file}${options.scenario == null ? '' : ` --scenario ${options.scenario}`}${options.surface == null ? '' : ` --surface ${options.surface}`}${options.stack == null ? '' : ` --stack ${options.stack}`}${options.stackHandle == null ? '' : ' --stack-handle <file>'}${options.buildRef == null ? '' : ` --build-ref ${options.buildRef}`}${options.appAtBuildRef === true ? ' --app-at-build-ref' : ''}${options.fault == null ? '' : ` --fault ${options.fault}`}${(options.leases ?? []).map(lease => ` --lease ${leaseValue(lease)}`).join('')}`
     )
     if (options.stack != null && options.stackHandle != null)
       throw new Blocked('give --stack or --stack-handle, not both')
@@ -1386,6 +1387,7 @@ async function runScoped(options, deps, containment) {
       const serverCommit = handle?.commit ?? commit
       appBuild ??= await resolveAppBuild({
         buildRef: options.buildRef,
+        atBuildRef: options.appAtBuildRef,
         branch,
         checkoutCommit: commit,
         serverCommit,

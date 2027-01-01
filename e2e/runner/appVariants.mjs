@@ -32,7 +32,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { FULL_COMMIT, NO_BRANCH } from './buildRefs.mjs'
+import { atCommit, FULL_COMMIT, NO_BRANCH } from './buildRefs.mjs'
 import {
   branchFor,
   BUILD_POLL_MS,
@@ -356,8 +356,9 @@ async function requestRun(
  * ends other than succeeded or unstable with no such build, or whose
  * platform's stage failed, is Blocked by its reason (gapOf); one still
  * queued, or without the build, past `waitMs` is a harness fault
- * (followForBuild). A request on master is Blocked, and one with no branch
- * once a run has to be requested: nothing is sent.
+ * (followForBuild), and so is a run at another commit than the request's.
+ * A request on master is Blocked, and one with no branch once a run has to be
+ * requested: nothing is sent.
  */
 export async function variantRun(
   request,
@@ -460,14 +461,17 @@ export async function variantRun(
       )
       run = await once(`${slot}|again`, requestNew)
     }
-    return (
-      await followForBuild(
-        base,
-        run,
-        { appId: request.appId, platform: request.platform, variant: null },
-        { ...asked, clock, pollMs, waitMs }
+    ;({ run } = await followForBuild(
+      base,
+      run,
+      { appId: request.appId, platform: request.platform, variant: null },
+      { ...asked, clock, pollMs, waitMs }
+    ))
+    if (!atCommit(run.commit_sha, request.commit))
+      throw new HarnessFault(
+        `${runName(run)} was made for ${request.kind} at ${short(run.commit_sha)}, and the run needs ${short(request.commit)}`
       )
-    ).run
+    return run
   })
 }
 
