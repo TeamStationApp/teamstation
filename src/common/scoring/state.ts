@@ -1072,12 +1072,12 @@ export const asGameSetup: Cleaner<GameSetup> = raw => {
       throw new Error('Invalid scoring player identity')
   }
   for (const side of Object.values(setup.sides)) {
-    for (const id of [
-      ...side.players,
-      ...side.battingOrder,
-      ...Object.values(side.defense)
-    ])
-      if (id != null) asGumboId(id)
+    for (const id of side.players) asGumboId(id)
+    for (const id of side.battingOrder) if (!isEmptySpot(id)) asGumboId(id)
+    // The self-pitch stand-in may hold P, and only P; it has no pitch count.
+    for (const [position, id] of Object.entries(side.defense))
+      if (id != null && !(position === 'P' && id === SELF_PITCH_ID))
+        asGumboId(id)
     for (const key of Object.keys(side.pitchCounts))
       if (String(asGumboId(Number(key))) !== key)
         throw new Error('Invalid pitch-count player identity')

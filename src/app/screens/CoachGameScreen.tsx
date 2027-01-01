@@ -48,6 +48,7 @@ import {
   EMPTY_SPOT,
   type GameState,
   isEmptySpot,
+  isSelfPitch,
   setupOf,
   type Side
 } from '../../common/scoring/state'
@@ -191,6 +192,7 @@ export function lineupsBody(
       .filter(id => isEmptySpot(id) || index(id) >= 0)
       .map(id => (isEmptySpot(id) ? EMPTY_SPOT : index(id))),
     defense,
+    selfPitch: isSelfPitch(team.defense.P),
     ...(nextBatter == null || index(nextBatter) < 0
       ? {}
       : { nextBatter: index(nextBatter) }),
@@ -254,8 +256,12 @@ function presented(
   }
 }
 
-/** `game` with only the players `stays` keeps on `side`, at bat and in the field too. */
-function withOnly(
+/**
+ * `game` with only the players `stays` keeps on `side`, at bat and in the
+ * field too. A team pitching to itself goes on doing so, and an empty spot in
+ * the order stays one while anybody bats: an order of empty spots is none.
+ */
+export function withOnly(
   game: GameState,
   side: Side,
   stays: (id: number) => boolean
@@ -269,7 +275,8 @@ function withOnly(
   if (team.battingOrder.every(isEmptySpot)) team.battingOrder = []
   for (const position of ALL_POSITIONS) {
     const id = team.defense[position]
-    if (id != null && !stays(id)) team.defense[position] = null
+    if (id != null && !isSelfPitch(id) && !stays(id))
+      team.defense[position] = null
   }
   return kept
 }

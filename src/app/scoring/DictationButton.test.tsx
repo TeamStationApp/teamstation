@@ -14,6 +14,7 @@ import {
   rosterPrompt,
   type SaidRosterCommand
 } from '../../common/scoring/rosterCommands'
+import { SELF_PITCH, SELF_PITCH_ID } from '../../common/scoring/state'
 import { FakeDictationSocket } from '../../test/dictationFakes'
 import { expectCrosses, pass, untilGone } from '../../test/easedIn'
 import { preferMotion } from '../../test/gameFormDom'
@@ -415,6 +416,23 @@ describe('the dictation control', function () {
     expect(dictationContext(fresh().session)).equals(
       `${promptContext(fresh().session)}\nROSTERS\n${rosterPrompt(fresh().session, ['away', 'home'])}`
     )
+  })
+
+  it('names Team as the pitcher of one pitching to itself, and listens for no such player', async function () {
+    const state = fresh()
+    const line = state.session.liveData.linescore
+    state.session.liveData.boxscore.teams.home.defense.P = SELF_PITCH_ID
+    line.defense.P = SELF_PITCH
+    state.session.liveData.plays.currentPlay!.matchup.pitcher = SELF_PITCH
+    const h = harness(state)
+    await h.render()
+    const socket = await enable(h)
+    expect(socket.frames[0].kind).equals('keyterms')
+    expect(socket.frames[0].keyterms).not.includes('Team')
+    await pointer('pointerdown')
+    const context = socket.frames.at(-1)!.context as string
+    expect(context).equals(dictationContext(state.session))
+    expect(context).match(/pitch\w*:? Team\b/i)
   })
 
   it('names the model the scorer picked in the start', async function () {

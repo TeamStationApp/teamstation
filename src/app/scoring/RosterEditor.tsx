@@ -58,7 +58,12 @@ import {
   reconcileRoster,
   type ScoringRosterEntry
 } from '../../common/scoring/startingSetup'
-import { EMPTY_SPOT, isEmptySpot, setupOf } from '../../common/scoring/state'
+import {
+  EMPTY_SPOT,
+  isEmptySpot,
+  isSelfPitch,
+  setupOf
+} from '../../common/scoring/state'
 import type { Unrostered } from '../../common/unroster'
 import { userIdOfGumbo } from '../../common/userId'
 import { ButtonIcon } from '../components/ButtonIcon'
@@ -1076,8 +1081,10 @@ export function RosterEditor({
         const from = ALL_POSITIONS.find(p => field[p] === player)
         if (from === position) return
         // A fielder dropped on another position swaps with the man there; a
-        // roster card replaces him.
-        if (from != null) field[from] = field[position] ?? null
+        // roster card replaces him. A team pitching to itself is nobody to
+        // swap with: it plays no position but P.
+        const there = field[position] ?? null
+        if (from != null) field[from] = isSelfPitch(there) ? null : there
         field[position] = player
       }, true)
     },

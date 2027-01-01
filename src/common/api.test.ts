@@ -1405,6 +1405,15 @@ describe('api client', function () {
       nextBatter: 1,
       runners: [{ base: '2B', player: 0 }]
     })
+    // A team that pitches to itself has nobody at P.
+    const itself = { side: 'away', base: '', players, battingOrder: [0, 1] }
+    for (const selfPitch of [true, false])
+      expect(
+        asSaveLineupsBody({ ...itself, defense: { C: 1 }, selfPitch })
+      ).deep.equals({ ...itself, defense: { C: 1 }, selfPitch })
+    expect(() =>
+      asSaveLineupsBody({ ...itself, defense: { P: 1 }, selfPitch: true })
+    ).to.throw('no player at P')
     // A softball save keeps its SF and EF.
     expect(
       asSaveLineupsBody({

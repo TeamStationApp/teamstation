@@ -8,6 +8,7 @@ import type {
   Trajectory
 } from '../../common/scoring/actions'
 import { applyAction } from '../../common/scoring/session'
+import { SELF_PITCH, SELF_PITCH_ID } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
 import { softballGame } from '../../test/softballRules'
 import { BASES } from '../field/fieldModel'
@@ -1197,6 +1198,31 @@ describe('a dictated sentence on the field', function () {
     expect(state.log).to.have.length(2)
     expect(state.presentation).deep.include({ kind: 'pitch', pitch: 'called' })
     expect(state.past).to.have.length(2)
+  })
+
+  it('applies an out by the self-pitch stand-in that arrived mid-reel', function () {
+    const start = game()
+    start.session.gameData.rules = softballGame({ fielders: 9 })
+    start.session.liveData.boxscore.teams.home.defense.P = SELF_PITCH_ID
+    start.session.liveData.linescore.defense.P = SELF_PITCH
+    let state = scoringReducer(start, {
+      type: 'DICTATED',
+      transcript: 'Ball.',
+      actions: [{ type: 'pitch', call: 'B' }]
+    })
+    state = scoringReducer(state, {
+      type: 'DICTATED',
+      transcript: 'Pops out to the pitcher.',
+      actions: [
+        { type: 'ballInPlay', contact: 'swing' },
+        { type: 'result', eventType: 'field_out', outBy: 'catch' }
+      ]
+    })
+    expect(state.queuedDictation).to.have.length(1)
+    state = playOut(state)
+    expect(state.queuedDictation).equals(undefined)
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(1)
   })
 
   it('drops the reel and the queue on Undo', function () {

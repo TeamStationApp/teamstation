@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { BackHandler, Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
+
 import {
   asRosterEntry,
   type GameDetail,
@@ -18,16 +19,21 @@ import {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { GamePlan, PlanCell } from '../../common/gamePlan'
+import { fieldersOf } from '../../common/gameRules/play'
 import type { GameSocketEvent } from '../../common/gameSocket'
 import { EMPTY_PLAN_SAME_DAY } from '../../common/planWarnings'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
+import {} from '../../common/scoring/gumbo'
+import { validateRoster } from '../../common/scoring/lineup'
 import { ScoringSession } from '../../common/scoring/session'
 import {
   copyState,
+  EMPTY_SPOT,
   type GameState,
   isPosition,
   POSITIONS,
+  SELF_PITCH_ID,
   setupOf
 } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
@@ -43,6 +49,7 @@ import { preferMotion } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { measureBoxes } from '../../test/measureBoxes'
 import { completeMotions } from '../../test/scoringHelpers'
+import { softballGame } from '../../test/softballRules'
 import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { App } from '../App'
 import {
@@ -68,7 +75,13 @@ import { initialScoringState, scoringReducer } from '../scoring/scoringMachine'
 import { DevelopmentScoringSource, memoryStore } from '../scoring/scoringSource'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
-import { battingOrders, CoachGameScreen, lineupsBody } from './CoachGameScreen'
+import {
+  battingOrders,
+  CoachGameScreen,
+  lineupsBody,
+  planContextOf,
+  withOnly
+} from './CoachGameScreen'
 import { GameScreen } from './GameScreen'
 
 let root: Root | undefined
@@ -1056,6 +1069,106 @@ describe('Coach Game (U25)', function () {
       () => document.body.textContent!.includes('Unable to save the lineup'),
       'the failure'
     )
+  })
+
+  it('keeps a team pitching to itself through a refused save, and saves it again', async function () {
+    const rules = softballGame({ homeRunLimit: 1 })
+    const held = server({ rules })
+    const store = memoryStore()
+    const scored = await ScoringSession.open(store, held.game.id, {
+      gamePk: held.game.id,
+      teams: teamsOf(held.game),
+      setup: startingSetup(held.game, roster('away'), roster('home')),
+      rules
+    })
+    const setup = setupOf(scored.resumable().state)
+    setup.sides.home.defense.P = SELF_PITCH_ID
+    const applied = scored.apply({ type: 'lineup', kind: 'roster', setup })
+    expect(applied.problems, JSON.stringify(applied.problems)).deep.equals([])
+    await scored.flush()
+    held.client.gameEvents = async () => {
+      held.reads.events++
+      return store.games.get(held.game.id)!
+    }
+    held.answer = async () => {
+      throw new HttpError('conflict', 'Finish the current play first')
+    }
+    await coach(held)
+    const atP = async (): Promise<string | null> => {
+      await click('Defense', 'tab')
+      return document
+        .querySelector('[data-roster-target="defense-P"]')!
+        .getAttribute('aria-description')
+    }
+    expect(await atP()).equals('Team')
+    await stageChange()
+    for (const saves of [1, 2]) {
+      await click('Save Rosters')
+      await waitFor(
+        () =>
+          held.saved.length === saves &&
+          document.body.textContent!.includes('Finish the current play first'),
+        'the refusal'
+      )
+      expect(held.saved.at(-1)!.selfPitch).equals(true)
+      expect(held.saved.at(-1)!.defense).not.have.property('P')
+      expect(await atP()).equals('Team')
+      expect(saveDisabled()).equals(false)
+    }
+  })
+
+  it('keeps an empty spot in the order through a refused save, and saves it again', async function () {
+    const rules = softballGame({ missingBatter: 'out' })
+    const held = server({ rules })
+    const store = memoryStore()
+    const scored = await ScoringSession.open(store, held.game.id, {
+      gamePk: held.game.id,
+      teams: teamsOf(held.game),
+      setup: startingSetup(held.game, roster('away'), roster('home')),
+      rules
+    })
+    const setup = setupOf(scored.resumable().state)
+    setup.sides.home.battingOrder[1] = EMPTY_SPOT
+    const applied = scored.apply({ type: 'lineup', kind: 'roster', setup })
+    expect(applied.problems, JSON.stringify(applied.problems)).deep.equals([])
+    await scored.flush()
+    held.client.gameEvents = async () => {
+      held.reads.events++
+      return store.games.get(held.game.id)!
+    }
+    held.answer = async () => {
+      throw new HttpError('conflict', 'Finish the current play first')
+    }
+    await coach(held)
+    await stageChange()
+    for (const saves of [1, 2]) {
+      await click('Save Rosters')
+      await waitFor(
+        () =>
+          held.saved.length === saves &&
+          document.body.textContent!.includes('Finish the current play first'),
+        'the refusal'
+      )
+      expect(held.saved.at(-1)!.battingOrder).includes(EMPTY_SPOT)
+    }
+  })
+
+  it('empties an order whose last batter is off, though an empty spot is left, so the defence alone still saves', function () {
+    const game = createDevelopmentSession(
+      gameFixture,
+      roster('away'),
+      roster('home')
+    )
+    const { home } = game.liveData.boxscore.teams
+    home.battingOrder = [201, EMPTY_SPOT, 202]
+    const one = withOnly(game, 'home', id => id !== 202)
+    expect(one.liveData.boxscore.teams.home.battingOrder).deep.equals([
+      201,
+      EMPTY_SPOT
+    ])
+    const none = withOnly(one, 'home', id => id !== 201 && id !== 202)
+    expect(none.liveData.boxscore.teams.home.battingOrder).deep.equals([])
+    expect(validateRoster(none, true)).equals(undefined)
   })
 
   it('keeps a later save on screen when an earlier one is refused, and reads the server’s lineups', async function () {
@@ -3467,6 +3580,39 @@ describe('a coach’s lineup save', function () {
     expect(other.runners).equals(undefined)
   })
 
+  it('says whether the team pitches to itself, with nobody at P', function () {
+    const draft = copyState(game)
+    const team = draft.liveData.boxscore.teams.away
+    const pitcher = team.defense.P!
+    const body = lineupsBody(draft, 'away', 'd1')
+    expect(body.selfPitch).equals(false)
+    expect(body.defense.P).equals(team.players.indexOf(pitcher))
+    team.defense.P = SELF_PITCH_ID
+    const itself = lineupsBody(draft, 'away', 'd1')
+    expect(itself.selfPitch).equals(true)
+    expect(itself.defense).not.have.property('P')
+    expect(itself.defense.C).equals(body.defense.C)
+    // Clear ends it.
+    team.defense.P = null
+    const cleared = lineupsBody(draft, 'away', 'd1')
+    expect(cleared.selfPitch).equals(false)
+    expect(cleared.defense).not.have.property('P')
+  })
+
+  it('saves an empty spot in its place in the order', function () {
+    const draft = copyState(game)
+    const team = draft.liveData.boxscore.teams.away
+    const [first, , third] = team.battingOrder
+    team.battingOrder = [first, EMPTY_SPOT, third]
+    const body = lineupsBody(draft, 'away', 'd1')
+    expect(body.battingOrder).deep.equals([
+      team.players.indexOf(first),
+      EMPTY_SPOT,
+      team.players.indexOf(third)
+    ])
+    expect(body.players).has.length(team.players.length)
+  })
+
   it('lists each side’s batting order by who bats, for the box score', function () {
     const draft = copyState(game)
     const made = addDevelopmentPlayer(draft, 'home', 9000000, 'Made Up')
@@ -4125,5 +4271,26 @@ describe('leaving Coach Game with changes not saved', function () {
     expect(
       document.querySelector('[data-testid="Unsaved changes"]')!.textContent
     ).not.includes(lstrings.dictation_working)
+  })
+})
+
+describe('the Plan tab’s context', function () {
+  it('carries how many the team fields under the game’s rules', function () {
+    const session = createDevelopmentSession(
+      gameFixture,
+      roster('away'),
+      roster('home')
+    )
+    expect(fieldersOf(planContextOf(HOME_PLAN, session).gameRules)).equals(9)
+    const softball: GameState = {
+      ...session,
+      gameData: {
+        ...session.gameData,
+        rules: softballGame()
+      }
+    }
+    const context = planContextOf(HOME_PLAN, softball)
+    expect(fieldersOf(context.gameRules)).equals(10)
+    expect(context.status).equals('scheduled')
   })
 })

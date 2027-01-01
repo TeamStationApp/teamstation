@@ -14,17 +14,17 @@ import { useHoldVisible } from '../components/Modal'
 import { Reveal } from '../components/Reveal'
 import { CrossFade } from '../components/Swapped'
 import { useEased, usePressedFill } from '../components/useEased'
+import { lstrings } from '../locales/strings'
 import { CardGrid } from './CardGrid'
 import { defensiveRosterLabel, defensiveRosterName } from './currentSetup'
 import { EasedMessage } from './EasedMessage'
 import type { PlayerDraft } from './playerDraft'
 import { PlayerEntrySheet } from './PlayerEntrySheet'
 import { byJersey } from './rosterOrder'
-import { scoringPlayerCardStyle } from './ScoringPlayerCard'
+import { ScoringPlayerCard, scoringPlayerCardStyle } from './ScoringPlayerCard'
 import { ScoringButton, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 import type { Position, ScoringSessionState, Side } from './scoringTypes'
-import { POSITIONS } from './scoringTypes'
 import { SettledItem, SettledList } from './SettledList'
 import { HeldSheet } from './useHeldSheet'
 
@@ -53,6 +53,7 @@ export function DefensiveRosterSheet({
   onAddPlaceholders,
   onCancelCreate,
   onRefresh,
+  selfPitch,
   busy = false,
   problem
 }: {
@@ -65,6 +66,11 @@ export function DefensiveRosterSheet({
   onAddPlaceholders: (count: number) => Promise<void>
   onCancelCreate?: () => void
   onRefresh: () => void
+  /**
+   * The team may pitch to itself, for the position being assigned: whether
+   * it does now, and the choice of it.
+   */
+  selfPitch?: { chosen: boolean; onChoose: () => void }
   busy?: boolean
   problem?: string
 }): React.ReactElement {
@@ -83,7 +89,10 @@ export function DefensiveRosterSheet({
   const names = session.gameData.players
   const fielding = positionsFor(rulesOf(session).rules)
   const fieldPosition = (id: number): Position | undefined =>
-    POSITIONS.find(slot => team.defense[slot] === id)
+    fielding.find(slot => team.defense[slot] === id)
+  // Going, the card is drawn as it last was.
+  const lastSelfPitch = useRef(selfPitch)
+  if (selfPitch != null) lastSelfPitch.current = selfPitch
   const ordered = byJersey(team.players, names)
   const groups = [
     { title: 'Bench', ids: ordered.filter(id => fieldPosition(id) == null) },
@@ -109,13 +118,14 @@ export function DefensiveRosterSheet({
         <EasedMessage
           message={problem}
           gapAfter={12}
+          eases
           draw={words => (
             <Text accessibilityRole="alert" style={{ color: surface.danger }}>
               {words}
             </Text>
           )}
         />
-        <Reveal shown={busy} gapAfter={12}>
+        <Reveal eases shown={busy} gapAfter={12}>
           <Text style={{ color: surface.text }}>Refreshing game...</Text>
         </Reveal>
         <ScrollView
@@ -127,6 +137,39 @@ export function DefensiveRosterSheet({
           {/* A change of the game under the open sheet eases the cards to their
               places, and the fielders with them as the bench grows. */}
           <SettledList>
+            <Reveal eases shown={selfPitch != null} gapAfter={18}>
+              <SettledItem testID="Defensive self-pitch">
+                <ScoringPlayerCard
+                  label={`${lstrings.scoring_self_pitch}. ${lstrings.scoring_self_pitch_detail}`}
+                  selected={lastSelfPitch.current?.chosen}
+                  disabled={busy}
+                  onPress={() => {
+                    if (held) selfPitch?.onChoose()
+                  }}
+                >
+                  <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                    <Text
+                      style={{
+                        color: surface.text,
+                        fontFamily: theme.semiBoldTextFont,
+                        fontSize: 14
+                      }}
+                    >
+                      {lstrings.scoring_self_pitch}
+                    </Text>
+                    <Text
+                      style={{
+                        color: surface.secondaryText,
+                        fontFamily: theme.regularTextFont,
+                        fontSize: 14
+                      }}
+                    >
+                      {lstrings.scoring_self_pitch_detail}
+                    </Text>
+                  </View>
+                </ScoringPlayerCard>
+              </SettledItem>
+            </Reveal>
             {groups.map(group => (
               <SettledItem
                 key={group.title}

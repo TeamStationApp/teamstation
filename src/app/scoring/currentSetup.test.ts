@@ -9,7 +9,12 @@ import {
   applyAction as applyStoredAction,
   ScoringSession
 } from '../../common/scoring/session'
-import { copyState, setupOf } from '../../common/scoring/state'
+import {
+  copyState,
+  EMPTY_SPOT,
+  SELF_PITCH_ID,
+  setupOf
+} from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { guestCreator } from '../../test/guestPlayers'
 import { completeMotions } from '../../test/scoringHelpers'
@@ -18,6 +23,7 @@ import { ipride } from '../../test/softballRules'
 import { projectPlayerLabel } from '../field/playerPresentation'
 import {
   assignDefender,
+  assignSelfPitch,
   battingWarningKey,
   defensiveRosterLabel,
   emptyDefensePlayers,
@@ -254,6 +260,21 @@ describe('current scoring setup', function () {
     expect(moved.liveData.boxscore.teams.home.players).deep.equals(
       original.liveData.boxscore.teams.home.players
     )
+  })
+  it('puts the team at P, which leaves the pitcher on the bench, until a player pitches', function () {
+    const original = game()
+    const before = original.liveData.boxscore.teams.home
+    const { P: pitcher, C: catcher } = before.defense
+    const itself = assignSelfPitch(original)
+    const team = itself.liveData.boxscore.teams.home
+    expect(team.defense).deep.equals({ ...before.defense, P: SELF_PITCH_ID })
+    expect(team.players).deep.equals(before.players)
+    expect(team.battingOrder).deep.equals(before.battingOrder)
+    expect(missingDefense(itself)).deep.equals([])
+    expect(before.defense.P).equals(pitcher)
+    expect(
+      assignDefender(itself, 'P', catcher!).liveData.boxscore.teams.home.defense
+    ).deep.equals({ ...before.defense, P: catcher, C: null })
   })
   it('formats actual lineup counts, stable acceptance keys and roster names', function () {
     const baseball = BASEBALL_GAME_RULES.rules
@@ -693,6 +714,10 @@ describe('a roster edit saved after a late side was filled', function () {
     const set = game()
     set.liveData.boxscore.teams.away.battingOrder.reverse()
     expect(withSidesFilledSince(set, empty, full)).equals(set)
+    // Set to an empty spot, which holds no player.
+    const spot = withoutAway()
+    spot.liveData.boxscore.teams.away.battingOrder = [EMPTY_SPOT]
+    expect(withSidesFilledSince(spot, empty, full)).equals(spot)
     // Emptied in the edit itself.
     expect(withSidesFilledSince(empty, full, full)).equals(empty)
     // Nothing came.

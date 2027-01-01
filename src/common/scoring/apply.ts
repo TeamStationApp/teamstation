@@ -395,6 +395,8 @@ function actionEvent(
 }
 function countPitch(ctx: Ctx): void {
   const play = current(ctx)
+  // The self-pitch stand-in throws no pitches of its own to count.
+  if (play.matchup.pitcher.id === SELF_PITCH_ID) return
   const counts =
     ctx.state.liveData.boxscore.teams[fieldingSide(ctx.state)].pitchCounts
   counts[play.matchup.pitcher.id] = (counts[play.matchup.pitcher.id] ?? 0) + 1
@@ -3254,6 +3256,16 @@ function lineup(ctx: Ctx, action: LineupAction): void {
     } else if (action.kind === 'position') {
       if (action.position == null || action.player == null)
         refuse('malformed', 'Give a position and a player')
+      // The self-pitch stand-in pitches only, and only in softball;
+      // elsewhere it is no member of the team.
+      if (
+        action.player === SELF_PITCH_ID &&
+        (action.position !== 'P' || !isSoftball(rulesOf(state).rules))
+      )
+        refuse(
+          'illegal',
+          `${state.gameData.teams[sideName].name} has an invalid or duplicate defender.`
+        )
       for (const [position, id] of Object.entries(team.defense))
         if (id === action.player)
           team.defense[position as keyof typeof team.defense] = null

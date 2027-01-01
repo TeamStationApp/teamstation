@@ -33,6 +33,7 @@ import {
   lineScore,
   withHalfOuts
 } from '../../common/scoring/linescore'
+import { emptySpotRefusal, selfPitchRefusal } from '../../common/scoring/lineup'
 import { reconciledRostersIn } from '../../common/scoring/lineupHistory'
 import { radarTargets, withRadarSpeeds } from '../../common/scoring/radarSpeeds'
 import {
@@ -812,6 +813,27 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
         projected,
         context
       )
+      // A record's stored setup puts the self-pitch stand-in at P only where
+      // a position action may (`selfPitchRefusal`): an app that folds like
+      // Baseball knows no stand-in. Nor does it leave a spot in an order
+      // empty where the rules take no automatic out (`emptySpotRefusal`).
+      for (const play of [...projected.plays, projected.currentPlay]) {
+        const record = recordOf(play, context.teams)
+        const refusal =
+          record == null
+            ? undefined
+            : (selfPitchRefusal(
+                record.setupBefore.sides,
+                context.teams,
+                context.rules
+              ) ??
+              emptySpotRefusal(
+                record.setupBefore.sides,
+                context.teams,
+                context.rules
+              ))
+        if (refusal != null) throw conflict(refusal)
+      }
     } else await assertStoredScoringRoles(trx, { id: gameId, ...game }, next)
     // Everyone the game's book was made over before this post (`scopeOf`):
     // its plays, its at-bat and its `event_players`. A post that leaves the

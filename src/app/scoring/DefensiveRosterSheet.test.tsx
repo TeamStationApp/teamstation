@@ -91,6 +91,35 @@ describe('defensive roster sheet', function () {
       await mount({ position })
       expect(document.body.textContent).includes(`Assign ${title}`)
     })
+  const CARD =
+    'Team pitches to itself. Runs count against the team, not a pitcher. Balls hit to the pitcher can only be recorded by dictation, and nobody gets credit.'
+  it('offers the team at P above the bench, chosen and off as told', async () => {
+    let chosen = 0
+    const onChoose = (): void => {
+      chosen += 1
+    }
+    await mount({ selfPitch: { chosen: false, onChoose } })
+    expect(node(CARD).getAttribute('aria-selected')).not.equals('true')
+    const above = node(CARD).compareDocumentPosition(
+      document.querySelector('[data-testid="Defensive Bench"]')!
+    )
+    expect(above & Node.DOCUMENT_POSITION_FOLLOWING).not.equals(0)
+    await click(CARD)
+    expect(chosen).equals(1)
+    await act(async () => {
+      root!.unmount()
+    })
+    await mount({ busy: true, selfPitch: { chosen: true, onChoose } })
+    expect(node(CARD).getAttribute('aria-selected')).equals('true')
+    expect(node(CARD).getAttribute('aria-disabled')).equals('true')
+    await click(CARD)
+    expect(chosen).equals(1)
+  })
+  it('offers no such card where the team may not pitch to itself', async () => {
+    await mount()
+    expect(node(CARD)).equals(null)
+    expect(document.body.textContent).not.includes('Team pitches to itself')
+  })
   it('groups every player once with bench first, fielders-only badges and names before optional jerseys', async () => {
     const session = scoringSession(gameFixture)
     const team = session.liveData.boxscore.teams.home
