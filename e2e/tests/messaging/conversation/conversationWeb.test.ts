@@ -546,6 +546,13 @@ describe('conversationWeb: a browser page through Mason', function () {
       expect(page.navigations()).equals(1)
     })
 
+    it('reads on when the page that loaded by itself is left by the second navigation', async function () {
+      const page = pageOf(ERROR_PAGE, { ...LOADED, left: true }, LOADED)
+      expect(await page.open()).equals(2)
+      expect(page.reads()).equals(3)
+      expect(page.navigations()).equals(2)
+    })
+
     it('names the navigation whose script failed twice, as no failed check', async function () {
       const page = pageOf({ ...BLANK, left: false })
       const error = await failure(

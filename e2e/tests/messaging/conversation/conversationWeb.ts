@@ -269,7 +269,8 @@ export async function openFromPage(
       }
       read = await ask(READ_DOCUMENT)
       if (read.state === 'complete') {
-        if (read.origin === origin) return navigations
+        // A page that loaded just before the second navigation is being left too.
+        if (read.origin === origin && read.left !== true) return navigations
         stays =
           (read.failed === true || read.origin === 'null') && read.left !== true
         if (read.failed === true)
