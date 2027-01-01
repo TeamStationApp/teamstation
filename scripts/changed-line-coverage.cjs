@@ -46,8 +46,45 @@ function forEachSourceToken(ts, parsed, work) {
   visit(parsed)
 }
 
+// A token that only shapes the code beside it. A compiler erases it or gives it
+// no place of its own, so a line of nothing else can have no counter: the code
+// it belongs to has one on its own line.
+function shapingToken(ts, node) {
+  const { parent } = node
+  const kinds = ts.SyntaxKind
+  switch (node.kind) {
+    case kinds.ElseKeyword:
+    case kinds.CatchKeyword:
+    case kinds.FinallyKeyword:
+    case kinds.AsKeyword:
+    case kinds.SatisfiesKeyword:
+    case kinds.EqualsGreaterThanToken:
+    case kinds.QuestionToken:
+    case kinds.JsxText:
+      return true
+    case kinds.ExclamationToken:
+      return ts.isNonNullExpression(parent)
+    // The angle brackets of type arguments and type parameters.
+    case kinds.LessThanToken:
+    case kinds.GreaterThanToken:
+      if (ts.isCallLikeExpression(parent) || ts.isFunctionLike(parent))
+        return true
+      break
+    // A directive, such as 'worklet'.
+    case kinds.StringLiteral:
+      return (
+        ts.isExpressionStatement(parent) &&
+        (ts.isBlock(parent.parent) || ts.isSourceFile(parent.parent))
+      )
+  }
+  let tag = parent
+  while (ts.isPropertyAccessExpression(tag)) tag = tag.parent
+  return ts.isJsxClosingElement(tag) || ts.isJsxClosingFragment(tag)
+}
+
 // Structural punctuation and plain parameter bindings do not execute alone.
 function nonExecutingToken(ts, node, keepBindings = false) {
+  if (!keepBindings && shapingToken(ts, node)) return true
   // A plain parameter binding has no independent executable expression.
   // Defaults, rest allocation and destructuring retain their runtime tokens.
   if (
@@ -199,8 +236,11 @@ function withoutModuleDeclarationLines(path, source, counts) {
 
 // Required lines come from source, independently of any coverage report.
 function executableLines(path, source) {
+  // A blank line inside a template literal is part of its text.
   const lines = Object.fromEntries(
-    source.split('\n').map((_, index) => [index + 1, 0])
+    source
+      .split('\n')
+      .flatMap((text, index) => (text.trim() === '' ? [] : [[index + 1, 0]]))
   )
   const executable = withoutModuleDeclarationLines(
     path,
@@ -229,16 +269,21 @@ function withoutTriviaLines(path, source, counts) {
 }
 
 // Every scored line needs a real mapping and V8 counter, including zero counts.
+// A line without one throws, unless `options.unproven(file, line)` is there to
+// be told of it: the line then has no count at all, never a borrowed one.
 function mappedV8LineCounts(source, map, scripts, required, options = {}) {
   const { SourceMap } = require('node:module')
   const sourceMap = new SourceMap(map)
   const generated = executionTokens('generated.js', source)
+  // A dependency's map may hold no source text, and nothing of it is scored.
   const originals = Object.fromEntries(
-    map.sources.map((file, index) => [
-      file,
-      executionTokens(file, map.sourcesContent[index])
-    ])
+    map.sources.flatMap((file, index) =>
+      required[file] == null
+        ? []
+        : [[file, executionTokens(file, map.sourcesContent[index])]]
+    )
   )
+  const unproven = new Map()
   const counts = Object.fromEntries(
     Object.keys(required).map(file => [file, {}])
   )
@@ -301,10 +346,15 @@ function mappedV8LineCounts(source, map, scripts, required, options = {}) {
         // may be absent only when an explicit enclosing zero range proves
         // their whole body did not run. A positive wrapper is insufficient.
         const ranges = rangesOf(index, generated.ownerAt[point])
-        if (ranges.length === 0)
-          throw new Error(
-            `Mapped V8 owning-function counter missing for ${entry.originalSource}:${originalLine}`
-          )
+        if (ranges.length === 0) {
+          if (options.unproven == null)
+            throw new Error(
+              `Mapped V8 owning-function counter missing for ${entry.originalSource}:${originalLine}`
+            )
+          const lines = unproven.get(entry.originalSource) ?? new Set()
+          unproven.set(entry.originalSource, lines.add(originalLine))
+          continue
+        }
         const range = ranges
           .filter(r => r.startOffset <= point && point < r.endOffset)
           .sort(
@@ -321,9 +371,13 @@ function mappedV8LineCounts(source, map, scripts, required, options = {}) {
     offset += text.length + 1
   }
   for (const [file, lines] of Object.entries(required))
-    for (const line of lines)
-      if (counts[file][line] == null)
+    for (const line of lines) {
+      if (unproven.get(file)?.has(line)) delete counts[file][line]
+      if (counts[file][line] != null) continue
+      if (options.unproven == null)
         throw new Error(`Mapped V8 counter missing for ${file}:${line}`)
+      options.unproven(file, line)
+    }
   return counts
 }
 
