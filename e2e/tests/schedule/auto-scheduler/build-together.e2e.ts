@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs'
+import { setTimeout as sleep } from 'node:timers/promises'
 
 import { expect } from 'chai'
 
@@ -861,15 +862,38 @@ async function practicesOnly(ctx: HarnessContext): Promise<void> {
   await pageHolds(s.web, NOTHING)
   expect(await disabled(page, 'Build Schedule')).equals(true)
   expect(await disabled(page, 'Recalculate everything')).equals(true)
+  // Each number is saved with the warnings in sight, which the film is of.
+  const warnings = async (): Promise<void> => {
+    await scrollTo(s.web.m, { text: 'Early warnings' })
+    await sleep(1000)
+  }
+  /** Whether this line is in the window, not only on the page. */
+  const inSight = async (text: string): Promise<boolean> =>
+    await s.web.web.evaluate((wanted: string) => {
+      const line = Array.from(document.querySelectorAll('div, span')).find(
+        node =>
+          node.childElementCount === 0 &&
+          String(node.textContent).includes(wanted)
+      )
+      if (line === undefined) return false
+      const { top, bottom } = line.getBoundingClientRect()
+      return top > 0 && bottom < innerHeight
+    }, text)
   await filmed(s, 'early-warnings-motion.mp4', async () => {
-    await setNumber(s.web.m, page, 'Minors Games: 0', '1')
-    await scrollTo(s.web.m, { text: REST })
+    await setNumber(s.web.m, page, 'Minors Games: 0', '1', async () => {
+      await warnings()
+      expect(await inSight(NOTHING), 'the warning in sight').equals(true)
+    })
     await pageHolds(s.web, REST)
+    await sleep(1000)
+    expect(await inSight(REST), 'its note in sight').equals(true)
     expect(await pageText(s.web)).not.includes(NOTHING)
     expect(await disabled(page, 'Build Schedule')).equals(false)
     expect(await disabled(page, 'Recalculate everything')).equals(false)
-    await setNumber(s.web.m, page, 'Minors Games: 1', '0')
+    await setNumber(s.web.m, page, 'Minors Games: 1', '0', warnings)
     await pageHolds(s.web, NOTHING)
+    await sleep(1000)
+    expect(await inSight(NOTHING), 'the warning back in sight').equals(true)
   })
   expect(await pageText(s.web)).not.includes(REST)
 }

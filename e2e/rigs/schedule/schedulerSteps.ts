@@ -677,13 +677,15 @@ interface Keys extends Driver {
 
 /**
  * Sets a number in one of the grid's spreadsheet cells: a tap opens it with
- * its whole number selected, typing replaces it, and Enter saves.
+ * its whole number selected, typing replaces it, and Enter saves. `typed` runs
+ * before Enter, as what the number changes is scrolled to.
  */
 export async function setNumber(
   m: Keys,
   page: Reader,
   cell: string,
-  value: string
+  value: string,
+  typed?: () => Promise<void>
 ): Promise<void> {
   const input = `input[aria-label="${cssString(`Edit ${cell.slice(0, cell.lastIndexOf(':'))}`)}"]`
   await tapLabel(m, cell)
@@ -698,6 +700,7 @@ export async function setNumber(
     `${input} focused and selected`
   )
   await m.inputText({ text: value })
+  await typed?.()
   await m.pressKey({ key: 'Enter' })
   await element(page, input, true)
 }

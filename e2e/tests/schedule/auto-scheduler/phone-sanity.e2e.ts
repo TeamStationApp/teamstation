@@ -184,7 +184,8 @@ async function warningSwaps(
     await m.inputText({ text: String(to) })
     for (let drags = 0; drags < 40; drags++) {
       const head = await boxNamed(m, 'Early warnings').catch(() => undefined)
-      if (head != null && head.y < tall * 0.35) return
+      // The page may end here; the card under it is clear of the keyboard.
+      if (head != null && head.y < tall * 0.45) return
       await m.swipe({ start: '3%,42%', end: '3%,22%', duration: 300 })
       await m.waitForAnimationToEnd()
     }
