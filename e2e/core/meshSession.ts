@@ -1,4 +1,4 @@
-import type { Emulation } from './browserCdp'
+import { clockScript, type Emulation } from './browserCdp'
 import type { PermissionBrowser } from './browserPermission'
 import { browserClassOf } from './goldens'
 import type { MaestroDevice } from './maestro'
@@ -39,29 +39,48 @@ export function isMasonBrowsers(value: unknown): value is MasonBrowsers {
 /** The Blocked reason's prefix for a spec a Mason browser cannot serve yet (runner/meshBrowsers.mjs BROWSER_GAP). */
 export const BROWSER_GAP = 'runner:needs-mason-browser'
 
+/** Set by the first script an attach gives, so a Mason that ran none is found out. */
+const SCRIPTS_RAN = 'qaInitScripts'
+
 /**
- * The Mason gap behind each emulation a Mason browser cannot yet apply,
- * by the key the spec passes: each was CDP's through puppeteer. `timeZone`,
- * `touch` and `reducedMotion` are not here: a mesh browser is set to each
- * after the attach through Mason's `setDeviceEmulation` (`emulateZone`,
- * `emulateTouch`, `emulateMedia`), then read back. Nor is `observeNetwork`:
- * Mason logs without being asked, and `probeNetworkLog` checks that it does.
- * Nor is `widest`: Mason checks a point against the page's present size, so a
- * page that will grow opens at the size asked for.
+ * What an attach adds so that Mason (mason#80) runs the row's clock and its
+ * own script before every document's scripts, in frames too, from the start
+ * URL on. `probeInitScripts` checks that it did.
  */
-const EMULATION_GAPS: Partial<Record<keyof Emulation, [string, string]>> = {
-  clock: ['browser-init-script', 'mason#80: no script runs before a page'],
-  beforeLoad: ['browser-init-script', 'mason#80: no script runs before a page']
+export function initScriptsExtra(emulation: Emulation): {
+  initScripts?: Array<{ name: string; source: string; allFrames: true }>
+} {
+  const { clock, beforeLoad } = emulation
+  if (clock == null && beforeLoad == null) return {}
+  const script = (
+    name: string,
+    source: string
+  ): { name: string; source: string; allFrames: true } => ({
+    name,
+    source,
+    allFrames: true
+  })
+  return {
+    initScripts: [
+      script('ran', `window.${SCRIPTS_RAN} = true`),
+      ...(clock == null ? [] : [script('clock', clockScript(clock))]),
+      ...(beforeLoad == null ? [] : [script('before-load', beforeLoad)])
+    ]
+  }
 }
 
-/** The Blocked reason for the first emulation a Mason browser cannot apply, or undefined when it can apply them all (`h264`: a mesh browser is Chrome, which plays it). */
-export function emulationGap(emulation: Emulation): string | undefined {
-  for (const [key, gap] of Object.entries(EMULATION_GAPS)) {
-    const value = emulation[key as keyof Emulation]
-    if (value == null || value === false || gap == null) continue
-    return masonGap(gap[0], `${gap[1]} (ctx.browser ${key})`)
-  }
-  return undefined
+/** Blocks a row whose attach gave scripts that this Mason did not run: one from before mason#80 may drop them unsaid. */
+export async function probeInitScripts(m: any): Promise<void> {
+  const result = (await m.evalBrowserScript({
+    script: `return String(window.${SCRIPTS_RAN} === true)`
+  })) as { data?: unknown }
+  if (result?.data !== 'true')
+    throw new BlockedError(
+      masonGap(
+        'browser-init-script',
+        'mason#80: this Mason ran no script before the page'
+      )
+    )
 }
 
 /** Whether the row asks for the browser's network log, which it asserts on. */

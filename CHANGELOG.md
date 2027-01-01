@@ -4,6 +4,7 @@
 
 - added: Tests: recorded softball sentences go through the whole dictation engine, from the sound to the scored play, with the other real-model tests (`npm run test.models`)
 - added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
+- added: Test infrastructure: a browser test sets the page's clock, or runs a script before the page loads, on shared browsers too, so the tests that need it run there instead of being skipped
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
@@ -20,6 +21,7 @@
 - changed: A notice over the open rosters sheet lies over its bottom and moves nothing under it; Back, Cancel, the microphone and Save Rosters stand clear above it
 - changed: Tests: the tests of watching several cameras together move their own clock instead of waiting on the machine's, so the longest unit test file takes seconds instead of twelve minutes
 - changed: Tests: the tests of watching several cameras together also catch seven faults they used to miss, such as every angle stopping when another app pauses one
+- fixed: Test infrastructure: the tests of two iPhones scoring one game run on the shared mesh browsers again, and a test that signs in on an iPhone puts away both of iOS's offers of a saved password
 - fixed: On Android, tapping back into Add People's Search users with a name still in it shows the accounts found again, under the field, without typing another letter
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost
 - fixed: On an Android phone with a hardware keyboard, tapping the field you are already typing in has the page follow the cursor again, as it did before the page was touched

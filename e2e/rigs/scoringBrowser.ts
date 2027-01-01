@@ -432,8 +432,9 @@ interface Point {
 }
 
 /**
- * What a row asks of its window, only when its assertions need it. A mesh
- * browser runs no script before the page's own yet (mason#80).
+ * What a row asks of its window, only when its assertions need it. A script
+ * before the page's own goes in through puppeteer, which a mesh browser has
+ * not.
  */
 export interface BrowserNeeds {
   /** Scripts run before the page's own, `AUDIO_TAP` for `window.__gameAudio`. */

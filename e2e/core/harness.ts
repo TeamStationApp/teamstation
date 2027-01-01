@@ -49,7 +49,7 @@ import {
   emulateMedia,
   emulateTouch,
   emulateZone,
-  emulationGap,
+  initScriptsExtra,
   isMasonBrowsers,
   type MasonBrowsers,
   masonPermissionBrowser,
@@ -57,6 +57,7 @@ import {
   networkLogExtra,
   observesNetwork,
   pageGap,
+  probeInitScripts,
   probeNetworkLog,
   resizePage,
   servesTouch,
@@ -1308,8 +1309,6 @@ async function runScenarioInRun(
           "the handoff names a Mason browser, and the runner handed no pool of the mesh's browsers"
         )
       }
-      const gap = emulationGap(emulation)
-      if (gap != null) throw new BlockedError(gap)
       const leased = await pool.lease().catch((error: unknown) => {
         // The runner's pool says Blocked in its own class: a browser the mesh cannot give is a Blocked row here too.
         if (error instanceof Error && error.name === 'Blocked') {
@@ -1349,6 +1348,7 @@ async function runScenarioInRun(
         ...start,
         extra: {
           windowSize: `${size.width}x${size.height}`,
+          ...initScriptsExtra(emulation),
           ...networkLogExtra(emulation)
         }
       }
@@ -1365,6 +1365,8 @@ async function runScenarioInRun(
           })
         retryNavigation(m)
         const device = m
+        if (initScriptsExtra(emulation).initScripts != null)
+          await probeInitScripts(device)
         // The window opens at the size asked for, and a touch may ask the page another, as on the CDP path. A page the hub drew at any other size is sized too.
         const page = emulation.touch ?? size
         const mobile = emulation.phoneLayout === true
