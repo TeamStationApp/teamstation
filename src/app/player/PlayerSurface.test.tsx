@@ -15,6 +15,7 @@ import {
   defaultSponsorSettings
 } from '../../common/nodeSettings'
 import type { GameSponsors } from '../../common/sponsors/types'
+import { translationOf } from '../../test/frameClock'
 import {
   boardStep,
   layOutBoards,
@@ -27,6 +28,8 @@ import { LivePill } from '../components/LivePill'
 import { lstrings } from '../locales/strings'
 import { GameScreen } from '../screens/GameScreen'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { CARD_HIDE_MS } from './cardScrub'
+import { WEB_CONTROLS_FADE } from './multiCam/barParts'
 import { NativeVideoHandle } from './nativeVideoHandle'
 import { PlayerSurface } from './PlayerSurface'
 import { boardPlaceSpace, logoRect, reelRect } from './sponsors/overlayRects'
@@ -261,6 +264,11 @@ describe('the board over the single player (C2)', function () {
       '[data-testid="gameVideoScrubLine"]'
     )!
     expect(line.style.opacity).equals('0')
+    // Called up, the two fade in as one.
+    for (const one of [icon.parentElement!, line])
+      expect(getComputedStyle(one).transitionDuration).equals(
+        WEB_CONTROLS_FADE.transitionDuration
+      )
   })
 
   it('draws no board, and asks for none, while the grid has the screen', async function () {
@@ -932,14 +940,28 @@ describe("the event card's press grid (U14)", function () {
         node.childElementCount === 0 &&
         node.textContent === lstrings.player_slow_mo
     )!.parentElement!
+    const right = (): number =>
+      W -
+      Number.parseFloat(getComputedStyle(badge.parentElement!).right) +
+      translationOf(badge).x
     const icon = document.querySelector<HTMLElement>(
       '[data-testid="zoneIcon-fullscreen"]'
     )!
     expect(icon.parentElement!.style.opacity).equals('1')
     // The badge's right edge is left of the icon's left edge.
-    expect(W - Number.parseFloat(badge.style.right)).lessThanOrEqual(
-      Number.parseFloat(icon.style.left)
-    )
+    expect(right()).lessThanOrEqual(Number.parseFloat(icon.style.left))
+    // Held on, it has the corner once the controls have faded out of it.
+    const wait = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+    await wait(CARD_HIDE_MS)
+    expect(icon.parentElement!.style.opacity).equals('0')
+    expect(right()).lessThanOrEqual(Number.parseFloat(icon.style.left))
+    await wait(400)
+    expect(translationOf(badge).x).equals(0)
+    expect(right()).greaterThan(Number.parseFloat(icon.style.left))
     await act(async () => {
       layer.dispatchEvent(
         new window.MouseEvent('mouseup', {

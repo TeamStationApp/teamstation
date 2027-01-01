@@ -610,7 +610,9 @@ export function MultiCamView(props: MultiCamViewProps): React.ReactElement {
       <SlowMoBadge
         rate={mc.slow}
         top={block.y + gap}
-        right={blockRight + gap + (mc.controlsShown ? exitClearance(theme) : 0)}
+        right={blockRight + gap}
+        clearance={exitClearance(theme)}
+        buttonShown={mc.controlsShown}
       />
       <ExitButton
         onPressStateChange={mc.handleControlsPressed}

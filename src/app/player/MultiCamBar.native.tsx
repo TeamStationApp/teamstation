@@ -1,6 +1,8 @@
 import React, { useEffect, useRef } from 'react'
 import { Text, View } from 'react-native'
+import Reanimated from 'react-native-reanimated'
 
+import { useEasedOpacity } from '../components/presenceMotion'
 import { useTheme } from '../theme/ThemeContext'
 import {
   type BarAngle,
@@ -27,6 +29,8 @@ export { barHeightRem, type BarAngle, type MultiCamBarProps }
 export function MultiCamBar(props: MultiCamBarProps): React.ReactElement {
   const { window: take, atMs, angles, onTrackRect, visible, frame } = props
   const styles = getBarStyles(useTheme())
+  // However it comes or goes (a tap, the timer), it fades.
+  const fade = useEasedOpacity(visible ? 1 : 0)
   const span = Math.max(1, take.toMs - take.fromMs)
   const left = frame?.left ?? 0
   // The track's place in the bar, from its own layout; its place in the
@@ -45,15 +49,17 @@ export function MultiCamBar(props: MultiCamBarProps): React.ReactElement {
   }, [left])
 
   return (
-    <View
-      style={{
-        position: 'absolute',
-        left,
-        ...(frame != null ? { width: frame.width } : { right: 0 }),
-        bottom: frame?.bottom ?? 0,
-        zIndex: 5,
-        opacity: visible ? 1 : 0
-      }}
+    <Reanimated.View
+      style={[
+        {
+          position: 'absolute',
+          left,
+          ...(frame != null ? { width: frame.width } : { right: 0 }),
+          bottom: frame?.bottom ?? 0,
+          zIndex: 5
+        },
+        fade
+      ]}
       pointerEvents={visible ? 'box-none' : 'none'}
       accessibilityElementsHidden={!visible}
       importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
@@ -94,6 +100,6 @@ export function MultiCamBar(props: MultiCamBarProps): React.ReactElement {
           />
         ) : null}
       </View>
-    </View>
+    </Reanimated.View>
   )
 }

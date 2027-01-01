@@ -1,8 +1,21 @@
-import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import React, { useEffect, useState } from 'react'
+import {
+  Platform,
+  Pressable,
+  Text,
+  View,
+  type ViewProps,
+  type ViewStyle
+} from 'react-native'
+import Reanimated, { useAnimatedStyle } from 'react-native-reanimated'
 
 import { ButtonIcon } from '../../components/ButtonIcon'
 import type { IconName } from '../../components/Icon'
+import {
+  FADE_OUT_MS,
+  useEasedOpacity,
+  useEasedValue
+} from '../../components/presenceMotion'
 import { lstrings } from '../../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../../theme/ThemeContext'
 import { type PlacedIcon, placeIcons } from '../pressGrid'
@@ -69,6 +82,91 @@ export interface MultiCamBarProps {
   onInteract?: () => void
   /** Faded in when true, faded out and untouchable when false. */
   visible: boolean
+}
+
+const WEB_CONTROLS_MS = 250
+
+/** How the controls come and go in a browser: the page's own transition. */
+export const WEB_CONTROLS_FADE = {
+  transitionProperty: 'opacity',
+  transitionDuration: `${WEB_CONTROLS_MS}ms`,
+  transitionTimingFunction: 'ease'
+} as const
+
+/**
+ * A part of the player's controls, which come and go as one: the icons, the
+ * ✕ and the bar fade over the same time, from wherever they are. In a
+ * browser by `WEB_CONTROLS_FADE`, on a phone as its bar does.
+ */
+export function ControlsFade(
+  props: ViewProps & { shown: boolean }
+): React.ReactElement {
+  const { shown, style, ...rest } = props
+  if (Platform.OS !== 'web') return <EasedControls {...props} />
+  // React Native's own styles name no transition; React Native Web's do.
+  const css: ViewStyle & Record<string, unknown> = {
+    ...WEB_CONTROLS_FADE,
+    opacity: shown ? 1 : 0
+  }
+  return <View {...rest} style={[style, css]} />
+}
+
+function EasedControls(
+  props: ViewProps & { shown: boolean }
+): React.ReactElement {
+  const { shown, style, ...rest } = props
+  const fade = useEasedOpacity(shown ? 1 : 0)
+  return <Reanimated.View {...rest} style={[style, fade]} />
+}
+
+/**
+ * What stands `left` pixels left of its own place, beside a control, and
+ * slides there and back with the controls' own timing.
+ */
+export function ControlsSlide(
+  props: ViewProps & { left: number }
+): React.ReactElement {
+  const { left, style, ...rest } = props
+  if (Platform.OS !== 'web') return <EasedSlide {...props} />
+  const css: ViewStyle & Record<string, unknown> = {
+    ...WEB_CONTROLS_FADE,
+    transitionProperty: 'transform',
+    transform: [{ translateX: -left }]
+  }
+  return <View {...rest} style={[style, css]} />
+}
+
+function EasedSlide(props: ViewProps & { left: number }): React.ReactElement {
+  const { left, style, ...rest } = props
+  const eased = useEasedValue(left)
+  const slide = useAnimatedStyle(() => ({
+    transform: [{ translateX: -eased.value }]
+  }))
+  return <Reanimated.View {...rest} style={[style, slide]} />
+}
+
+/**
+ * True while a part of the controls is on the screen: from the moment it is
+ * `shown` until it has faded out, and two frames more, since a fade starts a
+ * frame or so after it is asked for.
+ */
+export function useControlsDrawn(shown: boolean): boolean {
+  const [drawn, setDrawn] = useState(shown)
+  useEffect(() => {
+    if (shown) {
+      setDrawn(true)
+      return
+    }
+    if (!drawn) return
+    const fadeMs = Platform.OS === 'web' ? WEB_CONTROLS_MS : FADE_OUT_MS
+    const gone = setTimeout(() => {
+      setDrawn(false)
+    }, fadeMs + 34)
+    return () => {
+      clearTimeout(gone)
+    }
+  }, [shown, drawn])
+  return shown || drawn
 }
 
 /** Where `ms` falls in the take, from 0 to 1. */
@@ -182,8 +280,8 @@ export function JumpToPresent(props: {
  * It comes and goes with the controls — the bar, or the flash of a tap — so
  * the pictures have the corner to themselves the rest of the time, and
  * whatever a viewer did to call a control up shows them the way out too.
- * Hidden it is faded out and takes no touch, so the corner is the top-right
- * square of the picture again.
+ * Hidden it fades out and takes no touch from then on, so the corner is the
+ * top-right square of the picture again.
  */
 export function ExitButton(props: {
   visible: boolean
@@ -197,13 +295,13 @@ export function ExitButton(props: {
   const theme = useTheme()
   const styles = getBarStyles(theme)
   return (
-    <View
+    <ControlsFade
+      shown={visible}
       style={[
         styles.exit,
         {
           top: top + theme.rem(theme.spaceSmRem),
-          right: right + theme.rem(theme.spaceSmRem),
-          opacity: visible ? 1 : 0
+          right: right + theme.rem(theme.spaceSmRem)
         }
       ]}
       pointerEvents={visible ? 'box-none' : 'none'}
@@ -227,7 +325,7 @@ export function ExitButton(props: {
           <Text style={styles.buttonText}>✕</Text>
         </ButtonIcon>
       </Pressable>
-    </View>
+    </ControlsFade>
   )
 }
 
