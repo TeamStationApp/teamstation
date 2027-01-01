@@ -18,6 +18,7 @@ import {
   readEverySeason,
   type SeasonSummary
 } from '../../common/seasons'
+import { secureUuid } from '../../common/secureRandom'
 import { TEAM_TINTS } from '../../common/teamTints'
 
 /** A league added to another league's run. */
@@ -767,14 +768,6 @@ function newGroupName(groups: readonly CrossGroup[]): string {
   return `Group ${number}`
 }
 
-/** An id no other group of the run has. */
-function newGroupId(groups: readonly CrossGroup[]): string {
-  let id: string
-  do id = `grp_${Math.random().toString(36).slice(2, 12)}`
-  while (groups.some(group => group.id === id))
-  return id
-}
-
 /**
  * Groups divisions of the run: those in no group join the one another of them
  * is in, at the interleague games of its first division, or else make a new
@@ -808,7 +801,7 @@ export async function groupRunDivisions(
         ? [
             ...groups,
             {
-              id: newGroupId(groups),
+              id: `grp_${secureUuid()}`,
               name: newGroupName(groups),
               tint: free[Math.floor(Math.random() * free.length)],
               divisionIds: joining,

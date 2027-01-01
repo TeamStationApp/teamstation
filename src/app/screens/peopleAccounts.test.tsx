@@ -24,6 +24,12 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import { steadily } from '../../test/steadyClock'
 import { AddPeopleScreen } from './AddPeopleScreen'
 
@@ -1310,6 +1316,46 @@ describe('account selection screen', () => {
       asAddedPerson({ added: true, person: first })
     api.addPerson = async () => asAddedPerson({ added: false })
     await press('Add people')
+  })
+  it('sends no account without a secure source, says why, and sends each under a key of its own after', async () => {
+    const api = client()
+    const keys: string[] = []
+    api.addPersonAccount = async (_group, userId, body) => {
+      keys.push(body!.idempotencyKey!)
+      return asAddedPerson({
+        added: true,
+        person: userId === first.userId ? first : second
+      })
+    }
+    await mount(
+      <AddPeopleScreen
+        client={api}
+        group={group}
+        scopeName="Demo"
+        onDone={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    for (const name of ['Mookie B', 'Mike T']) {
+      await fill('Search users', name)
+      await settle()
+      await press(`Select ${name}`)
+    }
+    await withSecureSource(
+      refusingSource,
+      async () => {
+        await press('Add people')
+      },
+      { mathRandom: true }
+    )
+    expect(keys).deep.equals([])
+    expect(text()).contains(NO_SECURE_SOURCE_MESSAGE)
+    expect(find('Remove Mookie B')).not.equals(undefined)
+    expect(find('Remove Mike T')).not.equals(undefined)
+    await press('Add people')
+    expect(keys).has.length(2)
+    for (const key of keys) expect(key).match(uuidAfter('people-'))
+    expect(keys[0]).not.equals(keys[1])
   })
   it(
     'eases a failed send’s lines in, and out again as the next send starts',

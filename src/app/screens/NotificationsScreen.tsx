@@ -22,6 +22,7 @@ import {
   UMPIRE_MISSING_SLOTS,
   UMPIRE_SIGN_UP
 } from '../../common/notifications'
+import { secureUuid } from '../../common/secureRandom'
 import {
   DeviceApprovalActions,
   DeviceApprovalContext,
@@ -1004,7 +1005,7 @@ function NotificationDetail({
       if (action === 'resend' && resendKey.current?.id !== id)
         resendKey.current = {
           id,
-          key: `resend-${Date.now()}-${Math.random().toString(36).slice(2)}`
+          key: `resend-${secureUuid()}`
         }
       const key = action === 'resend' ? resendKey.current?.key : undefined
       const result =

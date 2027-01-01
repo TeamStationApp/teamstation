@@ -2,14 +2,14 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Platform, Text, View } from 'react-native'
 
 import type { StreamAccess, TeamStationClient } from '../../common/api'
+import { secureUuid } from '../../common/secureRandom'
 import { Icon } from '../components/Icon'
 import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { StreamPill } from './StreamPill'
 
 /** A fresh key for one ask to film. */
-const askKey = (): string =>
-  `videographer-${Date.now()}-${Math.random().toString(36).slice(2)}`
+const askKey = (): string => `videographer-${secureUuid()}`
 
 export interface StreamEmptyStateProps {
   client: TeamStationClient
