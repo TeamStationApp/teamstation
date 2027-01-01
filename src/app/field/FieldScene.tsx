@@ -1,6 +1,12 @@
 /* eslint-disable react/no-unknown-property -- React Three Fiber elements describe Three.js objects, not HTML. */
 import { type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import {
   type Mesh,
   type MeshBasicMaterial,
@@ -307,7 +313,9 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
     []
   )
   const point = useMemo(() => new Vector3(), [])
-  useEffect(() => {
+  // In the commit itself: Fiber may draw a frame before passive effects run,
+  // and that frame would go through the Canvas's starting camera.
+  useLayoutEffect(() => {
     if (!(camera instanceof PerspectiveCamera)) return
     cardBottom.current = applyFieldCamera(camera, {
       frame: props.frame,
