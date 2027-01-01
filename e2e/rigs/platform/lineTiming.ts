@@ -241,3 +241,27 @@ export function provenLine(read: RecordedLine): StallVerdict {
     throw new HarnessError(`${verdict.unproven}: ${verdict.detail}`)
   return verdict
 }
+
+/** One limit a run is checked against: whether it holds, and its message. */
+export interface LimitCheck {
+  holds?: boolean
+  what: string
+}
+
+/**
+ * The limits a run is checked against, in order: both, or, when the recording
+ * proves one broken, only what is broken. One merely unproven beside it is
+ * not what the run fails on.
+ */
+export function limitChecks(verdict: StallVerdict): LimitCheck[] {
+  const { absentEarly, shownInTime, detail } = verdict
+  const both: LimitCheck[] = [
+    {
+      holds: absentEarly,
+      what: `scoring's offline line is absent until 9 s after the stall: ${detail}`
+    },
+    { holds: shownInTime, what: `it shows by 13 s after the pitch: ${detail}` }
+  ]
+  const broken = both.filter(check => check.holds === false)
+  return broken.length > 0 ? broken : both
+}

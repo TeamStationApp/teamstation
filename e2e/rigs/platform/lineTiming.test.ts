@@ -11,6 +11,7 @@ import { toolPath } from '../../core/tools'
 import type { GrayFrame, RunTool } from '../../core/video'
 import {
   lastPacketSeconds,
+  limitChecks,
   type LineRead,
   lineReport,
   lineShare,
@@ -18,7 +19,7 @@ import {
   type RecordedLine,
   recordedLine
 } from './lineTiming'
-import type { PitchTimes } from './timing'
+import { type PitchTimes, stallDeadline, type StallVerdict } from './timing'
 
 const flat = (value: number): Uint8Array => new Uint8Array(4).fill(value)
 
@@ -361,6 +362,73 @@ describe('the offline line, recorded', function () {
           .includes(': unproven;')
           .and.includes(`; ${verdict.unproven}\n`)
       }
+    })
+  })
+
+  describe('limitChecks', function () {
+    /**
+     * A film's verdict: a frame at each of `frames` seconds after the tap, the
+     * pitch drawn in the third, and the line on the screen at the end.
+     */
+    const verdictOf = (
+      frames: Array<[second: number, lit: number]>,
+      limits?: Parameters<typeof stallDeadline>[2]
+    ): StallVerdict =>
+      stallDeadline(
+        {
+          ptsSeconds: frames.map(([second]) => second + 3),
+          lit: frames.map(([, lit]) => lit),
+          card: frames.map(([second]) => flat(second < 0.2 ? 20 : 45)),
+          stoppedAtMs: 116_500,
+          endSeconds: 19.5,
+          endShot: { askedAtMs: 116_300, lit: 0.9 },
+          earlyShot: { askedAtMs: 109_000, lit: 0.9 }
+        },
+        { stalledAtMs: 100_000, tappedAtMs: 100_000, pitchedAtMs: 100_300 },
+        limits
+      )
+    const START: Array<[number, number]> = [
+      [-3, 0],
+      [-1, 0],
+      [0.2, 0]
+    ]
+    const ABSENT =
+      "scoring's offline line is absent until 9 s after the stall: "
+    const SHOWN = 'it shows by 13 s after the pitch: '
+
+    it('checks both limits of a good run, in order', function () {
+      const verdict = verdictOf([...START, [10.3, 0], [10.35, 0.9]])
+      expect(limitChecks(verdict)).deep.equals([
+        { holds: true, what: `${ABSENT}${verdict.detail}` },
+        { holds: true, what: `${SHOWN}${verdict.detail}` }
+      ])
+    })
+
+    it('checks only the late limit of a late line the recording lost', function () {
+      const verdict = verdictOf([...START, [14.2, 0]])
+      expect(verdict.absentEarly).equals(undefined)
+      expect(limitChecks(verdict)).deep.equals([
+        { holds: false, what: `${SHOWN}${verdict.detail}` }
+      ])
+    })
+
+    it('checks only the late limit of a late line with the early one unproven', function () {
+      const verdict = verdictOf([...START, [14.2, 0], [14.25, 0.9]], {
+        absentMs: 14_100
+      })
+      expect(verdict.absentEarly).equals(undefined)
+      expect(verdict.firstWith?.index).equals(4)
+      expect(limitChecks(verdict)).deep.equals([
+        { holds: false, what: `${SHOWN}${verdict.detail}` }
+      ])
+    })
+
+    it('checks only the early limit of an early line with the late one unproven', function () {
+      const verdict = verdictOf([...START, [6.05, 0.9]], { shownMs: 5000 })
+      expect(verdict.shownInTime).equals(undefined)
+      expect(limitChecks(verdict)).deep.equals([
+        { holds: false, what: `${ABSENT}${verdict.detail}` }
+      ])
     })
   })
 })

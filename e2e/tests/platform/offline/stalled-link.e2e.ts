@@ -6,6 +6,7 @@ import { REQUEST_DEADLINE_MS } from '../../../../src/common/api'
 import { HarnessError } from '../../../core/result'
 import { filmForReview } from '../../../core/video'
 import {
+  limitChecks,
   lineReport,
   provenLine,
   recordedLine
@@ -353,14 +354,8 @@ export default offlineSpec({
           {
             readBack: async () => {
               expect(online, 'the line is gone online first').lessThan(0.3)
-              expect(
-                verdict.absentEarly,
-                `scoring's offline line is absent until 9 s after the stall: ${verdict.detail}`
-              ).equals(true)
-              expect(
-                verdict.shownInTime,
-                `it shows by 13 s after the pitch: ${verdict.detail}`
-              ).equals(true)
+              for (const { holds, what } of limitChecks(verdict))
+                expect(holds, what).equals(true)
               expect(line, "the lit band is scoring's own line").not.equals(
                 undefined
               )
