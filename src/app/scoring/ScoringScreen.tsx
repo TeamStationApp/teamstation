@@ -29,6 +29,7 @@ import {
 import { HttpError } from '../../common/errors'
 import type { TagTarget } from '../../common/eventTags'
 import { fieldersOf } from '../../common/gameRules/play'
+import { isSoftball } from '../../common/gameRules/types'
 import { gamePlayerNames } from '../../common/replay/replayNames'
 import { managesRoster } from '../../common/roles'
 import type { ScoringAction } from '../../common/scoring/actions'
@@ -60,7 +61,11 @@ import {
   type ScoringSession as GameSession
 } from '../../common/scoring/session'
 import type { DefaultLineups } from '../../common/scoring/startingSetup'
-import { type GameState, setupOf } from '../../common/scoring/state'
+import {
+  type GameState,
+  isSelfPitch,
+  setupOf
+} from '../../common/scoring/state'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
 import type { GameRulesAnswer } from '../../common/servedGameRules'
 import type { WalkUpSong } from '../../common/walkUpSong'
@@ -126,6 +131,7 @@ import {
 import { candidateNames } from './candidateNames'
 import {
   assignDefender,
+  assignSelfPitch,
   battingWarningKey,
   emptyDefensePlayers,
   fielderRefOf,
@@ -3591,6 +3597,25 @@ function ScoringPanel(props: {
       })
     setDefensiveSlot(undefined)
   }
+  const softball = isSoftball(rulesOf(session).rules)
+  const selfPitching = isSelfPitch(
+    session.liveData.boxscore.teams[fieldingSide(session)].defense.P
+  )
+  // The same change of the lineup as a player's, saved and undone alike.
+  const chooseSelfPitch = (): void => {
+    const slot = defensiveSlot
+    if (slot == null) return
+    cancelDefensiveCreation()
+    const fresh = currentSetup.current
+    if (
+      fieldingSide(fresh) === slot.side &&
+      editableSetup(fresh) &&
+      isSoftball(rulesOf(fresh).rules) &&
+      !isSelfPitch(fresh.liveData.boxscore.teams[slot.side].defense.P)
+    )
+      dispatch({ type: 'ROSTER', draft: assignSelfPitch(fresh) })
+    setDefensiveSlot(undefined)
+  }
   const createDefensivePlayers = async (
     prepare: (
       fresh: GameState,
@@ -4414,6 +4439,7 @@ function ScoringPanel(props: {
       controlsAbove={outcomePanels || outcomeMenu || morePanels || moreOpen}
       ballInPlayControl={
         <OutcomeControls
+          bunting={!softball}
           hasRunners={baseIds(session).some(id => id != null)}
           disabled={
             !actionsAllowed ||
@@ -4638,7 +4664,7 @@ function ScoringPanel(props: {
       dictationControl={dictation.control}
       dictationAway={tiebreaker.active}
       dictationLog={dictation.log}
-      accessibilitySummary={`${state.celebration == null ? '' : state.celebration.kind === 'in-park' ? 'IN THE PARK HOME RUN · ' : 'HOME RUN · '}${summary} · Batter ${line.offense.batter == null ? 'waiting' : (shownNames.get(line.offense.batter.id) ?? 'waiting')} ${session.liveData.plays.currentPlay?.matchup.batSide.code === 'L' ? 'left handed' : 'right handed'} · Pitcher ${line.defense.P == null ? 'unassigned' : (shownNames.get(line.defense.P.id) ?? 'unassigned')}${(['first', 'second', 'third'] as const).map(base => ` · ${base} base ${line.offense[base] == null ? 'empty' : (shownNames.get(line.offense[base].id) ?? 'runner')}`).join('')}`}
+      accessibilitySummary={`${state.celebration == null ? '' : state.celebration.kind === 'in-park' ? 'IN THE PARK HOME RUN · ' : 'HOME RUN · '}${summary} · Batter ${line.offense.batter == null ? 'waiting' : (shownNames.get(line.offense.batter.id) ?? 'waiting')} ${session.liveData.plays.currentPlay?.matchup.batSide.code === 'L' ? 'left handed' : 'right handed'} · Pitcher ${line.defense.P == null ? 'unassigned' : isSelfPitch(line.defense.P.id) ? line.defense.P.fullName : (shownNames.get(line.defense.P.id) ?? 'unassigned')}${(['first', 'second', 'third'] as const).map(base => ` · ${base} base ${line.offense[base] == null ? 'empty' : (shownNames.get(line.offense[base].id) ?? 'runner')}`).join('')}`}
     >
       <TiebreakerSheet
         mode={tiebreaker.mode}
@@ -4675,6 +4701,11 @@ function ScoringPanel(props: {
               setDefensiveSlot(undefined)
             }}
             onChoose={chooseDefender}
+            selfPitch={
+              defensiveSlot.position === 'P' && softball
+                ? { chosen: selfPitching, onChoose: chooseSelfPitch }
+                : undefined
+            }
             onAddPlayer={createDefensivePlayer}
             onCancelCreate={cancelDefensiveCreation}
             onAddPlaceholders={createDefensivePlaceholders}

@@ -38,8 +38,9 @@ import {
   type PlayerRef,
   type PlayEvent,
   type Position,
-  POSITIONS,
   positionsFor,
+  SELF_PITCH,
+  SELF_PITCH_ID,
   type Side,
   type SideLineup,
   withoutUndefined
@@ -80,11 +81,12 @@ export function baseIds(state: GameState): Array<number | null> {
 }
 export function updateDefense(state: GameState): void {
   const assignments = state.liveData.boxscore.teams[fieldingSide(state)].defense
-  for (const position of positionsFor(rulesOf(state).rules))
-    state.liveData.linescore.defense[position] = refOf(
-      state,
-      assignments[position] ?? null
-    )
+  for (const position of positionsFor(rulesOf(state).rules)) {
+    const id = assignments[position] ?? null
+    // The self-pitch stand-in is no player of the game.
+    state.liveData.linescore.defense[position] =
+      position === 'P' && id === SELF_PITCH_ID ? SELF_PITCH : refOf(state, id)
+  }
 }
 export function ordinal(number: number): string {
   return `${number}${number % 100 >= 11 && number % 100 <= 13 ? 'th' : (['th', 'st', 'nd', 'rd'][number % 10] ?? 'th')}`
@@ -261,6 +263,18 @@ export function withEmptySpots(
   return [...order, ...Array<number>(short).fill(EMPTY_SPOT)]
 }
 
+/** Why `sides` cannot hold their empty spots under `rules`, or undefined. */
+export function emptySpotRefusal(
+  sides: GameSetup['sides'],
+  teams: Record<Side, Pick<GameTeam, 'name'>>,
+  rules: GameRulesForGame
+): string | undefined {
+  if (emptySpotIsOut(rules.rules)) return
+  for (const side of ['away', 'home'] as const)
+    if (sides[side].battingOrder.some(isEmptySpot))
+      return `${teams[side].name} cannot leave a spot empty under this game's rules.`
+}
+
 /**
  * The most empty spots an order may hold, well past any real one: each is a
  * play every time it comes up.
@@ -353,9 +367,13 @@ export function validateRoster(
       !batters.every(member)
     )
       return `${name} has an invalid or duplicate lineup player.`
-    const defense = POSITIONS.map(position => team.defense[position]).filter(
-      (id): id is number => id != null
+    // The self-pitch stand-in at P is no member; the position action
+    // decides where it may pitch.
+    const defense = ALL_POSITIONS.filter(
+      position => !(position === 'P' && team.defense.P === SELF_PITCH_ID)
     )
+      .map(position => team.defense[position])
+      .filter((id): id is number => id != null)
     if (!allowIncomplete && team.defense.P == null)
       return `${name} needs a pitcher.`
     const priorDefense =
@@ -367,6 +385,23 @@ export function validateRoster(
     if (!noNewDuplicates(defense, priorDefense) || !defense.every(member))
       return `${name} has an invalid or duplicate defender.`
   }
+}
+
+/**
+ * Why `sides` cannot be played under `rules` for its self-pitch stand-in, or
+ * undefined when they can. The stand-in pitches only in a softball game,
+ * however a setup puts it at P: a roster save as a
+ * position action (`apply.ts`), or a posted record's stored setup.
+ */
+export function selfPitchRefusal(
+  sides: GameSetup['sides'],
+  teams: Record<Side, Pick<GameTeam, 'name'>>,
+  rules: GameRulesForGame
+): string | undefined {
+  if (isSoftball(rules.rules)) return
+  for (const side of ['away', 'home'] as const)
+    if (sides[side].defense.P === SELF_PITCH_ID)
+      return `${teams[side].name} has an invalid or duplicate defender.`
 }
 
 /**
@@ -421,7 +456,19 @@ export function applyRoster(
     replay ? setup.sides : state.liveData.boxscore.teams
   )
   if (error != null) return { error }
-  const next = copyState(state)
+  const selfPitch = selfPitchRefusal(
+    setup.sides,
+    state.gameData.teams,
+    rulesOf(state)
+  )
+  if (selfPitch != null) return { error: selfPitch }
+  const empty = emptySpotRefusal(
+    setup.sides,
+    state.gameData.teams,
+    rulesOf(state)
+  )
+  if (empty != null) return { error: empty }
+  const next = copyGameState(state)
   next.gameData.players = copyState(setup.players)
   prunePendingLineupEvents(next)
   next.meta.tagOrder = [...setup.tagOrder]
@@ -1259,7 +1306,9 @@ function sideChanges(
     fromPosition: Position | undefined,
     battingOrder: string | undefined
   ): LineupChange => {
-    const replaced = was.defense.P ?? undefined
+    // Nobody is announced as replacing the self-pitch stand-in.
+    const replaced =
+      was.defense.P === SELF_PITCH_ID ? undefined : (was.defense.P ?? undefined)
     return withoutUndefined({
       eventType: 'pitching_substitution' as const,
       player: ref(id)!,
@@ -1272,10 +1321,17 @@ function sideChanges(
   }
 
   const changes: LineupChange[] = []
+  // The self-pitch stand-in taking the mound is announced as nobody.
   const ids = [
     ...ALL_POSITIONS.map(position => now.defense[position]),
     ...now.battingOrder
-  ].filter((id, i, all): id is number => id != null && all.indexOf(id) === i)
+  ].filter(
+    (id, i, all): id is number =>
+      id != null &&
+      id !== SELF_PITCH_ID &&
+      !isEmptySpot(id) &&
+      all.indexOf(id) === i
+  )
   for (const id of ids) {
     const position = positionOf(now, id)
     if (
@@ -1412,9 +1468,11 @@ export function fieldingChanges(
   const changes: LineupChange[] = []
   for (const position of ALL_POSITIONS) {
     const id = now.defense[position]
-    const holder = was.defense[position] ?? undefined
-    if (id == null || id === holder) continue
-    const from = POSITIONS.find(known => was.defense[known] === id)
+    const held = was.defense[position] ?? undefined
+    if (id == null || id === held || id === SELF_PITCH_ID) continue
+    // Nobody is announced as replacing the self-pitch stand-in.
+    const holder = held === SELF_PITCH_ID ? undefined : held
+    const from = ALL_POSITIONS.find(known => was.defense[known] === id)
     if (position === 'P') {
       changes.push(
         withoutUndefined({
@@ -1581,7 +1639,10 @@ export function applyOverride(
     draft.pitcher == null
       ? draft.top === state.liveData.linescore.isTopInning &&
         state.liveData.linescore.defense.P != null
-      : !defense.players.includes(draft.pitcher)
+      : !defense.players.includes(draft.pitcher) &&
+        // The self-pitch stand-in, where the rules let a team pitch to
+        // itself.
+        !(draft.pitcher === SELF_PITCH_ID && isSoftball(rulesOf(state).rules))
   )
     return { error: 'Choose a pitcher from the fielding team.' }
   const line = next.liveData.linescore
@@ -1620,7 +1681,10 @@ export function applyOverride(
         next.gameData.players[draft.batter].bats === 'left' ? 'L' : 'R'
     play.matchup.batter = playerRef(next, draft.batter)
     if (draft.pitcher != null)
-      play.matchup.pitcher = playerRef(next, draft.pitcher)
+      play.matchup.pitcher =
+        draft.pitcher === SELF_PITCH_ID
+          ? SELF_PITCH
+          : playerRef(next, draft.pitcher)
     play.count = { balls: line.balls, strikes: line.strikes, outs: line.outs }
   }
   next.awaitingBatter = null

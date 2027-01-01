@@ -10,6 +10,7 @@ import {
   type GameState,
   type GameTeam,
   isEmptySpot,
+  isSelfPitch,
   type PlayEvent,
   setupOf,
   type Side
@@ -315,7 +316,9 @@ export function reconcileRoster(
         : beforeDue.length % team.battingOrder.length
     for (const position of ALL_POSITIONS) {
       const id = team.defense[position]
-      if (id == null || !available.has(id)) team.defense[position] = null
+      // Availability removes people, and the team pitching to itself is none.
+      if (id != null && !isSelfPitch(id) && !available.has(id))
+        team.defense[position] = null
     }
   }
   return next

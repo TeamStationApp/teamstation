@@ -60,6 +60,7 @@ export function ScoringPlayerCard({
       {...press}
       accessibilityRole="button"
       accessibilityLabel={label}
+      aria-selected={selected}
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       onPress={onPress}

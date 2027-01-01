@@ -29,10 +29,12 @@ import {
   type GameState,
   type GameTeam,
   isEmptySpot,
+  isSelfPitch,
   type Lineups,
   lineupsOf,
   type Position,
   positionsIn,
+  SELF_PITCH,
   setupOf,
   type Side
 } from './state'
@@ -295,6 +297,13 @@ const EMPTY_BATTER: LineupPerson = {
   empty: true
 }
 
+/** A team pitching to itself, as a lineup's P names it. */
+export const SELF_PITCHER: LineupPerson = {
+  gumboId: null,
+  name: SELF_PITCH.fullName,
+  jersey: ''
+}
+
 /** Who bats first in a lineup, past any empty spots. */
 export const firstBatterOf = (
   lineup: Pick<Lineup, 'batters'> | null | undefined
@@ -323,7 +332,8 @@ export function lineupOf(
     defense: Object.fromEntries(
       positionsIn(own.defense).map(position => {
         const id = own.defense[position]
-        return [position, id == null ? null : person(id)]
+        if (id == null) return [position, null]
+        return [position, isSelfPitch(id) ? { ...SELF_PITCHER } : person(id)]
       })
     )
   }
@@ -611,7 +621,13 @@ export function reconcileShownLineup(
     ) as Partial<Record<Position, number | null>>
     const fielding = new Set<number>()
     for (const position of positions) {
-      const id = idOf(snap.defense[position] ?? null)
+      const held = snap.defense[position] ?? null
+      if (isSelfPitch(held)) {
+        // No person of the roster: the team pitches as the scorer saw it.
+        defense[position] = held
+        continue
+      }
+      const id = idOf(held)
       if (id != null && !fielding.has(id)) {
         defense[position] = id
         fielding.add(id)
@@ -622,7 +638,8 @@ export function reconcileShownLineup(
       ...order.filter(spot => !isEmptySpot(spot)),
       ...positions.map(position => defense[position])
     ])
-      if (id != null && !roster.includes(id)) roster.push(id)
+      if (id != null && !isSelfPitch(id) && !roster.includes(id))
+        roster.push(id)
     sides[side] = {
       ...copyState(sides[side]),
       players: roster,

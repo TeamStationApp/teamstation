@@ -38,8 +38,10 @@ import {
   sentenceDefaults,
   sentenceQuestion,
   settleBetween,
+  standInFields,
   stealsByBase,
-  withoutStandIn
+  withoutStandIn,
+  withoutStandInGuesses
 } from './dictatedCompletion'
 import { advanceReel, beginReel, ReelBuilder } from './dictatedReel'
 import { continueDoublePlay, startDoublePlay, tagBase } from './doublePlay'
@@ -1610,7 +1612,11 @@ function dictated(
   // What was left to be assumed is filled in, a steal is the runner's on the
   // base before the one taken, and runners who move together go lead runner
   // first, however they were said.
-  const defaults = sentenceDefaults(state.session, said, transcript)
+  const defaults = sentenceDefaults(
+    state.session,
+    withoutStandInGuesses(state.session, said, transcript),
+    transcript
+  )
   // What the third out left out is told the scorer with the sentence, once
   // it is played, however long it waits for a reel or an answer.
   const note =
@@ -1619,9 +1625,13 @@ function dictated(
       : event.note
   const between = settleBetween(
     state.session,
-    leadRunnersFirst(
+    standInFields(
       state.session,
-      stealsByBase(state.session, defaults.actions, transcript)
+      leadRunnersFirst(
+        state.session,
+        stealsByBase(state.session, defaults.actions, transcript)
+      ),
+      transcript
     ),
     transcript
   )

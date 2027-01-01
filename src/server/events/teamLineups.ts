@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
+
 import type { Kysely } from 'kysely'
+
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import { recordOf } from '../../common/scoring/gumbo'
 import {
@@ -15,6 +17,7 @@ import {
   placeholderSidesOf,
   readLineups,
   sameArrangement,
+  SELF_PITCHER,
   type SideLineups,
   type StoredDefaultLineup,
   type StoredLineup,
@@ -406,7 +409,15 @@ export async function resolvedDefaultOf(
  * and jersey, a placeholder with the name the team typed.
  */
 export function storedLineupOf(lineup: Lineup): StoredLineup {
-  return mapLineup(lineup, (person): StoredLineupPerson =>
+  // An empty spot is that game's, never the team's, and so is the team
+  // pitching to itself: its next game asks for a pitcher.
+  const batters = lineup.batters.filter(person => person.empty !== true)
+  const { P: pitcher } = lineup.defense
+  const defense =
+    pitcher?.gumboId === null && pitcher.name === SELF_PITCHER.name
+      ? { ...lineup.defense, P: null }
+      : lineup.defense
+  return mapLineup({ batters, defense }, (person): StoredLineupPerson =>
     person.gumboId == null
       ? { gumboId: null, name: person.name, jersey: person.jersey }
       : { gumboId: person.gumboId, jersey: person.jersey }

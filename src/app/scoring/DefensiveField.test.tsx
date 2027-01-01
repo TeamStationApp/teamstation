@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PixelRatio } from 'react-native'
 
+import { SELF_PITCH_ID } from '../../common/scoring/state'
 import { pass } from '../../test/easedIn'
 import { onPlatform, preferMotion, restoreMotion } from '../../test/heldSheets'
 import { scoringSession } from '../../test/scoringSession'
@@ -1042,6 +1043,93 @@ describe('compact defensive field', function () {
       expect(pitcher.getAttribute('data-roster-player')).equals('1')
       expect(pitcher.style.touchAction).equals('none')
       expect(catcher.getAttribute('data-roster-player')).equals(null)
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
+  it('fades Team out over who comes to P, and over Unassigned', async function () {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const draw = async (pitcher: number | null): Promise<void> => {
+      await act(async () => {
+        root.render(
+          <ThemeProvider>
+            <RosterDragGroup>
+              <DefensiveField
+                positions={POSITIONS}
+                defense={{ P: pitcher }}
+                display={() => 'Mookie Betts'}
+                onPlace={() => undefined}
+                onClear={() => undefined}
+              />
+            </RosterDragGroup>
+          </ThemeProvider>
+        )
+      })
+    }
+    /** The words at P that are on their way out. */
+    const going = (): string[] =>
+      [...host.querySelectorAll('[aria-hidden="true"]')]
+        .map(layer => layer.textContent ?? '')
+        .filter(words => words.startsWith('P'))
+    try {
+      for (const next of [1, null]) {
+        await draw(SELF_PITCH_ID)
+        await pass(1000)
+        await draw(next)
+        expect(going()).includes('PTeam')
+      }
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      host.remove()
+    }
+  })
+  it('reads Team at P for one pitching to itself: a tap clears it, and there is nobody to drag', async function () {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const cleared: string[] = []
+    const looked: number[] = []
+    const look = (id: number): string => {
+      looked.push(id)
+      return 'Mookie Betts'
+    }
+    try {
+      await act(async () => {
+        root.render(
+          <ThemeProvider>
+            <RosterDragGroup>
+              <DefensiveField
+                positions={POSITIONS}
+                defense={{ P: SELF_PITCH_ID, C: 2 }}
+                display={look}
+                onPlace={() => undefined}
+                onClear={position => {
+                  cleared.push(position)
+                }}
+              />
+            </RosterDragGroup>
+          </ThemeProvider>
+        )
+      })
+      const pitcher = host.querySelector<HTMLElement>(
+        '[data-roster-target="defense-P"]'
+      )!
+      expect(pitcher.textContent).equals('PTeam')
+      expect(pitcher.getAttribute('data-roster-player')).equals(null)
+      expect(pitcher.getAttribute('aria-label')).equals('Clear P')
+      expect(pitcher.getAttribute('aria-description')).equals('Team')
+      expect(new Set(looked)).deep.equals(new Set([2]))
+      await act(async () => {
+        pitcher.click()
+      })
+      expect(cleared).deep.equals(['P'])
     } finally {
       await act(async () => {
         root.unmount()

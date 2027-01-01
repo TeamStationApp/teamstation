@@ -85,6 +85,7 @@ export function pitchPresentation(
   const players = fieldPlayersFor(session)
   const pitcher = play.matchup.pitcher.id
   const catcher = session.liveData.linescore.defense.C?.id ?? pitcher
+  // The self-pitch stand-in (id 0) is no player, and throws right-handed.
   const throwSide =
     session.gameData.players[pitcher]?.throws === 'left' ? 'L' : 'R'
   // A replayed pitch with nobody on the mound comes from the mound.

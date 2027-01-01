@@ -1891,6 +1891,9 @@ export const enUs = {
   scoring_rule_choices_theirs:
     'Another scorer chose the home run limit first; theirs is used.',
   scoring_notice_dismiss: 'Dismiss',
+  scoring_self_pitch: 'Team pitches to itself',
+  scoring_self_pitch_detail:
+    'Runs count against the team, not a pitcher. Balls hit to the pitcher can only be recorded by dictation, and nobody gets credit.',
   forfeit_title: 'Forfeit',
   forfeit_action: 'Forfeit',
   forfeit_undo: 'Undo',

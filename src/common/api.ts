@@ -198,11 +198,11 @@ import {
 import { asReplayBoxScore } from './replay/replayBoxSchema'
 import { asRole, asRoleFlag, type Role, type RoleFlag } from './roles'
 import type { ClearReview, ClearSelection } from './scheduleClearing'
+import { asPreparedPreview } from './schedulePreviews'
 import {
   type AddedGame,
   asGameToReschedule,
   asLatestPreview,
-  asPreparedPreview,
   asPublication,
   asSchedulePreview,
   type BuildSession,
@@ -4669,6 +4669,12 @@ export interface SaveLineupsBody {
   /** Indexes into `players`, or `EMPTY_SPOT` for a spot nobody fills. */
   battingOrder: number[]
   defense: Partial<Record<Position, number>>
+  /**
+   * Whether the team pitches to itself, with nobody at P in `defense`: false
+   * ends it. An older app sends none, and a team that pitches to itself then
+   * goes on doing so while `defense` names nobody at P.
+   */
+  selfPitch?: boolean
   /** Who bats next, when it is not the batter due. */
   nextBatter?: number
   /** Pinch runners who keep the batting order, each on the base he takes. */
@@ -4713,6 +4719,7 @@ const asSaveLineupsShape = asObject({
       ALL_POSITIONS.map(position => [position, asOptional(asIndex)])
     ) as Record<Position, Cleaner<number | undefined>>
   ),
+  selfPitch: asOptional(asBoolean),
   nextBatter: asOptional(asIndex),
   runners: asOptional(
     asArray(asObject({ base: asLiteral('1B', '2B', '3B'), player: asIndex }))
@@ -4747,12 +4754,15 @@ export const asSaveLineupsBody: Cleaner<SaveLineupsBody> = raw => {
     const index = body.defense[position]
     if (index != null) defense[position] = index
   }
+  if (body.selfPitch === true && defense.P != null)
+    throw new TypeError('A team that pitches to itself has no player at P')
   return {
     side: body.side,
     base: body.base,
     players: body.players,
     battingOrder: body.battingOrder,
     defense,
+    ...(body.selfPitch == null ? {} : { selfPitch: body.selfPitch }),
     ...(body.nextBatter == null ? {} : { nextBatter: body.nextBatter }),
     ...(body.runners == null ? {} : { runners: body.runners }),
     ...(body.generation == null ? {} : { generation: body.generation }),

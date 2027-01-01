@@ -92128,6 +92128,199 @@
       "file": "e2e/tests/scoring/softball-rules/hr-limit.e2e.ts"
     },
     {
+      "id": "scoring/softball-rules/self-pitch#coach-keeps-it",
+      "title": "A team pitches to itself: chosen and scored offline, kept through a coach’s save, and ended by a player",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/DefensiveRosterSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/currentSetup.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/common/scoring/lineup.ts",
+        "src/common/scoring/lineupHistory.ts",
+        "src/server/events/teamLineups.ts",
+        "src/server/routes/lineups.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/self-pitch",
+      "file": "e2e/tests/scoring/softball-rules/self-pitch.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/self-pitch#dead-link",
+      "title": "A team pitches to itself: chosen and scored offline, kept through a coach’s save, and ended by a player",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/DefensiveRosterSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/currentSetup.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/common/scoring/lineup.ts",
+        "src/common/scoring/lineupHistory.ts",
+        "src/server/events/teamLineups.ts",
+        "src/server/routes/lineups.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/self-pitch",
+      "file": "e2e/tests/scoring/softball-rules/self-pitch.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/self-pitch#offline-and-back",
+      "title": "A team pitches to itself: chosen and scored offline, kept through a coach’s save, and ended by a player",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/DefensiveRosterSheet.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/currentSetup.ts",
+        "src/app/scoring/RosterEditor.tsx",
+        "src/app/scoring/DefensiveField.tsx",
+        "src/app/screens/CoachGameScreen.tsx",
+        "src/common/scoring/lineup.ts",
+        "src/common/scoring/lineupHistory.ts",
+        "src/server/events/teamLineups.ts",
+        "src/server/routes/lineups.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": true,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu",
+                "network-shaping"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "hidden-element"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/self-pitch",
+      "file": "e2e/tests/scoring/softball-rules/self-pitch.e2e.ts"
+    },
+    {
       "id": "scoring/softball-rules/short-lineup#automatic-out",
       "title": "Nine batters accepted for ten, and the empty spot’s automatic out with a notice that leaves by itself",
       "kind": "e2e",
