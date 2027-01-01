@@ -17,6 +17,7 @@ import {
   sessionOf
 } from '../../../rigs/motionSession'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { stableGolden } from '../../../rigs/platform/groupPages'
 import {
   apiGet,
   bodyText,
@@ -47,7 +48,6 @@ import {
 } from '../../../rigs/schedule/autoScheduler'
 import { openedPreview } from '../../../rigs/schedule/divisionStages'
 import { polled } from '../../../rigs/schedule/schedulerSteps'
-import { EMBLEMS } from '../../../rigs/tessWeb'
 
 /**
  * A schedule build on the web shows in a modal: a log of each step and the
@@ -678,21 +678,23 @@ export default defineHarness({
     },
 
     'no-solver': async ctx => {
-      const { web, league } = await openScheduler(ctx, {
+      const { web, league, nonce } = await openScheduler(ctx, {
         beforeLoad: `Object.defineProperty(globalThis, 'WebAssembly', { value: undefined, configurable: true })`
       })
       await web.m.tapOn({ text: 'Build Schedule' })
+      await web.m.assertVisible({ text: NO_SOLVER, timeout: 60_000 })
       // The dialog's words are the same every run, so its golden is what a
-      // lost font or a shifted page is caught by; its log's timings are not.
+      // lost font or a shifted page is caught by; its log's timings are not,
+      // nor are the league's name and the account's picture behind it.
       await ctx.checkpoint('no-solver', {
         expect: [
           { text: NO_SOLVER, timeout: 60_000 },
           { text: '.*This browser has no WebAssembly.*' },
           { text: 'Close' }
         ],
-        golden: {
-          mask: [...EMBLEMS, { css: '[data-testid="schedule-build-log"]' }]
-        },
+        golden: await stableGolden(web, nonce, [
+          '[data-testid="schedule-build-log"]'
+        ]),
         readBack: async () => {
           expect(await requested(web, MODULE)).deep.equals([])
           expect(await requested(web, RESULT)).deep.equals([])

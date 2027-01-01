@@ -180,6 +180,84 @@ const TIMED = [
   'Use time'
 ]
 
+/**
+ * One tap the server answers late, by a whole second and a half, with each
+ * game's ✕ held meanwhile. Their faintness is no change of place or of what
+ * is drawn, which is all the check flags, so this looks at it itself: every
+ * frame's weakest and strongest ✕, which ease down together and back.
+ */
+const held = (
+  label: string,
+  name: string,
+  { before = [], back, ignore = [] }: Held = {}
+): MotionStep => ({
+  label,
+  prepare: async page => {
+    await opened(page, '?slow')
+    for (const each of before) {
+      if (each === REJECT) await tapReject(page)
+      else await tap(page, each)
+      await settled(page, each === 'Reject' ? 2500 : 900)
+    }
+    await page.evaluate(() => {
+      document
+        .querySelector('[data-testid="preview-week"]')!
+        .scrollIntoView({ block: 'start' })
+    })
+    await settled(page, 500)
+  },
+  act: async page => {
+    await page.evaluate(() => {
+      const seen: number[][] = []
+      Object.assign(window, { crosses: seen })
+      const look = (): void => {
+        const all = Array.from(
+          document.querySelectorAll('[aria-label^="Reject "]')
+        ).map(node => Number(getComputedStyle(node).opacity))
+        seen.push([Math.min(...all), Math.max(...all)])
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    await tap(page, name)
+    if (back !== undefined) {
+      await settled(page, 1000)
+      await tap(page, back)
+    }
+    await settled(page, 2500)
+    const seen: number[][] = await page.evaluate(
+      () => (window as unknown as { crosses: number[][] }).crosses
+    )
+    const faint = seen.findIndex(([, most]) => most <= 0.4)
+    if (faint < 0 || seen[0][0] < 1 || seen[seen.length - 1][0] < 1)
+      throw new Error('the ✕ did not go faint and come back')
+    const between = (frames: number[][]): number =>
+      frames.filter(([least, most]) => most > 0.42 && least < 0.98).length
+    const [down, up] = [
+      between(seen.slice(0, faint)),
+      between(seen.slice(faint))
+    ]
+    if (down < 3 || up < 3)
+      throw new Error(
+        `the ✕ jumped: ${down} frames between full and faint going, ${up} coming back`
+      )
+  },
+  ignore: [...FRAME, ...ignore]
+})
+interface Held {
+  /** What is tapped first; `REJECT` is the first game's ✕. */
+  before?: string[]
+  /** What lets go of them, tapped once they are faint: an answer otherwise. */
+  back?: string
+  ignore?: Accepted[]
+}
+const REJECT = 'first ✕'
+const tapReject = async (page: JobPage): Promise<void> => {
+  await page.evaluate(() => {
+    document.querySelector<HTMLElement>('[aria-label^="Reject "]')!.click()
+  })
+}
+
 const SCHEDULER = '?page=scheduler'
 const NEITHER = '?page=scheduler&neither'
 
@@ -242,6 +320,13 @@ const job: MotionJob = {
     step('publish-foot', 'Publish this option', {
       foot: true,
       ignore: PUBLISHING
+    }),
+    held('publish-late', 'Publish this option', { ignore: PUBLISHING }),
+    held('add-game-late', 'Add this game', { before: TIMED }),
+    held('recalculate-held', 'Recalculate', {
+      before: [REJECT, 'Reject'],
+      back: 'Cancel',
+      ignore: WINDOW
     }),
     step('question-comes', 'Build Schedule', {
       query: SCHEDULER,

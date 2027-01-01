@@ -32,9 +32,17 @@ import type {
  * The pages `schedulePreview.ts` checks: a schedule's preview and the
  * Auto-Scheduler, over an invented league and a client that answers from
  * memory as the server does. `?page=scheduler` is the Auto-Scheduler, and
- * `?neither` has its division set to no games and no practice dates.
+ * `?neither` has its division set to no games and no practice dates. With
+ * `?slow` the server takes a while to answer a publish and an added game.
  */
 const query = new URLSearchParams(window.location.search)
+
+/** How long an answer takes with `?slow`. */
+const SLOW_MS = 1500
+const answering = async (): Promise<void> => {
+  if (query.has('slow'))
+    await new Promise(resolve => setTimeout(resolve, SLOW_MS))
+}
 
 const DIVISIONS = [
   { id: 'majors', name: 'Majors', teams: ['Foxes', 'Owls', 'Hawks', 'Bears'] },
@@ -261,6 +269,7 @@ const client = {
       addedGames?: AddedGame[]
     }
   ) => {
+    await answering()
     const { edits } = stored
     const gone = new Set(change.rejectedGameKeys)
     const added = [
@@ -286,6 +295,7 @@ const client = {
     return answered()
   },
   publishSchedulePreview: async (_id: string, option: number) => {
+    await answering()
     const { games, practices = [] } = stored.options[option]
     stored = {
       ...stored,
@@ -349,13 +359,14 @@ const client = {
       reason: 'cancelled'
     }
   ],
-  // The first build asks; one that is answered stays in its practices.
+  // The first build asks; one that is answered, or a recalculation, stays in
+  // its practices.
   buildSchedulePreview: async (
     _league: string,
-    { existing }: PreviewRequest,
+    { existing, fromPreviewId }: PreviewRequest,
     { onProgress, signal }: BuildSession = {}
   ) => {
-    if (existing == null)
+    if (existing == null && fromPreviewId == null)
       throw new HttpError('conflict', 'These divisions already have events', {
         existingGames: 6,
         existingPractices: 12
