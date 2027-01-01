@@ -5,8 +5,9 @@ import { TurboModuleRegistry } from 'react-native'
 // (native/chatCrypto/NativeChatCrypto.cpp) over the Rust static library
 // built from crates/chat-crypto. One synchronous method: an op from
 // src/common/chatCrypto/ops.json and its encoded arguments in an
-// ArrayBuffer, the encoded answer back in another. `core.native.ts` is its
-// only user.
+// ArrayBuffer, the encoded answer back in another. Chat uses it through
+// `core.native.ts` alone, after the self test; `src/common/secureRandom.native.ts`
+// asks it for random bytes, with or without.
 export interface Spec extends TurboModule {
   call: (
     op: CodegenTypes.Int32,
