@@ -11,6 +11,7 @@ import {
   tabPoint
 } from '../../../rigs/app/glassGrowth'
 import { prove } from '../../../rigs/app/keyboardDock'
+import { tapTeamTab } from '../../../rigs/app/teamTab'
 import { openCoachApp } from '../../../rigs/coach/coachApp'
 
 /**
@@ -83,7 +84,7 @@ export default defineHarness({
         await m.assertVisible({ text: 'Team sections', timeout: 30000 })
         await stepOnPhone(m, screen, 'ios-team', shot, true)
         // The roster, under the pinned pills, and its first player's page.
-        await m.tapOn({ text: 'Team' })
+        await tapTeamTab(m)
         const { LINEUP_NAMES } =
           await import('../../../../src/server/dev/lineupFixture')
         // The roster lists its players by name, so the lineup's first one

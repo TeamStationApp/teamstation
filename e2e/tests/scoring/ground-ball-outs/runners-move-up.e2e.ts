@@ -1,3 +1,5 @@
+import { expect } from 'chai'
+
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   type Base,
@@ -13,6 +15,7 @@ import {
   outsShown,
   overrideBases,
   picture,
+  runnerSettlesNear,
   scoreShown,
   shown,
   staysNear,
@@ -71,7 +74,6 @@ export default defineHarness({
       await batterOutAtFirst(g)
       await correcting(g)
       await waitRunnerNear(g, 2)
-      await picture(g, 'ground-out-runner-on-first')
       await ctx.checkpoint(
         'runner-up-to-second',
         {
@@ -82,6 +84,9 @@ export default defineHarness({
         g.m
       )
       await dragRunner(g, 2, 1)
+      // The proving picture waits for the drag: the play's 5 s correction
+      // time has no room for it before.
+      await picture(g, 'ground-out-runner-on-first')
       await fieldStill(g)
       await ctx.checkpoint(
         'runner-dragged-back-to-first',
@@ -127,17 +132,24 @@ export default defineHarness({
       // Second is taken: the field offers the lead runner no way back, and
       // he stays on third.
       await dragRunner(g, 3, 2)
+      // Read at once and checked after the next drag: the refused drag does
+      // not restart the play's 5 s correction time, which has no room for a
+      // checkpoint between the two drags.
+      const leadKept = await runnerSettlesNear(g, 3)
+      // The trailing runner goes back to first; the lead keeps third.
+      await dragRunner(g, 2, 1)
       await ctx.checkpoint(
         'lead-runner-kept-on-third',
         {
           readBack: async () => {
-            await waitRunnerNear(g, 3)
+            expect(
+              leadKept,
+              'the lead runner stood on third after the refused drag'
+            ).equals(true)
           }
         },
         g.m
       )
-      // The trailing runner goes back to first; the lead keeps third.
-      await dragRunner(g, 2, 1)
       await fieldStill(g)
       await ctx.checkpoint(
         'trail-runner-back-to-first',

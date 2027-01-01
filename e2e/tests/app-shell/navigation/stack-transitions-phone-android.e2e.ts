@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { tapTeamTab } from '../../../rigs/app/teamTab'
 import {
   appInFront,
   EDGE_OUT_AND_BACK,
@@ -66,7 +67,8 @@ export default defineHarness({
         await phone.openPlayer()
         await phone.m.swipe(SLOW_LEFT_EDGE)
         await phone.visible('Team sections')
-        await phone.tap('Team')
+        await tapTeamTab(phone.m)
+        await sleep(700)
         await phone.visible(ids.playerName)
         await phone.open(ids.playerName, 'Player sections')
         // Android commits a back gesture let go anywhere; it cancels one
@@ -80,7 +82,8 @@ export default defineHarness({
         // Out to the launcher and back: the stack is where it was.
         await phone.m.pressKey({ key: 'Home' })
         await phone.m.launchApp({ appId: phone.appId, stopApp: false })
-        await phone.tap('Team')
+        await tapTeamTab(phone.m)
+        await sleep(700)
         await phone.visible(ids.playerName)
         await phone.open(ids.playerName, 'Player sections')
         await phone.m.swipe(SLOW_LEFT_EDGE)

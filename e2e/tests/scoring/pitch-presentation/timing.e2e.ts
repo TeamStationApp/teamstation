@@ -163,6 +163,10 @@ export default defineHarness({
     'pitch-ready-within-400-ms-without-windup': async ctx => {
       const f = await openTimedField(ctx)
       await ready(f)
+      // act() reads no scene on its own: one field read finds it for RECORD.
+      await f.field.evaluate<boolean>(
+        `(() => { ${THREE_STATE} return three != null })()`
+      )
       await act(f, RECORD)
       // Three pitches, each tapped as soon as the last one's controls are
       // back. The first is the screen's first: the field warmed the ball's

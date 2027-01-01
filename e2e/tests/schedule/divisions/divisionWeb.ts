@@ -386,6 +386,24 @@ export async function fill(
     selector,
     value
   )
+  // Places are suggested under a venue as it is typed, and push down what is
+  // below as they arrive: a press made meanwhile would miss.
+  if (label === 'Venue name (optional)' && value.trim().length >= 2)
+    await web.web.waitFor(
+      () => {
+        const shown = document.body.innerText
+        return (
+          !shown.includes('Finding places…') &&
+          [
+            'Powered by Google',
+            'OpenStreetMap contributors',
+            'No suggestions.',
+            'Suggestions unavailable.'
+          ].some(words => shown.includes(words))
+        )
+      },
+      { timeout: 15000 }
+    )
 }
 
 /** The value of the field labelled `label`, or undefined. */
