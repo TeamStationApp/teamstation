@@ -8,8 +8,14 @@ import { HttpError } from '../../common/errors'
 import type { AnalyticsClient } from '../../common/observability/analyticsClient'
 import type { EventRecord } from '../../common/observability/contract'
 import type { QueueStorage } from '../../common/observability/queue'
+import { secureUuid } from '../../common/secureRandom'
 import { userIdOfGumbo } from '../../common/userId'
 import { fill, press } from '../../test/gameFormDom'
+import {
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import { deviceStorage } from '../platform/deviceStorage'
 import { NativeVideoHandle } from '../player/nativeVideoHandle'
 import { LoginScreen } from '../screens/LoginScreen'
@@ -43,6 +49,7 @@ async function render(
           <AnalyticsProvider
             endpoint={endpoint}
             storage={storage}
+            id={secureUuid}
             enabled={enabled}
           >
             <Probe />
@@ -130,6 +137,24 @@ describe('Analytics app lifecycle and funnel', () => {
     })
     globalThis.fetch = originalFetch
     document.body.replaceChildren()
+  })
+  it('starts, identifies and navigates without a secure source, sending nothing until there is one', async () => {
+    await withSecureSource(
+      refusingSource,
+      async () => {
+        await render()
+        analytics!.identify(userIdOfGumbo(123), 'synthetic-token')
+        analytics!.navigate('home')
+        await analytics!.flush()
+      },
+      { mathRandom: true }
+    )
+    expect(rows).deep.equals([])
+    await analytics!.emit('login_succeeded', { mt: 'password' })
+    await analytics!.flush()
+    expect(rows.map(row => row.E)).deep.equals(['login_succeeded'])
+    expect(rows[0].I).match(uuidAfter(''))
+    expect(rows[0].S).match(uuidAfter(''))
   })
   it('keeps its unsent events in the storage it is given', async () => {
     const kept = new Map<string, string>()
