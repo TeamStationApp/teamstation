@@ -1145,6 +1145,33 @@ describe('native pinned schedule anchoring', () => {
     }
   })
 
+  it('sizes the room once as the card above the pills eases its height, and then for where the pills came to rest', async () => {
+    const page = await landAtTop({ followEnd: false, height: 100 })
+    try {
+      const room = page.room()
+      const renders = page.renders()
+      const band = async (y: number): Promise<void> => {
+        const event: unknown = {
+          nativeEvent: { layout: { x: 0, y, width: 390, height: 60 } }
+        }
+        await act(async () => {
+          page.head().pillBand.handleLayout!(event as never)
+        })
+      }
+      await act(async () => {
+        page.head().cardBand.ease!(60, 300)
+      })
+      for (const grown of [10, 30, 50, 60]) await band(200 + grown)
+      expect(page.room()).equals(room)
+      expect(page.renders()).equals(renders)
+      await page.wait(450)
+      expect(page.room()).equals(room + 60)
+      expect(page.renders()).equals(renders + 1)
+    } finally {
+      await page.cleanup()
+    }
+  })
+
   it('gives two shrinks told at once the room of both, and keeps it as the card above the pills eases too', async () => {
     const page = await landAtTop({ followEnd: false })
     try {
