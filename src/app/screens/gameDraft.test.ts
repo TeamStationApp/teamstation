@@ -44,8 +44,7 @@ const staged: TeamChoice = {
     kind: 'team',
     name: 'Riverside Owls',
     external: true,
-    custodian: { kind: 'team', id: 'hawks' },
-    idempotencyKey: 'placeholder-key'
+    custodian: { kind: 'team', id: 'hawks' }
   }
 }
 const division = group('spring', 'division')

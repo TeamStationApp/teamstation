@@ -17,6 +17,12 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
+import {
   createModalPresence,
   ModalPresenceProvider
 } from '../components/modalPresence'
@@ -368,6 +374,14 @@ describe('settings people flows', function () {
       />
     )
     await fill('E-mail addresses', 'added@example.test,failed@example.test')
+    await withSecureSource(refusingSource, async () => {
+      await press('Add people')
+    })
+    expect(text())
+      .includes('Added 0, invited 0, 2 failed')
+      .and.includes(`added@example.test: ${NO_SECURE_SOURCE_MESSAGE}`)
+      .and.includes(`failed@example.test: ${NO_SECURE_SOURCE_MESSAGE}`)
+    expect(calls).deep.equals([])
     await press('Add people')
     expect(text())
       .includes('Added 1, invited 0, 1 failed')
@@ -380,6 +394,8 @@ describe('settings people flows', function () {
     fail = false
     await press('Add people')
     expect(done).equals(1)
+    expect(calls[1].key).match(uuidAfter('people-'))
+    expect(calls[0].key).not.equals(calls[1].key)
     expect(calls[2].key).equals(calls[1].key)
     expect(calls.filter(row => row.email === 'added@example.test')).length(1)
   })

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Text } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
+import { secureUuid } from '../../common/secureRandom'
 import { Button, Card, Screen, TextField } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -59,12 +60,9 @@ export function PromoteExternalScreen({
     const current = begin()
     setBusy(true)
     setError('')
-    if (attempt.current?.email !== email)
-      attempt.current = {
-        email,
-        key: `promote-${Date.now()}-${Math.random().toString(36).slice(2)}`
-      }
     try {
+      if (attempt.current?.email !== email)
+        attempt.current = { email, key: `promote-${secureUuid()}` }
       const result = await client.inviteRelationship({
         kind: 'promotion',
         teamId,
