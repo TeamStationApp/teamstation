@@ -68,7 +68,6 @@ export const SLOW_FILES = Object.freeze({
   'src/app/App.offlineSession.test.tsx': 23,
   'src/app/App.fieldManager.test.tsx': 22,
   'src/app/player/MultiCamView.native.test.tsx': 22,
-  'src/app/scoring/scoringShell.test.tsx': 22,
   'src/app/screens/DivisionPresentation.test.tsx': 22,
   'src/app/scoring/rosterLive.test.tsx': 21,
   'src/app/screens/SeasonScreen.test.tsx': 21,
