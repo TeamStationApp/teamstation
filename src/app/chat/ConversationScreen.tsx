@@ -462,6 +462,7 @@ export function ConversationScreen(
     height: theme.rem(3.25),
     drawer: 0
   })
+  const composerMeasured = useRef(composerSize)
   const [noticeHeight, setNoticeHeight] = useState(0)
   const [pinHeight, setPinHeight] = useState(0)
   const [composerPicker, setComposerPicker] = useState<ComposerPicker>()
@@ -5871,15 +5872,19 @@ export function ConversationScreen(
                 : 0
             // Only what is left without the drawer is read of the two, so a
             // drawer that comes or goes need not render the screen again.
-            setComposerSize(previous => {
-              const same =
-                previous.drawer === drawer
-                  ? previous.height === height
-                  : Math.abs(
-                      height - drawer - (previous.height - previous.drawer)
-                    ) < 0.5
-              return same ? previous : { height, drawer }
-            })
+            // Not by an update that answers the state it was given: React may
+            // render the screen once to find that out.
+            const previous = composerMeasured.current
+            const same =
+              previous.drawer === drawer
+                ? previous.height === height
+                : Math.abs(
+                    height - drawer - (previous.height - previous.drawer)
+                  ) < 0.5
+            if (!same) {
+              composerMeasured.current = { height, drawer }
+              setComposerSize(composerMeasured.current)
+            }
             lift.onBandLayout(event, drawer)
             const written =
               text !== '' ||

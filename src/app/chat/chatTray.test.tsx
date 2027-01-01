@@ -286,6 +286,26 @@ describe('the tray of a draft', () => {
     expect(opened).equals(1)
   })
 
+  it('turns Attach’s plus to a cross as its sources open, and back', async () => {
+    await render(<Drafting />)
+    const turned = (): number =>
+      Number(
+        /rotate\((-?[\d.]+)deg\)/.exec(
+          get('chat-attachment-turn').style.transform
+        )?.[1]
+      )
+    expect(turned()).equals(0)
+    for (const to of [45, 0]) {
+      await press(get('chat-attachment-toggle'))
+      const seen = await watch(turned, 300)
+      expect(
+        seen.filter(at => at > 0 && at < 45).length,
+        'on its way'
+      ).greaterThan(2)
+      expect(turned()).equals(to)
+    }
+  })
+
   it('brings an added tile into sight, and eases the end back to a shorter tray', async () => {
     const asked = watchTray()
     const files = ['a', 'b', 'c', 'd'].map((name, at) =>

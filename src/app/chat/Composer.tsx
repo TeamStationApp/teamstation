@@ -6,7 +6,6 @@ import React, {
   useState
 } from 'react'
 import {
-  Animated,
   BackHandler,
   Keyboard,
   Platform,
@@ -319,24 +318,16 @@ export function Composer(props: ComposerProps): React.ReactElement {
   useEffect(() => {
     if (choosing && !web) Keyboard.dismiss()
   }, [choosing, web])
-  const angle = useRef(new Animated.Value(0)).current
+  // Attach's "+" turns to a "×" while its sources are open.
+  const angle = useSharedValue(0)
   const reduced = useMotionPreference()
   useEffect(() => {
-    const target = choosing ? 1 : 0
-    if (reduced) {
-      angle.setValue(target)
-      return
-    }
-    const animation = Animated.timing(angle, {
-      toValue: target,
-      duration: 150,
-      useNativeDriver: Platform.OS !== 'web'
-    })
-    animation.start()
-    return () => {
-      animation.stop()
-    }
+    const target = choosing ? 45 : 0
+    angle.value = reduced ? target : withTiming(target, eased(150))
   }, [choosing, angle, reduced])
+  const turned = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${angle.value}deg` }]
+  }))
   const input = useRef<React.ComponentRef<typeof TextInput>>(null)
   useLayoutEffect(() => {
     if (web) sizeComposerText(input.current)
@@ -756,18 +747,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
               }}
               style={({ pressed }) => [styles.icon, pressed && styles.pressed]}
             >
-              <Animated.View
-                style={{
-                  transform: [
-                    {
-                      rotate: angle.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: ['0deg', '45deg']
-                      })
-                    }
-                  ]
-                }}
-              >
+              <Reanimated.View testID="chat-attachment-turn" style={turned}>
                 <ToneIcon
                   name="add"
                   color={
@@ -776,7 +756,7 @@ export function Composer(props: ComposerProps): React.ReactElement {
                       : theme.tertiaryTextColor
                   }
                 />
-              </Animated.View>
+              </Reanimated.View>
             </Pressable>
           )}
           <Reanimated.View

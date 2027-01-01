@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Animated,
   Pressable,
   ScrollView,
   StyleSheet,
   useWindowDimensions,
   View
 } from 'react-native'
-import Reanimated, {
+import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withTiming
@@ -70,37 +70,16 @@ export function ChatActionOverlay(
 }
 
 function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
-  const { onClose, initialField, keyboardRows } = props
+  const { onClose, onClosed, onEntered, initialField, keyboardRows } = props
   const theme = useTheme()
   const insets = useInsets()
   const breakpoint = useBreakpoint()
   const window = useWindowDimensions()
   const margin = theme.rem(edgeMarginRem(theme, breakpoint))
   const [headerHeight, setHeaderHeight] = useState(insets.top + theme.rem(3))
-  const reduced = useMotionPreference()
-  const entrance = useRef(new Animated.Value(0)).current
-  const closed = useRef(props.onClosed)
-  closed.current = props.onClosed
-  const entered = useRef(props.onEntered)
-  entered.current = props.onEntered
-  useEffect(() => {
-    if (props.scene !== true) return
-    let live = true
-    const animation = Animated.timing(entrance, {
-      toValue: props.closing === true ? 0 : 1,
-      duration: reduced ? 80 : 200,
-      useNativeDriver: true
-    })
-    animation.start(result => {
-      if (!live || !result.finished) return
-      if (props.closing === true) closed.current?.()
-      else entered.current?.()
-    })
-    return () => {
-      live = false
-      animation.stop()
-    }
-  }, [props.scene, props.closing, reduced, entrance])
+  const closed = useRef(onClosed)
+  closed.current = onClosed
+  const scene = useSceneMotion(props, window.height, { onClosed, onEntered })
   const plain = usePlainMotion(props, window.height, () => {
     closed.current?.()
   })
@@ -151,20 +130,7 @@ function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
         {/* The same-window scene preserves the composer's trusted focus handoff. */}
         <Animated.View
           testID="chat-picker-transition"
-          style={{
-            flex: 1,
-            opacity: entrance,
-            transform: reduced
-              ? undefined
-              : [
-                  {
-                    translateY: entrance.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [window.height, 0]
-                    })
-                  }
-                ]
-          }}
+          style={[{ flex: 1 }, scene]}
         >
           <ScrollView
             testID="chat-picker-content"
@@ -215,7 +181,7 @@ function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
     )
   const closing = props.closing === true
   const overlay = (
-    <Reanimated.View
+    <Animated.View
       testID="chat-action-overlay"
       style={[StyleSheet.absoluteFill, plain.whole]}
       accessibilityViewIsModal
@@ -228,7 +194,7 @@ function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
       }}
     >
       <GlassView androidBlur style={StyleSheet.absoluteFill} />
-      <Reanimated.View style={[{ flex: 1 }, plain.panel]}>
+      <Animated.View style={[{ flex: 1 }, plain.panel]}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
           automaticallyAdjustKeyboardInsets
@@ -272,8 +238,8 @@ function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
             </View>
           </View>
         </ScrollView>
-      </Reanimated.View>
-    </Reanimated.View>
+      </Animated.View>
+    </Animated.View>
   )
   // Below the window it would make the page taller, and scroll it.
   return (
@@ -287,6 +253,48 @@ function OverlayFrame(props: ChatActionOverlayProps): React.ReactElement {
       {overlay}
     </View>
   )
+}
+
+/**
+ * The scene form's motion: it fades in as it slides up from the bottom edge,
+ * and leaves the way it came; with Reduce Motion on it only fades.
+ */
+function useSceneMotion(
+  props: ChatActionOverlayProps,
+  height: number,
+  ends: Pick<ChatActionOverlayProps, 'onClosed' | 'onEntered'>
+): ReturnType<typeof useAnimatedStyle> {
+  const reduced = useMotionPreference()
+  const moves = props.scene === true
+  const closing = props.closing === true
+  const entrance = useSharedValue(0)
+  const latest = useRef(ends)
+  latest.current = ends
+  useEffect(() => {
+    if (!moves) return
+    // Its end is told from another thread, and may come after an unmount.
+    let live = true
+    const end = (): void => {
+      if (!live) return
+      if (closing) latest.current.onClosed?.()
+      else latest.current.onEntered?.()
+    }
+    entrance.value = withTiming(
+      closing ? 0 : 1,
+      eased(reduced ? 80 : 200),
+      finished => {
+        if (finished === true) scheduleOnRN(end)
+      }
+    )
+    return () => {
+      live = false
+      cancelAnimation(entrance)
+    }
+  }, [moves, closing, reduced, entrance])
+  return useAnimatedStyle(() => ({
+    opacity: entrance.value,
+    transform: [{ translateY: reduced ? 0 : (1 - entrance.value) * height }]
+  }))
 }
 
 /**
