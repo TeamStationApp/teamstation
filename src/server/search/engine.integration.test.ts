@@ -198,7 +198,8 @@ describe('search engine', function () {
   async function division(
     id: string,
     name: string,
-    leagueId: string | null
+    leagueId: string | null,
+    endsOn = '2026-12-31'
   ): Promise<string> {
     await db
       .insertInto('divisions')
@@ -208,7 +209,7 @@ describe('search engine', function () {
         league_id: leagueId,
         year: 2026,
         starts_on: '2026-01-01',
-        ends_on: '2026-12-31'
+        ends_on: endsOn
       })
       .execute()
     return id
@@ -627,7 +628,8 @@ describe('search engine', function () {
 
     it('keeps the associations of a person on 40 teams under the client’s limit: newest team first, then how many more', async () => {
       // Every team is in League One, which the reader belongs to, and in
-      // Division One, which ends this year, so the cards list the teams too.
+      // a division that has not ended, so the cards list the teams too.
+      await division('sea_srchMany', 'Division Many', null, '9999-12-31')
       const edman = await person('Tommy Edman')
       for (let at = 0; at < 40; ++at) {
         const id = `tem_srchMany${String(at).padStart(2, '0')}`
@@ -635,7 +637,7 @@ describe('search engine', function () {
           id,
           `Zephyr Club ${at} ${'Z'.repeat(at === 39 ? 120 : 20)}`,
           {
-            divisionId: 'sea_srchOne',
+            divisionId: 'sea_srchMany',
             leagueId: 'lea_srchOne'
           }
         )
