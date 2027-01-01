@@ -1,3 +1,4 @@
+import { BASES } from '../../../src/app/field/fieldModel'
 import type { TeamStationClient } from '../../../src/common/api'
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
@@ -5,7 +6,15 @@ import type { GoldenOptions } from '../../core/visual'
 import { dropRunner, playerAt } from '../fieldPointer'
 import { THREE_STATE } from '../fieldScene.cjs'
 import { labelCss } from '../schedule/divisionStages'
+import {
+  type Bounds,
+  DEFENDERS,
+  fieldGeometry,
+  flatten,
+  type Point
+} from '../scoring/phoneWebScorer'
 import { fieldDriver } from '../scoring/scoringPage'
+import { tapPoint } from '../tapPoint'
 
 /**
  * A scorer on the web scoring screen of a fresh `scoring-game` world, in this
@@ -36,10 +45,9 @@ export interface ScoringRunner {
   at: (position: string) => Promise<Record<string, unknown>>
   /**
    * Drags the runner standing at `base` towards the next base, or holds him
-   * there, and drops him Safe: in a browser onto the target the field lays
-   * out for it, on a phone's browser to `point`.
+   * there, and drops him on the Safe target the field lays out for it.
    */
-  drag: (base: number, towards: 'next' | 'stay', point: string) => Promise<void>
+  drag: (base: number, towards: 'next' | 'stay') => Promise<void>
   /** Drags the runner on first towards second and picks `reason`. */
   choose: (reason: string) => Promise<void>
   /** Taps a pitch button and waits for it to be stored. */
@@ -81,15 +89,6 @@ const escaped = (text: string): string =>
  */
 export function onBase(base: string, name: string): string {
   return `.* · ${base} base ${escaped(name)}(?: · .*)?`
-}
-
-/**
- * The field's label for a player: the first name and the last name's
- * initial, the jersey shown apart ("Visitor 01" reads "Visitor 0").
- */
-export function fieldLabel(name: string): string {
-  const [first, ...rest] = name.split(' ')
-  return `^${escaped([first, rest.join(' ').charAt(0)].join(' '))}$`
 }
 
 /** Where the world's first nine hosts field, batting one to nine, P to RF. */
@@ -141,12 +140,54 @@ const BOARD_STAND_IN = `{
   mark.style.height = Math.max(...ys) - Math.min(...ys) + 'px'
 }`
 
-/** Who plays `position` ("R1" … "R3", "P" … "RF"): the walked runner, or a host. */
-export function playerIn(position: string): string | undefined {
-  // The scenarios' one runner, on whichever base; RF is a fielder.
-  return /^R[1-3]$/.test(position)
-    ? RUNNER
-    : Object.keys(FIELDING).find(host => FIELDING[host] === position)
+/**
+ * Where the player at `position` ("R1" … "R3", "P" … "RF") stands on a
+ * phone's screen whose field fills `field`. Safari lists the field as one
+ * picture and none of its players, so they are found by their places.
+ */
+export function playerPoint(field: Bounds, position: string): Point {
+  const spot = /^R[1-3]$/.test(position)
+    ? BASES[Number(position.slice(1))]
+    : DEFENDERS[position]
+  if (spot == null) throw new Error(`No player plays ${position}`)
+  return fieldGeometry(field).project(spot.x, spot.z, 6)
+}
+
+/** The bounds of the field in a phone's browser, from its tree. */
+async function fieldBounds(m: any): Promise<Bounds> {
+  const field = flatten(await m.hierarchy()).find(
+    node => /^Baseball field\b/.test(node.text ?? '') && node.bounds != null
+  )
+  if (field?.bounds == null) throw new Error('The page lists no Baseball field')
+  return field.bounds
+}
+
+/** Where to press on the player at `position` in a phone's browser. */
+export async function phonePlayer(
+  m: any,
+  position: string
+): Promise<{ point: string }> {
+  return tapPoint(playerPoint(await fieldBounds(m), position))
+}
+
+/**
+ * Drags the runner standing at `base` in a phone's browser towards the next
+ * base, or holds him there, and drops him on the Safe target of the base he
+ * is then headed for.
+ */
+export async function dragPhoneRunner(
+  m: any,
+  base: number,
+  towards: 'next' | 'stay'
+): Promise<void> {
+  const field = await fieldBounds(m)
+  const to = towards === 'next' ? base + 1 : base
+  await m.dragAndDrop({
+    from: tapPoint(playerPoint(field, `R${base}`)),
+    to: tapPoint(fieldGeometry(field).targets(to).safe),
+    holdDuration: 500,
+    duration: 1800
+  })
 }
 
 /** The last pitch of a stored at-bat. */
@@ -220,11 +261,7 @@ export async function openScoringRunner(
     await m.tapOn({ text })
   }
   const at = async (position: string): Promise<Record<string, unknown>> => {
-    if (ctx.surface !== 'web-chromium') {
-      const name = playerIn(position)
-      if (name == null) throw new Error(`No player plays ${position}`)
-      return { text: fieldLabel(name), index: 0 }
-    }
+    if (ctx.surface !== 'web-chromium') return await phonePlayer(m, position)
     // Once the field is at rest: a press while players still run to their
     // places is lost to the motion.
     const [x, y] = await playerAt(fieldDriver(m), position)
@@ -239,8 +276,7 @@ export async function openScoringRunner(
   }
   const drag = async (
     base: number,
-    towards: 'next' | 'stay',
-    point: string
+    towards: 'next' | 'stay'
   ): Promise<void> => {
     if (ctx.surface === 'web-chromium') {
       // A drag onto a fixed point never lands on the target the field lays
@@ -248,12 +284,7 @@ export async function openScoringRunner(
       await dropRunner(fieldDriver(m), base, 'Safe', towards)
       return
     }
-    await m.dragAndDrop({
-      from: await at(`R${base}`),
-      to: { point },
-      holdDuration: 500,
-      duration: 1800
-    })
+    await dragPhoneRunner(m, base, towards)
   }
 
   const runner: ScoringRunner = {
@@ -275,7 +306,7 @@ export async function openScoringRunner(
       await pause(400)
     },
     choose: async reason => {
-      await drag(1, 'next', '39%,44.5%')
+      await drag(1, 'next')
       await tap(`^${reason}$`)
       // Its sheet slides down before the screen under it takes a tap; a
       // reason that asks more swaps the sheet's title for its question.

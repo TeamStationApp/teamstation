@@ -1,12 +1,14 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import type { SoftballSettings } from '../../common/gameRules/types'
 import type {
   DictatedAction as ScoringAction,
   Direction
 } from '../../common/scoring/actions'
 import { nextDecision } from '../../common/scoring/rules'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import {
   answerOf,
   baseOutsSaid,
@@ -31,6 +33,7 @@ const FIRST_BASEMAN = 12
 const SECOND_BASEMAN = 13
 const THIRD_BASEMAN = 15
 const LF = 16
+const CF = 17
 const BATTER = 1
 
 function game(
@@ -4128,6 +4131,34 @@ describe('strike three in a sentence', function () {
       state.session.liveData.plays.allPlays.map(p => p.result.eventType)
     ).deep.equals(['strikeout'])
   })
+
+  it('is the strikeout by itself when the third strike hit the batter: an out sent after it is dropped', function () {
+    // Only softball strikes a batter out on his own ball with two strikes.
+    const start = game()
+    start.session.gameData.rules = softballGame({
+      startCount: '0-0',
+      fielders: 9
+    })
+    const state = settle(
+      sayAs(
+        'Foul ball. Swing and a miss. He hits himself with the ball, strike three.',
+        start,
+        { type: 'pitch', call: 'F' },
+        { type: 'pitch', call: 'S' },
+        { type: 'pitch', call: 'U' },
+        {
+          type: 'result',
+          eventType: 'field_out',
+          outBy: 'catch',
+          foulCaught: true
+        }
+      )
+    )
+    expect(state.session.liveData.linescore.outs).equals(1)
+    expect(
+      state.session.liveData.plays.allPlays.map(p => p.result.eventType)
+    ).deep.equals(['strikeout'])
+  })
 })
 
 describe('a ball a named fielder took, with no place said', function () {
@@ -6331,5 +6362,253 @@ describe('a base an infielder took for the out', function () {
     const done = scoringReducer(asked, { type: 'DICTATION_ANSWER', option: 0 })
     expect(done.dictation?.note).equals(note)
     expect(runs(done)).equals(0)
+  })
+})
+
+describe('a sentence counted by the game’s rules', function () {
+  /** The kit's game under iPride C, with `change` over its switches, at `count`. */
+  function iprideGame(
+    count: [number, number] = [1, 1],
+    courtesyFoulsUsed = 0,
+    change: Partial<SoftballSettings> = {}
+  ): ScoringState {
+    const state = game()
+    state.session.gameData.rules = softballGame({ homeRunLimit: 1, ...change })
+    const line = state.session.liveData.linescore
+    line.balls = count[0]
+    line.strikes = count[1]
+    line.courtesyFoulsUsed = courtesyFoulsUsed
+    return state
+  }
+  const pitch = (call: 'F' | 'S' | 'U'): ScoringAction => ({
+    type: 'pitch',
+    call
+  })
+  const invented: ScoringAction = {
+    type: 'result',
+    eventType: 'field_out',
+    outBy: 'catch',
+    foulCaught: true
+  }
+  const filed = (state: ScoringState): string[] =>
+    state.session.liveData.plays.allPlays.map(p => p.result.eventType)
+
+  it('under iPride C, a foul-out sentence: “foul ball, he’s out” keeps no invented field_out for the next batter', function () {
+    const start = iprideGame([1, 2], 1)
+    const transcript = "Foul ball, he's out."
+    expect(
+      sentenceDefaults(start.session, [pitch('F'), invented], transcript)
+        .actions
+    ).deep.equals([pitch('F')])
+    const state = settle(sayAs(transcript, start, pitch('F'), invented))
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(1)
+    expect(filed(state)).deep.equals(['strikeout'])
+    expect(state.session.liveData.linescore.strikes).equals(1)
+  })
+
+  it('under iPride C, a strikeout after the courtesy foul: “foul ball, foul ball, strike three”', function () {
+    const start = iprideGame([1, 2])
+    const said: ScoringAction[] = [
+      pitch('F'),
+      pitch('F'),
+      { type: 'result', eventType: 'strikeout' }
+    ]
+    expect(
+      sentenceDefaults(
+        start.session,
+        said,
+        'Foul ball. Foul ball, strike three.'
+      ).actions
+    ).deep.equals([pitch('F'), pitch('F')])
+    const state = settle(
+      sayAs('Foul ball. Foul ball, strike three.', start, ...said)
+    )
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(1)
+    expect(filed(state)).deep.equals(['strikeout'])
+  })
+
+  it('under iPride C, a two-strike U: “he hits himself with the ball” is the strikeout, and the out sent after it is dropped', function () {
+    const start = iprideGame([1, 2])
+    const state = settle(
+      sayAs('He hits himself with the ball.', start, pitch('U'), invented)
+    )
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(1)
+    expect(filed(state)).deep.equals(['strikeout'])
+  })
+})
+
+describe('a corner outfielder drawn nearer the middle than he plays', function () {
+  it('takes a baseball by its distance where he plays, not where he is drawn', function () {
+    for (const [fielder, side] of [
+      [LF, -1],
+      [18, 1]
+    ]) {
+      const [ball] = playDefaults(
+        game().session,
+        [
+          {
+            type: 'ballInPlay',
+            contact: 'swing',
+            trajectory: 'fly_ball',
+            fielder,
+            distanceFeet: 289
+          },
+          { type: 'result', eventType: 'field_out', outBy: 'catch' }
+        ],
+        `Fly ball, 289 feet, caught by the ${side < 0 ? 'left' : 'right'} fielder`
+      )
+      const { location } = ball as Extract<
+        ScoringAction,
+        { type: 'ballInPlay' }
+      >
+      expect(location!.x / -location!.z).closeTo((side * 44) / 69, 1e-3)
+      // A caught ball stays inside the outfield.
+      expect(Math.hypot(location!.x, location!.z)).closeTo(118, 0.05)
+    }
+  })
+
+  it('throws from where he plays', function () {
+    const actions = playDefaults(
+      game({ first: 9 }).session,
+      [
+        { type: 'ballInPlay', contact: 'swing', fielder: LF },
+        { type: 'result', eventType: 'single' },
+        {
+          type: 'runnerMovement',
+          runner: 9,
+          to: '3B',
+          out: true,
+          locations: [{ x: -27, z: -27 }]
+        }
+      ],
+      'Single to the left fielder, he throws the runner out at third'
+    )
+    const out = actions.find(action => action.type === 'runnerMovement')
+    expect(
+      out?.type === 'runnerMovement' ? out.locations?.[0] : undefined
+    ).deep.equals({ x: -44, z: -69 })
+  })
+})
+
+describe('a short fielder said', function () {
+  const SHORT_FIELDER = 19
+  const ten = (): ScoringState => {
+    const state = game({ first: 9 })
+    state.session.gameData.rules = softballGame()
+    const { teams } = state.session.gameData
+    state.session.gameData.players[SHORT_FIELDER] = {
+      ...state.session.gameData.players[LF],
+      id: SHORT_FIELDER,
+      teamId: teams.home.id
+    }
+    state.session.liveData.linescore.defense.SF = playerRef(
+      state.session,
+      SHORT_FIELDER
+    )
+    return state
+  }
+
+  it('is not read as the shortstop', function () {
+    const [ball] = playDefaults(
+      ten().session,
+      [
+        {
+          type: 'ballInPlay',
+          contact: 'swing',
+          trajectory: 'ground_ball'
+        },
+        { type: 'result', eventType: 'fielders_choice' }
+      ],
+      'Grounder to the short fielder, he steps on second for the out'
+    )
+    expect(ball.type === 'ballInPlay' && ball.fielder).equals(SHORT_FIELDER)
+  })
+
+  it('is the shortstop where nobody plays there, and never the man of a fielder’s choice', function () {
+    const fielderOf = (start: ScoringState, words: string): unknown => {
+      const [ball] = playDefaults(
+        start.session,
+        [
+          {
+            type: 'ballInPlay',
+            contact: 'swing',
+            trajectory: 'ground_ball'
+          },
+          { type: 'result', eventType: 'fielders_choice' }
+        ],
+        words
+      )
+      return ball.type === 'ballInPlay' && ball.fielder
+    }
+    const choice = [
+      "Ground ball to short fielder's choice, runner out at second",
+      'Ground ball to short fielder’s choice, runner out at second',
+      'Ground ball to short fielders choice, runner out at second',
+      "Ground ball to short fielders' choice, runner out at second",
+      'Ground ball to short fielder choice, runner out at second'
+    ]
+    for (const words of choice) {
+      expect(fielderOf(game({ first: 9 }), words), words).equals(SS)
+      expect(fielderOf(ten(), words), words).equals(SS)
+    }
+    expect(
+      fielderOf(
+        game({ first: 9 }),
+        'Grounder to the short fielder, runner out at second'
+      )
+    ).equals(SS)
+  })
+
+  it('keeps the catch the words give him, and gives it to nobody else when the play left him out', function () {
+    const caught = (fielder?: number): unknown => {
+      const [ball] = playDefaults(
+        ten().session,
+        [
+          {
+            type: 'ballInPlay',
+            contact: 'swing',
+            trajectory: 'fly_ball',
+            direction: 'left_center',
+            fielder
+          },
+          { type: 'result', eventType: 'field_out', outBy: 'catch' }
+        ],
+        'Fly to left center, caught by the short fielder'
+      )
+      return ball.type === 'ballInPlay' && ball.fielder
+    }
+    expect(caught(SHORT_FIELDER)).equals(SHORT_FIELDER)
+    // Asked for, not the center fielder's.
+    expect(caught()).equals(undefined)
+  })
+})
+
+describe('softball’s hit batter in a dictated sentence', function () {
+  it('counts as the pitch it is: strike three in his zone ends the at-bat, and an out sent after it is dropped', function () {
+    const start = game()
+    start.session.gameData.rules = softballGame()
+    start.session.liveData.linescore.strikes = 2
+    const hit = (inZone: boolean): ScoringAction => ({
+      type: 'result',
+      eventType: 'hit_by_pitch',
+      inZone
+    })
+    const out: ScoringAction = {
+      type: 'result',
+      eventType: 'field_out',
+      outBy: 'catch'
+    }
+    const kept = (...said: ScoringAction[]): unknown[] =>
+      sentenceDefaults(start.session, said, 'hit by the pitch').actions.map(
+        action => (action.type === 'result' ? action.eventType : action.type)
+      )
+    expect(kept(hit(true), out)).deep.equals(['hit_by_pitch'])
+    expect(kept(hit(false), { type: 'pitch', call: 'S' }, out)).deep.equals([
+      'hit_by_pitch',
+      'pitch'
+    ])
   })
 })

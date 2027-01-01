@@ -1,9 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { cleanGameRules } from '../../common/gameRules/types'
+import { BASEBALL_GAME_RULES, rulesOf } from '../../common/scoring/gameRules'
 import type { ScoringSession } from '../../common/scoring/session'
 import { POSITIONS } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { ipride } from '../../test/softballRules'
 import { PLACEHOLDER_AWAY, PLACEHOLDER_HOME } from './placeholderTeams'
 import { PracticeClient } from './practiceClient'
 import { PRACTICE_GAME_ID, type PracticeTeam } from './practiceGame'
@@ -64,6 +67,37 @@ describe('Practice Scoring game', function () {
       )
       expect(players.every(player => player.local)).equals(true)
     })
+
+  it('is played by each team’s own rules, and a team with none by the other’s', async function () {
+    const slow = { ...REAL, rules: ipride({ homeRunLimit: 3, fielders: 10 }) }
+    const other = {
+      ...REAL,
+      id: 'team-other',
+      rules: ipride({ homeRunLimit: 5, fielders: 10 })
+    }
+    const between = rulesOf((await start(slow, other)).state)
+    expect(between.homeRunLimit).deep.equals({ home: 5, away: 3 })
+    // Nothing waits for an answer before the first pitch.
+    expect(between.pending).deep.equals([])
+
+    const { state } = await start(slow, PLACEHOLDER_HOME)
+    expect(rulesOf(state).homeRunLimit).deep.equals({ home: 3, away: 3 })
+    for (const side of ['away', 'home'] as const) {
+      const { battingOrder, defense } = state.liveData.boxscore.teams[side]
+      expect(battingOrder, 'no spot of it, empty ones included').deep.equals([])
+      expect(defense).has.property('SF').that.equals(null)
+    }
+
+    expect(
+      rulesOf((await start(PLACEHOLDER_AWAY, PLACEHOLDER_HOME)).state)
+    ).deep.equals(BASEBALL_GAME_RULES)
+    // What the roster sheet offers a player's positions by.
+    const client = new PracticeClient(APP, slow, PLACEHOLDER_HOME)
+    for (const team of [slow, PLACEHOLDER_HOME])
+      expect((await client.teamRules(team.id)).rules).deep.equals(
+        cleanGameRules(slow.rules)
+      )
+  })
 
   for (const [title, gumboId] of [
     ['with a number of his own', 7001],

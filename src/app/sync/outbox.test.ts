@@ -2,7 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+
 import { expect } from 'chai'
+
 import {
   asRosterEntry,
   REQUEST_DEADLINE_MS,
@@ -10,7 +12,13 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
-import { type GameRulesForGame } from '../../common/gameRules/forGame'
+import {
+  answeredRules,
+  asGameRulesForGame,
+  type GameRulesForGame,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { rulesSummary } from '../../common/gameRules/summary'
 import type { CreateGroup } from '../../common/groupCreation'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import type { NewRosterPlayer } from '../../common/playerSettings'
@@ -9294,6 +9302,426 @@ describe('the phone outbox', function () {
           rejectedScoring: rejected
         }
       ])
+    })
+  })
+
+  describe('the answer at game start', function () {
+    const asked = rulesForGame({
+      homeRules: ipride({ homeRunLimit: 5 }),
+      awayRules: ipride({ homeRunLimit: 3 }),
+      between: 'choose'
+    })
+    const CHOICES = '/games/g1/rules/choices'
+    const answerBody = (rules: GameRulesForGame): unknown => ({
+      locked: false,
+      rules,
+      summary: rulesSummary(rules.rules, rules.homeRunLimit)
+    })
+
+    /** A phone holding the game, whose question `served` answers once online. */
+    async function rig(
+      served: () => Answer | Promise<Answer> = () => ({
+        body: answerBody(answeredRules(asked, 'lower'))
+      }),
+      detail: Record<string, unknown> = { rules: asked },
+      /** What its rules' own read answers, where it has one. */
+      rulesRead?: unknown
+    ): Promise<{
+      p: ReturnType<typeof phone>
+      notices: OutboxNotice[]
+      online: (value: boolean) => void
+      go: () => Promise<void>
+      /** The writes that reached the server. */
+      writes: () => Sent[]
+      rules: () => GameRulesForGame
+    }> {
+      let online = true
+      let stored = detail
+      const reached: Sent[] = []
+      const p = phone(async sent => {
+        if (!online) return 'offline'
+        if (sent.method === 'GET') {
+          if (sent.path === '/games/g1')
+            return { body: { ...gameFixture, id: 'g1', ...stored } }
+          if (sent.path === '/games/g1/events')
+            return { body: eventsDoc('g1', 'D0') }
+          if (sent.path === '/games/g1/rules' && rulesRead != null)
+            return { body: rulesRead }
+          return refusal(404, 'notFound', 'Not found')
+        }
+        reached.push(sent)
+        if (sent.path !== CHOICES) return { body: eventsDoc('g1', 'D0') }
+        const answer = await served()
+        const taken = asGameRulesForGame(
+          (answer as { body?: { rules?: unknown } }).body?.rules
+        )
+        // The game is served under the answer from then on, either way round.
+        const other = asGameRulesForGame(detail.swappedRules)
+        if (taken != null)
+          stored = {
+            ...detail,
+            rules: taken,
+            ...(other == null || taken.answer == null
+              ? {}
+              : { swappedRules: answeredRules(other, taken.answer) })
+          }
+        return answer
+      })
+      const notices: OutboxNotice[] = []
+      p.client.subscribeOutboxNotices(notice => notices.push(notice))
+      await p.client.game('g1')
+      await p.client.gameEvents('g1')
+      return {
+        p,
+        notices,
+        online: value => {
+          online = value
+        },
+        go: async () => {
+          online = true
+          p.clock.now += 60_000
+          p.client.wakeOutbox(true)
+          await p.client.drainOutbox()
+        },
+        writes: () => reached,
+        rules: () =>
+          JSON.parse(String(p.document(gameKey('g1'))?.body))
+            .rules as GameRulesForGame
+      }
+    }
+    const saved = async (
+      r: { p: ReturnType<typeof phone> },
+      rules: GameRulesForGame
+    ): Promise<void> => {
+      await r.p.client.saveGameEvents('g1', {
+        plays: [play(1)],
+        remove: [],
+        lineupsBase: 'D0',
+        generation: 1,
+        rules
+      })
+    }
+
+    it('sends it at once with a connection, and keeps it on the phone’s copy', async function () {
+      const r = await rig()
+      const answer = await r.p.client.answerHomeRunRule('g1', 'lower')
+      expect(answer.rules).deep.equals(answeredRules(asked, 'lower'))
+      expect(r.writes().map(sent => [sent.method, sent.path])).deep.equals([
+        ['PUT', CHOICES]
+      ])
+      expect(r.writes()[0].body).deep.equals({ homeRuns: 'lower' })
+      expect(r.p.rows()).deep.equals([])
+      expect(r.rules()).deep.equals(answeredRules(asked, 'lower'))
+      expect(r.p.document(gameKey('g1'))?.pending).equals(0)
+      // The screen took the answer itself: nothing to say or read again.
+      expect(r.notices).deep.equals([])
+    })
+
+    it('answers from the phone’s copy with none, and sends it ahead of the plays', async function () {
+      const r = await rig()
+      r.online(false)
+      const answer = await r.p.client.answerHomeRunRule('g1', 'lower')
+      const lower = answeredRules(asked, 'lower')
+      expect(answer).deep.equals(answerBody(lower))
+      expect(lower.homeRunLimit).deep.equals({ home: 3, away: 3 })
+      // Opened again, the game asks nothing.
+      expect((await r.p.client.game('g1')).rules).deep.equals(lower)
+      expect(r.p.document(gameKey('g1'))?.pending).equals(1)
+      await saved(r, lower)
+      expect(r.p.rows().map(row => row.path)).deep.equals([
+        CHOICES,
+        '/games/g1/events'
+      ])
+      expect(r.writes()).deep.equals([])
+      await r.go()
+      expect(r.writes().map(sent => sent.path)).deep.equals([
+        CHOICES,
+        '/games/g1/events'
+      ])
+      expect((r.writes()[1].body as SaveChange).rules).deep.equals(lower)
+      expect(r.p.rows()).deep.equals([])
+      expect(r.rules()).deep.equals(lower)
+      expect(r.p.document(gameKey('g1'))?.pending).equals(0)
+      // Read again once, by the last save's landing, not by the answer's.
+      expect(r.notices).deep.equals([
+        { gameId: 'g1', message: '', reconcileScoring: true }
+      ])
+    })
+
+    it('answers both copies, the game’s and its rules’, and lands on both', async function () {
+      const theirs = answeredRules(asked, 'higher')
+      const r = await rig(
+        () => ({ body: answerBody(theirs) }),
+        { rules: asked },
+        answerBody(asked)
+      )
+      const rulesCopy = (): { body: unknown; pending: unknown } => {
+        const held = r.p.document(gameRulesKey('g1'))
+        return { body: JSON.parse(String(held?.body)), pending: held?.pending }
+      }
+      await r.p.client.gameRules('g1')
+      r.online(false)
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      const lower = answeredRules(asked, 'lower')
+      expect(rulesCopy()).deep.equals({ body: answerBody(lower), pending: 1 })
+      expect(await r.p.client.gameRules('g1')).deep.equals(answerBody(lower))
+      expect(r.rules()).deep.equals(lower)
+      await r.go()
+      expect(rulesCopy()).deep.equals({ body: answerBody(theirs), pending: 0 })
+      expect(r.rules()).deep.equals(theirs)
+    })
+
+    it('has the screen read the game when no play waits behind it', async function () {
+      const r = await rig()
+      r.online(false)
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      await r.go()
+      expect(r.notices).deep.equals([
+        { gameId: 'g1', message: '', reconcileScoring: true }
+      ])
+    })
+
+    for (const offline of [false, true])
+      it(`says another scorer’s answer came first, and takes it (${offline ? 'queued' : 'sent at once'})`, async function () {
+        const theirs = answeredRules(asked, 'higher')
+        const r = await rig(() => ({ body: answerBody(theirs) }))
+        r.online(!offline)
+        const answer = await r.p.client.answerHomeRunRule('g1', 'lower')
+        expect(answer.rules.answer).equals(offline ? 'lower' : 'higher')
+        await r.go()
+        expect(r.rules()).deep.equals(theirs)
+        expect(r.notices[0]).deep.equals({
+          gameId: 'g1',
+          message:
+            'Another scorer chose the home run limit first; theirs is used.'
+        })
+        expect(r.notices).length(offline ? 2 : 1)
+      })
+
+    it('names no other scorer where the game stopped asking', async function () {
+      const settled = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 4 }),
+        awayRules: ipride({ homeRunLimit: 4 }),
+        between: 'choose'
+      })
+      const r = await rig(() => ({ body: answerBody(settled) }))
+      r.online(false)
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      await r.go()
+      expect(r.rules()).deep.equals(settled)
+      expect(r.notices.map(notice => notice.message)).deep.equals([''])
+    })
+
+    it('never holds the plays behind it, though the server refuses it', async function () {
+      const r = await rig(() => refusal(403, 'forbidden', 'Not yours'))
+      r.online(false)
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      await saved(r, answeredRules(asked, 'lower'))
+      await r.go()
+      await r.go()
+      expect(r.writes().map(sent => sent.path)).deep.equals([
+        CHOICES,
+        '/games/g1/events'
+      ])
+      expect(r.p.rows()).deep.equals([])
+    })
+
+    it('throws a refusal with a connection, and leaves the question open', async function () {
+      const r = await rig(() => refusal(403, 'forbidden', 'Not yours'))
+      let thrown: unknown
+      await r.p.client
+        .answerHomeRunRule('g1', 'lower')
+        .catch((error: unknown) => {
+          thrown = error
+        })
+      expect((thrown as Error).message).equals('Not yours')
+      expect(r.rules()).deep.equals(asked)
+      expect(r.p.rows()).deep.equals([])
+    })
+
+    it('gives the game its other rules when home and away swap, and back, on both copies', async function () {
+      const other = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 3, fielders: 9 }),
+        awayRules: ipride({ homeRunLimit: 5 }),
+        between: 'choose'
+      })
+      const r = await rig(
+        () => ({ body: answerBody(answeredRules(asked, 'home')) }),
+        { rules: asked, swappedRules: other },
+        answerBody(asked)
+      )
+      await r.p.client.gameRules('g1')
+      r.online(false)
+      const both = (): unknown => {
+        const copy = JSON.parse(String(r.p.document(gameKey('g1'))?.body))
+        return [copy.rules, copy.swappedRules]
+      }
+      const { swapped } = await r.p.client.queueSwap('g1', 'swap')
+      expect(swapped?.game.rules).deep.equals(other)
+      expect(both()).deep.equals([other, asked])
+      expect(await r.p.client.gameRules('g1')).deep.equals(answerBody(other))
+      // The connection back, and nothing sent yet: the server's older answer
+      // doesn't put the old order back.
+      r.online(true)
+      expect(await r.p.client.gameRules('g1')).deep.equals(answerBody(other))
+      r.online(false)
+      expect(r.p.document(gameRulesKey('g1'))?.pending).equals(1)
+      // Answered after it: `home` is the team that is home now.
+      const { rules } = await r.p.client.answerHomeRunRule('g1', 'home')
+      expect(rules.homeRunLimit).deep.equals({ home: 3, away: 3 })
+      expect(both()).deep.equals([
+        answeredRules(other, 'home'),
+        answeredRules(asked, 'home')
+      ])
+      await r.p.client.queueSwap('g1', 'swap')
+      expect(both()).deep.equals([
+        answeredRules(asked, 'home'),
+        answeredRules(other, 'home')
+      ])
+      await r.go()
+      expect(r.p.rows()).deep.equals([])
+      // The game is read again, and its rules' own copy is the game's then.
+      expect(both()).deep.equals([
+        answeredRules(asked, 'home'),
+        answeredRules(other, 'home')
+      ])
+      expect(r.p.document(gameRulesKey('g1'))).equals(undefined)
+    })
+
+    it('keeps no rules through a swap where the phone was not served the other order’s', async function () {
+      const r = await rig()
+      r.online(false)
+      const { swapped } = await r.p.client.queueSwap('g1', 'swap')
+      expect(swapped?.game).not.to.have.any.keys('rules', 'swappedRules')
+    })
+
+    it('answers the other order’s rules too when it is sent at once, and reads the game again when another scorer’s came first', async function () {
+      const other = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 3 }),
+        awayRules: ipride({ homeRunLimit: 5 }),
+        between: 'choose'
+      })
+      const theirs = answeredRules(asked, 'higher')
+      const r = await rig(() => ({ body: answerBody(theirs) }), {
+        rules: asked,
+        swappedRules: other
+      })
+      const held = (): unknown =>
+        JSON.parse(String(r.p.document(gameKey('g1'))?.body)).swappedRules
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      expect(held()).deep.equals(answeredRules(other, 'higher'))
+
+      const q = await rig(() => ({ body: answerBody(theirs) }), {
+        rules: asked,
+        swappedRules: other
+      })
+      q.online(false)
+      await q.p.client.answerHomeRunRule('g1', 'lower')
+      const reads = (): number =>
+        q.p.sent.filter(
+          sent => sent.method === 'GET' && sent.path === '/games/g1'
+        ).length
+      const before = reads()
+      await q.go()
+      expect(reads()).equals(before + 1)
+    })
+
+    it('reads the game again when it stopped asking, whose other order is still under the answer sent', async function () {
+      const other = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 3 }),
+        awayRules: ipride({ homeRunLimit: 5 }),
+        between: 'choose'
+      })
+      const settled = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 5 }),
+        awayRules: ipride({ homeRunLimit: 3 }),
+        between: 'own'
+      })
+      const detail: Record<string, unknown> = {
+        rules: asked,
+        swappedRules: other
+      }
+      const settledOther = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 3 }),
+        awayRules: ipride({ homeRunLimit: 5 }),
+        between: 'own'
+      })
+      const r = await rig(() => ({ body: answerBody(settled) }), detail)
+      r.online(false)
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      // The league's change reaches the other order too.
+      detail.swappedRules = settledOther
+      await r.go()
+      const copy = JSON.parse(String(r.p.document(gameKey('g1'))?.body))
+      expect(copy.rules).deep.equals(settled)
+      expect(copy.swappedRules).deep.equals(settledOther)
+    })
+
+    it('answers the copies of a swap queued while an answer was on its way', async function () {
+      const other = rulesForGame({
+        homeRules: ipride({ homeRunLimit: 3 }),
+        awayRules: ipride({ homeRunLimit: 5 }),
+        between: 'choose'
+      })
+      const r = await rig(
+        async () => {
+          // The signal goes before the swap does.
+          r.online(false)
+          await r.p.client.queueSwap('g1', 'swap')
+          expect(r.rules()).deep.equals(other)
+          return { body: answerBody(answeredRules(asked, 'lower')) }
+        },
+        { rules: asked, swappedRules: other }
+      )
+      await r.p.client.answerHomeRunRule('g1', 'lower')
+      expect(r.p.rows().map(row => row.path)).deep.equals([
+        '/games/g1/swap-sides'
+      ])
+      expect(r.rules()).deep.equals(answeredRules(other, 'lower'))
+    })
+
+    for (const softball of [true, false])
+      it(`gives a swap up, and the rules’ own copy ${softball ? 'is read again' : 'stays as it is in a baseball game'}`, async function () {
+        const other = rulesForGame({
+          homeRules: ipride({ homeRunLimit: 3 }),
+          awayRules: ipride({ homeRunLimit: 5 }),
+          between: 'choose'
+        })
+        const own = softball ? asked : BASEBALL_GAME_RULES
+        const r = await rig(
+          undefined,
+          softball ? { rules: asked, swappedRules: other } : { rules: own },
+          answerBody(own)
+        )
+        await r.p.client.gameRules('g1')
+        const reads = (): number =>
+          r.p.sent.filter(sent => sent.path === '/games/g1/rules').length
+        const before = reads()
+        r.online(false)
+        await r.p.client.queueSwap('g1', 'swap')
+        await r.p.client.drainOutbox()
+        await r.p.client.discardGame('g1')
+        expect(r.p.rows()).deep.equals([])
+        expect(reads()).equals(before + (softball ? 1 : 0))
+        // Nothing holds the server's own answer back from then on.
+        r.online(true)
+        expect(await r.p.client.gameRules('g1')).deep.equals(answerBody(own))
+        const copy = r.p.document(gameRulesKey('g1'))
+        expect(copy?.pending).equals(0)
+        expect(JSON.parse(String(copy?.body))).deep.equals(answerBody(own))
+      })
+
+    it('queues nothing where the phone has no rules of the game', async function () {
+      const r = await rig(undefined, {})
+      r.online(false)
+      let thrown: unknown
+      await r.p.client
+        .answerHomeRunRule('g1', 'lower')
+        .catch((error: unknown) => {
+          thrown = error
+        })
+      expect(thrown).instanceOf(HttpError)
+      expect(r.p.rows()).deep.equals([])
     })
   })
 

@@ -27,10 +27,12 @@ import {
   type PlanCell,
   planCellEntry,
   planCellOf,
+  planCellsFor,
   planHasPositions,
   planPositionErrors,
   removeInning
 } from '../../../common/gamePlan'
+import type { GameRules } from '../../../common/gameRules/types'
 import {
   planDocumentFileName,
   type PlanDocumentInfo,
@@ -54,6 +56,7 @@ import {
   useRosterGesture
 } from '../RosterDragContext'
 import { useScoringSheetTheme } from '../scoringSheetTheme'
+import { positionsFor } from '../scoringTypes'
 import { HeldSheet } from '../useHeldSheet'
 import { SettledListContext } from '../useSettledCards'
 import {
@@ -107,6 +110,8 @@ const AnimatedText = Animated.createAnimatedComponent(Text)
  */
 export interface PlanContext {
   rules: PlayingTimeRules | null
+  /** The game's rules: they say which positions the team fields. */
+  gameRules: GameRules
   sameDay: PlanSameDay
   status: 'scheduled' | 'inProgress' | 'final'
   playedInnings?: number
@@ -465,6 +470,7 @@ function PlanSheet({
       planWarnings({
         plan: aligned,
         rules: context.rules,
+        gameRules: context.gameRules,
         playedInnings: context.playedInnings,
         final: context.status === 'final',
         sameDay: context.sameDay
@@ -477,18 +483,19 @@ function PlanSheet({
     context.status === 'final' && context.playedInnings != null
       ? context.playedInnings
       : aligned.innings
+  const { gameRules } = context
   const positionErrors = useMemo(
-    () => planPositionErrors(aligned, reached),
-    [aligned, reached]
+    () => planPositionErrors(aligned, reached, gameRules),
+    [aligned, reached, gameRules]
   )
   const doubled = useMemo(
     () => duplicatedCells(aligned, positionErrors),
     [aligned, positionErrors]
   )
   // Every change says whether the plan is now on: whether it holds a
-  // position.
+  // position the team fields.
   const emit = (next: GamePlan): void => {
-    onChange({ ...next, enabled: planHasPositions(next) })
+    onChange({ ...next, enabled: planHasPositions(next, gameRules) })
   }
   const current = useRef({ aligned, onChange: emit })
   current.current = { aligned, onChange: emit }
@@ -623,16 +630,24 @@ function PlanSheet({
     highlight.inning < aligned.innings
       ? highlight
       : undefined
+  const gridCells = planCellsFor(gameRules)
   const focusGrid = (): void => {
     ;(grid.current as unknown as { focus: () => void } | null)?.focus()
   }
   const refuse = (at: PlanCellAddress, text: string): void => {
     setRefused({ ...at })
-    setRefusal(sprintf(lstrings.plan_refused, text))
+    setRefusal(
+      sprintf(
+        gridCells.includes('SF')
+          ? lstrings.plan_refused_ten
+          : lstrings.plan_refused,
+        text
+      )
+    )
   }
   /** The letter being typed, written as it stands: C is the catcher. */
   const finishEditing = (): void => {
-    const cell = planCellOf(editing)
+    const cell = planCellOf(editing, gridCells)
     if (lit != null && editing !== '' && cell != null) setCell(lit, cell)
     setEditing('')
   }
@@ -692,7 +707,7 @@ function PlanSheet({
     }
     if (event.key.length !== 1) return
     event.preventDefault()
-    const entry = planCellEntry(editing, event.key)
+    const entry = planCellEntry(editing, event.key, gridCells)
     if ('commit' in entry) {
       setEditing('')
       // Typed whole, the picture has done its part, and no longer covers
@@ -717,7 +732,7 @@ function PlanSheet({
     if (lit == null) return
     event.preventDefault()
     const text = (event.clipboardData?.getData('text') ?? '').trim()
-    const cell = planCellOf(text)
+    const cell = planCellOf(text, gridCells)
     setEditing('')
     if (cell == null) refuse(lit, text)
     else {
@@ -1661,6 +1676,8 @@ function PlanSheet({
                 top: pickerTop,
                 left: pickerLeft,
                 props: {
+                  // The positions the team fields in this game.
+                  positions: positionsFor(gameRules),
                   title: sprintf(
                     lstrings.plan_assign_title,
                     planBatterLabel(batters[picking.row]),

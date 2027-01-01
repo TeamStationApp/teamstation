@@ -1,9 +1,22 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
-import { game } from '../../test/scoringGames'
+
+import { EMPTY_SPOT, type GamePlay } from '../../common/scoring/state'
+import { after, F, game } from '../../test/scoringGames'
+import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { lstrings } from '../locales/strings'
 import { OFFLINE_BANNER } from '../sync/useOffline'
-import { nextReconnect, outranksEvent, scoringNotice } from './scoringNotice'
+import { gameFixture } from './isUnscoredGame.test'
+import {
+  newestMark,
+  nextReconnect,
+  outranksEvent,
+  type RuleNotice,
+  ruleNoticesOf,
+  scoringNotice,
+  unseenNotice
+} from './scoringNotice'
 
 const saved = { pending: 0, offline: false, readOnly: false, problem: null }
 const line = (
@@ -20,7 +33,13 @@ describe('the scoring notice', function () {
   type Input = Parameters<typeof line>[0]
   const rows: Array<[Input, string]> = [
     [{ held: 'Not sent: refused' }, 'Not sent: refused'],
+    // A failed save outranks a rule's notice: those plays will not go out
+    // unless the scorer acts. Offline and its waiting plays stay below it.
     [{ status: { ...saved, problem: 'refused' } }, 'Not saved: refused'],
+    [
+      { rule: { id: '4', text: 'Over the home-run limit — batter out.' } },
+      'Over the home-run limit — batter out.'
+    ],
     [{ rosterConflict: true }, lstrings.scoring_roster_conflict],
     [{ event: 'Game reset.' }, 'Game reset.'],
     [{ phoneOffline: true }, OFFLINE_BANNER],
@@ -40,7 +59,8 @@ describe('the scoring notice', function () {
         }
         expect(line(input)).deep.equals({
           text,
-          kind: i === 0 ? 'held' : 'report'
+          kind: i === 0 ? 'held' : i === 2 ? 'rule' : 'report',
+          ...(i === 2 ? { id: '4' } : {})
         })
         expect(
           line({ ...input, status: { ...input.status, readOnly: true } })
@@ -85,5 +105,146 @@ describe('the reconnect latch', function () {
     expect(nextReconnect(true, false, true)).equals(true)
     expect(nextReconnect(true, false, false)).equals(false)
     expect(nextReconnect(false, false, false)).equals(false)
+  })
+})
+
+const ruleNoticeOf = (
+  state: Parameters<typeof ruleNoticesOf>[0]
+): RuleNotice | undefined => ruleNoticesOf(state).at(-1)
+
+describe('a rule’s notice', function () {
+  /** No home run over the fence, and nine bat from 0-0. */
+  const LIMIT_NONE = {
+    homeRunLimit: 0,
+    overLimit: 'out',
+    startCount: '0-0',
+    fielders: 9
+  } as const
+
+  it('says what a play did before the empty spot after it', function () {
+    const state = game()
+    state.gameData.rules = softballGame(LIMIT_NONE)
+    const hit = after(
+      state,
+      {
+        type: 'lineup',
+        kind: 'battingOrder',
+        side: 'away',
+        order: [1, EMPTY_SPOT, 3, 4]
+      },
+      { type: 'ballInPlay', contact: 'swing', fielder: F.CF },
+      { type: 'result', eventType: 'home_run' },
+      { type: 'gameFlow', kind: 'closePlay' }
+    )
+    expect(ruleNoticesOf(hit).map(notice => notice.text)).deep.equals([
+      lstrings.scoring_rule_notice_hr_out,
+      'Empty spot — automatic out. 2 outs.'
+    ])
+  })
+
+  it('stays put away while its play stands, and comes back with it', function () {
+    const opening = game()
+    opening.gameData.rules = softballGame(LIMIT_NONE)
+    const close = { type: 'gameFlow', kind: 'closePlay' } as const
+    const hit = after(
+      opening,
+      { type: 'ballInPlay', contact: 'swing', fielder: F.CF },
+      { type: 'result', eventType: 'home_run' },
+      close
+    )
+    const done = ruleNoticesOf(hit)[0].at
+    const strike = { type: 'pitch', call: 'S' } as const
+    const later = after(hit, strike, strike, strike, close)
+    // The next batter's play has no notice, and leaves the mark where it is.
+    expect(ruleNoticesOf(later)).deep.equals([])
+    expect(newestMark(later)).to.be.at.least(done)
+    expect(newestMark(hit)).to.be.at.least(done)
+    // Undone, the home run can be said again.
+    expect(newestMark(opening)).to.be.below(done)
+  })
+
+  it('is shown after an earlier one of the same action is done', function () {
+    const first = { id: '6', at: 6, text: 'Batter out.' }
+    const second = { id: '7', at: 7, text: 'Automatic out.' }
+    expect(unseenNotice([first, second], 5)).equals(first)
+    expect(unseenNotice([first, second], first.at)).equals(second)
+    expect(unseenNotice([first, second], second.at)).equals(undefined)
+  })
+
+  const filed = (
+    eventType: string,
+    details: Record<string, unknown> = {}
+  ): ReturnType<typeof scoringSession> => {
+    const session = scoringSession(gameFixture)
+    session.gameData.rules = softballGame({ homeRunLimit: 1 })
+    session.liveData.plays.allPlays.push({
+      about: { atBatIndex: 7 },
+      result: { eventType },
+      source: { system: 'teamstation', teamstation: details }
+    } as unknown as GamePlay)
+    return session
+  }
+
+  it('says what the home-run limit did, keyed by the play', function () {
+    expect(
+      ruleNoticeOf(filed('ts_hr_over_limit', { halfEndedBy: 'homeRunLimit' }))
+    ).deep.equals({
+      id: '7',
+      at: 7,
+      text: 'Over the home-run limit — batter out, inning over.'
+    })
+    expect(ruleNoticeOf(filed('ts_hr_over_limit'))).deep.equals({
+      id: '7',
+      at: 7,
+      text: 'Over the home-run limit — batter out.'
+    })
+    expect(ruleNoticeOf(filed('single'))).equals(undefined)
+    expect(ruleNoticeOf(scoringSession(gameFixture))).equals(undefined)
+  })
+
+  it('says an empty spot’s out until something newer, whatever is played after it', function () {
+    const session = filed('ts_automatic_out')
+    const plays = session.liveData.plays.allPlays
+    const said = (outs: number): string | undefined => {
+      Object.assign(plays[0], { count: { outs } })
+      return ruleNoticeOf(session)?.text
+    }
+    expect(said(1)).equals('Empty spot — automatic out. 1 out.')
+    expect(said(2)).equals('Empty spot — automatic out. 2 outs.')
+    const play = (atBatIndex: number, eventType: string): void => {
+      plays.push({
+        about: { atBatIndex },
+        result: { eventType },
+        source: { system: 'teamstation', teamstation: {} }
+      } as unknown as GamePlay)
+    }
+    play(8, 'single')
+    expect(ruleNoticeOf(session)).deep.include({ id: '7', at: 7 })
+    play(9, 'ts_hr_over_limit')
+    expect(ruleNoticeOf(session)).deep.include({ id: '9', at: 9 })
+  })
+
+  it('comes after a held game and a failed save, and before every other report', function () {
+    const rule = { id: '7', text: 'Over the home-run limit — batter out.' }
+    expect(line({ held: 'Not sent', rule })?.kind).equals('held')
+    expect(
+      line({ rule, status: { ...saved, problem: 'refused' } })
+    ).deep.equals({ text: 'Not saved: refused', kind: 'report' })
+    expect(line({ rule, phoneOffline: true })).deep.equals({
+      ...rule,
+      kind: 'rule'
+    })
+    expect(
+      line({ rule, status: { ...saved, offline: true, pending: 2 } })
+    ).deep.equals({ ...rule, kind: 'rule' })
+    expect(line({ rule, rosterConflict: true })?.kind).equals('rule')
+  })
+
+  it('brings the rule notice back once a failed save recovers, to stand its time', function () {
+    const rule = { id: '7', text: 'Over the home-run limit — batter out.' }
+    expect(
+      line({ rule, status: { ...saved, problem: 'refused' } })?.kind
+    ).equals('report')
+    expect(line({ rule })).deep.equals({ ...rule, kind: 'rule' })
   })
 })

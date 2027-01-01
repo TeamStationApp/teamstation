@@ -8,10 +8,11 @@
 // from TS_DICTATION_CONFIG (a file holding
 // `{ "dictation": { "anthropic": { "apiKey": … } } }`), or from the
 // `anthropic` testing secret the end-to-end runner hands over (run it as
-// `npm run e2e -- exec --secret-names anthropic -- npm run test.models`
+// `npm run e2e -- exec --secret-names anthropic,speech -- npm run test.models`
 // from this checkout), written into such a file, mode 0600, for the run and
-// removed after. With neither, each
-// file is reported skipped, never passed, and the run exits 2. A file that
+// removed after. The recorded sentences also need xAI's key, the config's
+// `dictation.apiKey` or the `speech` testing secret. A file whose key is
+// missing is reported skipped, never passed, and the run exits 2. A file that
 // fails is run once more; one that passes then is reported `passed-on-retry`.
 //
 // Each eval reports its pass rate and what it spent: its cases passed of
@@ -66,6 +67,11 @@ export const MODEL_TESTS = [
     args: [...MOCHA, '--extension', 'ts', '--timeout', '180000']
   },
   {
+    file: 'src/server/dictation/recordedSpeech.models.ts',
+    args: [...MOCHA, '--extension', 'ts', '--timeout', '180000'],
+    speech: true
+  },
+  {
     file: 'src/server/recap/recap.models.ts',
     args: [...MOCHA, '--extension', 'ts', '--timeout', '400000']
   },
@@ -78,19 +84,26 @@ export const MODEL_TESTS = [
 ]
 
 /**
- * Where the key is: the config file the environment names, or one written
- * from `secret` (null when there is no key). `cleanup` removes a written one.
+ * Where the keys are: the config file the environment names, or one written
+ * from `secret`, which answers a testing secret by name (null when there is
+ * no Anthropic key). `cleanup` removes a written one.
  */
 export function modelConfig(env, secret) {
   if (env.TS_DICTATION_CONFIG != null && env.TS_DICTATION_CONFIG !== '')
     return { file: env.TS_DICTATION_CONFIG, cleanup: () => {} }
-  const key = secret()
+  const key = secret('anthropic')
   if (key == null || key === '') return null
   const dir = mkdtempSync(join(tmpdir(), 'teamstation-models-'))
   const file = join(dir, 'dictation.json')
+  const speech = secret('speech')
   writeFileSync(
     file,
-    JSON.stringify({ dictation: { anthropic: { apiKey: key } } }),
+    JSON.stringify({
+      dictation: {
+        ...(speech == null ? {} : { apiKey: speech }),
+        anthropic: { apiKey: key }
+      }
+    }),
     { mode: 0o600 }
   )
   return {
@@ -109,6 +122,12 @@ function readJson(file) {
   } catch {
     return null
   }
+}
+
+/** Whether the config holds xAI's key, which hears a recording. */
+function hasSpeechKey(file) {
+  const key = readJson(file)?.dictation?.apiKey
+  return typeof key === 'string' && key !== ''
 }
 
 /** Two spends added up; a missing one counts as nothing. */
@@ -196,7 +215,19 @@ export function runModels(env, secret, run = spawnSync, tests = MODEL_TESTS) {
     out = mkdtempSync(join(tmpdir(), 'teamstation-model-runs-'))
     const results = []
     let failed = false
+    let skipped = false
     for (const [at, test] of tests.entries()) {
+      if (test.speech === true && !hasSpeechKey(config.file)) {
+        skipped = true
+        results.push({
+          file: test.file,
+          outcome: 'skipped',
+          status: null,
+          cases: null,
+          spend: NO_SPEND
+        })
+        continue
+      }
       let spend = NO_SPEND
       let cases = null
       const once = attempt => {
@@ -232,13 +263,14 @@ export function runModels(env, secret, run = spawnSync, tests = MODEL_TESTS) {
     }
     const total = results.reduce((sum, r) => addSpend(sum, r.spend), NO_SPEND)
     const lines = [
-      ...results.map(
-        r =>
-          `${r.outcome}\t${r.file}\texit ${String(r.status)}\t${casesText(r.cases)}\t${spendText(r.spend)}`
+      ...results.map(r =>
+        r.outcome === 'skipped'
+          ? `skipped\t${r.file}\tno xAI key: set dictation.apiKey in TS_DICTATION_CONFIG's file, or hand over the speech testing secret`
+          : `${r.outcome}\t${r.file}\texit ${String(r.status)}\t${casesText(r.cases)}\t${spendText(r.spend)}`
       ),
       `total\t${spendText(total)}`
     ]
-    return { code: failed ? 1 : 0, results, lines }
+    return { code: failed ? 1 : skipped ? 2 : 0, results, lines }
   } finally {
     if (out != null) rmSync(out, { recursive: true, force: true })
     config.cleanup()
@@ -246,14 +278,14 @@ export function runModels(env, secret, run = spawnSync, tests = MODEL_TESTS) {
 }
 
 /**
- * The `anthropic` testing secret the end-to-end runner handed over: the
- * `secrets` of the file TS_E2E_HANDOVER names (`e2e/core/settings.ts`), or
- * null. No settings file of its own is read.
+ * A testing secret the end-to-end runner handed over (`anthropic` unless
+ * named): one of the `secrets` of the file TS_E2E_HANDOVER names
+ * (`e2e/core/settings.ts`), or null. No settings file of its own is read.
  */
-export function settingsSecret(env = process.env) {
+export function settingsSecret(env = process.env, name = 'anthropic') {
   const handover = env.TS_E2E_HANDOVER
   if (handover == null || handover === '' || !existsSync(handover)) return null
-  const value = JSON.parse(readFileSync(handover, 'utf8')).secrets?.anthropic
+  const value = JSON.parse(readFileSync(handover, 'utf8')).secrets?.[name]
   return typeof value === 'string' && value !== '' ? value : null
 }
 
@@ -268,7 +300,7 @@ if (process.argv[1] != null && process.argv[1].endsWith('testModels.mjs')) {
   }
   const { code, lines, results } = runModels(
     process.env,
-    () => settingsSecret(),
+    name => settingsSecret(process.env, name),
     spawnSync,
     tests
   )

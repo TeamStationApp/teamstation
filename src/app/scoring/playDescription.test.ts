@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { rulesForGame } from '../../common/gameRules/forGame'
+import type { SoftballSettings } from '../../common/gameRules/types'
 import type {
   BallInPlayAction,
   ResultAction,
@@ -8,9 +10,11 @@ import type {
 } from '../../common/scoring/actions'
 import { overrideOf } from '../../common/scoring/rules'
 import { applyAction } from '../../common/scoring/session'
-import { copyState, setupOf } from '../../common/scoring/state'
+import { copyState, EMPTY_SPOT, setupOf } from '../../common/scoring/state'
+import { game as scoringGame } from '../../test/scoringGames'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { ipride, softballGame } from '../../test/softballRules'
 import { gameFixture } from './isUnscoredGame.test'
 import {
   describeCompletedPlays,
@@ -564,6 +568,13 @@ describe('a play in two lines', function () {
     expect(
       describePlay(
         state.session,
+        [{ type: 'gameFlow', kind: 'closePlay' }],
+        state.session
+      )?.primary
+    ).equals('Play closed')
+    expect(
+      describePlay(
+        state.session,
         [{ type: 'fieldingPlay', fielders: [14], error: 14 }],
         state.session
       )?.primary
@@ -618,6 +629,73 @@ function tapHit(
 }
 
 describe('the last play, however it was tapped', function () {
+  it('describes a play under its own row when an empty spot follows it', () => {
+    const chain = ipride({ startCount: '0-0', fielders: 9 })
+    const opening = scoringGame()
+    opening.gameData.rules = rulesForGame({
+      homeRules: chain,
+      awayRules: chain
+    })
+    const log: ScoringAction[] = [
+      {
+        type: 'lineup',
+        kind: 'battingOrder',
+        side: 'away',
+        order: [1, EMPTY_SPOT, 3]
+      },
+      { type: 'pitch', call: 'S' },
+      { type: 'pitch', call: 'S' },
+      { type: 'pitch', call: 'S' },
+      { type: 'gameFlow', kind: 'closePlay' }
+    ]
+    const states = [opening]
+    for (const action of log)
+      states.push(applyAction(states.at(-1)!, action).state)
+    expect(states.at(-1)!.liveData.plays.allPlays).to.have.length(2)
+    const described = describeCompletedPlays(
+      log,
+      new Set([0, 1]),
+      length => states[length]
+    )
+    expect([...described.keys()]).deep.equals([0])
+  })
+
+  it('looks no further back than the oldest play asked for', () => {
+    const opening = scoringGame()
+    const chain = ipride({ startCount: '0-0', fielders: 9 })
+    opening.gameData.rules = rulesForGame({
+      homeRules: chain,
+      awayRules: chain
+    })
+    const strikeout: ScoringAction[] = [
+      { type: 'pitch', call: 'S' },
+      { type: 'pitch', call: 'S' },
+      { type: 'pitch', call: 'S' },
+      { type: 'gameFlow', kind: 'closePlay' }
+    ]
+    const log: ScoringAction[] = [
+      {
+        type: 'lineup',
+        kind: 'battingOrder',
+        side: 'away',
+        order: [1, 2, EMPTY_SPOT]
+      },
+      ...strikeout,
+      ...strikeout
+    ]
+    const states = [opening]
+    for (const action of log)
+      states.push(applyAction(states.at(-1)!, action).state)
+    const asked: number[] = []
+    // Play 2 is the empty spot's out, filed with play 1.
+    const described = describeCompletedPlays(log, new Set([2]), length => {
+      asked.push(length)
+      return states[length]
+    })
+    expect(described.size).equals(0)
+    expect(Math.min(...asked), 'the first play is left alone').greaterThan(5)
+  })
+
   it('keeps the full description for an older completed play after another pitch', () => {
     const opening = game().session
     const batter = opening.gameData.players[1]
@@ -1034,5 +1112,179 @@ describe('a play a stand-in made (U48)', function () {
     expect(describePlay(shortHanded, [error[2]], charged)?.primary).equals(
       'Error charged to the shortstop'
     )
+  })
+})
+
+/** The kit's game under iPride C's rules, at `count`. */
+function iprideGame(
+  count?: [number, number],
+  change: Partial<SoftballSettings> = {}
+): ScoringState {
+  const state = game({}, count)
+  state.session.gameData.rules = softballGame({ homeRunLimit: 1, ...change })
+  return state
+}
+
+describe('the history counts by the game’s rules', function () {
+  const pitch = (call: Extract<ScoringAction, { type: 'pitch' }>['call']) =>
+    ({ type: 'pitch', call }) as const
+
+  it('under iPride C, a foul after the courtesy foul: “Chase L. strikes out”', function () {
+    expect(told(iprideGame([1, 2]), pitch('F'), pitch('F'))).deep.equals({
+      primary: 'Chase L. strikes out',
+      secondary: 'On foul, foul'
+    })
+    // The courtesy foul alone ends nothing.
+    expect(told(iprideGame([1, 2]), pitch('F'))).deep.equals({
+      primary: 'Foul'
+    })
+  })
+
+  it('under iPride C, a two-strike foul under the foul-out rule: “Chase L. strikes out”', function () {
+    expect(
+      told(iprideGame([1, 2], { twoStrikeFoul: 'out' }), pitch('F'))?.primary
+    ).equals('Chase L. strikes out')
+  })
+
+  it('under iPride C, the next batter starts 1-1, three balls: “Ann B. walks”', function () {
+    // Ball four, then three balls from the next batter's 1-1 start.
+    const opening = game({}, [3, 1], true)
+    opening.session.gameData.rules = softballGame({ homeRunLimit: 1 })
+    const state = completeMotions(
+      scoringReducer(opening, {
+        type: 'DICTATED',
+        transcript: 'Ball four. Ball, ball, ball.',
+        actions: [pitch('B'), pitch('B'), pitch('B'), pitch('B')]
+      })
+    )
+    expect(
+      describeEntryPlays(state.log, state.past, logLength =>
+        sessionAt(state, logLength, () => opening.session)
+      ).map(play => play.primary)
+    ).deep.equals(['Chase L. walks', 'Ann B. walks'])
+  })
+
+  it('under iPride C, an own ball: “Hit by own ball”, and with two strikes “Chase L. strikes out”', function () {
+    expect(told(iprideGame([1, 1]), pitch('U'))).deep.equals({
+      primary: 'Hit by own ball'
+    })
+    expect(told(iprideGame([1, 2]), pitch('U'))?.primary).equals(
+      'Chase L. strikes out'
+    )
+  })
+  it('under iPride C, a hit batter is the ball or strike he stays at bat on, while the at-bat goes on', function () {
+    const hit = result('hit_by_pitch')
+    expect(told(iprideGame([1, 1]), hit)).deep.equals({
+      primary: 'Hit by pitch, a ball'
+    })
+    expect(
+      told(iprideGame([1, 1]), result('hit_by_pitch', { inZone: true }))
+    ).deep.equals({ primary: 'Hit by pitch, a strike' })
+    // The pitch that ends the at-bat says how it ended.
+    expect(told(iprideGame([3, 1]), hit)).deep.equals({
+      primary: 'Chase L. walks',
+      secondary: 'On hit by pitch, a ball'
+    })
+    expect(
+      told(iprideGame([1, 2]), result('hit_by_pitch', { inZone: true }))
+    ).deep.equals({
+      primary: 'Chase L. strikes out',
+      secondary: 'On hit by pitch, a strike'
+    })
+    // Under 'award' he takes first, as before.
+    expect(told(game(), hit)?.primary).equals('Chase L. hit by pitch')
+  })
+
+  it('under iPride C, an illegal pitch is a ball, and ball four walks him', function () {
+    const illegal: ScoringAction = {
+      type: 'batteryEvent',
+      kind: 'illegal_pitch'
+    }
+    expect(told(iprideGame([1, 1]), illegal)).deep.equals({
+      primary: 'Illegal pitch'
+    })
+    expect(told(iprideGame([3, 1]), illegal)).deep.equals({
+      primary: 'Chase L. walks',
+      secondary: 'On illegal pitch'
+    })
+    expect(told(iprideGame([2, 1]), pitch('B'), illegal)).deep.equals({
+      primary: 'Chase L. walks',
+      secondary: 'On ball, illegal pitch'
+    })
+  })
+
+  it('under iPride C, each finished at-bat with a hit batter in it says how it ended', function () {
+    const opening = iprideGame([1, 1]).session
+    const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+    const groundOut = (batter: number): ScoringAction[] => [
+      inPlay(14, 'ground_ball'),
+      result('field_out', { outBy: 'throw' }),
+      {
+        type: 'runnerMovement',
+        runner: batter,
+        to: '1B',
+        out: true,
+        fielders: [14, 12]
+      },
+      close
+    ]
+    const log: ScoringAction[] = [
+      result('hit_by_pitch'),
+      ...groundOut(1),
+      result('hit_by_pitch', { inZone: true }),
+      ...groundOut(2),
+      { type: 'pitch', call: 'B' },
+      { type: 'pitch', call: 'B' },
+      result('hit_by_pitch'),
+      close,
+      { type: 'pitch', call: 'S' },
+      result('hit_by_pitch', { inZone: true }),
+      close
+    ]
+    const states = [opening]
+    for (const action of log) {
+      const applied = applyAction(states.at(-1)!, action)
+      expect(applied.problems, JSON.stringify(action)).deep.equals([])
+      states.push(applied.state)
+    }
+    const described = describeCompletedPlays(
+      log,
+      new Set([0, 1, 2, 3]),
+      length => states[length]
+    )
+    expect([0, 1, 2, 3].map(index => described.get(index))).deep.equals([
+      {
+        primary: 'Chase L. ground out',
+        secondary: 'Noah D. (SS) to Sam P. (1B)'
+      },
+      {
+        primary: 'Ann B. ground out',
+        secondary: 'Noah D. (SS) to Sam P. (1B)'
+      },
+      { primary: 'Cal D. walks', secondary: 'On hit by pitch, a ball' },
+      { primary: 'Eve F. strikes out', secondary: 'On hit by pitch, a strike' }
+    ])
+  })
+
+  it('under iPride C, a home run past the limit: “Chase L. out, home run over the limit”, as the narration and the rule notice read it', function () {
+    const overFence: BallInPlayAction = {
+      ...inPlay(16, 'fly_ball'),
+      homeRunKind: 'out-of-park'
+    }
+    expect(
+      told(
+        iprideGame(undefined, { homeRunLimit: 0 }),
+        overFence,
+        result('home_run')
+      )?.primary
+    ).equals('Chase L. out, home run over the limit')
+    // Within the limit it is the home run it was.
+    expect(
+      told(
+        iprideGame(undefined, { homeRunLimit: 1 }),
+        overFence,
+        result('home_run')
+      )?.primary
+    ).equals('Chase L. fly ball home run to left')
   })
 })

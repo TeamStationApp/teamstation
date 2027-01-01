@@ -123,6 +123,7 @@ describe('event tag UI', function () {
       await mount(
         <HistoryPopup
           viewport={{ width: 402, height: 874 }}
+          fieldWidth={402}
           bounds={{ x: 20, y: 650, width: 220, height: 56 }}
           rows={targets}
           onSelect={() => undefined}
@@ -147,6 +148,7 @@ describe('event tag UI', function () {
           <ThemeProvider>
             <HistoryPopup
               viewport={{ width: 874, height: 239 }}
+              fieldWidth={874}
               bounds={{ x: 20, y: 650, width: 220, height: 56 }}
               rows={targets}
               onSelect={() => undefined}
@@ -165,6 +167,7 @@ describe('event tag UI', function () {
             <HistoryPopup
               key="landscape"
               viewport={{ width: 874, height: 239 }}
+              fieldWidth={874}
               bounds={{ x: 20, y: 145, width: 220, height: 56 }}
               rows={targets}
               onSelect={() => undefined}
@@ -207,6 +210,7 @@ describe('event tag UI', function () {
       await mount(
         <HistoryPopup
           viewport={{ width: 812, height: 292 }}
+          fieldWidth={812}
           bounds={{ x: 262, y: 144, width: 410, height: 56 }}
           rows={targets}
           onSelect={() => undefined}
@@ -259,6 +263,7 @@ describe('event tag UI', function () {
     await mount(
       <HistoryPopup
         viewport={{ width: 402, height: 874 }}
+        fieldWidth={402}
         bounds={{ x: 20, y: 300, width: 220.5, height: 60 }}
         rows={targets}
         onSelect={target => {
@@ -305,6 +310,7 @@ describe('event tag UI', function () {
     await mount(
       <HistoryPopup
         viewport={{ width: 402, height: 874 }}
+        fieldWidth={402}
         bounds={{ x: 88, y: 650, width: 220, height: 56 }}
         rows={[row]}
         onSelect={() => undefined}
@@ -336,6 +342,7 @@ describe('event tag UI', function () {
     await mount(
       <HistoryPopup
         viewport={{ width: 402, height: 874 }}
+        fieldWidth={402}
         bounds={{ x: 20, y: 300, width: 220, height: 60 }}
         rows={[
           targets[0],

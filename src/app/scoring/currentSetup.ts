@@ -1,4 +1,6 @@
 import type { RosterEntry } from '../../common/api'
+import { emptySpotIsOut, fieldersOf } from '../../common/gameRules/play'
+import type { GameRules } from '../../common/gameRules/types'
 import { shortName } from '../../common/names'
 import { gamePlayerNames } from '../../common/replay/replayNames'
 import { rulesOf } from '../../common/scoring/gameRules'
@@ -9,12 +11,12 @@ import {
 } from '../../common/scoring/startingSetup'
 import { copyState, isPosition, setupOf } from '../../common/scoring/state'
 import { createPlayers, type FieldPlayer } from '../field/fieldModel'
+import { lstrings, sprintf } from '../locales/strings'
 import { fieldingSide } from './scoringSelectors'
 import {
   ALL_POSITIONS,
   type FielderRef,
   type Position,
-  POSITIONS,
   positionsFor,
   type ScoringPlayer,
   type ScoringSessionState,
@@ -94,7 +96,7 @@ export function withSidesFilledSince(
     side: 'away' | 'home'
   ): unknown[] => {
     const { battingOrder, defense } = session.liveData.boxscore.teams[side]
-    return [...battingOrder, ...POSITIONS.map(at => defense[at])].filter(
+    return [...battingOrder, ...ALL_POSITIONS.map(at => defense[at])].filter(
       id => id != null
     )
   }
@@ -122,7 +124,11 @@ export function withSidesFilledSince(
 export function battingWarningKey(session: ScoringSessionState): string {
   return battingLineupKey(session)
 }
-export function lineupCountMessage(count: number): string {
+/**
+ * How short the lineup is of a full one, and what its rules make of each
+ * player missing.
+ */
+export function lineupCountMessage(count: number, rules: GameRules): string {
   const words = [
     'zero',
     'one',
@@ -135,9 +141,13 @@ export function lineupCountMessage(count: number): string {
     'eight',
     'nine'
   ]
-  return count === 0
-    ? 'No players in lineup'
-    : `Only ${words[count] ?? String(count)} ${count === 1 ? 'player' : 'players'} in lineup`
+  if (count === 0) return 'No players in lineup'
+  const only = `Only ${words[count] ?? String(count)} ${count === 1 ? 'player' : 'players'}`
+  const missing = fieldersOf(rules) - count
+  if (!emptySpotIsOut(rules) || missing < 1) return `${only} in lineup`
+  return missing === 1
+    ? sprintf(lstrings.scoring_lineup_short_one, only)
+    : sprintf(lstrings.scoring_lineup_short, only, missing)
 }
 export function defensiveRosterName(player: ScoringPlayer): string {
   // Nonlocal labels come from the roster, which already wrote them.
@@ -281,7 +291,7 @@ export function emptyDefensePlayers(
   session: ScoringSessionState
 ): FieldPlayer[] {
   const missing = emptyPositions(session)
-  return createPlayers()
+  return createPlayers(fieldersOf(rulesOf(session).rules))
     .filter(player => missing.includes(player.id as Position))
     .map(player => ({
       ...player,

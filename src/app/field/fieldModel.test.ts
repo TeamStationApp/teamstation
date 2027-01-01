@@ -13,6 +13,7 @@ import {
   type FieldPlayer,
   locomotionSpeed,
   nextBase,
+  playsFrom,
   setDestination,
   takeUp
 } from './fieldModel'
@@ -27,6 +28,52 @@ describe('field locomotion', function () {
     setDestination(players[0], { x: 10, z: -30 })
     expect(players[1].target).deep.equals({ x: 0, z: 4 })
     expect(createPlayers()[0].target).deep.equals({ x: 0, z: -18.44 })
+  })
+  it('stands the corner outfielders in one place for nine and ten, the short fielder in left center after the runners', function () {
+    const outfield = (fielders: 9 | 10): Array<[string, number, number]> =>
+      createPlayers(fielders)
+        .filter(player => ['LF', 'SF', 'CF', 'RF'].includes(player.id))
+        .map(player => [player.id, player.position.x, player.position.z])
+    expect(outfield(9)).deep.equals([
+      ['LF', -39.6, -77.8],
+      ['CF', 0, -88],
+      ['RF', 39.6, -77.8]
+    ])
+    expect(outfield(10)).deep.equals([
+      ['LF', -39.6, -77.8],
+      ['CF', 16, -86],
+      ['RF', 39.6, -77.8],
+      ['SF', -16, -86]
+    ])
+    const ten = createPlayers(10)
+    expect(ten.at(-1)).deep.include({
+      id: 'SF',
+      name: 'Short fielder',
+      team: 'defense',
+      runnerBase: undefined,
+      heading: 0
+    })
+    // Everyone else stands, and is named, as with nine.
+    const rest = (fielders: 9 | 10): FieldPlayer[] =>
+      createPlayers(fielders).filter(
+        player => !['LF', 'SF', 'CF', 'RF'].includes(player.id)
+      )
+    expect(rest(10)).deep.equals(rest(9))
+  })
+  it('has a play go by where the corner outfielders play, not where they are drawn', function () {
+    for (const fielders of [9, 10] as const)
+      for (const player of createPlayers(fielders)) {
+        const plays = playsFrom(player)
+        if (player.id === 'LF') expect(plays).deep.equals({ x: -44, z: -69 })
+        else if (player.id === 'RF')
+          expect(plays).deep.equals({ x: 44, z: -69 })
+        else expect(plays, player.id).deep.equals(player.position)
+        expect(plays).not.equals(player.position)
+      }
+    // One who has left his place plays from where he is.
+    const left = createPlayers().find(player => player.id === 'LF')!
+    left.position = { x: -20, z: -60 }
+    expect(playsFrom(left)).deep.equals({ x: -20, z: -60 })
   })
   it('stands short and second on the dirt edge and the corners behind the bags', function () {
     expect(PLAYER_SCALE).equals(3.2 * 1.15)

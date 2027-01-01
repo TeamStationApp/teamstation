@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+
 import {
   asGameDetail,
   asRosterEntry,
@@ -1328,9 +1329,9 @@ describe('swapping from the scoring menu', function () {
     }
   })
 
-  it('offers no swap of a game scored outside TeamStation or withdrawn, and says why', async function () {
+  it('offers no swap of a game not scored play by play in TeamStation or withdrawn, and says why', async function () {
     for (const [openedSwap, subtext] of [
-      ['scoredElsewhere', 'scored outside TeamStation'],
+      ['scoredElsewhere', 'not scored play by play in TeamStation'],
       ['withdrawn', 'game was withdrawn']
     ] as const) {
       const screen = await swappable({ openedSwap })

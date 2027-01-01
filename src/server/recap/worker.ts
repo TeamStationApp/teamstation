@@ -1,8 +1,10 @@
 import type { Kysely } from 'kysely'
 
+import { isSoftball } from '../../common/gameRules/types'
 import type { Stoppable } from '../backgroundJobs'
 import type { Database } from '../db/database'
 import { readSnapshot } from '../db/readSnapshot'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import { modelSettings } from '../modelSettings'
 import { runSpoken } from '../users/readerNames'
 import { type RecapInput, recapMaterial } from './input'
@@ -38,6 +40,8 @@ export interface RecapWorkerOptions {
 /** What a recap is written from, read at one moment. */
 interface RecapJob {
   input: RecapInput
+  /** Whether the game is played under a softball set. */
+  softball: boolean
   version: string
   scope: StoredScope
 }
@@ -61,6 +65,7 @@ async function readJob(
         const scope = storedScope(material.scope)
         return {
           input: material.input,
+          softball: isSoftball((await loadGameRules(trx, gameId)).rules),
           scope,
           version: await recapVersion(trx, gameId, scopeOf(scope))
         }
@@ -163,8 +168,15 @@ export function startRecapWorker(options: RecapWorkerOptions): Stoppable {
       return
     }
     const pausesBefore = pauses
-    const { input, version, scope } = job
-    const outcome = await write({ gameId, attempt, input, model, signal })
+    const { input, softball, version, scope } = job
+    const outcome = await write({
+      gameId,
+      attempt,
+      input,
+      softball,
+      model,
+      signal
+    })
     if (outcome.kind === 'busy') {
       pause(outcome.retryAfterMs, pausesBefore)
       await giveBack()

@@ -8,6 +8,7 @@ import {
 } from 'cleaners'
 
 import { asLiteral } from '../asLiteral'
+import { rulesSummary } from '../gameRules/summary'
 import { isSoftball } from '../gameRules/types'
 import type { PlayerNamePrivacy } from '../playerNamePrivacy'
 import { DEPTHS, FOUL_DEPTHS, FOUL_SIDES } from './depth'
@@ -27,6 +28,7 @@ import {
   type GameState,
   isEmptySpot,
   isPosition,
+  isSelfPitch,
   LINEUP_KINDS,
   type Optional,
   type PlayerRef,
@@ -1444,7 +1446,9 @@ export function promptContext(state: GameState): string {
     `Batter: ${name(line.offense.batter)}. Pitcher: ${name(line.defense.P ?? null)}.`,
     `On first: ${name(line.offense.first)}. On second: ${name(line.offense.second)}. On third: ${name(line.offense.third)}.`,
     `Next batter: ${name(nextBatter(state))}.`,
-    `Fielders: ${positions.map(position => `${position} ${name(line.defense[position] ?? null)}`).join(', ')}.`
+    `Fielders: ${positions.map(position => `${position} ${name(line.defense[position] ?? null)}`).join(', ')}.`,
+    ...(isSelfPitch(line.defense.P?.id) ? [NOBODY_AT_P] : []),
+    ...rulesLines(rulesOf(state))
   ]
   return lines.join('\n')
 }
@@ -1452,6 +1456,23 @@ export function promptContext(state: GameState): string {
 /** What a model is told of the pitcher while a team pitches to itself. */
 export const NOBODY_AT_P =
   'Nobody plays P. A ball to the pitcher is sent with no fielder, his error as result field_error with no fieldingPlay, and who he is is never asked.'
+
+/**
+ * A game's rules as a model is told them: none for baseball's. Its summary,
+ * which names each team's home-run limit where they differ, and the baseball
+ * plays the rules turn off.
+ */
+function rulesLines(rules: GameRulesForGame): string[] {
+  const summary = rulesSummary(rules.rules, rules.homeRunLimit)
+  const off = ruledOut(rules.rules)
+  const { home, away } = rules.homeRunLimit
+  if (summary === 'Baseball rules' && off.length === 0 && away === home)
+    return []
+  return [
+    `Rules: ${summary}.`,
+    ...(off.length === 0 ? [] : [`Not in this game: ${off.join(', ')}.`])
+  ]
+}
 
 /**
  * What the recogniser is biased toward for the at-bat the game is on, in

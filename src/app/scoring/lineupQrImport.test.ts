@@ -2,7 +2,9 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { asRosterEntry, type RosterEntry } from '../../common/api'
+import { POSITIONS } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { softballGame } from '../../test/softballRules'
 import { createDevelopmentSession } from './developmentSession'
 import { gameFixture } from './isUnscoredGame.test'
 import { lineupQrFixture1, lineupQrFixture4 } from './lineupQr.fixtures'
@@ -435,8 +437,8 @@ describe('lineup QR import', function () {
 
   it('gives no place for a Roamer, an EH, a DH or an unknown code', async function () {
     for (const p of [9, 11, 12, 99])
-      expect(fieldPosition(p), String(p)).equals(undefined)
-    expect(fieldPosition(104)).equals('P')
+      expect(fieldPosition(p, POSITIONS), String(p)).equals(undefined)
+    expect(fieldPosition(104, POSITIONS)).equals('P')
     const { draft } = await scan(
       empty(),
       'away',
@@ -453,6 +455,21 @@ describe('lineup QR import', function () {
     expect(Object.values(view.defense).every(holder => holder == null)).equals(
       true
     )
+  })
+
+  it('puts a Roamer at SF for a team that fields ten', async function () {
+    const state = empty()
+    state.gameData.rules = softballGame()
+    const { draft, benched } = await scan(
+      state,
+      'away',
+      code([scanned('A', 'One', '1', 9)], [scanned('B', 'Two', '2', 107)]),
+      []
+    )
+    expect(benched).deep.equals([])
+    const view = side(draft)
+    expect(view.defense.SF).equals('A One')
+    expect(view.defense.LF).equals('B Two')
   })
 
   it('leaves two scanned pitchers in the order, the later one on the mound', async function () {

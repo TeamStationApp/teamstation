@@ -1684,6 +1684,7 @@ export function RosterEditor({
                   )
                 }}
                 onAddPlaceholders={addPlaceholders}
+                offeredPositions={fielding}
                 onCancel={() => {
                   setChosen(undefined)
                 }}
@@ -1712,6 +1713,7 @@ export function RosterEditor({
               setAdding(false)
             }}
             onAddPlaceholders={addPlaceholders}
+            offeredPositions={fielding}
             onAdd={async player => {
               if (onCreatePlayer == null) {
                 throw new Error('Unable to create the player.')
@@ -1750,6 +1752,7 @@ export function RosterEditor({
               null
             }
             initialDraft={editingLocal.opened}
+            offeredPositions={fielding}
             onClose={() => {
               setEditingLocal(undefined)
             }}

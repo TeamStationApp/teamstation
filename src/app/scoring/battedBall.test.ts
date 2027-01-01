@@ -2,9 +2,11 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import type { BallInPlayAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import type { Position } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { BASES } from '../field/fieldModel'
 import { allowedAngle, startingAngle, trajectoryLabel } from './battedBall'
 import { gameFixture } from './isUnscoredGame.test'
@@ -446,5 +448,108 @@ describe('Out at First', function () {
         action => action.type === 'runnerMovement' && action.fielders != null
       )
     ).equals(false)
+  })
+})
+
+describe('who plays an inside-the-park home run', function () {
+  it('is the fielder who plays nearest the ball, not the one drawn nearest it', function () {
+    // Left center: where the corner outfielders play it is the center
+    // fielder's, though the left or right fielder is drawn nearer.
+    for (const [x, fielder] of [
+      [-24, 'CF'],
+      [24, 'CF'],
+      [-44, 'LF'],
+      [44, 'RF']
+    ] as const) {
+      const landed = scoringReducer(
+        scoringReducer(initial(), { type: 'OUTCOME', outcome: 'Home Run' }),
+        { type: 'LANDING', point: { x, z: -90 }, generation: 0 }
+      )
+      expect(landed.pendingPlay?.homeRunKind).equals('in-park')
+      expect(landed.pendingPlay?.fielder, String(x)).equals(
+        landed.session.liveData.boxscore.teams.home.defense[fielder]
+      )
+    }
+  })
+})
+
+describe('a home run under a home-run limit', function () {
+  const limited = (
+    limit: number | null,
+    overLimit: 'out' | 'endsInning' = 'endsInning'
+  ): ScoringState => {
+    const state = initial()
+    state.session.gameData.rules = softballGame({
+      homeRunLimit: limit,
+      overLimit
+    })
+    return state
+  }
+  const OVER = { x: 0, z: -129 }
+  const landed = (state: ScoringState, point = OVER): ScoringState =>
+    scoringReducer(
+      scoringReducer(state, { type: 'OUTCOME', outcome: 'Home Run' }),
+      { type: 'LANDING', point, generation: state.generation }
+    )
+  const hit = (state: ScoringState): ScoringState =>
+    scoringReducer(state, {
+      type: 'TRAJECTORY',
+      angle: 45,
+      generation: state.generation
+    })
+  const result = (state: ScoringState): string | undefined =>
+    (
+      state.session.liveData.plays.currentPlay ??
+      state.session.liveData.plays.allPlays.at(-1)
+    )?.result.eventType
+
+  it('files one over the fence past the limit as the rules make it, asking nothing', function () {
+    expect(result(hit(landed(limited(null))))).equals('home_run')
+    expect(result(hit(landed(limited(3))))).equals('home_run')
+    expect(result(hit(landed(limited(0))))).equals('ts_hr_over_limit')
+    // Where the ball is dropped decides: inside the park no limit is passed.
+    const inPark = landed(limited(0), { x: 0, z: -100 })
+    expect(inPark.pendingPlay?.homeRunKind).equals('in-park')
+    // The fielder nearest the ball plays it, limit or no limit.
+    const center = inPark.session.liveData.boxscore.teams.home.defense.CF
+    expect(inPark.pendingPlay?.fielder).equals(center)
+    expect(landed(initial(), { x: 0, z: -100 }).pendingPlay?.fielder).equals(
+      center
+    )
+    expect(landed(initial()).pendingPlay?.fielder).equals(undefined)
+    expect(result(hit(inPark))).equals('home_run')
+  })
+})
+
+describe('a corner outfielder tapped where he is drawn', function () {
+  const placedAt = (
+    id: number,
+    from: { x: number; z: number },
+    rules = softballGame()
+  ): unknown => {
+    const start = initial()
+    start.session.gameData.rules = rules
+    const located = scoringReducer(
+      scoringReducer(start, { type: 'OUTCOME', outcome: 'Ball Caught' }),
+      { type: 'FIELDER', id, point: from, generation: 0 }
+    )
+    return located.pendingPlay?.location
+  }
+
+  it('fields the ball where he plays, in baseball and softball', function () {
+    for (const rules of [BASEBALL_GAME_RULES, softballGame()])
+      for (const [id, side] of [
+        [16, -1],
+        [18, 1]
+      ])
+        for (const slip of [0, 0.3])
+          expect(
+            placedAt(id, { x: side * 39.6 + slip, z: -77.8 }, rules)
+          ).deep.equals({ x: side * 44, z: -69 })
+  })
+
+  it('keeps the point of one dragged, and every other fielder’s tap', function () {
+    expect(placedAt(16, { x: -39.6, z: -75 })).deep.equals({ x: -39.6, z: -75 })
+    expect(placedAt(14, { x: -20, z: -60 })).deep.equals({ x: -20, z: -60 })
   })
 })

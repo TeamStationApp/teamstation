@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
+import { BALLS_FOR_WALK, STRIKES_FOR_OUT } from '../../common/gameRules/play'
 import { shortName } from '../../common/names'
 import { isEmptySpot } from '../../common/scoring/state'
 import { BaseDiamond } from '../components/BaseDiamond'
@@ -206,7 +207,13 @@ export function OverridesEditor({
                   <Text style={labelStyle}>{label}</Text>
                   <OverrideCountSlider
                     label={label}
-                    max={key === 'balls' ? 3 : 2}
+                    max={
+                      key === 'balls'
+                        ? BALLS_FOR_WALK - 1
+                        : key === 'strikes'
+                          ? STRIKES_FOR_OUT - 1
+                          : 2
+                    }
                     value={draft[key]}
                     onChange={value => {
                       setDraft({ ...draft, [key]: value })

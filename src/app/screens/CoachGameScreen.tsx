@@ -341,6 +341,8 @@ export function planContextOf(side: SidePlan, session: GameState): PlanContext {
   const started = begun(session)
   return {
     rules: side.rules,
+    // The rules this team fields under in this game.
+    gameRules: rulesOf(session).rules,
     sameDay: side.sameDay,
     status: session.final ? 'final' : started ? 'inProgress' : 'scheduled',
     ...(started
@@ -1134,7 +1136,7 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     // The game may have begun since the editor was drawn from it.
     const first =
       plan != null &&
-      planHasPositions(plan) &&
+      planHasPositions(plan, rulesOf(edited).rules) &&
       !begun(edited) &&
       !begun(state.session)
         ? inningDefense(

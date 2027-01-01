@@ -10,6 +10,7 @@ import {
   type GamePlan,
   type PlanCell
 } from '../../../common/gamePlan'
+import { BASEBALL_GAME_RULES } from '../../../common/gameRules/forGame'
 import { EMPTY_PLAN_SAME_DAY } from '../../../common/planWarnings'
 import {
   DEFAULT_PLAYING_TIME_RULES,
@@ -21,6 +22,7 @@ import {
   preferMotion,
   restoreMotion
 } from '../../../test/heldSheets'
+import { ipride } from '../../../test/softballRules'
 import { drawnFrom, raised, stackCards } from '../../../test/stackedCards'
 import { onSteadyClock, steadily } from '../../../test/steadyClock'
 import {
@@ -65,6 +67,7 @@ const PLAN: GamePlan = {
 }
 const NO_RULES: PlanContext = {
   rules: null,
+  gameRules: BASEBALL_GAME_RULES.rules,
   sameDay: EMPTY_PLAN_SAME_DAY,
   status: 'scheduled'
 }
@@ -1128,6 +1131,62 @@ describe('the game plan tab', function () {
     await key('Delete')
     expect(cells()[1][1]).equals('DH')
     expect(latest.enabled).equals(false)
+  })
+
+  it('offers SF and counts it on for a ten-fielder team, and neither for Baseball', async function () {
+    await mount({ os: 'ios', context: { ...NO_RULES, gameRules: ipride() } })
+    await press(byId('Plan cell 1-1'))
+    expect(byId('Plan pick SF')).not.equals(null)
+    await press(byId('Plan pick SF'))
+    expect(cells()[0][0]).equals('SF')
+    expect(latest.enabled).equals(true)
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    await mount({ os: 'ios' })
+    await press(byId('Plan cell 1-1'))
+    expect(byId('Plan pick LF')).not.equals(null)
+    expect(byId('Plan pick SF')).equals(null)
+  })
+
+  it('takes SF typed and pasted for a ten-fielder team, and names it in a refusal', async function () {
+    await mount({ context: { ...NO_RULES, gameRules: ipride() } })
+    await press(cell(2, 1))
+    await key('s')
+    await key('f')
+    expect(cells()[1][0]).equals('SF')
+    await press(cell(2, 2))
+    await clipboard('paste', 'sf')
+    expect(cells()[1][1]).equals('SF')
+    await clipboard('paste', 'X')
+    expect(byId('Plan refusal')!.textContent).includes('RF, SF, DH')
+  })
+
+  it('refuses SF for a Baseball team, and does not name it', async function () {
+    await mount()
+    await press(cell(2, 2))
+    await clipboard('paste', 'SF')
+    expect(cells()[1][1]).equals('')
+    expect(byId('Plan refusal')!.textContent).includes('SF is not a position')
+    expect(byId('Plan refusal')!.textContent).not.includes('RF, SF')
+  })
+
+  it('lists SF among a ten-fielder inning’s missing positions', async function () {
+    await mount({
+      context: ruled({}, { gameRules: ipride() }),
+      plan: {
+        ...PLAN,
+        rows: [
+          { player: LINEUP[0], cells: ['SS', '', '', '', '', ''] },
+          { player: LINEUP[1], cells: ['', '', '', '', '', ''] },
+          { player: LINEUP[2], cells: ['', '', '', '', '', ''] }
+        ]
+      }
+    })
+    expect(byId('Plan position missing 1')?.textContent).equals(
+      'Inning 1 is missing players for positions: P, C, 1B, 2B, 3B, LF, CF, RF, and SF'
+    )
   })
 
   it('warns in yellow and red, and judges again as a cell changes and as a player moves', async function () {

@@ -10,7 +10,7 @@ import {
   type RecapOutcome,
   recapWriter
 } from './model'
-import { RECAP_PROMPT } from './prompt'
+import { RECAP_PROMPT, recapPrompt } from './prompt'
 
 interface Sent {
   url: string
@@ -61,7 +61,12 @@ describe('recap model', function () {
   /** One attempt, answered in turn by `answers`. */
   async function attempt(
     answers: Array<Response | Error>,
-    options: { input?: RecapInput; signal?: AbortSignal; key?: null } = {}
+    options: {
+      input?: RecapInput
+      softball?: boolean
+      signal?: AbortSignal
+      key?: null
+    } = {}
   ): Promise<{ outcome: RecapOutcome; sent: Sent[]; lines: string[] }> {
     const sent: Sent[] = []
     const lines: string[] = []
@@ -87,6 +92,7 @@ describe('recap model', function () {
       gameId: 'gam_demo',
       attempt: 2,
       input: options.input ?? input,
+      softball: options.softball,
       model: 'claude-demo-1',
       signal: options.signal
     })
@@ -148,6 +154,12 @@ describe('recap model', function () {
         }
       }
     })
+  })
+
+  it('asks for a softball game’s recap in the softball prompt', async function () {
+    const { sent } = await attempt([answer(), answer()], { softball: true })
+    expect(sent[0].body.system).equals(recapPrompt(true))
+    expect(sent[0].body.system).not.equals(RECAP_PROMPT)
   })
 
   it('blames the game for an answer that would come again', async function () {
@@ -373,5 +385,13 @@ describe('recap prompt', function () {
     )
     expect(`${before}${after}`).not.match(/\b(?:he|she|him|her|his|hers)\b/i)
     expect(RECAP_PROMPT).contains('never more than 300')
+  })
+
+  it('names softball for a softball game, and differs from Baseball’s in that word alone', function () {
+    expect(recapPrompt(false)).equals(RECAP_PROMPT)
+    const softball = recapPrompt(true)
+    expect(softball).contains('one finished youth softball game')
+    expect(softball).not.match(/baseball/i)
+    expect(softball.replace('softball', 'baseball')).equals(RECAP_PROMPT)
   })
 })

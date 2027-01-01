@@ -2,14 +2,17 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import type { HarnessContext } from '../../core/spec'
+import { fieldGeometry } from '../scoring/phoneWebScorer'
+import { tapPoint } from '../tapPoint'
 import { fakeWeb, meshSession } from '../umpires/web.test'
 import {
+  dragPhoneRunner,
   FIELDING,
-  fieldLabel,
   onBase,
   openSignedIn,
+  phonePlayer,
   pitchSelector,
-  playerIn,
+  playerPoint,
   SCORING_WINDOW
 } from './scoringRunner'
 
@@ -60,12 +63,6 @@ describe('the scoring runner rig', function () {
     })
   })
 
-  describe('fieldLabel', function () {
-    it("is the field's short name: the first name and the last name's initial", function () {
-      expect(fieldLabel('Visitor 01')).equals('^Visitor 0$')
-    })
-  })
-
   describe('FIELDING', function () {
     it("names the world's fielders by position, P to RF", function () {
       expect(FIELDING['Host 06']).equals('SS')
@@ -73,19 +70,67 @@ describe('the scoring runner rig', function () {
     })
   })
 
-  describe('playerIn', function () {
-    it('names the runner on any base', function () {
-      expect(playerIn('R1')).equals('Visitor 01')
-      expect(playerIn('R3')).equals('Visitor 01')
+  describe('the players on a phone, by their places', function () {
+    const FIELD = { x: 0, y: 119, width: 393, height: 641 }
+
+    /** A phone whose page lists the field as one picture, as Safari does. */
+    function phone(children: unknown[]): { m: any; drags: any[] } {
+      const drags: any[] = []
+      return {
+        drags,
+        m: {
+          hierarchy: async () => ({ children: [{ children }] }),
+          dragAndDrop: async (drag: unknown) => {
+            drags.push(drag)
+          }
+        }
+      }
+    }
+    const picture = { text: 'Baseball field', bounds: FIELD }
+    const xy = ({ point }: { point: string }): number[] =>
+      point.split(',').map(Number)
+
+    it('finds the runner on each base and the fielders where they stand', function () {
+      const [first, second, third] = ['R1', 'R2', 'R3'].map(base =>
+        playerPoint(FIELD, base)
+      )
+      expect(first.x).greaterThan(second.x)
+      expect(third.x).lessThan(second.x)
+      expect(second.y).lessThan(first.y)
+      expect(playerPoint(FIELD, '3B').x).closeTo(111, 3)
+      expect(playerPoint(FIELD, '3B').y).closeTo(427, 3)
     })
 
-    it('names the fielder at a position, right field among them', function () {
-      expect(playerIn('RF')).equals('Host 09')
-      expect(playerIn('SS')).equals('Host 06')
+    it('finds nobody at a position no one plays', function () {
+      expect(() => playerPoint(FIELD, 'DH')).throws('No player plays DH')
     })
 
-    it('names nobody at a position no one plays', function () {
-      expect(playerIn('DH')).equals(undefined)
+    it('presses a player at a whole pixel of the field the page lists', async function () {
+      const [x, y] = xy(await phonePlayer(phone([picture]).m, '3B'))
+      expect(x).closeTo(111, 3)
+      expect(y).closeTo(427, 3)
+    })
+
+    it('fails where the page lists no field', async function () {
+      let said = ''
+      await phonePlayer(phone([{ text: 'Baseball field' }]).m, '3B').catch(
+        (error: unknown) => {
+          said = (error as Error).message
+        }
+      )
+      expect(said).equals('The page lists no Baseball field')
+    })
+
+    it('drops a runner on Safe at the next base, or at his own', async function () {
+      const { m, drags } = phone([picture])
+      await dragPhoneRunner(m, 1, 'next')
+      await dragPhoneRunner(m, 1, 'stay')
+      const { targets } = fieldGeometry(FIELD)
+      const from = tapPoint(playerPoint(FIELD, 'R1'))
+      expect(drags.map(drag => [drag.from, drag.to])).deep.equals([
+        [from, tapPoint(targets(2).safe)],
+        [from, tapPoint(targets(1).safe)]
+      ])
     })
   })
 

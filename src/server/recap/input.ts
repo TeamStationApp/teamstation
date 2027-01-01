@@ -6,7 +6,8 @@ import type { GumboPlay } from '../../common/gumboPlay'
 import { isRecordedPitch, pitchCall, pitchCode } from '../../common/pitchStrike'
 import { placeholderTeamName } from '../../common/placeholderNames'
 import { actionSentence } from '../../common/scoring/document'
-import type { SaidPlayer } from '../../common/scoring/lineup'
+import { NOBODY, type SaidPlayer } from '../../common/scoring/lineup'
+import { SELF_PITCH } from '../../common/scoring/state'
 import { movesOf, saidOfEvent } from '../../common/scoring/storedNames'
 import type { Database } from '../db/database'
 import { readSnapshot } from '../db/readSnapshot'
@@ -327,6 +328,7 @@ const POSITIONS: ReadonlySet<unknown> = new Set([
   'CF',
   'RCF',
   'RF',
+  'SF',
   'DH',
   'EH',
   'PH',
@@ -335,6 +337,17 @@ const POSITIONS: ReadonlySet<unknown> = new Set([
 
 const positionOf = (value: unknown): string | null =>
   POSITIONS.has(value) ? (value as string) : null
+
+/**
+ * Whether who a play holds as its pitcher is a team that pitched to itself.
+ * The stand-in is stored with no id, so its name is all that tells it.
+ */
+const isStandIn = (id: unknown, name: unknown): boolean =>
+  id == null && name === SELF_PITCH.fullName
+
+/** Whether who a play holds is the nobody whose turn an empty spot took. */
+const isNobody = (ref: Json): boolean =>
+  ref.id == null && ref.fullName === NOBODY.fullName
 
 /** Somebody a play points at: by gumbo id, or by nothing that can be said. */
 type Who = (id: unknown, role: Role, position?: string | null) => string
@@ -388,14 +401,20 @@ function recapPlayOf(
   })
   const during = events.flatMap(event => duringOf(play, event, who))
   const errors = errorsOf(play, names)
-  const { batter, pitcher } = play.matchup ?? {}
+  const matchup = object(play.matchup)
+  const batter = matchup.batter == null ? null : object(matchup.batter)
+  const pitcher = matchup.pitcher == null ? null : object(matchup.pitcher)
   return {
     play: play.about.atBatIndex,
     inning: halfOf(play),
     event: type,
     text: describePlay({ eventType: type, credits }),
-    ...(batter == null ? {} : { batter: who(batter.id, 'batter') }),
-    ...(pitcher == null ? {} : { pitcher: who(pitcher.id, 'pitcher') }),
+    ...(batter == null || isNobody(batter)
+      ? {}
+      : { batter: who(batter.id, 'batter') }),
+    ...(pitcher == null || isStandIn(pitcher.id, pitcher.fullName)
+      ? {}
+      : { pitcher: who(pitcher.id, 'pitcher') }),
     ...(credits.length === 0
       ? {}
       : { credits: credits.map(credit => credit.label) }),
@@ -456,7 +475,10 @@ function creditsOf(
         credit: null
       }
     }
-    if (credit.creditUserId == null && text(person.name) == null)
+    if (
+      (credit.creditUserId == null && text(person.name) == null) ||
+      (person.role === 'pitcher' && isStandIn(credit.creditUserId, person.name))
+    )
       return { eventType, label: head, credit: null }
     const role: Role = ROLES.has(person.role)
       ? (person.role as Role)
@@ -536,6 +558,7 @@ const CALLS: Record<string, string> = {
   F: 'foul',
   L: 'foul bunt',
   M: 'missed bunt',
+  U: 'hit by own batted ball',
   T: 'foul tip',
   O: 'foul tip',
   I: 'intentional ball',
@@ -566,7 +589,12 @@ function duringOf(play: GumboPlay, event: Json, who: Who): RecapDuring[] {
   if (event.isPitch === true || !DURING.test(type)) return []
   const said = saidOfEvent(event)
   if (said?.kind !== 'action') return [{ event: type }]
-  const { lead } = said
+  const lead =
+    said.lead?.role === 'pitcher' &&
+    typeof said.lead.player === 'object' &&
+    isStandIn(null, said.lead.player.name)
+      ? undefined
+      : said.lead
   const name = (player: SaidPlayer): string =>
     who(
       typeof player === 'number' ? player : null,

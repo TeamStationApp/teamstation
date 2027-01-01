@@ -551,7 +551,11 @@ export function playEligibility(
     return 'No runners on base'
 }
 
-/** Setup actions do not start baseball play; a pitch or actual play does. */
+/**
+ * Why no runner may be placed now, or undefined when one may: Baseball at the
+ * start of an inning, softball at the start of either half. Setup actions do
+ * not start play; a pitch or actual play does.
+ */
 export function tiebreakerSetupError(state: GameState): string | undefined {
   const line = state.liveData.linescore
   if (state.final) return 'The game is over'
@@ -582,7 +586,9 @@ export function tiebreakerSetupError(state: GameState): string | undefined {
             event.details.code !== 'runner_placed'
         )))
   )
-    return 'Available only before the inning starts'
+    return softball
+      ? 'Available only before the half inning starts'
+      : 'Available only before the inning starts'
   if (currentPlay == null) return 'Choose the next batter first'
 }
 

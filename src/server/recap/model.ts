@@ -6,7 +6,7 @@ import {
 import { modelSettingLabel } from '../../common/modelSettings'
 import type { AnthropicProvider } from '../serverConfig'
 import type { RecapInput } from './input'
-import { RECAP_PROMPT } from './prompt'
+import { recapPrompt } from './prompt'
 
 /** What a request and its answer may hold together, in tokens. */
 export const RECAP_CONTEXT_TOKENS = 200_000
@@ -64,6 +64,8 @@ export interface RecapAttempt {
 
 export interface RecapCall extends RecapAttempt {
   input: RecapInput
+  /** Whether it is a softball game, which its prompt then says. */
+  softball?: boolean
   /** The Anthropic model slug to write it with. */
   model: string
   /** Ends the call early: the server is stopping. */
@@ -189,7 +191,7 @@ export function recapWriter(
 
   async function ask(
     { apiKey, baseUrl }: AnthropicProvider,
-    { input, model, signal }: RecapCall
+    { input, softball, model, signal }: RecapCall
   ): Promise<Answered> {
     const deadline = AbortSignal.timeout(DEADLINE_MS)
     const stop = signal == null ? deadline : AbortSignal.any([signal, deadline])
@@ -204,13 +206,14 @@ export function recapWriter(
         body: JSON.stringify(body),
         signal: stop
       })
+    const system = recapPrompt(softball === true)
     const prompt = {
       model,
-      system: RECAP_PROMPT,
+      system,
       messages: [{ role: 'user', content: JSON.stringify(input) }]
     }
     const room = RECAP_CONTEXT_TOKENS - RECAP_MAX_TOKENS
-    const characters = RECAP_PROMPT.length + prompt.messages[0].content.length
+    const characters = system.length + prompt.messages[0].content.length
     if (characters / CHARACTERS_PER_TOKEN + SCHEMA_TOKENS > room) {
       const counted = await post('messages/count_tokens', prompt)
       const { status } = counted

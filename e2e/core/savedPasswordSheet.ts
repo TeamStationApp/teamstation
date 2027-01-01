@@ -11,6 +11,12 @@ const SHEET = 'SFAutoFillInputView'
 const CLOSE = 'xmark'
 /** The button that fills the saved password, which no tap may reach. */
 const FILL = 'FillPasswordButton'
+/**
+ * The bubble iOS 26 lays over a form instead, the keyboard up: a saved
+ * account, and a Dismiss holding the same `xmark`. It covers the field after
+ * the one it is for, whose taps are then lost.
+ */
+const BUBBLE = 'Suggested'
 
 const LOOK_MS = 100
 
@@ -40,18 +46,20 @@ const descendants = (node: FocusNode): FocusNode[] =>
   (node.children ?? []).flatMap(child => [child, ...descendants(child)])
 
 /**
- * Where the Close of iOS's saved-password sheet is, or nothing when the sheet
- * is not on screen. `nodes` is the flattened tree, the screen first. The sheet
- * is known by its id and by holding both its buttons, and only its own Close
- * counts: a page can have an `xmark` too. A closed sheet may stay listed
- * below the screen, as iOS leaves a closed keyboard.
+ * Where the Close of iOS's saved-password sheet, or of its bubble, is, or
+ * nothing when neither is on screen. `nodes` is the flattened tree, the screen
+ * first. The sheet is known by its id and by holding both its buttons, the
+ * bubble by its id outside a page, and only their own Close counts: a page can
+ * have an `xmark` too. A closed sheet may stay listed below the screen, as iOS
+ * leaves a closed keyboard.
  */
 export function savedPasswordSheet(nodes: FocusNode[]): Bounds | undefined {
   const screen = nodes[0]?.bounds
   for (const node of nodes) {
-    if (node.id !== SHEET) continue
+    const bubble = node.id === BUBBLE && node.inPage !== true
+    if (node.id !== SHEET && !bubble) continue
     const inside = descendants(node)
-    if (!inside.some(({ id }) => id === FILL)) continue
+    if (!bubble && !inside.some(({ id }) => id === FILL)) continue
     const close = inside.find(
       ({ id, bounds }) =>
         id === CLOSE && bounds != null && showing(screen, bounds)
@@ -111,4 +119,35 @@ export async function closeSavedPasswordSheet(
     if (Date.now() >= until && ++late > 1) throw stuck()
     await wait(LOOK_MS)
   }
+}
+
+/** How long the sheet may take to rest, and again to go, where no field is typed in. */
+const AWAY_MS = 5000
+
+/**
+ * Closes the sheet when it is up over something a test is about to tap,
+ * `what`, as `closeSavedPasswordSheet` does before a field is typed in.
+ * Answers whether it closed one.
+ */
+export async function putAwaySavedPasswordSheet(
+  device: any,
+  what: string
+): Promise<boolean> {
+  if (typeof device.hierarchy !== 'function') return false
+  const flat = (node: FocusNode): FocusNode[] => [
+    node,
+    ...(node.children ?? []).flatMap(flat)
+  ]
+  return await closeSavedPasswordSheet(
+    device,
+    what,
+    async () => {
+      try {
+        return flat(await device.hierarchy())
+      } catch {
+        return []
+      }
+    },
+    AWAY_MS
+  )
 }

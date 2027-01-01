@@ -1,9 +1,11 @@
 import { DID_BY_TYPE } from '../describePlay'
 import { STRIKES_FOR_OUT } from '../gameRules/play'
+import { isSoftball } from '../gameRules/types'
 import type { GumboEventType } from '../gumboEventTypes'
 import type { ScoringAction } from '../scoring/actions'
 import { applyAction } from '../scoring/apply'
 import { positionOf } from '../scoring/credits'
+import { rulesOf } from '../scoring/gameRules'
 import { ordinal } from '../scoring/lineup'
 import { trajectoryOf } from '../scoring/rules'
 import {
@@ -73,7 +75,8 @@ const FIELDERS: Record<string, string> = {
   '3B': 'third',
   LF: 'left',
   CF: 'center',
-  RF: 'right'
+  RF: 'right',
+  SF: 'the short fielder'
 }
 
 const ROLES: Record<string, string> = {
@@ -85,7 +88,8 @@ const ROLES: Record<string, string> = {
   '3B': 'third baseman',
   LF: 'left fielder',
   CF: 'center fielder',
-  RF: 'right fielder'
+  RF: 'right fielder',
+  SF: 'short fielder'
 }
 
 const RUN_WORDS = ['', 'solo', 'two-run', 'three-run', 'grand slam']
@@ -154,6 +158,9 @@ interface Said {
   excited: boolean
 }
 
+/** The play details only a game's rules make, as the play holds them. */
+type RuleDetail = GamePlay['source']['teamstation']
+
 /**
  * The latest play `batter` batted in, in the game after the step: the
  * current play, or the last one filed when the step closed it. Read from
@@ -171,24 +178,86 @@ function batterPlay(
   return undefined
 }
 
+/** The last play of the half `transition` ended, in the game after it. */
+function halfPlay(
+  after: GameState,
+  transition: Extract<Transition, { type: 'halfEnded' }>
+): GamePlay | undefined {
+  const { currentPlay, allPlays } = after.liveData.plays
+  const inHalf = (play: GamePlay): boolean =>
+    play.about.inning === transition.inning &&
+    play.about.halfInning === transition.half
+  if (currentPlay != null && inHalf(currentPlay)) return currentPlay
+  for (let i = allPlays.length - 1; i >= 0; i--) {
+    const play = allPlays[i]
+    if (inHalf(play)) return play
+    if (play.about.inning < transition.inning) break
+  }
+  return undefined
+}
+
+/** The pitches that hit a batter where the rules count them as a ball or a strike. */
+const HIT_BATTER = new WeakSet<ScoringAction>()
+
+/**
+ * A step's actions as the game counts them: softball's `hit_by_pitch` is a
+ * pitch, a strike when it was in his zone, and he stays at bat. Baseball's
+ * are returned as they are.
+ */
+function countedActions(
+  game: GameState,
+  actions: readonly ScoringAction[]
+): readonly ScoringAction[] {
+  if (!isSoftball(rulesOf(game).rules)) return actions
+  return actions.map(action => {
+    if (action.type !== 'result' || action.eventType !== 'hit_by_pitch')
+      return action
+    const pitch: ScoringAction = {
+      type: 'pitch',
+      call: action.inZone === true ? 'C' : 'B'
+    }
+    HIT_BATTER.add(pitch)
+    return pitch
+  })
+}
+
+/** Softball's hit batter, and what the pitch did to his count. */
+function hitBatterSentence(
+  call: string,
+  batter: string,
+  after: GameState,
+  type: string | undefined,
+  out: boolean
+): string {
+  const hit = `${batter} is hit by the pitch.`
+  if (type === 'walk') return `${hit} Ball four, ${batter} walks.`
+  if (out)
+    return `${hit} Strike ${spoken(STRIKES_FOR_OUT)}, ${batter} strikes out.`
+  const { balls, strikes } = after.liveData.linescore
+  return `${hit} ${call === 'C' ? `Strike ${spoken(strikes)}` : `Ball ${spoken(balls)}`}, ${count(after)}.`
+}
+
 function pitchSentence(
   call: string,
   batter: string,
   before: GameState,
   after: GameState,
   type: string | undefined,
-  out: boolean
+  out: boolean,
+  detail: RuleDetail | undefined
 ): string {
   const strikes = before.liveData.linescore.strikes
   const last = spoken(STRIKES_FOR_OUT)
   if (type === 'walk' || type === 'intent_walk')
     return `Ball four, ${batter} walks.`
   if (type === 'hit_by_pitch') return `${batter} is hit by the pitch.`
+  if (out && detail?.foulOut === true) return "Foul ball, he's out."
+  if (out && detail?.ownBall === true) return "Hit by his own ball, he's out."
   if (out && call === 'C')
-    return `Strike three called! ${batter} is out looking.`
+    return `Strike ${last} called! ${batter} is out looking.`
   if (out && call === 'T')
-    return `Foul tip, strike three! ${batter} strikes out.`
-  if (out) return `Swing and a miss, strike three! ${batter} strikes out.`
+    return `Foul tip, strike ${last}! ${batter} strikes out.`
+  if (out) return `Swing and a miss, strike ${last}! ${batter} strikes out.`
   const now = count(after)
   switch (call) {
     case 'B':
@@ -201,8 +270,12 @@ function pitchSentence(
       return `Foul tip, ${now}.`
     case 'L':
       return `Bunted foul, ${now}.`
+    case 'U':
+      return `Hit by his own ball, ${now}.`
     default:
-      return strikes === 2 ? `Fouled off, still ${now}.` : `Foul ball, ${now}.`
+      return strikes === STRIKES_FOR_OUT - 1
+        ? `Fouled off, still ${now}.`
+        : `Foul ball, ${now}.`
   }
 }
 
@@ -225,8 +298,18 @@ function inPlaySentence(
   batter: string,
   before: GameState,
   type: string | undefined,
-  transitions: readonly Transition[]
+  transitions: readonly Transition[],
+  play: GamePlay | undefined
 ): Said {
+  // The engine makes a home run past the limit the batter's out, whatever
+  // result was posted for it.
+  if (
+    type === 'ts_hr_over_limit' ||
+    play?.result.eventType === 'ts_hr_over_limit'
+  )
+    return { parts: [`Over the limit — ${batter} is out.`], excited: false }
+  if (play?.source.teamstation.illegalBunt === true)
+    return { parts: ["Illegal bunt, he's out."], excited: false }
   const where = action.location == null ? null : direction(action.location)
   const fielder =
     action.fielder == null ? '' : positionOf(before, action.fielder)
@@ -351,7 +434,9 @@ function runnerSentence(
         ? 'Wild pitch'
         : action.kind === 'passed_ball'
           ? 'Passed ball'
-          : 'Balk'
+          : action.kind === 'illegal_pitch'
+            ? 'Illegal pitch'
+            : 'Balk'
     const moves = (action.advances ?? []).map(
       advance =>
         `${names.get(advance.runner) ?? 'the runner'} moves up to ${BASE_NAMES[destination(advance.to)]}`
@@ -414,6 +499,7 @@ function positionName(position: string | undefined): string {
     LF: 'left field',
     CF: 'center field',
     RF: 'right field',
+    SF: 'short fielder',
     '1B': 'first base',
     '2B': 'second base',
     '3B': 'third base',
@@ -441,7 +527,12 @@ function halfSentence(
     transition.half === 'top'
       ? `Middle of the ${ordinal(transition.inning)}`
       : `End of the ${ordinal(transition.inning)}`
-  return `That's three outs. ${when}: ${names.away.name} ${spoken(away.runs, 'nothing')}, ${names.home.name} ${spoken(home.runs, 'nothing')}.`
+  const ended =
+    halfPlay(after, transition)?.source.teamstation.halfEndedBy ===
+    'homeRunLimit'
+      ? 'Over the home-run limit, inning over.'
+      : "That's three outs."
+  return `${ended} ${when}: ${names.away.name} ${spoken(away.runs, 'nothing')}, ${names.home.name} ${spoken(home.runs, 'nothing')}.`
 }
 
 function endSentence(after: GameState): string {
@@ -469,11 +560,12 @@ export function fit(parts: string[]): string {
 
 export function narrateStep(
   before: GameState,
-  step: Pick<ReplayStep, 'actions'>,
+  given: Pick<ReplayStep, 'actions'>,
   after: GameState,
   transitions: readonly Transition[],
   names: Map<number, string> = publicNamesOf(after)
 ): Narration {
+  const step = { actions: countedActions(before, given.actions) }
   const said: Said = { parts: [], excited: false }
   const pitched = transitions.findIndex(t => t.type === 'pitchThrown')
   const changed = transitions
@@ -533,7 +625,17 @@ export function narrateStep(
       t => t.type === 'outRecorded' && t.runner === batterId && t.from === 0
     )
     said.parts.push(
-      pitchSentence(delivery.call, batter, before, after, type, out)
+      HIT_BATTER.has(delivery)
+        ? hitBatterSentence(delivery.call, batter, after, type, out)
+        : pitchSentence(
+            delivery.call,
+            batter,
+            before,
+            after,
+            type,
+            out,
+            out ? ownPlay()?.source.teamstation : undefined
+          )
     )
   } else if (delivery?.type === 'ballInPlay') {
     // A ball in play said more of later in the step: where it went.
@@ -544,7 +646,8 @@ export function narrateStep(
       batter,
       before,
       type,
-      transitions
+      transitions,
+      ownPlay()
     )
     said.parts.push(...play.parts)
     said.excited ||= play.excited
@@ -559,6 +662,11 @@ export function narrateStep(
   for (const action of step.actions) {
     const line = runnerSentence(action, names)
     if (line != null) said.parts.push(line)
+    // An illegal pitch is a ball, and can be ball four.
+    if (action.type === 'batteryEvent' && action.kind === 'illegal_pitch')
+      said.parts.push(
+        pitchSentence('B', batter, before, after, type, false, undefined)
+      )
   }
   const scorers = transitions
     .filter(

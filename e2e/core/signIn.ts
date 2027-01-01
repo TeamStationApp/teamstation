@@ -11,6 +11,7 @@ import {
   onCloudPhone
 } from './cloudPhone'
 import { formToolbarUp, keyboardShowing } from './keyboard'
+import { putAwaySavedPasswordSheet } from './savedPasswordSheet'
 import { forgetSignIn } from './signedInHere'
 import { type FieldRef, typeIntoField, type TypingTiming } from './typeInto'
 
@@ -123,11 +124,12 @@ async function saveSheetAway(device: any): Promise<void> {
 
 /**
  * Taps "Use a password instead" while it shows, first putting away a
- * save-password sheet over the form and a keyboard the page's e-mail field
- * holds in Safari (#463).
+ * save-password sheet over the form, iOS's saved-password sheet and a
+ * keyboard the page's e-mail field holds in Safari (#463).
  */
 async function tapUsePassword(device: any): Promise<void> {
   await saveSheetAway(device)
+  await putAwaySavedPasswordSheet(device, USE_PASSWORD)
   if (await formToolbarUp(device))
     await device.tapOn({ id: 'Done' }).catch(() => undefined)
   if (await visible(device, USE_PASSWORD, 500))

@@ -123,40 +123,46 @@ describe('revoked streams retain and finalize actual recordings', function () {
       })
       await beganPublishing(options, stream.id)
       await mkdir(spec.hlsDir, { recursive: true })
-      await run(options.ffmpegPath, [
-        '-hide_banner',
-        '-loglevel',
-        'error',
-        '-f',
-        'lavfi',
-        '-i',
-        'testsrc2=size=160x90:rate=10:duration=2',
-        '-c:v',
-        'libx265',
-        '-preset',
-        'ultrafast',
-        '-x265-params',
-        'log-level=none',
-        '-tag:v',
-        'hvc1',
-        '-pix_fmt',
-        'yuv420p',
-        '-g',
-        '10',
-        '-f',
-        'hls',
-        '-hls_time',
-        '1',
-        '-hls_playlist_type',
-        'event',
-        '-hls_segment_type',
-        'fmp4',
-        '-hls_flags',
-        'omit_endlist',
-        '-hls_segment_filename',
-        join(spec.hlsDir, 'seg%06d.m4s'),
-        join(spec.hlsDir, 'master.m3u8')
-      ])
+      // Its own limit, far past the second it takes: one that never ends is
+      // named by the failure, instead of using up the test's time unnamed.
+      await run(
+        options.ffmpegPath,
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'testsrc2=size=160x90:rate=10:duration=2',
+          '-c:v',
+          'libx265',
+          '-preset',
+          'ultrafast',
+          '-x265-params',
+          'log-level=none',
+          '-tag:v',
+          'hvc1',
+          '-pix_fmt',
+          'yuv420p',
+          '-g',
+          '10',
+          '-f',
+          'hls',
+          '-hls_time',
+          '1',
+          '-hls_playlist_type',
+          'event',
+          '-hls_segment_type',
+          'fmp4',
+          '-hls_flags',
+          'omit_endlist',
+          '-hls_segment_filename',
+          join(spec.hlsDir, 'seg%06d.m4s'),
+          join(spec.hlsDir, 'master.m3u8')
+        ],
+        { timeout: 60000, killSignal: 'SIGKILL' }
+      )
       expect(
         (await readFile(join(spec.hlsDir, 'master.m3u8'), 'utf8')).includes(
           '#EXT-X-ENDLIST'

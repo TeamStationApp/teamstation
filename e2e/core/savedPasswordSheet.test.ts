@@ -5,10 +5,12 @@ import {
   savedPasswordSheet
 } from './savedPasswordSheet'
 import {
+  BUBBLE_CLOSE_BOX,
   CLOSE_BOX,
   FILL_BOX,
   flatTree,
   SAVED_ACCOUNT,
+  savedPasswordBubbleNode,
   savedPasswordSheetNode,
   tapIn
 } from './savedPasswordSheetFakes'
@@ -57,6 +59,16 @@ describe('savedPasswordSheet', function () {
         flatTree([pageClose, savedPasswordSheetNode(), pageClose])
       )
     ).deep.equals(CLOSE_BOX)
+  })
+
+  it("gives the bounds of the Close of iOS 26's bubble, and nothing for a page's own node of that name", function () {
+    const bubble = savedPasswordBubbleNode()
+    expect(savedPasswordSheet(flatTree([PAGE, bubble]))).deep.equals(
+      BUBBLE_CLOSE_BOX
+    )
+    expect(savedPasswordSheet(flatTree([{ ...bubble, inPage: true }]))).equals(
+      undefined
+    )
   })
 
   it('gives nothing for a Close listed without a size, and its place where the tree does not say how large the screen is', function () {
@@ -141,6 +153,16 @@ describe('closeSavedPasswordSheet', function () {
     expect(tapIn(taps[0], CLOSE_BOX)).equals(true)
     expect(tapIn(taps[0], FILL_BOX)).equals(false)
     expect(looks()).equals(6)
+  })
+
+  it("closes iOS 26's bubble by its own Close, never by the account it offers", async function () {
+    const { device, look, taps } = phone(() =>
+      flatTree([PAGE, savedPasswordBubbleNode()])
+    )
+    expect(
+      await closeSavedPasswordSheet(device, 'Password', look, LONG_MS)
+    ).equals(true)
+    expect(taps.map(tap => tapIn(tap, BUBBLE_CLOSE_BOX))).deep.equals([true])
   })
 
   it('taps a sheet still rising only once its Close is at rest', async function () {

@@ -19,6 +19,7 @@ import {
   setupOf
 } from '../../common/scoring/state'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { gameFixture } from './isUnscoredGame.test'
 import { overrideActions, overrideDraftOf, overrideHalf } from './overrideModel'
 import {
@@ -190,6 +191,21 @@ describe('override settings model', function () {
     expect(scoringReducer(next, { type: 'UNDO' }).session).deep.equals(
       state.session
     )
+  })
+  it('takes a pinch-hit batter who played SF off the field in a ten-fielder game', function () {
+    const state = initial()
+    state.session.gameData.rules = softballGame({ missingBatter: 'skipped' })
+    const away = state.session.liveData.boxscore.teams.away
+    away.battingOrder = [1, 2, 3, 4, 5, 6, 7, 8]
+    // The batter, 1, moves from the mound to SF.
+    away.defense = { ...away.defense, P: null, SF: 1 }
+    const draft = { ...overrideOf(state.session), pinchHitter: 9 }
+    expect(overrideActions(state.session, draft)).not.property('error')
+    const next = scoringReducer(state, { type: 'OVERRIDE', draft })
+    expect(next.session.liveData.linescore.offense.batter?.id).equals(9)
+    const defense = next.session.liveData.boxscore.teams.away.defense
+    expect(defense).has.property('SF', null)
+    expect(Object.values(defense)).not.include(1)
   })
   it('keeps a non-opening slot pinch hitter at bat before the first pitch and on replay', function () {
     const state = initial()

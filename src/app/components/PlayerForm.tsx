@@ -3,8 +3,10 @@ import { Pressable, Text, type TextInput, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import type { PlayerFormValue } from '../../common/playerForm'
+import type { PlayerPosition } from '../../common/playerSettings'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
+import { InPlaceFade } from './InPlaceFade'
 import { PositionFieldPicker } from './PositionFieldPicker'
 import { TextField } from './TextField'
 import { useEasedPill } from './useEased'
@@ -43,12 +45,15 @@ export function PlayerForm({
   onChange,
   fields,
   disabled = false,
-  firstRef
+  firstRef,
+  offeredPositions
 }: {
   value: PlayerFormValue
   onChange: (value: PlayerFormValue) => void
   fields: PlayerFormFields
   disabled?: boolean
+  /** The positions the team fields; the picker's own ten when left out. */
+  offeredPositions?: readonly PlayerPosition[]
   /** First Name, for a screen that returns focus to it. */
   firstRef?: React.RefObject<React.ComponentRef<typeof TextInput> | null>
 }): React.ReactElement {
@@ -242,17 +247,23 @@ export function PlayerForm({
           <Text style={label}>
             {lstrings.player_form_positions.toUpperCase()}
           </Text>
-          <PositionFieldPicker
-            positions={value.positions}
-            disabled={disabled}
-            onToggle={position => {
-              set({
-                positions: value.positions.includes(position)
-                  ? value.positions.filter(held => held !== position)
-                  : [...value.positions, position]
-              })
-            }}
-          />
+          {/* A team's rules, read after the form is drawn, can add SF. */}
+          <InPlaceFade
+            id={offeredPositions?.includes('SF') === true ? 'ten' : 'nine'}
+          >
+            <PositionFieldPicker
+              positions={value.positions}
+              offered={offeredPositions}
+              disabled={disabled}
+              onToggle={position => {
+                set({
+                  positions: value.positions.includes(position)
+                    ? value.positions.filter(held => held !== position)
+                    : [...value.positions, position]
+                })
+              }}
+            />
+          </InPlaceFade>
         </View>
       )}
     </View>

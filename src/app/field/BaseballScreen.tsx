@@ -46,6 +46,7 @@ import {
   type SetupToast
 } from '../scoring/InstructionToast'
 import type { RemoteScoringUpdatesProps } from '../scoring/RemoteScoringUpdates'
+import { pitchLabels } from '../scoring/ruleLabels'
 import {
   CONTROL_COLORS,
   CONTROL_DECK_HEIGHT,
@@ -672,6 +673,9 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
     if (props.historyLabel == null) closeHistory()
   }, [props.historyLabel, closeHistory])
   const theme = useTheme()
+  // The pitch buttons' names under the game's rules (a two-strike foul's).
+  const pitchFaces =
+    props.boxState == null ? undefined : pitchLabels(props.boxState)
   const insets = useFieldInsets()
   const lift = topLift(insets.top, Platform.OS)
   const offset = -lift
@@ -744,6 +748,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
           visible={historyVisible}
           onDismiss={handleHistoryGone}
           viewport={{ width: viewportWidth, height: viewportHeight }}
+          fieldWidth={frame?.fieldWidth ?? viewportWidth}
           bounds={historyDrawn}
           rows={(props.historyRows ?? []).slice(-6)}
           onClose={closeHistory}
@@ -1119,7 +1124,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                       <PhoneFade key={kind} disabled={disabled}>
                         <Pressable
                           accessibilityRole="button"
-                          accessibilityLabel={label}
+                          accessibilityLabel={pitchFaces?.[kind].label ?? label}
                           disabled={disabled}
                           onPress={() => {
                             props.onPitch(kind)
@@ -1132,7 +1137,10 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                           }}
                         >
                           <ControlBackdrop kind={kind} />
-                          <ControlFace kind={kind} />
+                          <ControlFace
+                            kind={kind}
+                            face={pitchFaces?.[kind].face}
+                          />
                         </Pressable>
                       </PhoneFade>
                     )

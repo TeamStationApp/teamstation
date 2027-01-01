@@ -15,8 +15,14 @@ import {
 } from './cameraModel'
 import { createPlayers } from './fieldModel'
 import { topLift } from './fieldSafeArea'
-import { nameplateContains, projectPlayerLabel } from './playerPresentation'
+import {
+  nameplateContains,
+  PLAYER_SCALE,
+  projectPlayerLabel
+} from './playerPresentation'
 import { type ScoringFrame, scoringFrame, scoringLayout } from './scoringFrame'
+import { WARNING_TRACK_INNER } from './stadiumBoundary'
+import { TERRAIN } from './terrain'
 
 /** The framed camera's card slot and the scoreboard roof's projected width. */
 function fitted(
@@ -277,6 +283,85 @@ describe('scoring field frame', function () {
       }
     })
   }
+  for (const [width, height] of [
+    [320, 568],
+    [390, 844],
+    [1280, 900]
+  ])
+    for (const fielders of [9, 10] as const)
+      it(`keeps ${fielders} fielders' plates and touch targets apart at ${width}×${height}`, function () {
+        const frame = scoringFrame({
+          width,
+          height,
+          platform: 'web',
+          insets: { top: 0, bottom: 0, left: 0, right: 0 }
+        })
+        const camera = new PerspectiveCamera()
+        const slot = applyFieldCamera(camera, {
+          width: frame.fieldWidth,
+          height,
+          view: 'home',
+          zoom: SCORING_CAMERA.zoom,
+          tilt: SCORING_CAMERA.cameraTilt,
+          heightOffset: SCORING_CAMERA.cameraHeight,
+          bottomExtension: SCORING_BOTTOM_EXTENSION,
+          frame: frame.camera
+        })!
+        const outfield = ['LF', 'SF', 'CF', 'RF']
+        const drawn = createPlayers(fielders)
+          .filter(({ id }) => !/^R\d$/.test(id))
+          .map(player => {
+            const plate = projectPlayerLabel(
+              player,
+              camera,
+              frame.fieldWidth,
+              height,
+              slot,
+              undefined,
+              frame.camera.cardInterval
+            )
+            const empty = projectPlayerLabel(
+              { ...player, emptyPosition: true },
+              camera,
+              frame.fieldWidth,
+              height,
+              slot,
+              undefined,
+              frame.camera.cardInterval
+            )
+            const body = new Vector3(
+              player.position.x,
+              5,
+              player.position.z
+            ).project(camera)
+            return {
+              id: player.id,
+              plate,
+              empty,
+              x: ((body.x + 1) * frame.fieldWidth) / 2,
+              y: ((1 - body.y) * height) / 2
+            }
+          })
+        type Drawn = (typeof drawn)[number]
+        const apart = (a: Drawn['plate'], b: Drawn['plate']): boolean =>
+          Math.abs(a.x - b.x) >= (a.width + b.width) / 2 ||
+          Math.abs(a.y - b.y) >= (a.height + b.height) / 2
+        for (const [i, a] of drawn.entries())
+          for (const b of drawn.slice(i + 1)) {
+            // The infield stands as it always has, and so do nine: only what
+            // the tenth moves is held clear of everybody.
+            const moved = [a, b].filter(({ id }) => outfield.includes(id))
+            if (moved.length < (fielders === 9 ? 2 : 1)) continue
+            const pair = `${a.id} and ${b.id}`
+            expect(apart(a.plate, b.plate), `${pair}'s plates`).equals(true)
+            expect(apart(a.empty, b.empty), `${pair}'s places`).equals(true)
+            // A tap goes to a fielder up to 20 points away.
+            expect(
+              Math.hypot(a.x - b.x, a.y - b.y),
+              `${pair}'s touch targets`
+            ).at.least(40)
+          }
+      })
   it('anchors the strip to the measured web root across toolbar changes and rotation', function () {
     const input = {
       width: 390,
@@ -447,5 +532,125 @@ describe('scoring field frame', function () {
         fitted(frame.fieldWidth, height, top, platform, frame.camera).roof
       ).closeTo(roof, 0.01)
     })
+  }
+})
+
+describe('the corner outfielders on screen', function () {
+  /** The top of the cap, and the outer edges of the two sleeves, before PLAYER_SCALE. */
+  const CAP_TOP = 2.89
+  const SHOULDERS = 1.48
+  /** The web scoring screen's field at this size, as points on its canvas. */
+  const screen = (
+    width: number,
+    height: number
+  ): {
+    camera: PerspectiveCamera
+    fieldWidth: number
+    at: (x: number, up: number, z: number) => { x: number; y: number }
+  } => {
+    const { camera: frame, fieldWidth } = scoringFrame({
+      width,
+      height,
+      platform: 'web',
+      insets: { top: 0, bottom: 0, left: 0, right: 0 }
+    })
+    const camera = new PerspectiveCamera()
+    applyFieldCamera(camera, {
+      width: fieldWidth,
+      height,
+      view: 'home',
+      zoom: SCORING_CAMERA.zoom,
+      tilt: SCORING_CAMERA.cameraTilt,
+      heightOffset: SCORING_CAMERA.cameraHeight,
+      bottomExtension: SCORING_BOTTOM_EXTENSION,
+      frame
+    })
+    return {
+      camera,
+      fieldWidth,
+      at: (x, up, z) => {
+        const point = new Vector3(
+          x,
+          TERRAIN.players + up * PLAYER_SCALE,
+          z
+        ).project(camera)
+        return {
+          x: ((point.x + 1) * fieldWidth) / 2,
+          y: ((1 - point.y) * height) / 2
+        }
+      }
+    }
+  }
+  interface Box {
+    left: number
+    right: number
+    top: number
+    bottom: number
+  }
+  const touch = (a: Box, b: Box): boolean =>
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 900]
+  ] as const) {
+    it(`stand a shoulder width in and half a player up from where they play at ${width}×${height}`, function () {
+      const { at } = screen(width, height)
+      const players = createPlayers()
+      for (const side of [-1, 1]) {
+        const { x, z } = players.find(
+          player => player.id === (side < 0 ? 'LF' : 'RF')
+        )!.position
+        const feet = at(side * 44, 0, -69)
+        const shoulders =
+          at(side * 44 + SHOULDERS * PLAYER_SCALE * 0.5, 1.93, -69).x -
+          at(side * 44 - SHOULDERS * PLAYER_SCALE * 0.5, 1.93, -69).x
+        const tall = feet.y - at(side * 44, CAP_TOP, -69).y
+        const drawn = at(x, 0, z)
+        // One spot serves both sizes, so each is within a point.
+        expect((feet.x - drawn.x) * side).closeTo(shoulders, 1)
+        expect(feet.y - drawn.y).closeTo(tall / 2, 1)
+      }
+    })
+    for (const fielders of [9, 10] as const)
+      it(`keep their labels whole, off the others and off the warning track, with ${fielders} at ${width}×${height}`, function () {
+        const { at, camera, fieldWidth } = screen(width, height)
+        const outfield = createPlayers(fielders)
+          .filter(player => ['LF', 'SF', 'CF', 'RF'].includes(player.id))
+          .map(player => {
+            const { x, z } = player.position
+            expect(Math.hypot(x, z)).lessThan(WARNING_TRACK_INNER)
+            const plate = projectPlayerLabel(player, camera, fieldWidth, height)
+            const left = plate.x - plate.anchorX * plate.width
+            const top = plate.y - plate.anchorY * plate.height
+            const arm = (SHOULDERS * PLAYER_SCALE) / 2
+            return {
+              id: player.id,
+              label: {
+                left,
+                right: left + plate.width,
+                top,
+                bottom: top + plate.height
+              },
+              body: {
+                left: at(x - arm, 1.93, z).x,
+                right: at(x + arm, 1.93, z).x,
+                top: at(x, CAP_TOP, z).y,
+                bottom: at(x, 0, z).y
+              }
+            }
+          })
+        expect(outfield).length(fielders - 6)
+        for (const one of outfield) {
+          expect(one.label.left, one.id).greaterThan(0)
+          expect(one.label.right, one.id).lessThan(fieldWidth)
+          for (const other of outfield)
+            if (other !== one) {
+              const pair = `${one.id} and ${other.id}`
+              expect(touch(one.label, other.label), pair).equals(false)
+              expect(touch(one.label, other.body), pair).equals(false)
+              expect(touch(one.body, other.body), pair).equals(false)
+            }
+        }
+      })
   }
 })

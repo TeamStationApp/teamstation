@@ -84,6 +84,8 @@ export function HistoryPopup({
   bounds: HistoryBounds
   rows: HistoryRow[]
   viewport: { width: number; height: number }
+  /** How much of the viewport's width, from its left, the field takes. */
+  fieldWidth: number
   onSelect: (target: TagTarget) => void
   onClose: () => void
 }): React.ReactElement {
