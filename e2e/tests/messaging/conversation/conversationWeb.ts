@@ -236,8 +236,9 @@ const STROKE_MOVES = 8
 
 /**
  * One stroke of a finger down the middle of a touch page. Mason's `swipe` is
- * a mouse drag in a browser, which scrolls nothing. It stays clear of the
- * bars at the page's top and bottom.
+ * a mouse drag in a browser, which scrolls nothing. From its own start it
+ * stays clear of the bars at the page's top and bottom; from any other it is
+ * cut short a tenth of the height before the page's edge.
  */
 export async function fingerSwipe(
   m: PointerSteps,
@@ -250,7 +251,12 @@ export async function fingerSwipe(
 ): Promise<void> {
   const { x } = start
   const travel = frame.height * (direction === 'DOWN' ? 0.4 : -0.4)
-  const y = (part: number): number => Math.round(start.y + travel * part)
+  const end = Math.min(
+    Math.max(start.y + travel, frame.height * 0.1),
+    frame.height * 0.9
+  )
+  const y = (part: number): number =>
+    Math.round(start.y + (end - start.y) * part)
   await m.pointerDown({ x, y: y(0), pointerType: 'touch' })
   for (let move = 1; move <= STROKE_MOVES; move++) {
     await new Promise(resolve => setTimeout(resolve, duration / STROKE_MOVES))
