@@ -22,6 +22,7 @@ import { recordOf, replayPlays, storedRecordOf } from './gumbo'
 import { addPlayer, begun, newSetup } from './lineup'
 import {
   copyState,
+  deferredFor,
   type GamePlayer,
   type GameSetup,
   type GameState,
@@ -33,6 +34,7 @@ import {
   setupOf,
   type Side
 } from './state'
+import { actionWithoutNames } from './storedNames'
 import { ownTeams } from './teamRecord'
 
 /**
@@ -94,6 +96,14 @@ export interface SideLineups {
    * see the default, and from an older server.
    */
   arranged?: boolean
+  /**
+   * What neither `current` nor `changes` shows of the side, told apart but not
+   * told: a digest of who has joined or left its players since the record
+   * opened, its pinch runners who keep the order, its batter due out of turn
+   * and its lineups held until the play ends. Null when there is none of it.
+   * Absent for a record that does not replay, and from an older server.
+   */
+  unshown?: string | null
 }
 
 export interface StoredLineupGame {
@@ -152,6 +162,11 @@ export interface GameLineups {
    * alone.
    */
   due: DueBatter | null
+  /**
+   * What the server sends of each side as the digest `SideLineups.unshown`,
+   * written out. Absent when the record no longer replays.
+   */
+  unshown?: Record<Side, string | null>
   /**
    * Whether the game has begun, as `begun` says; null when the record no
    * longer replays, so nobody can say.
@@ -219,13 +234,18 @@ const asSentSideLineups = asObject({
   start: asEither(asNull, asLineup),
   changes: asArray(asLineupChange),
   current: asEither(asNull, asLineup),
-  arranged: asOptional(asBoolean, false)
+  arranged: asOptional(asBoolean, false),
+  unshown: asOptional(asEither(asNull, asString))
 })
 
 /** Checks one side's lineups, as `GET /games/:gameId/lineups` sends them. */
 export const asSideLineups: Cleaner<SideLineups> = raw => {
-  const { arranged, ...sent } = asSentSideLineups(raw)
-  return arranged ? { ...sent, arranged } : sent
+  const { arranged, unshown, ...sent } = asSentSideLineups(raw)
+  return {
+    ...sent,
+    ...(arranged ? { arranged } : {}),
+    ...(unshown === undefined ? {} : { unshown })
+  }
 }
 
 /**
@@ -689,6 +709,7 @@ export function readLineups(
       bench: noBench(),
       courtesy: courtesyOf(played, {}),
       due: null,
+      unshown: { away: null, home: null },
       begun: hasBegun,
       problem: null
     }
@@ -722,6 +743,10 @@ export function readLineups(
     state.liveData.plays.allPlays[0] ?? state.liveData.plays.currentPlay
   const began = hasBegun ? (first?.lineups?.began ?? null) : null
   const now = lineupsOf(state)
+  const courtesy = courtesyOf(played, players)
+  const due = dueOf(state, stored)
+  const unshown = (side: Side): string | null =>
+    unshownOf(state, firstRecord.setupBefore, side, courtesy, due)
   return {
     sides: sidesOf(
       changesOf(played, context, players),
@@ -731,14 +756,62 @@ export function readLineups(
         arrangedSince(firstRecord.setupBefore, context.teams, side, current)
     ),
     bench: benchOf(state),
-    courtesy: courtesyOf(played, players),
-    due: dueOf(state, stored),
+    courtesy,
+    due,
+    unshown: { away: unshown('away'), home: unshown('home') },
     ...(state.deferredLineups == null || state.deferredLineups.length === 0
       ? {}
       : { deferred: copyState(state.deferredLineups) }),
     begun: hasBegun,
     problem: null
   }
+}
+
+/**
+ * What neither the lineup nor the changes of `side` show, as
+ * `SideLineups.unshown` says, or null. People are told by id and jersey, and
+ * by name only without an id, so a corrected name changes nothing. Its players
+ * are counted whole, in the lineup or not, so that moving one to the bench,
+ * which the lineup shows, changes nothing here.
+ */
+function unshownOf(
+  state: GameState,
+  opening: GameSetup,
+  side: Side,
+  courtesy: readonly CourtesyRunner[],
+  due: DueBatter | null
+): string | null {
+  const { players, teams } = state.gameData
+  const key = (person: LineupPerson | null): unknown =>
+    person && [person.gumboId ?? person.name, person.jersey]
+  const isHis = ({ gumboId }: LineupPerson): boolean =>
+    gumboId != null && players[gumboId]?.teamId === teams[side].id
+  const listed = (
+    people: GameSetup['players'],
+    ids: readonly number[]
+  ): string =>
+    JSON.stringify(
+      [...ids].sort((a, b) => a - b).map(id => [id, people[id]?.jersey])
+    )
+  const roster = listed(players, state.liveData.boxscore.teams[side].players)
+  const parts = {
+    roster:
+      roster === listed(opening.players, opening.sides[side].players)
+        ? null
+        : roster,
+    courtesy: courtesy
+      .filter(({ player }) => isHis(player))
+      .map(each => [each.atBatIndex, key(each.player), key(each.replaced)]),
+    due:
+      due != null && isHis(due.player) ? [due.awaiting, key(due.player)] : null,
+    deferred: deferredFor(state, side).map(actionWithoutNames)
+  }
+  return parts.roster == null &&
+    parts.courtesy.length === 0 &&
+    parts.due == null &&
+    parts.deferred.length === 0
+    ? null
+    : JSON.stringify(parts)
 }
 
 /** Who is due up when the order alone does not say so, or null. */

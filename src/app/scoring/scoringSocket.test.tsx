@@ -31,6 +31,7 @@ import {
 } from '../../common/scoring/session'
 import { appearedIn, reconcileRoster } from '../../common/scoring/startingSetup'
 import { setupOf, type Side } from '../../common/scoring/state'
+import { readLineups } from '../../common/scoring/lineupHistory'
 import {
   namesIn,
   withNames,
@@ -132,15 +133,17 @@ class FakeChanges implements GameChanges {
     })
   }
 
-  async lineups(digest: string): Promise<void> {
+  /** A `lineups` change; without `sides`, one that names no lineup. */
+  async lineups(
+    digest: string,
+    sides: Partial<GameLineupsResponse> = {}
+  ): Promise<void> {
     await this.emit({
       type: 'change',
       gameId: 'g1',
       kind: 'lineups',
       at: '2026-10-12T12:00:00Z',
-      data: {
-        digest
-      } as unknown as GameLineupsResponse
+      data: { ...sides, digest } as unknown as GameLineupsResponse
     })
   }
 }
@@ -4655,6 +4658,138 @@ describe('the scorekeeper’s roster sheet on the game socket', function () {
       const { away } = (await live.other()).state.liveData.boxscore.teams
       expect(away.battingOrder).deep.equals(lastUp(AWAY))
       expect(away.players).includes(701)
+    })
+
+    /** Both sides' lineups as the server now answers them. */
+    const served = async ({ store }: Live): Promise<GameLineupsResponse> => {
+      const teams = teamsOf(gameFixture)
+      const { sides, unshown } = readLineups(await store.load('g1'), {
+        gamePk: 'g1',
+        teams
+      })
+      const side = (which: Side): GameLineupsResponse['away'] => ({
+        ...sides[which],
+        unshown: unshown?.[which],
+        teamId: teams[which].id,
+        teamName: teams[which].name
+      })
+      return {
+        away: side('away'),
+        home: side('home'),
+        digest: JSON.stringify(sides)
+      }
+    }
+    /** The screen with its lineups answered whole, an away change unsaved. */
+    const answering = async (live: Live): Promise<void> => {
+      const first = await served(live)
+      live.client.gameLineups = async () => first
+      await openLineup('away')
+      await moveLastUp()
+    }
+
+    for (const side of ['away', 'home'] as const)
+      for (const named of [true, false])
+        it(`${side === 'away' || !named ? 'warns' : 'says nothing'} when the read of another device’s ${side} save${named ? '' : ', which names no team,'} fails, and ${side === 'away' ? 'still does' : 'does not'} once it lands`, async function () {
+          const live = await open()
+          await answering(live)
+          await swapFirstTwo(await live.other(), side)
+          const now = await served(live)
+          const { load } = live.store
+          live.store.load = async () => {
+            throw new Error('Temporary connection loss')
+          }
+          await live.changes.lineups('d2', named ? now : {})
+          expect(await told()).equals(
+            side === 'away' || !named ? conflict : undefined
+          )
+          live.store.load = load
+          await act(async () => {
+            window.dispatchEvent(new window.Event('online'))
+          })
+          await settle()
+          expect(await told()).equals(side === 'away' ? conflict : undefined)
+        })
+
+    it('still warns of a change whose read failed after Cancel, once that team is edited again', async function () {
+      const live = await open()
+      await answering(live)
+      await swapFirstTwo(await live.other(), 'away')
+      const now = await served(live)
+      live.store.load = async () => {
+        throw new Error('Temporary connection loss')
+      }
+      await live.changes.lineups('d2', now)
+      await cancelRosters()
+      await settle()
+      expect(await told()).equals(undefined)
+      await moveLastUp()
+      expect(await told()).equals(conflict)
+    })
+
+    for (const side of ['away', 'home'] as const)
+      it(`${side === 'away' ? 'warns' : 'says nothing'} while another device’s ${side} save is being read`, async function () {
+        const live = await open()
+        await answering(live)
+        await swapFirstTwo(await live.other(), side)
+        const now = await served(live)
+        const { load } = live.store
+        let release = (): void => undefined
+        const gate = new Promise<void>(resolve => {
+          release = resolve
+        })
+        live.store.load = async id => {
+          await gate
+          return await load(id)
+        }
+        await live.changes.lineups('d2', now)
+        expect(await told()).equals(side === 'away' ? conflict : undefined)
+        // One that names no team waits for the read.
+        await live.changes.lineups('d3')
+        expect(await told()).equals(undefined)
+        release()
+        await settle()
+        expect(await told()).equals(side === 'away' ? conflict : undefined)
+      })
+
+    for (const side of ['away', 'home'] as const)
+      it(`${side === 'away' ? 'warns' : 'says nothing'} of another device’s ${side} save while its read waits for this one’s own`, async function () {
+        const live = await open()
+        await answering(live)
+        const { save } = live.store
+        let release = (): void => undefined
+        const gate = new Promise<void>(resolve => {
+          release = resolve
+        })
+        const mine = live.session()
+        live.store.save = async (gameId, change) => {
+          live.store.save = save
+          await gate
+          return await save(gameId, change)
+        }
+        await click('Save Rosters')
+        await settle()
+        expect(mine.saving).equals(true)
+        await openLineup('away')
+        await moveLastUp()
+        await swapFirstTwo(await live.other(), side)
+        const reads = live.reloads.length
+        await live.changes.lineups('d2', await served(live))
+        expect(live.reloads.length).equals(reads)
+        expect(await told()).equals(side === 'away' ? conflict : undefined)
+        release()
+        await settle()
+      })
+
+    it('warns when only the phone’s own copy answers the read', async function () {
+      const lineups = { value: 'd1' }
+      const live = await open({ lineups })
+      await answering(live)
+      await live.changes.lineups('d2')
+      expect(await told()).equals(conflict)
+      // The server's answer holds what was heard.
+      lineups.value = 'd2'
+      await live.changes.plays()
+      expect(await told()).equals(undefined)
     })
 
     it('warns when another device puts a new player in the changed team’s order', async function () {

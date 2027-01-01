@@ -9,6 +9,7 @@ import { Client, Pool } from 'pg'
 import {
   asDjGame,
   asGameLineupsResponse,
+  type GameLineupsResponse,
   type SaveLineupsBody
 } from '../../common/api'
 import { storedGuests } from '../../common/guests'
@@ -1552,8 +1553,23 @@ describe("saving a side's lineup (U8)", function () {
       await session.flush()
       const reopened = await scoring(gameId)
       expect(reopened.state.deferredLineups).has.length(1)
+      // Nobody's lineup shows it: each side it names says so by a digest.
+      const unshown = ({ home, away }: GameLineupsResponse): boolean[] =>
+        [home.unshown, away.unshown].map(each => {
+          if (each !== null) expect(each).matches(/^[0-9a-f]{64}$/)
+          return each != null
+        })
+      const queued = await ask('GET', `/games/${gameId}/lineups`, FAN)
+      expect(unshown(asGameLineupsResponse(queued.body))).deep.equals([
+        true,
+        scope === 'both'
+      ])
       const original = bodyOf(reopened.state, 'home')
       const answer = await save(gameId, COACH, original)
+      expect(unshown(asGameLineupsResponse(answer.body))).deep.equals([
+        false,
+        scope === 'both'
+      ])
       expect(answer.status, JSON.stringify(answer.body)).equals(200)
       const restored = await scoring(gameId)
       if (scope === 'both') {

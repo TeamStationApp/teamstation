@@ -617,6 +617,93 @@ describe('a side a save arranged', function () {
   })
 })
 
+describe('what of a side its lineup does not show', function () {
+  type Said = Record<'away' | 'home', string | null>
+  const unshown = (kept: ReturnType<typeof store>): Said =>
+    readLineups(kept.game, { gamePk: 'g1', teams: TEAMS }).unshown!
+  const saving = (
+    change: (setup: GameSetup) => void,
+    more: Partial<Extract<ScoringAction, { type: 'lineup' }>> = {}
+  ): ScoringAction => {
+    const made = setup()
+    change(made)
+    return { type: 'lineup', kind: 'roster', setup: made, ...more }
+  }
+  const benchHim = (made: GameSetup): void => {
+    made.sides.away.battingOrder.pop()
+  }
+
+  it('is nothing for a game nobody has saved, and for a lineup changed', async function () {
+    expect(unshown(store())).deep.equals({ away: null, home: null })
+    // A batter moved to the bench shows in the lineup.
+    const { kept } = await scored([saving(benchHim)])
+    expect(unshown(kept)).deep.equals({ away: null, home: null })
+  })
+
+  it('tells a player who joined the team that has him', async function () {
+    const { kept } = await scored([
+      saving(made => {
+        made.players[250] = { ...made.players[201], id: 250, jersey: '50' }
+        made.sides.home.players.push(250)
+        made.tagOrder.push(250)
+      })
+    ])
+    const { away, home } = unshown(kept)
+    expect(away).equals(null)
+    expect(home).includes('250')
+  })
+
+  it('tells a lineup held until the play ends of the side it names, and not its names', async function () {
+    const held = async (name?: string): Promise<Said> => {
+      const { kept } = await scored([
+        ball,
+        saving(
+          made => {
+            made.sides.home.battingOrder.reverse()
+            if (name != null) made.players[201].fullName = name
+          },
+          { effectiveAtBat: 1, effectiveSides: ['home'] }
+        )
+      ])
+      return unshown(kept)
+    }
+    const { away, home } = await held()
+    expect(away).equals(null)
+    expect(home).a('string')
+    expect((await held('Mookie Betts')).home).equals(home)
+  })
+
+  it('tells a pinch runner who keeps the order, and the batter due out of turn, of the side at bat', async function () {
+    const walk = [ball, ball, ball, ball, close]
+    const { kept } = await scored([
+      ...walk,
+      { type: 'lineup', kind: 'runner', side: 'away', base: '1B', player: 110 }
+    ])
+    const { away, home } = unshown(kept)
+    expect(away).includes('110')
+    expect(home).equals(null)
+    const waiting = await scored([
+      saving(made => {
+        made.sides.away.battingOrder = [101]
+      }),
+      ...walk
+    ])
+    const due = unshown(waiting.kept)
+    expect(due.away).includes('true')
+    expect(due.home).equals(null)
+  })
+
+  it('is read back as sent, and absent when it was not', function () {
+    const side = { start: null, changes: [], current: null }
+    expect(asSideLineups(side)).deep.equals(side)
+    for (const unshown of [null, 'digest'])
+      expect(asSideLineups({ ...side, unshown })).deep.equals({
+        ...side,
+        unshown
+      })
+  })
+})
+
 describe('a side left unseen', function () {
   const rosterOrder = (): ScoringAction => ({
     type: 'lineup',

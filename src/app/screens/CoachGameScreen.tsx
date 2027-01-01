@@ -34,11 +34,7 @@ import {
 import { planDocumentInfo } from '../../common/planPdf'
 import { planWarnings, warningSummary } from '../../common/planWarnings'
 import { begun } from '../../common/scoring/lineup'
-import type {
-  Lineup,
-  LineupPerson,
-  SideLineups
-} from '../../common/scoring/lineupHistory'
+import type { Lineup } from '../../common/scoring/lineupHistory'
 import type { StagedRunner } from '../../common/scoring/rosterCommands'
 import type { ScoringSession } from '../../common/scoring/session'
 import {
@@ -71,6 +67,7 @@ import { useInsets } from '../platform/safeArea'
 import { candidateNames } from '../scoring/candidateNames'
 import { EasedMessage } from '../scoring/EasedMessage'
 import { guestRenames, sendGuestRenames } from '../scoring/guestRenames'
+import { changesKey, lineupKey } from '../scoring/heardLineups'
 import { HeldGameNotice } from '../scoring/HeldGameNotice'
 import { HeldLayers } from '../scoring/HeldLayers'
 import type { PlanContext } from '../scoring/plan/PlanTab'
@@ -260,21 +257,30 @@ function presented(
   }
 }
 
-/** `game` with only the players `stays` keeps on `side`, at bat and in the field too. */
-function withOnly(
+/**
+ * `game` with only the players `stays` keeps on `side`, at bat and in the
+ * field too. All but that side's lineup is shared with `game`, not copied.
+ */
+export function withOnly(
   game: GameState,
   side: Side,
   stays: (id: number) => boolean
 ): GameState {
-  const kept = copyState(game)
-  const team = kept.liveData.boxscore.teams[side]
+  const { boxscore } = game.liveData
+  const team = copyState(boxscore.teams[side])
   team.players = team.players.filter(stays)
   team.battingOrder = team.battingOrder.filter(stays)
   for (const position of POSITIONS) {
     const id = team.defense[position]
     if (id != null && !stays(id)) team.defense[position] = null
   }
-  return kept
+  return {
+    ...game,
+    liveData: {
+      ...game.liveData,
+      boxscore: { ...boxscore, teams: { ...boxscore.teams, [side]: team } }
+    }
+  }
 }
 
 /**
@@ -315,33 +321,6 @@ function withRefused(
   return { ...read, session }
 }
 
-/** A person as the lineups digest counts him: by name only without an id. */
-function personKey(person: LineupPerson | null): unknown {
-  return person == null ? null : [person.gumboId ?? person.name, person.jersey]
-}
-
-/** A lineup by who bats and who fields: a corrected name is no change. */
-function lineupKey(lineup: Lineup): string {
-  return JSON.stringify([
-    lineup.batters.map(personKey),
-    POSITIONS.map(position => personKey(lineup.defense[position]))
-  ])
-}
-
-/** The changes a side has announced, by what each did and not its wording. */
-function changesKey(changes: SideLineups['changes']): string {
-  return JSON.stringify(
-    changes.map(change => [
-      change.eventType,
-      personKey(change.player),
-      personKey(change.replaced),
-      change.position,
-      change.battingOrder,
-      change.inning
-    ])
-  )
-}
-
 /**
  * Whether `heard` differs from `held` in the lineup or the announced changes
  * of the side across from `side`, and in neither of `side`'s own. A side
@@ -356,7 +335,9 @@ function changesKey(changes: SideLineups['changes']): string {
  *
  * Anything else the digest counts (a bench, a pinch runner who keeps the
  * order, a chosen next batter, a lineup held until the play ends) shows in
- * neither side, and is not told apart here.
+ * neither side. The server says whether any of it changed for `side`, and not
+ * which, and then `side` has changed whatever came with it. An older server
+ * says nothing of it.
  */
 export function onlyOtherSideChanged(
   heard: RosterLineups,
@@ -368,6 +349,13 @@ export function onlyOtherSideChanged(
   const same = (of: Side): boolean => {
     const [now, before] = [heard[of], held[of]]
     if (changesKey(now.changes) !== changesKey(before.changes)) return false
+    if (
+      of === side &&
+      now.unshown !== undefined &&
+      before.unshown !== undefined &&
+      now.unshown !== before.unshown
+    )
+      return false
     if (now.current == null) return before.current == null
     if (before.current == null && of === other && now.arranged === true)
       return false

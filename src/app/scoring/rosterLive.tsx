@@ -33,6 +33,13 @@ export function listen(
 /** Both sides' lineups with their digest, as a read and a change give them. */
 export type RosterLineups = GameChangeData['lineups']
 
+/** Another device's lineups, and those the server held before them. */
+export interface HeardLineups {
+  /** Before the first change not read in yet. None when they were never read. */
+  was?: RosterLineups
+  now: RosterLineups
+}
+
 /**
  * The lineups digests a roster screen has seen, to tell another device's
  * change from its own.
@@ -101,6 +108,11 @@ export interface RosterLiveOptions {
    */
   concerns?: (lineups: RosterLineups) => boolean
   /**
+   * Whether the screen has read the game in since these were heard. With it,
+   * `RosterLive.heard` keeps what was heard.
+   */
+  readIn?: (lineups: RosterLineups) => boolean
+  /**
    * Another device changed the lineups under a clean draft: read the game
    * again and start the draft over from it.
    */
@@ -113,6 +125,8 @@ export interface RosterLive {
    * them: the screen shows `RosterConflictBanner` while the draft stays dirty.
    */
   conflict: boolean
+  /** What another device has changed since `start`, for a screen's `readIn`. */
+  heard?: HeardLineups
   /**
    * Starts following: holds what is heard while the digest is read. A screen
    * calls it as it opens, before it reads the game, so a change that lands
@@ -146,6 +160,12 @@ export function useRosterLive(options: RosterLiveOptions): RosterLive {
   const digests = useRef<LineupDigests | undefined>(undefined)
   // A change that did not concern the unsaved changes was heard over them.
   const passed = useRef(false)
+  const [heard, setHeard] = useState<HeardLineups>()
+  const lastHeard = useRef<HeardLineups | undefined>(undefined)
+  const keepHeard = useCallback((next: HeardLineups | undefined): void => {
+    lastHeard.current = next
+    setHeard(next)
+  }, [])
   useEffect(() => {
     if (socket == null) return
     let live = true
@@ -172,9 +192,17 @@ export function useRosterLive(options: RosterLiveOptions): RosterLive {
   }, [socket, gameId])
   const start = useCallback(() => {
     if (latest.current.socket == null) return
+    /** The lineups as this opening first read them. */
+    let opened: RosterLineups | undefined
     const following = new LineupDigests(lineups => {
       if (digests.current !== following) return
-      const { dirty, concerns, onReload } = latest.current
+      const { dirty, concerns, onReload, readIn } = latest.current
+      if (readIn != null) {
+        const last = lastHeard.current
+        const was =
+          last == null ? opened : readIn(last.now) ? last.now : last.was
+        keepHeard({ was, now: lineups })
+      }
       if (!dirty) onReload()
       else if (concerns?.(lineups) ?? true) setConflict(true)
       else passed.current = true
@@ -182,21 +210,24 @@ export function useRosterLive(options: RosterLiveOptions): RosterLive {
     digests.current = following
     passed.current = false
     setConflict(false)
+    keepHeard(undefined)
     following.hold()
     latest.current.read().then(
       lineups => {
+        opened = lineups
         following.answered(lineups.digest)
       },
       () => {
         following.answered(undefined)
       }
     )
-  }, [])
+  }, [keepHeard])
   const stop = useCallback(() => {
     digests.current = undefined
     passed.current = false
     setConflict(false)
-  }, [])
+    keepHeard(undefined)
+  }, [keepHeard])
   const saving = useCallback((answer: Promise<string>) => {
     const following = digests.current
     if (following == null) return

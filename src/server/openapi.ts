@@ -3359,6 +3359,17 @@ export function openApiDocument(version: string): OpenApiDocument {
                 'save has changed it since. Absent otherwise, so also for a ' +
                 'side left in roster order by somebody who cannot see its ' +
                 'team’s default.'
+            },
+            unshown: {
+              type: ['string', 'null'],
+              description:
+                'A digest of what neither `current` nor `changes` shows of ' +
+                'the side: who has joined or left its players since the ' +
+                'record opened, its pinch runners who keep the batting ' +
+                'order, its batter due out of turn and its lineups held ' +
+                'until the play ends. It tells that one of them changed, and ' +
+                'not what. Null when there is none of it. Absent for a game ' +
+                'whose record no longer replays.'
             }
           }
         },

@@ -187,6 +187,7 @@ describe('a roster screen following the lineups', function () {
       save?: () => Promise<string>
       read?: () => Promise<string>
       concerns?: (lineups: RosterLineups) => boolean
+      readIn?: (lineups: RosterLineups) => boolean
     } = {}
   ): Promise<{
     changes: FakeChanges
@@ -207,6 +208,7 @@ describe('a roster screen following the lineups', function () {
         dirty: changed,
         read: async () => lineups((await options.read?.()) ?? 'd1'),
         concerns: options.concerns,
+        readIn: options.readIn,
         onReload: () => {
           reloads++
           setRead(value => value + 1)
@@ -577,6 +579,38 @@ describe('a roster screen following the lineups', function () {
     expect(guestRenames(followed, draft)).deep.equals([
       { gumboId: guest, firstName: 'Jon', lastName: 'Lester' }
     ])
+  })
+
+  it('keeps what was heard, beside the lineups before the first change not read in', async function () {
+    const read = new Set<string>()
+    const { changes, live } = await mount('scorekeeper', {
+      readIn: ({ digest }) => read.has(digest)
+    })
+    const heard = (): Array<string | undefined> => [
+      live().heard?.was?.digest,
+      live().heard?.now.digest
+    ]
+    expect(heard()).deep.equals([undefined, undefined])
+    await changes.lineups('d2')
+    await changes.lineups('d3')
+    expect(heard()).deep.equals(['d1', 'd3'])
+    read.add('d3')
+    await changes.lineups('d4')
+    expect(heard()).deep.equals(['d3', 'd4'])
+    await act(async () => {
+      live().clear()
+    })
+    expect(heard()).deep.equals(['d3', 'd4'])
+    await act(async () => {
+      live().start()
+    })
+    expect(live().heard).equals(undefined)
+  })
+
+  it('keeps nothing heard for a screen that does not say what it has read', async function () {
+    const { changes, live } = await mount('scorekeeper')
+    await changes.lineups('d2')
+    expect(live().heard).equals(undefined)
   })
 
   it('treats every change as another device’s when the first read fails', async function () {

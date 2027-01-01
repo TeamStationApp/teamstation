@@ -84,7 +84,8 @@ import {
   battingOrders,
   CoachGameScreen,
   lineupsBody,
-  onlyOtherSideChanged
+  onlyOtherSideChanged,
+  withOnly
 } from './CoachGameScreen'
 import { GameScreen } from './GameScreen'
 
@@ -3462,6 +3463,8 @@ describe('another device’s lineups under a coach’s staged change', function 
     jersey?: string
     /** The server's word that a save put the side in this order. */
     arranged?: boolean
+    /** The server's digest of what the lineup does not show. */
+    unshown?: string | null
   }
   const lineupOfIds = ({ order, named, jersey }: Held): Lineup => {
     const person = (id: number): Lineup['batters'][number] => ({
@@ -3498,7 +3501,8 @@ describe('another device’s lineups under a coach’s staged change', function 
       start: started && held != null ? lineupOfIds(held) : null,
       changes: held?.changes ?? [],
       current: held == null ? null : lineupOfIds(held),
-      ...(held?.arranged == null ? {} : { arranged: held.arranged })
+      ...(held?.arranged == null ? {} : { arranged: held.arranged }),
+      ...(held?.unshown === undefined ? {} : { unshown: held.unshown })
     })
     return {
       away: side('away', 'Owls', away),
@@ -3612,6 +3616,55 @@ describe('another device’s lineups under a coach’s staged change', function 
     await tell(frame('his', { away: theirs, home: { order: moved(HAWKS) } }))
     expect(warned()).equals(true)
     expect(await savedOn(held)).equals('theirs')
+  })
+
+  // A lineup held until the play ends, a runner who keeps the order, a batter
+  // chosen or the bench: the server says that one of them changed for a side.
+  for (const [what, before, after, warns] of [
+    ['his team alone', [null, null], [null, 'u'], true],
+    ['his team again', [null, 'u'], [null, 'v'], true],
+    ['the opponent alone', [null, null], ['u', null], false],
+    [
+      'his team, as told by a newer server',
+      [undefined, undefined],
+      [null, 'u'],
+      false
+    ]
+  ] as Array<
+    [
+      string,
+      Array<string | null | undefined>,
+      Array<string | null | undefined>,
+      boolean
+    ]
+  >)
+    it(`${warns ? 'warns' : 'says nothing'} when a change no lineup shows, to ${what}, comes with the opponent’s`, async function () {
+      const sides = (
+        order: number[],
+        [away, home]: Array<string | null | undefined>
+      ): Parameters<typeof frame>[1] => ({
+        away: { order, unshown: away },
+        home: { order: HAWKS, unshown: home }
+      })
+      const { held, tell } = await open(frame('first', sides(OWLS, before)))
+      await stageLast()
+      await tell(frame('theirs', sides(moved(OWLS), after)))
+      expect(warned()).equals(warns)
+      expect(await savedOn(held)).equals(warns ? 'first' : 'theirs')
+    })
+
+  it('leaves players out of a side without copying the plays', function () {
+    const game = createDevelopmentSession(
+      gameFixture,
+      roster('away'),
+      roster('home')
+    )
+    const before = copyState(game)
+    const [first, ...rest] = game.liveData.boxscore.teams.home.battingOrder
+    const kept = withOnly(game, 'home', id => id !== first)
+    expect(kept.liveData.plays).equals(game.liveData.plays)
+    expect(kept.liveData.boxscore.teams.home.battingOrder).deep.equals(rest)
+    expect(game).deep.equals(before)
   })
 
   const swapped = frame('swapped', { away: { order: moved(OWLS) } })
@@ -4029,13 +4082,26 @@ describe('whose team others’ first saves changed', function () {
               .map(side => [side, DEFAULTS[side]])
           )
         const read = async (games: Games): Promise<GameLineupsResponse> => {
-          const { sides } = readLineups(await memoryStore(games).load('g1'), {
-            gamePk: 'g1',
-            teams
-          })
+          const { sides, unshown } = readLineups(
+            await memoryStore(games).load('g1'),
+            {
+              gamePk: 'g1',
+              teams
+            }
+          )
           return {
-            away: { ...sides.away, teamId: 'away', teamName: 'Owls' },
-            home: { ...sides.home, teamId: 'home', teamName: 'Hawks' },
+            away: {
+              ...sides.away,
+              unshown: unshown?.away,
+              teamId: 'away',
+              teamName: 'Owls'
+            },
+            home: {
+              ...sides.home,
+              unshown: unshown?.home,
+              teamId: 'home',
+              teamName: 'Hawks'
+            },
             digest: JSON.stringify([sides.away.current, sides.home.current])
           }
         }
