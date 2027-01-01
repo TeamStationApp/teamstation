@@ -47,6 +47,7 @@ import {
   tapText
 } from '../../test/venueDom'
 import { fakeWindowSize } from '../../test/windowSize'
+import { Expanding } from '../components/Expanding'
 import {
   PickerDialog,
   type PickerDialogProps
@@ -2518,6 +2519,20 @@ describe('a schedule preview', () => {
         await act(async () => {
           more.click()
         })
+        // The last row added grows in with the first: none stands at once.
+        const rows = [...scene.querySelectorAll<HTMLElement>('*')].filter(
+          node =>
+            node.childElementCount === 0 && /^Club [59]/.test(node.textContent!)
+        )
+        expect(rows).length(20)
+        for (const row of rows)
+          expect(
+            propsAbove<React.ComponentProps<typeof Expanding>>(
+              row,
+              Expanding
+            )[0].appear,
+            row.textContent!
+          ).equals(true)
         // With the last of them it goes in its `Reveal`, not in one frame.
         expect(more.isConnected).equals(true)
         expect(propsAbove<RevealProps>(more, Reveal)[0].shown).equals(false)

@@ -58,6 +58,7 @@ import { WEEKDAYS } from '../../common/weeklyHours'
 import {
   Button,
   CardBand,
+  CardDivider,
   HandoffView,
   ListCard,
   ListRow,
@@ -843,6 +844,7 @@ function ShortfallScene({
 }): React.ReactElement {
   const theme = useTheme()
   const [count, setCount] = useState(SHORTFALLS_MORE)
+  const shown = lines.slice(0, count)
   return (
     <PickerScene
       visible={visible}
@@ -850,23 +852,35 @@ function ShortfallScene({
       testID="preview-shortfalls"
       onClose={onClose}
     >
+      {/* The card grows a few rows at a time and draws the rest at once, which
+          would stand at its foot for a frame: each `Show more` is one row. */}
       <MotionListCard>
-        {lines.slice(0, count).map(({ key, text, why }) => (
-          <ListRow
-            key={key}
-            title={text}
-            titleNumberOfLines={0}
-            subtitle={why}
-            subtitleNumberOfLines={0}
-          />
-        ))}
+        {Array.from({ length: Math.ceil(shown.length / SHORTFALLS_MORE) }).map(
+          (_, page) => (
+            <View key={page}>
+              {shown
+                .slice(page * SHORTFALLS_MORE, (page + 1) * SHORTFALLS_MORE)
+                .map(({ key, text, why }, index) => (
+                  <React.Fragment key={key}>
+                    {index > 0 && <CardDivider />}
+                    <ListRow
+                      title={text}
+                      titleNumberOfLines={0}
+                      subtitle={why}
+                      subtitleNumberOfLines={0}
+                    />
+                  </React.Fragment>
+                ))}
+            </View>
+          )
+        )}
       </MotionListCard>
       <Reveal shown={count < lines.length} gapBefore={theme.rem(0.75)}>
         <Button
           kind="text"
           label="Show more"
           onPress={() => {
-            setCount(shown => shown + SHORTFALLS_MORE)
+            setCount(before => before + SHORTFALLS_MORE)
           }}
         />
       </Reveal>
