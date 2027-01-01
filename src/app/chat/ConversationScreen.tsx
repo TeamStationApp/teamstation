@@ -26,7 +26,7 @@ import { Card } from '../components/Card'
 import { GlassView } from '../components/GlassView'
 import { useHeaderHandoff } from '../components/headerSlot'
 import { Reveal } from '../components/Reveal'
-import type { SuccessNotice } from '../components/SuccessToast'
+import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { useBreakpoint } from '../components/useBreakpoint'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { edgeMarginRem } from '../layout/margins'
@@ -3974,6 +3974,8 @@ export function ConversationScreen(
     []
   )
 
+  /** What a photo action has done, told over the composer. */
+  const [done, setDone] = useState<SuccessNotice>()
   /** The words of a photo action's failure, while they are in the notice. */
   const photoFailure = useRef<string>(undefined)
   const photoWork = usePhotoActions({
@@ -3991,7 +3993,8 @@ export function ConversationScreen(
         ended.conversationId === conversationId
       const over = here && viewingNow.current != null
       if (over) setViewerNotice({ id: Date.now(), tone, message: words })
-      else if (tone == null || !here) props.onNotice?.(words, tone)
+      else if (!here) props.onNotice?.(words, tone)
+      else if (tone == null) setDone({ id: Date.now(), message: words })
       // A failure is told by the viewer or here; a refusal's button waits here
       // for the way back.
       if (!here || tone == null || (over && ended.result !== 'refused')) return
@@ -6098,6 +6101,20 @@ export function ConversationScreen(
             </View>
           </Reveal>
         </LiftedView>
+        {/* In the chat rather than over the window, so that it stands in the
+            middle of it, clear of the draft; it goes up with the composer. */}
+        <LiftedView
+          testID="chat-done"
+          lift={lift.raised}
+          pointerEvents="none"
+          style={styles.done}
+        >
+          <SuccessToast
+            carried
+            notice={done}
+            clear={lift.bandBottom + composerSize.height - insets.bottom}
+          />
+        </LiftedView>
       </ChatViewport>
       {mentionChoosing?.text === text &&
         view.composer === 'enabled' &&
@@ -6364,6 +6381,14 @@ const getStyles = cacheStyles((theme: Theme) => ({
   over: { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 },
   bannerWords: { flex: 1 },
   words: { flex: undefined },
+  done: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    zIndex: 5
+  },
   // The full pane owns its measured content clearances.
   column: {
     flex: 1,

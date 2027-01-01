@@ -323,6 +323,11 @@ describe('the message menu’s work with photos', () => {
   }
   const noticeShown = (): string =>
     find('chat-history-notice')?.textContent ?? ''
+  /** The chat's own toasts: those on show, not one sinking away. */
+  const told = (): string[] =>
+    [...get('chat-done').querySelectorAll<HTMLElement>('[role="alert"]')].map(
+      node => node.textContent ?? ''
+    )
 
   for (const [label, action] of [
     [lstrings.chat_save_photos, 'savePhotos'],
@@ -362,7 +367,8 @@ describe('the message menu’s work with photos', () => {
       ])
       const words =
         action === 'savePhotos' ? '2 photos saved' : '2 photos downloaded'
-      expect(notices).deep.equals([[words, undefined]])
+      expect(told()).deep.equals([words])
+      expect(notices, 'not the app’s too').deep.equals([])
       await watch(() => undefined, 400)
       expect(noticeShown()).equals('')
       // It has ended: the next press is a new one.
@@ -386,7 +392,7 @@ describe('the message menu’s work with photos', () => {
     await choose(lstrings.chat_save_photos)
     await watch(() => undefined, 300)
     expect(noticeShown()).not.contains(lstrings.chat_photo_save_failed)
-    expect(notices).deep.equals([['Photo saved', undefined]])
+    expect(told()).deep.equals(['Photo saved'])
   })
 
   it('uncovers the newest message by itself after a failure, not a refusal', async () => {
@@ -450,7 +456,42 @@ describe('the message menu’s work with photos', () => {
     })
     await watch(() => undefined, 400)
     expect(find('chat-photos-loading')).equals(undefined)
-    expect(notices).deep.equals([['Photo saved', undefined]])
+    expect(told()).deep.equals(['Photo saved'])
+  })
+
+  it('stands clear of the draft as its dock grows, easing up, and goes by itself', async () => {
+    await shown([file('one')])
+    const inset = 16
+    const foot = (): number => {
+      const node = get('notice-toast')
+      return (
+        parseFloat(getComputedStyle(node).bottom) -
+        Number(
+          /translateY\((-?[\d.]+)px\)/.exec(node.style.transform)?.[1] ?? 0
+        )
+      )
+    }
+    const dock = async (height: number): Promise<number> => {
+      await layOut(get('chat-composer-band'), height)
+      return parseFloat(get('chat-composer-band').style.bottom) + height
+    }
+    const low = await dock(60)
+    await menuOf('msg_4')
+    await choose(lstrings.chat_save_photos)
+    await watch(() => undefined, 300)
+    expect(told()).deep.equals(['Photo saved'])
+    expect(foot()).equals(low + inset)
+    // Two photos are put in the draft.
+    const high = await dock(220)
+    const way = await watch(foot, 350)
+    expect(
+      way.filter(at => at > low + inset + 1 && at < high + inset - 1).length,
+      'on its way'
+    ).greaterThan(2)
+    expect(way).deep.equals([...way].sort((a, b) => a - b))
+    expect(foot()).equals(high + inset)
+    await watch(() => undefined, 5000)
+    expect(find('notice-toast')).equals(undefined)
   })
 
   it('leaves a jump its own row and Cancel, and tells the newer failure', async () => {
@@ -552,6 +593,7 @@ describe('the message menu’s work with photos', () => {
       await step(50)
       expect(get('chat-media-viewer').textContent).contains(words)
       expect(notices, 'the app’s own toast lies under it').deep.equals([])
+      expect(told(), 'and so does the chat’s').deep.equals([])
       const refused = words === lstrings.chat_photos_refused
       expect(noticeShown().includes(words), words).equals(refused)
       await press(get('chat-viewer-back'))
@@ -625,6 +667,7 @@ describe('the message menu’s work with photos', () => {
       expect(button(lstrings.chat_copy_photo)).equals(undefined)
       // As with Copy text, nothing more is said.
       expect(notices).deep.equals([])
+      expect(told()).deep.equals([])
       expect(noticeShown()).equals('')
     })
 
@@ -731,7 +774,7 @@ describe('the message menu’s work with photos', () => {
         ['blob:casey-a.png', 'blob:casey-b.png', 'blob:casey-c.png']
       ])
       expect(f.log.filter(name => name.startsWith('bytes'))).deep.equals([])
-      expect(notices).deep.equals([['3 photos saved', undefined]])
+      expect(told()).deep.equals(['3 photos saved'])
     })
 
     for (const how of [
