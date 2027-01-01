@@ -10,20 +10,25 @@
 // runs it: a `.test.tsx` bundled by build-scoring-tests.mjs, which resolves
 // it as the web build does (react-native → react-native-web, the native
 // stubs and the list stand-in, with source maps), and a `.test.ts` through
-// sucrase. Each suite's V8 coverage is remapped to `src/app` by c8 with
-// `--exclude-after-remap` as soon as it ends, and merged into
-// coverage/appScreens/coverage-final.json; then changed-line-check.cjs holds
-// the lines changed since TS_COVERAGE_BASE to 90%, each file and the total.
-// A renamed file counts only its edited lines. Any failing suite fails the
+// sucrase. changed-line-suite-counts.cjs reads each suite's V8 counters as soon
+// as it ends, and they are merged into coverage/appScreens/line-counts.json;
+// then changed-line-check.cjs holds the lines changed since TS_COVERAGE_BASE to
+// 90%, each file and the total. A line no suite has a counter for counts as not
+// run. A renamed file counts only its edited lines. Any failing suite fails the
 // run.
+//
+//   --control       runs no test of any suite, only loads it. What is then left
+//                   is the code that runs on load; a figure near the real one
+//                   means the measurement is broken. It holds nothing to 90%.
+//   --under <path>  measures the files under it instead of `src/app`; repeated.
+//   --suite <path>  runs this suite alone, of either tier; repeated.
 //
 // TS_TEST_JOBS sets how many suites run at once (one less than the cores, by
 // default).
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import {
   mkdirSync,
-  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -32,9 +37,22 @@ import {
 import { createRequire } from 'node:module'
 import { availableParallelism } from 'node:os'
 import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 
-import { appFiles, specFiles, tierOptions } from './testTiers.mjs'
+import {
+  appFiles,
+  isIntegration,
+  specFiles,
+  tierOptions
+} from './testTiers.mjs'
+
+const { values: given } = parseArgs({
+  options: {
+    control: { type: 'boolean', default: false },
+    under: { type: 'string', multiple: true, default: ['src/app'] },
+    suite: { type: 'string', multiple: true, default: [] }
+  }
+})
 
 const base = process.env.TS_COVERAGE_BASE
 if (base == null || base === '')
@@ -54,16 +72,36 @@ for (const dir of [report, bundles]) {
 }
 
 const app = path => path.startsWith('src/app/')
-const suites = [
-  ...specFiles('unit').filter(app),
-  ...appFiles('unit').filter(app)
-].sort()
-const unit = tierOptions(['--tier', 'unit'])
+const suites =
+  given.suite.length > 0
+    ? given.suite
+    : [...specFiles('unit').filter(app), ...appFiles('unit').filter(app)].sort()
+const tiers = {
+  unit: tierOptions(['--tier', 'unit']),
+  integration: tierOptions(['--tier', 'integration'])
+}
 
 const require = createRequire(import.meta.url)
-const { createCoverageMap } = require('istanbul-lib-coverage')
 const { nativeExcludes } = require('./app-native-excludes.cjs')
-const map = createCoverageMap({})
+const { executableFile } = require('./changed-line-check.cjs')
+const { executableLines } = require('./changed-line-coverage.cjs')
+const { mergeCounts, provenCounts } = require('./changed-line-suite-counts.cjs')
+
+// Every executable line of each changed file: an added file is held to its
+// whole self.
+const required = Object.fromEntries(
+  execFileSync(
+    'git',
+    ['diff', '--name-only', '--diff-filter=d', base, '--', ...given.under],
+    { encoding: 'utf8' }
+  )
+    .split('\n')
+    .filter(path => path !== '' && executableFile(path, ['.ts', '.tsx']))
+    .map(path => [path, [...executableLines(path, readFileSync(path, 'utf8'))]])
+)
+const requiredPath = resolve(report, 'required.json')
+writeFileSync(requiredPath, JSON.stringify(required))
+const counts = {}
 
 /** Runs a command to its end: its exit code and what it printed. */
 async function run(command, args, env = process.env) {
@@ -81,28 +119,11 @@ async function run(command, args, env = process.env) {
   }
 }
 
-/**
- * Node caches multi-source bundle maps as file URLs. c8's exclusion callback
- * compares filesystem paths before resolving each source, otherwise marking
- * every bundled function covered. Normalize map identifiers, never counters.
- */
-function normalizeSourceMaps(dir) {
-  for (const file of readdirSync(dir)) {
-    const path = resolve(dir, file)
-    const data = JSON.parse(readFileSync(path, 'utf8'))
-    for (const cached of Object.values(data['source-map-cache'] ?? {}))
-      if (cached.data?.sources != null)
-        cached.data.sources = cached.data.sources.map(source =>
-          source.startsWith('file://') ? fileURLToPath(source) : source
-        )
-    writeFileSync(path, JSON.stringify(data))
-  }
-}
-
-/** One suite: bundled when it is a `.test.tsx`, run, remapped and merged. */
+/** One suite: bundled when it is a `.test.tsx`, run, counted and merged. */
 async function measure(path, index) {
   const temp = resolve(report, 'tmp', String(index))
-  const out = resolve(report, 'suites', String(index))
+  const out = resolve(report, 'tmp', `${index}-counts.json`)
+  const tier = tiers[isIntegration(path) ? 'integration' : 'unit']
   mkdirSync(temp, { recursive: true })
   let spec = path
   if (path.endsWith('.tsx')) {
@@ -128,35 +149,26 @@ async function measure(path, index) {
       'sucrase/register',
       '-r',
       './src/test/scoringDomSetup.cjs',
-      ...unit.require.flatMap(module => ['-r', module]),
+      ...tier.require.flatMap(module => ['-r', module]),
+      ...(given.control ? ['--grep', 'the control runs no test'] : []),
       spec
     ],
-    { ...unit.env, NODE_V8_COVERAGE: temp }
+    { ...tier.env, NODE_V8_COVERAGE: temp }
   )
-  normalizeSourceMaps(temp)
-  const remapped = await run('node_modules/.bin/c8', [
-    'report',
-    '--temp-directory',
+  const counted = await run(process.execPath, [
+    'scripts/changed-line-suite-counts.cjs',
     temp,
-    '--reporter=json',
-    '--reports-dir',
+    requiredPath,
     out,
-    '--exclude-after-remap',
-    '--include',
-    'src/app/**',
-    '--exclude',
-    '**/*.test.*',
-    '--exclude',
-    '**/*.e2e.*'
+    ...(spec === path ? [] : [spec])
   ])
-  if (remapped.code === 0)
-    map.merge(
-      JSON.parse(readFileSync(resolve(out, 'coverage-final.json'), 'utf8'))
-    )
-  for (const dir of [temp, out]) rmSync(dir, { recursive: true, force: true })
+  if (counted.code === 0)
+    mergeCounts(counts, JSON.parse(readFileSync(out, 'utf8')))
+  rmSync(temp, { recursive: true, force: true })
+  rmSync(out, { force: true })
   if (spec !== path)
     for (const file of [spec, `${spec}.map`]) rmSync(file, { force: true })
-  return tested.code !== 0 ? tested : remapped
+  return tested.code !== 0 ? tested : counted
 }
 
 const failed = []
@@ -183,21 +195,28 @@ await Promise.all(
     }
   })
 )
-for (const dir of [bundles, resolve(report, 'tmp'), resolve(report, 'suites')])
+for (const dir of [bundles, resolve(report, 'tmp')])
   rmSync(dir, { recursive: true, force: true })
 writeFileSync(
-  resolve(report, 'coverage-final.json'),
-  JSON.stringify(map.toJSON())
+  resolve(report, 'line-counts.json'),
+  JSON.stringify(provenCounts(required, counts))
 )
+
+// These count as not run. Many of them in one file mean its map is at fault.
+for (const [path, lines] of Object.entries(required)) {
+  const missing = lines.filter(line => counts[path]?.[line] == null)
+  if (counts[path] != null && missing.length > 0)
+    process.stdout.write(`no counter: ${path}: ${missing.join(',')}\n`)
+}
 
 const check = await run(process.execPath, [
   'scripts/changed-line-check.cjs',
   '--base',
   base,
-  '--coverage',
-  'coverage/appScreens/coverage-final.json',
+  '--counts',
+  'coverage/appScreens/line-counts.json',
   '--min',
-  '90',
+  given.control ? '0' : '90',
   '--ext',
   '.ts',
   '--ext',
@@ -224,7 +243,7 @@ const check = await run(process.execPath, [
     'src/app/chat/chatVideoProps.ts',
     'src/app/chat/screenEngine.ts'
   ].flatMap(path => ['--exclude', path]),
-  'src/app'
+  ...given.under
 ])
 process.stdout.write(check.output)
 const minutes = ((Date.now() - started) / 60000).toFixed(1)
