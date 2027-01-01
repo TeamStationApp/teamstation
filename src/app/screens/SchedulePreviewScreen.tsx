@@ -849,8 +849,9 @@ function ShortfallScene({
   const pages = Math.ceil(shown.length / SHORTFALLS_MORE)
   // On the phones `Show more` goes only once the rows it brings have a height
   // to grow to: gone before, it would leave the list shorter for a moment, and
-  // a list at its end is pulled down by as much.
-  const [laidOut, setLaidOut] = useState(0)
+  // a list at its end is pulled down by as much. The first page waits for
+  // nothing: the scene comes with it.
+  const [laidOut, setLaidOut] = useState(1)
   const ready = Platform.OS === 'web' || laidOut >= pages
   return (
     <PickerScene

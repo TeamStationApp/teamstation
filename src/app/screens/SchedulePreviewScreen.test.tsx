@@ -2514,8 +2514,8 @@ describe('a schedule preview', () => {
     })
 
     /** A preview whose every one of a hundred teams is short of practices. */
-    const showHundredShort = async (): Promise<void> => {
-      const clubs = Array.from({ length: 100 }, (_, index) => ({
+    const showShort = async (teams: number): Promise<void> => {
+      const clubs = Array.from({ length: teams }, (_, index) => ({
         id: `tem_${index}`,
         name: `Club ${String(index).padStart(2, '0')}`
       }))
@@ -2541,7 +2541,7 @@ describe('a schedule preview', () => {
     }
 
     it('has five lines of what a build stopped at its limit left out, and all of them in a scene to read', async () => {
-      await showHundredShort()
+      await showShort(100)
       const lines = (): string[] =>
         standing('[data-testid="preview-shortfall"]').map(
           node => node.textContent!
@@ -2613,8 +2613,29 @@ describe('a schedule preview', () => {
       expect(propsOf<PickerSceneProps>(PickerScene)[0].visible).equals(true)
     })
 
+    it('on a phone, never draws Show more in a scene whose one page holds every line', async () => {
+      const putBack = onPhone()
+      try {
+        for (const teams of [6, 12, 50]) {
+          await showShort(teams)
+          // Nothing is laid out here, as in the scene's first frame on a phone.
+          await tapText(`Show all ${teams} shortfalls`)
+          const scene = document.querySelector<HTMLElement>(
+            '[data-testid="preview-shortfalls"]'
+          )!
+          expect(
+            scene.textContent!.split('practices short in').length - 1
+          ).equals(teams)
+          expect(scene.textContent, `${teams} lines`).not.includes('Show more')
+          await unmount()
+        }
+      } finally {
+        putBack()
+      }
+    })
+
     it('on a phone, keeps Show more until the rows it brings have a height to grow to', async () => {
-      await showHundredShort()
+      await showShort(100)
       const putBack = onPhone()
       try {
         await tapText('Show all 100 shortfalls')
