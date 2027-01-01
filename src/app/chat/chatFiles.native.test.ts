@@ -226,10 +226,7 @@ describe('attachments on a phone', function () {
         { assets: [{ uri: 'file:///tmp/empty-capture.jpg' }] }
       ]) {
         camera = result
-        await assert.rejects(
-          twin.pickFiles('camera'),
-          /attachment could not be opened/
-        )
+        await assert.rejects(twin.pickFiles('camera'), /Could not open file/)
       }
     } finally {
       os = previous

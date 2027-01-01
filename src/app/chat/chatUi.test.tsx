@@ -1529,7 +1529,7 @@ describe('a conversation', function () {
           image.getAttribute('src')?.startsWith('blob:photo.jpg') === true
       )
     )
-    expect(text()).contains('That attachment could not be opened.')
+    expect(text()).contains('Could not open file.')
     expect(text()).contains('clip.mp4')
     await press('Open clip.mp4')
     await until('the video', () => document.querySelector('video') != null)
@@ -1549,7 +1549,7 @@ describe('a conversation', function () {
     await press('Save broken.pdf')
     await until(
       'the failure',
-      () => text().split('That attachment could not be opened.').length === 3
+      () => text().split('Could not open file.').length === 3
     )
     expect(engine.calls).includes('openAttachment clip.mp4')
     await act(async () => {

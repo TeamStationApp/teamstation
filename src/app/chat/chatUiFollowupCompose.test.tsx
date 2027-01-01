@@ -2383,9 +2383,7 @@ describe('chat conversation shared file preparation and sending', function () {
         })
       ])
     )
-    expect(document.body.textContent).contains(
-      'That attachment could not be opened.'
-    )
+    expect(document.body.textContent).contains('Could not open file.')
     expect(
       document.querySelector('[data-testid="chat-attachment-chip"]')
     ).equals(null)
@@ -2399,9 +2397,7 @@ describe('chat conversation shared file preparation and sending', function () {
     })
     await press('Attach')
     await press('File')
-    expect(document.body.textContent).contains(
-      'That attachment could not be opened.'
-    )
+    expect(document.body.textContent).contains('Could not open file.')
     expect(engine.calls).deep.equals([])
   })
 
@@ -2418,9 +2414,7 @@ describe('chat conversation shared file preparation and sending', function () {
     expect(
       document.querySelector('[data-testid="chat-attachment-chip"]')
     ).equals(null)
-    expect(document.body.textContent).not.contains(
-      'That attachment could not be opened.'
-    )
+    expect(document.body.textContent).not.contains('Could not open file.')
     for (const composer of ['closed', 'readOnly', 'locked'] as const) {
       await act(async () => {
         engine.update('cnv_aurora', { composer })
@@ -2896,9 +2890,7 @@ describe('review3 started picker stale lifetime', function () {
       expect(input().value).equals('Next screen caption')
       expect(button('Attach').getAttribute('aria-disabled')).not.equals('true')
       expect(button('Send').getAttribute('aria-disabled')).not.equals('true')
-      expect(document.body.textContent).not.contains(
-        'That attachment could not be opened.'
-      )
+      expect(document.body.textContent).not.contains('Could not open file.')
     } finally {
       process.removeListener('unhandledRejection', capture)
     }
