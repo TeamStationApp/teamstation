@@ -3724,7 +3724,8 @@ function ScoringPanel(props: {
     fieldersReturn,
     runnerAction,
     runnerChain,
-    presentation
+    presentation,
+    reel
   } = state
   const previousPlayers = useRef<FieldPlayer[]>([])
   const players = useMemo(() => {
@@ -3737,7 +3738,8 @@ function ScoringPanel(props: {
         fieldersReturn,
         runnerAction,
         runnerChain,
-        presentation
+        presentation,
+        reel
       },
       previousPlayers.current
     )
@@ -3774,7 +3776,8 @@ function ScoringPanel(props: {
     fieldersReturn,
     runnerAction,
     runnerChain,
-    presentation
+    presentation,
+    reel
   ])
   useEffect(() => {
     setAngle(startingAngle(state))

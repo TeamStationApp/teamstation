@@ -574,11 +574,27 @@ function ReplayView(props: {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const names = useMemo(() => publicNamesOf(session), [roster])
   const previousPlayers = useRef<FieldPlayer[]>([])
-  const { phase, pendingPlay, motions, runnerAction, presentation } =
-    state.scoring
+  const {
+    phase,
+    pendingPlay,
+    motions,
+    fieldersReturn,
+    runnerAction,
+    presentation,
+    reel
+  } = state.scoring
   const players = useMemo(() => {
     const next = scoringFieldPlayers(
-      { session, phase, pendingPlay, motions, runnerAction, presentation },
+      {
+        session,
+        phase,
+        pendingPlay,
+        motions,
+        fieldersReturn,
+        runnerAction,
+        presentation,
+        reel
+      },
       previousPlayers.current
     ).map(player => {
       const person = session.gameData.players[player.playerId ?? 0]
@@ -593,7 +609,17 @@ function ReplayView(props: {
     })
     previousPlayers.current = next
     return next
-  }, [session, phase, pendingPlay, motions, runnerAction, presentation, names])
+  }, [
+    session,
+    phase,
+    pendingPlay,
+    motions,
+    fieldersReturn,
+    runnerAction,
+    presentation,
+    reel,
+    names
+  ])
   const celebration = state.scoring.celebration
   const line = session.liveData.linescore
   const shortName = (id: number | undefined, full: string): string =>

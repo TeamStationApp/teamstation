@@ -6,8 +6,10 @@ import { recordOf } from '../../common/scoring/gumbo'
 import { scoreboardOfGame } from '../../common/scoring/scoreboardOf'
 import { applyAction } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
+import { apart, DrawnField } from '../../test/drawnField'
 import { completeMotions, singleCorrection } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { BASES } from '../field/fieldModel'
 import { gameFixture } from './isUnscoredGame.test'
 import {
   chainAhead,
@@ -1339,4 +1341,57 @@ describe('runner chain', function () {
       expect(outs(done)).equals(1)
       expect(bases(done)).deep.equals([null, null, 3])
     })
+
+  it('runs each baseman home at his own runner’s answer, before the outs are recorded together (U11)', function () {
+    const field = new DrawnField({
+      ...onBases([1, 2, 3]),
+      presentationEnabled: true
+    })
+    const {
+      C,
+      '2B': second,
+      '3B': third
+    } = field.state.session.liveData.linescore.defense
+    const catcher = { id: C!.id, point: field.places.get(C!.id)! }
+    const scored = field.state.log.length
+    const leaves = (id: number, base: number): void => {
+      expect(field.state.log).length(scored)
+      expect(outs(field.state)).equals(0)
+      expect(apart(field.fielder(id).position, BASES[base])).lessThan(0.05)
+      expect(field.runsHome(id)).equals(true)
+    }
+    const answerOut = (to: number, receiver: number): void => {
+      field.send({ type: 'RUNNER_REASON', reason: 'Caught Stealing' })
+      field.send({ type: 'THROWER', ...catcher })
+      field.send({ type: 'DEFENDER', id: receiver, point: BASES[to] })
+      field.picture()
+      field.send({ type: 'DEFENDER' }).picture()
+    }
+    field.send({ type: 'RUNNER_DROP', id: 2, to: 2, decision: 'out' })
+    answerOut(2, second!.id)
+    leaves(second!.id, 2)
+    field.walk()
+    field.send({ type: 'CHAIN_DECIDE', id: 3, decision: 'out' })
+    expect(field.jumped).deep.equals([])
+    answerOut(3, third!.id)
+    leaves(third!.id, 3)
+    field.walk()
+    field.send({ type: 'CHAIN_DECIDE', id: 4, decision: 'back' })
+    expect(field.jumped).deep.equals([])
+    field.play(() => {
+      expect(field.jumped).not.include.members([second!.id, third!.id])
+    })
+    expect(outs(field.state)).equals(2)
+    expect(field.arrive().away()).deep.equals([])
+  })
+
+  it('starts no run for an out answered in the chain of an open play (U11)', function () {
+    let state = initialScoringState(scoringSession(gameFixture))
+    state.session.liveData.linescore.offense.first = playerRef(state.session, 3)
+    state = singleCorrection(state)
+    const batter = bases(state)[0]!
+    state = walkingOff(drop(state, batter, 2, 'out'), 2)
+    expect(state.phase).equals('chainDecision')
+    expect(state.fieldersReturn).equals(undefined)
+  })
 })

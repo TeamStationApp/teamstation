@@ -875,6 +875,15 @@ export class ReelBuilder {
         sequence.stage = 'tag'
         sequence.durationMs = tagMs(from, target, runnerPoint, 900)
       }
+      if (!safe && state.session.pending == null) {
+        const shown = this.beats.findLast(
+          beat => beat.presentation != null
+        )?.presentation
+        sequence.betweenPlays =
+          shown?.kind === 'throw' && shown.betweenPlays != null
+            ? 'later'
+            : 'first'
+      }
       this.open('throw', sequence)
       // A fielder's choice's out follows its hit at once: its runner, out on
       // the books, is drawn by this picture, not left unseen while the hit's

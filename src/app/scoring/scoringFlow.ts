@@ -578,6 +578,7 @@ export function completeDefense(
 /** The runner the scorer called out is out, by the fielders who handled it. */
 export function finishOut(state: ScoringState, defender: FielderRef): void {
   const action = state.runnerAction!
+  const between = state.pendingPlay == null && state.session.pending == null
   const route = action.defensiveRoute
   const fielders =
     route != null
@@ -612,6 +613,8 @@ export function finishOut(state: ScoringState, defender: FielderRef): void {
       'answer'
     )
   else act(state, movement)
+  // Made between pitches, it leaves the fielders nothing to stay out for.
+  if (between) state.fieldersReturn = true
   state.runnerAction = null
   state.phase = 'runnerMovement'
   settleRunners(state)

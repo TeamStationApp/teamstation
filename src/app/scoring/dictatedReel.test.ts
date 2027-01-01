@@ -9,10 +9,12 @@ import type {
 } from '../../common/scoring/actions'
 import { applyAction } from '../../common/scoring/session'
 import { SELF_PITCH, SELF_PITCH_ID } from '../../common/scoring/state'
+import { apart, DrawnField } from '../../test/drawnField'
 import { scoringSession } from '../../test/scoringSession'
 import { softballGame } from '../../test/softballRules'
 import { BASES } from '../field/fieldModel'
 import { sampleThrow } from '../field/playAnimationModel'
+import { completeSentence } from './dictatedCompletion'
 import { hitGeometry, outcomeOf } from './dictatedReel'
 import { fieldPlayersFor } from './fieldAdapter'
 import { gameFixture } from './isUnscoredGame.test'
@@ -1637,5 +1639,261 @@ describe('a force and an overthrow at first, on the field', function () {
       state = finishMotion(state, motion.playerId)
     }
     expect(kinds).not.includes('wild')
+  })
+})
+
+describe('outs between pitches in a sentence, drawn picture by picture (U8)', function () {
+  const stealing = (
+    runner: number,
+    to: '1B' | '2B' | '3B' | 'home',
+    fielders: number[],
+    kind: 'caught_stealing' | 'pickoff' = 'caught_stealing'
+  ): ScoringAction => ({ type: 'baseRunning', kind, runner, to, fielders })
+  const third = stealing(6, '3B', [F.C, F.B3])
+  const double: ScoringAction[] = [
+    {
+      type: 'ballInPlay',
+      contact: 'swing',
+      trajectory: 'line_drive',
+      fielder: F.LF,
+      location: { x: -52, z: -94 }
+    },
+    { type: 'result', eventType: 'double' }
+  ]
+  function on(
+    bases: Parameters<typeof game>[0],
+    outs = 0
+  ): { field: DrawnField; say: (...actions: ScoringAction[]) => DrawnField } {
+    const state = game(bases)
+    state.session.liveData.linescore.outs = outs
+    const field = new DrawnField(state)
+    return {
+      field,
+      say: (...actions) => {
+        field.send({ type: 'DICTATED', transcript: 'said', actions })
+        expect(field.state.dictation?.problem).equals(undefined)
+        return field
+      }
+    }
+  }
+  /** Plays on up to the throw numbered `count`, counted from the state now. */
+  function toThrow(field: DrawnField, count: number): DrawnField {
+    for (let seen = 0; ;) {
+      if (field.state.presentation?.kind === 'throw' && ++seen === count)
+        return field
+      if (!field.next()) throw new Error('no such throw')
+      field.walk()
+    }
+  }
+  const stands = (
+    field: DrawnField,
+    id: number,
+    point: { x: number; z: number }
+  ): void => {
+    expect(apart(field.fielder(id).position, point)).lessThan(0.05)
+  }
+  const still = (field: DrawnField, id: number): void => {
+    const { position, target } = field.fielder(id)
+    expect(apart(position, target)).lessThan(0.05)
+  }
+  const outsOf = (field: DrawnField): number =>
+    field.state.session.liveData.linescore.outs
+
+  it('holds the first receiver on his base until the last throw was shown', function () {
+    const picked = stealing(5, '1B', [F.P, F.B1], 'pickoff')
+    const sentences: Array<
+      [string, (state: ScoringState) => Parameters<DrawnField['send']>[0]]
+    > = [
+      [
+        'dictated',
+        state => {
+          const done = completeSentence(state.session, [third, picked])
+          if (!('actions' in done)) throw new Error('asked a question')
+          return { type: 'DICTATED', transcript: 'said', actions: done.actions }
+        }
+      ],
+      [
+        'replayed',
+        () => ({
+          type: 'REPLAYED',
+          actions: [
+            {
+              type: 'runnerMovement',
+              runner: 6,
+              to: '3B',
+              out: true,
+              reason: 'Caught Stealing',
+              fielders: [F.C, F.B3],
+              locations: [{ x: 0, z: 2 }, BASES[3]]
+            },
+            {
+              type: 'runnerMovement',
+              runner: 5,
+              to: '1B',
+              out: true,
+              reason: 'Picked Off',
+              fielders: [F.P, F.B1],
+              locations: [{ x: 0, z: -18 }, BASES[1]]
+            }
+          ]
+        })
+      ]
+    ]
+    for (const [name, event] of sentences) {
+      const { field } = on({ first: 5, second: 6 })
+      field.send(event(field.state))
+      toThrow(field, 1).picture()
+      // His throw is over, and the next one waits for the runner to walk off.
+      expect(field.state.presentation, name).equals(null)
+      expect(field.state.fieldersReturn, name).equals(undefined)
+      stands(field, F.B3, BASES[3])
+      still(field, F.B3)
+      toThrow(field, 1)
+      stands(field, F.B3, BASES[3])
+      field.picture()
+      for (const id of [F.B3, F.B1])
+        expect(field.runsHome(id), `${name} ${id}`).equals(true)
+      expect(field.jumped, name).not.includes(F.B3)
+      expect(field.play().arrive().away(), name).deep.equals([])
+      expect(outsOf(field), name).equals(2)
+    }
+  })
+
+  it('leaves a fielder home whom an earlier sentence’s out had moved', function () {
+    const { field, say } = on({ first: 5, second: 6, third: 7 })
+    field.tapOut(5, 1, 'Picked Off', [
+      { id: F.P, point: field.places.get(F.P)! },
+      { id: F.B1, point: BASES[1] }
+    ])
+    field.play().arrive()
+    say({ type: 'baseRunning', kind: 'steal', runner: 7, to: 'home' }, third)
+    field.play(() => {
+      expect(field.away()).not.includes(F.B1)
+    })
+    expect(outsOf(field)).equals(2)
+    expect(field.arrive().away()).deep.equals([])
+  })
+
+  it('sends him home through whatever the sentence goes on with', function () {
+    const ball: ScoringAction = { type: 'pitch', call: 'B' }
+    const second = stealing(5, '2B', [F.C, F.B2])
+    for (const [name, balls, rest] of [
+      ['a ball', 0, [ball]],
+      ['ball four', 3, [ball]],
+      ['a single', 0, single]
+    ] as const) {
+      const { field, say } = on({ first: 5 })
+      for (let count = 0; count < balls; count++)
+        field.send({ type: 'PITCH', kind: 'ball' }).play()
+      say(second, ...rest)
+      toThrow(field, 1).picture()
+      expect(field.runsHome(F.B2), name).equals(true)
+      field.play(() => {
+        expect(field.jumped, name).not.includes(F.B2)
+      })
+      expect(field.arrive().away(), name).deep.equals([])
+    }
+  })
+
+  it('has a hit’s fielder home before the throw of an out said after it', function () {
+    const { field, say } = on({})
+    say(...double, stealing(1, '3B', [F.C, F.B3]))
+    field.picture()
+    // The hit is over: the left fielder, far out, is at his place at once.
+    expect(field.state.presentation).equals(null)
+    expect(field.jumped).includes(F.LF)
+    expect(field.away()).deep.equals([])
+    still(field, F.LF)
+    toThrow(field, 1).picture()
+    expect(field.runsHome(F.B3)).equals(true)
+    expect(field.play().arrive().away()).deep.equals([])
+  })
+
+  const groundOut: ScoringAction[] = [
+    grounder,
+    { type: 'result', eventType: 'field_out', outBy: 'throw' },
+    {
+      type: 'runnerMovement',
+      runner: 1,
+      to: '1B',
+      out: true,
+      fielders: [F.SS, F.B1]
+    }
+  ]
+  it('has a ground out’s first baseman home between its throw and the next out’s, then runs both home', function () {
+    const { field, say } = on({ second: 6 })
+    say(...groundOut, third)
+    toThrow(field, 1).picture()
+    expect(field.state.presentation).equals(null)
+    stands(field, F.B1, field.places.get(F.B1)!)
+    still(field, F.B1)
+    toThrow(field, 1)
+    stands(field, F.B1, BASES[1])
+    field.picture()
+    for (const id of [F.B1, F.B3]) expect(field.runsHome(id)).equals(true)
+    expect(field.play().arrive().away()).deep.equals([])
+  })
+
+  it('holds only the outs’ own receivers when two follow a double', function () {
+    const { field, say } = on({ first: 5 })
+    say(
+      ...double,
+      stealing(5, 'home', [F.C, F.P]),
+      stealing(1, '3B', [F.C, F.B3])
+    )
+    field.picture()
+    still(field, F.LF)
+    expect(field.away()).not.includes(F.LF)
+    toThrow(field, 1).picture()
+    stands(field, F.P, BASES[0])
+    still(field, F.P)
+    expect(field.away()).not.includes(F.LF)
+    toThrow(field, 1).picture()
+    expect(field.runsHome(F.P)).equals(true)
+    expect(field.runsHome(F.B3)).equals(true)
+    expect(field.play().arrive().away()).deep.equals([])
+  })
+
+  it('puts everyone at his place at once on Undo during and between the throws', function () {
+    const two = [third, stealing(5, '2B', [F.C, F.B2])]
+    for (const [name, bases, said, throws, over] of [
+      ['in the second throw', { first: 5, second: 6 }, two, 2, false],
+      ['between them', { first: 5, second: 6 }, two, 1, true],
+      ['after a ground out', { second: 6 }, [...groundOut, third], 2, false]
+    ] as const) {
+      const { field, say } = on(bases)
+      say(...said)
+      toThrow(field, throws)
+      if (over) field.picture()
+      expect(field.away(), name).not.deep.equals([])
+      field.send({ type: 'UNDO' })
+      expect(field.state.fieldersReturn, name).equals(undefined)
+      expect(field.away(), name).deep.equals([])
+      for (const player of field.defenders) still(field, player.playerId!)
+    }
+  })
+
+  it('never runs the other team in from the bags after a third out', function () {
+    const dictated = on({ first: 5 }, 2)
+    dictated.say(stealing(5, '2B', [F.C, F.B2]))
+    const tapped = on({ first: 5 }, 2)
+    tapped.field.tapOut(5, 2, 'Caught Stealing', [
+      { id: F.C, point: tapped.field.places.get(F.C)! },
+      { id: F.B2, point: BASES[2] }
+    ])
+    if (dictated.field.state.presentation != null) dictated.field.picture()
+    for (const { field } of [dictated, tapped]) {
+      expect(field.state.session.liveData.linescore.isTopInning).equals(false)
+      const own = new DrawnField(field.state).places
+      field.play(() => {
+        for (const player of field.defenders) {
+          expect(player.uniformSide).equals('away')
+          expect(apart(player.position, own.get(player.playerId!)!)).lessThan(
+            0.05
+          )
+          still(field, player.playerId!)
+        }
+      })
+    }
   })
 })
