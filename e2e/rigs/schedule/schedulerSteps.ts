@@ -651,9 +651,11 @@ export async function pageApi(
   path: string,
   body?: unknown
 ): Promise<PageAnswer> {
-  const result = await m.evalBrowserScript({
-    script: apiScript(method, path, body)
-  })
+  const result = await m
+    .evalBrowserScript({ script: apiScript(method, path, body) })
+    .catch((error: unknown) => {
+      throw new Error(`${method} ${path}: ${String(error)}`, { cause: error })
+    })
   return readAnswer(result.data)
 }
 
