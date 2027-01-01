@@ -59,7 +59,7 @@ import {
   removeRunLeague,
   schedulerRun
 } from '../scheduling/schedulerRun'
-import { CalendarRows } from './previewRows'
+import { type Brief, CalendarRows } from './previewRows'
 import {
   boxTimeLabel,
   fairnessLine,
@@ -2856,7 +2856,10 @@ describe('the rows of a calendar near the screen', () => {
     mark: 'as built',
     rows: Array.from({ length: 30 }, () => [])
   }))
-  function calendar(brief = false): {
+  function calendar(
+    brief?: Brief,
+    before?: CalendarRows
+  ): {
     rows: CalendarRows
     scrollTo: (to: number) => void
     parts: () => string[]
@@ -2869,7 +2872,8 @@ describe('the rows of a calendar near the screen', () => {
         weekGap: 0,
         place: { past: () => at, watch: () => () => undefined }
       },
-      brief
+      brief,
+      before
     )
     rows.show(WEEKS, 1000)
     return {
@@ -2946,7 +2950,7 @@ describe('the rows of a calendar near the screen', () => {
   })
 
   it('starts with one screen of rows as a phone turns to it, and fills in after', () => {
-    const { rows, scrollTo, parts } = calendar(true)
+    const { rows, scrollTo, parts } = calendar('top')
     expect(parts()).deep.equals(['0: 0-9'])
     scrollTo(5000)
     expect(parts()).deep.equals(['0: 0-9'])
@@ -2954,7 +2958,7 @@ describe('the rows of a calendar near the screen', () => {
     rows.fill()
     expect(parts()).deep.equals(['0: 0-29'])
     // One shorter than the screen is all there.
-    const short = calendar(true)
+    const short = calendar('top')
     short.rows.show([{ ...WEEKS[0], rows: [[], []] }], 1000)
     expect(short.rows.partOf('week 0', 'as built')).deep.equals({
       from: 0,
@@ -2962,5 +2966,78 @@ describe('the rows of a calendar near the screen', () => {
       above: 0,
       below: 0
     })
+  })
+
+  it('takes the place of another on a page scrolled down with the rows in sight, and fills in after', () => {
+    const was = calendar()
+    was.scrollTo(15_500)
+    // Its own place is not known until it is laid out.
+    const { rows, scrollTo, parts } = calendar('sight', was.rows)
+    // The sixth week begins at the screen's top: half a screen is ready over
+    // it, and under it.
+    expect(parts()).deep.equals(['4: 25-30', '5: 0-14'])
+    for (const { monday } of WEEKS) {
+      const { from, to, above, below } = rows.partOf(monday, 'as built')!
+      const blanks = [above, below].filter(height => height > 0)
+      expect(
+        (to - from) * 100 + blanks.reduce((sum, height) => sum + height + 10, 0)
+      ).equals(3000)
+    }
+    let told = 0
+    rows.subscribe(() => {
+      told++
+    })
+    // Laid out where the other stood, it draws nothing again.
+    scrollTo(15_500)
+    expect(told).equals(0)
+    // Rows that come in sight meanwhile are drawn.
+    scrollTo(17_000)
+    expect(told).equals(1)
+    expect(parts()).deep.equals(['5: 9-29'])
+    scrollTo(15_500)
+    rows.fill()
+    expect(parts()).deep.equals(was.parts())
+  })
+
+  it('keeps the few rows too many it drew before it was laid out', () => {
+    const { rows, scrollTo, parts } = calendar('sight', calendar().rows)
+    expect(parts()).deep.equals(['0: 0-14'])
+    let told = 0
+    rows.subscribe(() => {
+      told++
+    })
+    // It begins 300 down the screen.
+    scrollTo(-300)
+    expect(told).equals(0)
+    expect(parts()).deep.equals(['0: 0-14'])
+  })
+
+  it('takes the place of another with the rows at its end, when the page is past it', () => {
+    const was = calendar()
+    was.scrollTo(29_000)
+    const { rows } = calendar('sight', was.rows)
+    rows.show(WEEKS.slice(0, 1), 1000)
+    // The last screen of 3100, and half a one over it.
+    expect(rows.partOf('week 0', 'as built')).deep.equals({
+      from: 15,
+      to: 30,
+      above: 1490,
+      below: 0
+    })
+  })
+
+  it('takes the rows of the one before to be as high, and keeps its own heights', async () => {
+    const was = calendar()
+    for (let row = 0; row < 10; row++)
+      was.rows.rowLaidOut('week 0', 'as built', row, 190)
+    await Promise.resolve()
+    const { rows } = calendar('sight', was.rows)
+    const { below } = was.rows.partOf('week 9', 'as built')!
+    expect(below).equals(30 * 200 - 10)
+    expect(rows.partOf('week 9', 'as built')!.below).equals(below)
+    rows.rowLaidOut('week 0', 'as built', 0, 390)
+    await Promise.resolve()
+    was.scrollTo(20_000)
+    expect(was.rows.partOf('week 0', 'as built')!.above).equals(below)
   })
 })

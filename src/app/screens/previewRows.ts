@@ -23,6 +23,7 @@ import {
   type PagePlace,
   RowHeights,
   type RowRange,
+  rowsBetween,
   rowsNear,
   rowTops,
   usePagePlace
@@ -49,6 +50,13 @@ interface Week {
 
 const NOTHING: WeekPart = { from: 0, to: 0, above: 0, below: 0 }
 
+/**
+ * What a calendar draws of its rows until `fill`: one screen of them from the
+ * `top`, as its page is turned to, or those in `sight`, as it takes another's
+ * place on a page that may be scrolled down.
+ */
+export type Brief = 'top' | 'sight'
+
 const partKey = (monday: string, mark: string): string => `${monday} ${mark}`
 
 /**
@@ -68,6 +76,8 @@ export class CalendarRows {
   private changes = 0
   private screen = LEAST_SCREEN
   private waiting = false
+  /** How far past its top the page stood, until it has a place of its own. */
+  private stood: number | undefined
 
   constructor(
     private readonly options: {
@@ -79,10 +89,12 @@ export class CalendarRows {
       weekGap: number
       place: PagePlace
     },
-    /** Draws one screen of rows from the top, until `fill`. */
-    private brief: boolean
+    private brief?: Brief,
+    /** The calendar it takes the place of, whose rows are likely as high. */
+    before?: CalendarRows
   ) {
-    this.heights = new RowHeights(options.rowHeight)
+    this.heights = new RowHeights(options.rowHeight, before?.heights)
+    this.stood = before?.options.place.past()
   }
 
   readonly subscribe = (hearer: () => void): (() => void) => {
@@ -104,7 +116,7 @@ export class CalendarRows {
     this.weeks = weeks
     this.screen = height
     this.measure()
-    this.divide()
+    this.divide(this.nearNow())
   }
 
   /** Has each week look at its part again. */
@@ -114,16 +126,20 @@ export class CalendarRows {
 
   /** The page has moved, or rows have been laid out. */
   readonly refresh = (): void => {
+    this.stood = undefined
     const measured = this.heights.changes !== this.changes
     if (measured) this.measure()
     const { from, to } = this.nearNow()
-    if (!measured && from === this.near.from && to === this.near.to) return
-    if (this.divide()) this.tell()
+    const { near } = this
+    // Those in sight are there: to drop the few others would draw again too.
+    const enough = this.brief === 'sight' && from >= near.from && to <= near.to
+    if (!measured && (enough || (from === near.from && to === near.to))) return
+    if (this.divide(enough ? near : { from, to })) this.tell()
   }
 
   /** Draws the rest of the rows near the screen. */
   fill(): void {
-    this.brief = false
+    this.brief = undefined
     this.refresh()
   }
 
@@ -163,15 +179,19 @@ export class CalendarRows {
   }
 
   private nearNow(): RowRange {
-    if (!this.brief)
-      return rowsNear(this.tops, this.options.place.past(), this.screen)
-    const to = this.tops.findIndex(top => top >= this.screen)
-    return { from: 0, to: to < 0 ? this.tops.length - 1 : to }
+    const { tops, screen } = this
+    if (this.brief === 'top') return rowsBetween(tops, 0, screen)
+    const past = this.stood ?? this.options.place.past()
+    if (this.brief == null) return rowsNear(tops, past, screen)
+    // A phone's page says where it is each half a screen. One past the end of
+    // these weeks moves up to it.
+    const at = Math.min(past, Math.max(0, tops[tops.length - 1] - screen))
+    return rowsBetween(tops, at - screen / 2, at + screen * 1.5)
   }
 
   /** Gives each week its part; whether any has another than it had. */
-  private divide(): boolean {
-    this.near = this.nearNow()
+  private divide(near: RowRange): boolean {
+    this.near = near
     const { gap } = this.options
     const was = this.parts
     this.parts = new Map()
