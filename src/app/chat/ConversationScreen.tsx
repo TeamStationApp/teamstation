@@ -1046,6 +1046,8 @@ export function ConversationScreen(
   const mentionTokensNow = useRef(mentionTokens)
   mentionTokensNow.current = mentionTokens
   const [mentionChoosing, setMentionChoosing] = useState<MentionRequest>()
+  /** The one whose chooser is on its way out, the composer focused under it. */
+  const mentionLeaving = useRef<MentionRequest>(undefined)
   const [mentionError, setMentionError] = useState<string>()
   const reportDraft = props.onDraftChange
   const onDraftChange = useCallback(
@@ -4358,6 +4360,9 @@ export function ConversationScreen(
     // iOS can report the same text again once a send has cleared the draft;
     // that is no edit, and must not close a chooser the at-sign just opened.
     if (next === before) return
+    // A key pressed as the chooser leaves would end it, and lose the choice.
+    if (mentionChoosing != null && mentionChoosing === mentionLeaving.current)
+      return
     shortcutRevision.current++
     const reconciled = reconcileMentions(
       before,
@@ -4399,6 +4404,7 @@ export function ConversationScreen(
   }
 
   const chooseMention = (userId: string): void => {
+    mentionLeaving.current = undefined
     const current = heldView()
     const member = current?.members.find(member => member.userId === userId)
     if (
@@ -6133,6 +6139,10 @@ export function ConversationScreen(
           <MentionPicker
             members={view.members}
             error={mentionError}
+            onLeaving={() => {
+              mentionLeaving.current = mentionChoosing
+              focusComposer.current()
+            }}
             onSelect={chooseMention}
             onClose={() => {
               setMentionChoosing(undefined)

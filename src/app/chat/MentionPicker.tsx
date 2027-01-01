@@ -16,6 +16,13 @@ export function MentionPicker(props: {
   error?: string
   onSelect: (userId: string) => void
   onClose: () => void
+  /**
+   * iPhone: it starts to leave, by a choice or Cancel, and the composer takes
+   * the focus now. The keyboard then stays where it is, and the history with
+   * it: one that goes and comes back as React commits would move the history
+   * at once, and not with it.
+   */
+  onLeaving?: () => void
 }): React.ReactElement {
   const theme = useTheme()
   const { onSelect, onClose } = props
@@ -57,6 +64,7 @@ export function MentionPicker(props: {
     }
     pending.current = choice
     phase.current = 'closing'
+    if (Platform.OS === 'ios') props.onLeaving?.()
     setClosing(true)
   }
   const finish = (): void => {
@@ -64,7 +72,7 @@ export function MentionPicker(props: {
     if (!live.current || phase.current !== 'closing' || choice == null) return
     pending.current = undefined
     phase.current = 'settled'
-    // The live Search is unmounted and the background host is released.
+    // The background host is released, and Search has given up the focus.
     invoke(choice)
     if (live.current) setCompletion(value => value + 1)
   }
@@ -101,7 +109,7 @@ export function MentionPicker(props: {
       }}
       keyboardRows='[data-testid^="chat-mention-member-"]'
     >
-      {closing ? (
+      {closing && Platform.OS !== 'ios' ? (
         // Another in its place, which takes no focus from the composer.
         <TextField
           key="left"
@@ -112,6 +120,7 @@ export function MentionPicker(props: {
         />
       ) : (
         // In a browser the overlay gives it the focus, without scrolling to it.
+        // An iPhone's holds the keyboard until the composer has the focus.
         <TextField
           key="search"
           label={lstrings.chat_mention_search}

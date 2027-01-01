@@ -336,7 +336,7 @@ const token = {
 }
 describe('current-member mention picker', function () {
   it('releases the native modal and competing Search before selecting after exit', async function () {
-    const native = nativePicker()
+    const native = nativePicker('android')
     const calls: Array<{ id: string; hidden: boolean; search: boolean }> = []
     function Scene(): React.ReactElement {
       const [open, setOpen] = useState(true)
@@ -414,6 +414,9 @@ describe('current-member mention picker', function () {
               {open && (
                 <MentionPicker
                   members={[member(userIdOfGumbo(2), 'Aaron Judge')]}
+                  onLeaving={() => {
+                    labelled('Native composer').focus()
+                  }}
                   onSelect={() => {
                     throw Error('Cancelled selection')
                   }}
@@ -421,7 +424,7 @@ describe('current-member mention picker', function () {
                     const composer = labelled('Native composer')
                     calls.push(
                       composer.closest('[aria-hidden="true"]') == null &&
-                        liveSearch() == null
+                        document.activeElement !== labelled('Search members')
                     )
                     composer.focus()
                     setOpen(false)
@@ -457,7 +460,10 @@ describe('current-member mention picker', function () {
           await wait()
         })
         expect(calls).deep.equals([])
-        expect(liveSearch()).equals(null)
+        // An iPhone's Search hands the keyboard over; Android's goes first.
+        if (platform === 'ios')
+          expect(document.activeElement).equals(labelled('Native composer'))
+        else expect(liveSearch()).equals(null)
         await native.finish()
         await act(async () => {
           native.late()
@@ -518,13 +524,8 @@ describe('current-member mention picker', function () {
     })
   }
 
-  for (const change of [
-    'unmount',
-    'background',
-    'permission',
-    'member loss'
-  ] as const)
-    it(`rejects pending native selection after ${change}`, async () => {
+  for (const way of ['a choice', 'Cancel'] as const)
+    it(`gives an iPhone's composer the focus straight from Search as ${way} begins the exit, and keeps it`, async () => {
       const native = nativePicker()
       const state = fixture()
       await render(screen(state.engine))
@@ -533,26 +534,87 @@ describe('current-member mention picker', function () {
       )!
       await type(input, '@')
       await native.arrive()
-      await choose(userIdOfGumbo(2))
-      if (change === 'unmount') await render(<div />)
-      else if (change === 'background')
-        await render(screen(state.engine, { active: false }))
-      else
-        await act(async () => {
-          state.update({
-            ...state.shown,
-            ...(change === 'permission'
-              ? { composer: 'locked' as const }
-              : { members: [member(userIdOfGumbo(1), 'Trea Turner')] })
-          })
-          await wait()
-        })
-      await native.finish()
-      expect(input.value).equals('@')
-      expect(document.activeElement).not.equals(input)
-      expect(host!.querySelector('[aria-label="Search members"]')).equals(null)
-      expect(state.calls).deep.equals([])
+      const search = labelled('Search members')
+      expect(document.activeElement).equals(search)
+      // The keyboard goes whenever the focus is nowhere.
+      const left: Array<[EventTarget | null, EventTarget | null]> = []
+      const note = (event: FocusEvent): void => {
+        left.push([event.target, event.relatedTarget])
+      }
+      document.addEventListener('focusout', note)
+      try {
+        if (way === 'Cancel') await click(button('Cancel'))
+        else await choose(userIdOfGumbo(2))
+        expect(
+          host!.querySelector('[data-testid="chat-picker-scene"]'),
+          'still on its way out'
+        ).not.equals(null)
+        expect(document.activeElement).equals(input)
+        expect(input.value).equals('@')
+        // Nor does a key pressed meanwhile end the exit or lose the choice.
+        await type(input, '@x')
+        expect(input.value).equals('@')
+        await native.finish()
+      } finally {
+        document.removeEventListener('focusout', note)
+      }
+      const text = way === 'Cancel' ? '@' : '@Aaron Judge '
+      expect(host!.querySelector('[data-testid="chat-picker-scene"]')).equals(
+        null
+      )
+      expect(input.value).equals(text)
+      expect(input.selectionStart).equals(text.length)
+      expect(document.activeElement).equals(input)
+      expect(left.length).equals(1)
+      expect(left[0][0]).equals(search)
+      expect(left[0][1]).equals(input)
+      await type(input, text + 'x')
+      expect(input.value, 'and it takes keys again').equals(text + 'x')
     })
+
+  for (const change of [
+    'unmount',
+    'background',
+    'permission',
+    'member loss'
+  ] as const)
+    for (const platform of ['ios', 'android'] as const)
+      it(`rejects pending ${platform} selection after ${change}`, async () => {
+        const native = nativePicker(platform)
+        const state = fixture()
+        await render(screen(state.engine))
+        const input = host!.querySelector<HTMLTextAreaElement>(
+          '[data-testid="chat-composer"]'
+        )!
+        await type(input, '@')
+        await native.arrive()
+        await choose(userIdOfGumbo(2))
+        if (change === 'unmount') await render(<div />)
+        else if (change === 'background')
+          await render(screen(state.engine, { active: false }))
+        else
+          await act(async () => {
+            state.update({
+              ...state.shown,
+              ...(change === 'permission'
+                ? { composer: 'locked' as const }
+                : { members: [member(userIdOfGumbo(1), 'Trea Turner')] })
+            })
+            await wait()
+          })
+        await native.finish()
+        expect(input.value).equals('@')
+        // An iPhone's has had it since the exit began, and gives it up itself
+        // once it is not editable.
+        if (platform === 'android')
+          expect(document.activeElement).not.equals(input)
+        else if (change === 'background' || change === 'permission')
+          expect(input.readOnly).equals(true)
+        expect(host!.querySelector('[aria-label="Search members"]')).equals(
+          null
+        )
+        expect(state.calls).deep.equals([])
+      })
 
   it('lets Android hardware Back replace a pending selection and ignores rapid rows/late completions', async () => {
     const native = nativePicker('android')
@@ -590,7 +652,7 @@ describe('current-member mention picker', function () {
     await native.arrive()
     await type(labelled('Search members') as HTMLInputElement, 'Aaron')
     await choose(userIdOfGumbo(2))
-    expect(liveSearch()).equals(null)
+    expect(document.activeElement).equals(input)
     await native.finish()
     await native.arrive()
     const search = labelled('Search members') as HTMLInputElement
