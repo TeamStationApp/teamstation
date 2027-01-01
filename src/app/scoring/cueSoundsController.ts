@@ -11,7 +11,11 @@ import { cueSamples, int16Of } from './scoringCueSamples'
  */
 
 export interface CueSoundsModule {
-  load: (kind: string, samples: readonly number[], sampleRate: number) => void
+  load: (
+    kind: string,
+    samples: readonly number[],
+    sampleRate: number
+  ) => Promise<boolean>
   play: (kind: string, voice: number) => void
   stop: () => void
   isRunning: () => boolean
@@ -34,7 +38,10 @@ export function makeNativeScoringAudio(
   samples = cueSamples
 ): ScoringAudio {
   let enabled = true
-  let loaded = false
+  /** What came of asking for each cue; one never asked for is not here. */
+  const loads = new Map<ScoringCue, 'asked' | 'failed'>()
+  /** Each cue's samples until it is loaded, so a retry does not remake them. */
+  const made = new Map<ScoringCue, readonly number[]>()
   let voice = 0
   const attempt = (step: (native: CueSoundsModule) => void): void => {
     if (module == null) return
@@ -57,11 +64,29 @@ export function makeNativeScoringAudio(
     if (otherAudioActive()) return
     if (retake || category !== AMBIENT) native.useAmbientSession()
   }
-  const load = (native: CueSoundsModule): void => {
-    if (loaded) return
-    for (const kind of CUES)
-      native.load(kind, int16Of(samples(kind, SAMPLE_RATE)), SAMPLE_RATE)
-    loaded = true
+  const request = (native: CueSoundsModule, kind: ScoringCue): void => {
+    const failed = (): void => {
+      loads.set(kind, 'failed')
+    }
+    loads.set(kind, 'asked')
+    try {
+      const pcm = made.get(kind) ?? int16Of(samples(kind, SAMPLE_RATE))
+      made.set(kind, pcm)
+      // Nobody waits for the answer: the next calls queue behind the load.
+      native.load(kind, pcm, SAMPLE_RATE).then(playable => {
+        if (playable) made.delete(kind)
+        else failed()
+      }, failed)
+    } catch {
+      failed()
+    }
+  }
+  /** Loads the cues never asked for and, with `retry`, those that failed. */
+  const load = (native: CueSoundsModule, retry: boolean): void => {
+    for (const kind of CUES) {
+      const state = loads.get(kind)
+      if (state == null || (retry && state === 'failed')) request(native, kind)
+    }
   }
   /** A tap retakes the session; a cue does when the engine is new or stopped. */
   const ready = (native: CueSoundsModule, tapped: boolean): void => {
@@ -73,13 +98,16 @@ export function makeNativeScoringAudio(
     // an engine made before it useless.
     ensureSession(native, tapped || !running)
     if (renewed) native.rebuild()
-    load(native)
+    // A cue plays inside a frame, so only a tap tries a failed load again.
+    load(native, tapped)
     if (!running) native.start()
   }
   return {
     // Loading touches neither the audio session nor the engine.
     prepare() {
-      attempt(load)
+      attempt(native => {
+        load(native, true)
+      })
     },
     unlock() {
       attempt(native => {

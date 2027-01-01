@@ -153,6 +153,30 @@
   XCTAssertEqualObjects([_sounds isRunning], @([self engine].running));
 }
 
+- (NSNumber *)answerOfLoading:(NSArray *)samples
+{
+  __block NSNumber *answer = nil;
+  [_sounds load:@"pop"
+      samples:samples
+      sampleRate:44100
+      resolve:^(id result) {
+        answer = result;
+      }
+      reject:^(NSString *code, NSString *message, NSError *error) {
+        XCTFail(@"A load answers, it does not reject: %@", message);
+      }];
+  return answer;
+}
+
+- (void)testALoadAnswersWhetherTheCueCanBePlayed
+{
+  // NSNull has no floatValue, which raises inside the load.
+  XCTAssertEqualObjects([self answerOfLoading:(@[ @0, NSNull.null ])], @NO);
+  XCTAssertEqualObjects([self answerOfLoading:(@[ @0, @16384, @-16384 ])], @YES);
+  [_sounds start];
+  XCTAssertNoThrow([_sounds play:@"pop" voice:1]);
+}
+
 - (void)testAMediaServicesResetAsksForANewEngine
 {
   XCTAssertEqualObjects([_sounds needsRebuild], @NO);

@@ -169,23 +169,33 @@ RCT_EXPORT_MODULE(CueSounds)
   return _queue;
 }
 
-- (void)load:(NSString *)kind samples:(NSArray *)samples sampleRate:(double)sampleRate
+- (void)load:(NSString *)kind
+      samples:(NSArray *)samples
+   sampleRate:(double)sampleRate
+      resolve:(RCTPromiseResolveBlock)resolve
+       reject:(RCTPromiseRejectBlock)reject
 {
   (void)sampleRate;
+  BOOL loaded = NO;
   @try {
     AVAudioPCMBuffer *buffer =
         [[AVAudioPCMBuffer alloc] initWithPCMFormat:_format frameCapacity:(AVAudioFrameCount)samples.count];
-    buffer.frameLength = (AVAudioFrameCount)samples.count;
-    float *data = buffer.floatChannelData[0];
-    for (NSUInteger i = 0; i < samples.count; i++) {
-      data[i] = [samples[i] floatValue] / 32767.0f;
+    // With no buffer there is no data to write to.
+    if (buffer != nil) {
+      buffer.frameLength = (AVAudioFrameCount)samples.count;
+      float *data = buffer.floatChannelData[0];
+      for (NSUInteger i = 0; i < samples.count; i++) {
+        data[i] = [samples[i] floatValue] / 32767.0f;
+      }
     }
     @synchronized(self) {
       _buffers[kind] = buffer;
     }
+    loaded = buffer != nil;
   } @catch (NSException *exception) {
     NSLog(@"CueSounds load %@: %@", kind, exception.reason);
   }
+  resolve(@(loaded));
 }
 
 - (void)play:(NSString *)kind voice:(double)voice
