@@ -6,7 +6,7 @@ import {
   packPlayerId,
   packTeamId
 } from './lineupQrIds'
-import { FIELD_CODES } from './lineupQrImport'
+import { FIELD_CODES, ROAMER } from './lineupQrImport'
 import type {
   Position,
   ScoringPlayer,
@@ -14,14 +14,21 @@ import type {
   Side
 } from './scoringTypes'
 
-const CODE_OF = Object.fromEntries(
-  Object.entries(FIELD_CODES).map(([code, position]) => [
-    position,
-    Number(code)
-  ])
-) as Record<Position, number>
 const EH = 11
 const DH = 12
+
+/**
+ * Each position's GameChanger code. A softball short fielder is its Roamer.
+ */
+const CODE_OF: Record<Position, number> = {
+  ...(Object.fromEntries(
+    Object.entries(FIELD_CODES).map(([code, position]) => [
+      position,
+      Number(code)
+    ])
+  ) as Record<Exclude<Position, 'SF'>, number>),
+  SF: ROAMER
+}
 
 /**
  * A player's first and last names as GameChanger is told them: the public

@@ -25,3 +25,10 @@ Say "walked it off" only when \`walkOff\` is true. Name a feat (grand slam, no-h
 Vary the sentences. Put the inning inside the sentence, not at its front as a label: "Aaron Judge doubled home two runs in the third to put the Yankees ahead." Use a player's name as written, with the initial. Write out numbers under ten, except scores and batting lines (2-for-3).
 
 Each sentence has \`text\`, \`kind\` and \`plays\`. A reader taps a sentence to watch its play, so give each important play a sentence of its own: \`kind\` is \`play\` and \`plays\` holds that one play number. In every scoring paragraph most sentences should be \`play\` sentences. Use \`summary\` for a sentence covering several plays, with each of their numbers, and \`totals\` for statistics. Plain text only.`
+
+/** The prompt for a game: Baseball's, or the same naming softball. */
+export function recapPrompt(softball: boolean): string {
+  return softball
+    ? RECAP_PROMPT.replace('youth baseball game', 'youth softball game')
+    : RECAP_PROMPT
+}

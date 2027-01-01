@@ -1,8 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import type { SoftballSettings } from '../../common/gameRules/types'
+import type { GamePlay } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
+import { softballGame } from '../../test/softballRules'
 import { sampleHit } from '../field/playAnimationModel'
 import {
   homeRunKind,
@@ -164,5 +167,110 @@ describe('home-run landing and automatic arrivals', function () {
     ).at.most(110.00001)
     state = completeMotions(state)
     expect(state.session.liveData.linescore.teams.away.runs).equals(4)
+  })
+})
+
+describe('home-run limits through the scoring screen', function () {
+  /** An iPride game with a limit of one, with `change` over its settings. */
+  function limited(change: Partial<SoftballSettings> = {}): ScoringState {
+    const state = initial(0)
+    state.session.gameData.rules = softballGame({ homeRunLimit: 1, ...change })
+    return state
+  }
+  /** The bases loaded as `initial(7)` loads them, with the batters after the one up. */
+  function loaded(state: ScoringState): ScoringState {
+    const up = state.session.liveData.linescore.offense.batter!.id
+    for (const [i, base] of (['first', 'second', 'third'] as const).entries())
+      state.session.liveData.linescore.offense[base] = playerRef(
+        state.session,
+        up + i + 1
+      )
+    return state
+  }
+  const lastPlay = (state: ScoringState): GamePlay =>
+    state.session.liveData.plays.allPlays.at(-1)!
+
+  it('scores the first over the fence as before', function () {
+    const state = completeMotions(homer(limited(), true))
+    expect(state.phase).equals('ready')
+    expect(lastPlay(state).result.eventType).equals('home_run')
+    expect(lastPlay(state).source.teamstation.homeRunKind).equals('out-of-park')
+    expect(state.session.liveData.linescore.teams.away.runs).equals(1)
+  })
+
+  it('puts the batter out on the second, and ends the half under inningEndingOut', function () {
+    const first = completeMotions(homer(limited(), true))
+    const state = completeMotions(homer(first, true))
+    const play = lastPlay(state)
+    expect(play.result.eventType).equals('ts_hr_over_limit')
+    expect(play.source.teamstation.halfEndedBy).equals('homeRunLimit')
+    expect(state.session.liveData.linescore.teams.away.runs).equals(1)
+    expect(state.session.liveData.linescore.isTopInning).equals(false)
+    expect(state.session.liveData.linescore.outs).equals(0)
+  })
+
+  it('takes a dictated home run with no place as over the fence, and out past the limit', function () {
+    const say = (state: ScoringState): ScoringState =>
+      completeMotions(
+        scoringReducer(state, {
+          type: 'DICTATED',
+          transcript: 'home run',
+          actions: [
+            { type: 'ballInPlay', contact: 'swing' },
+            { type: 'result', eventType: 'home_run' }
+          ]
+        })
+      )
+    const first = say(limited({ overLimit: 'out' }))
+    expect(lastPlay(first).result.eventType).equals('home_run')
+    const state = say(first)
+    expect(lastPlay(state).result.eventType).equals('ts_hr_over_limit')
+    expect(state.session.liveData.linescore.teams.away.runs).equals(1)
+    expect(state.session.liveData.linescore.outs).equals(1)
+  })
+
+  it('takes the out back with one Undo', function () {
+    const first = completeMotions(homer(limited(), true))
+    const over = completeMotions(homer(first, true))
+    expect(over.session.liveData.linescore.isTopInning).equals(false)
+    let state = over
+    for (
+      let step = 0;
+      step < 3 && lastPlay(state).result.eventType === 'ts_hr_over_limit';
+      step++
+    )
+      state = scoringReducer(state, { type: 'UNDO' })
+    expect(lastPlay(state).result.eventType).equals('home_run')
+    const line = state.session.liveData.linescore
+    expect([line.isTopInning, line.outs, line.teams.away.runs]).deep.equals([
+      true,
+      0,
+      1
+    ])
+  })
+
+  it('holds the runners under out', function () {
+    const first = completeMotions(homer(limited({ overLimit: 'out' }), true))
+    const state = completeMotions(homer(loaded(first), true))
+    const line = state.session.liveData.linescore
+    expect(lastPlay(state).result.eventType).equals('ts_hr_over_limit')
+    expect(line.teams.away.runs).equals(1)
+    expect(line.outs).equals(1)
+    expect(line.isTopInning).equals(true)
+    expect(
+      [line.offense.first, line.offense.second, line.offense.third].map(
+        runner => runner?.id
+      )
+    ).deep.equals([3, 4, 5])
+  })
+
+  it('still scores one in the park at the limit, with every runner home', function () {
+    const first = completeMotions(homer(limited(), true))
+    const state = completeMotions(homer(loaded(first), false))
+    const play = lastPlay(state)
+    expect(play.result.eventType).equals('home_run')
+    expect(play.source.teamstation.homeRunKind).equals('in-park')
+    expect(play.result.rbi).equals(4)
+    expect(state.session.liveData.linescore.teams.away.runs).equals(5)
   })
 })

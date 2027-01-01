@@ -13,6 +13,8 @@ import {
   type AnimationObject,
   type BaseAnimationBuilder,
   type ComplexAnimationBuilder,
+  type CSSTransitionProperties,
+  cubicBezier,
   defineAnimation,
   Easing,
   type EasingFunctionFactory,
@@ -445,6 +447,26 @@ export function useGoneRow(drop: (key: string) => void): (key: string) => void {
 }
 
 /**
+ * A look that changes where it stands (a toggle's colours, a row dimmed while
+ * its pick is sent): a Reanimated CSS transition of the properties named,
+ * `FADE_IN_MS` on `EASE_OUT`'s curve, on the UI thread natively and as a CSS
+ * transition on the web. It only blends, so it is the motion with Reduce
+ * Motion on as well. For an `Animated` view's style.
+ */
+export function stateTransition(
+  ...properties: Array<'opacity' | 'backgroundColor' | 'borderColor' | 'color'>
+): CSSTransitionProperties {
+  return {
+    // `color` is a text's own, which Reanimated's type of a property common
+    // to every style leaves out; it transitions on a text all the same.
+    transitionProperty:
+      properties as CSSTransitionProperties['transitionProperty'],
+    transitionDuration: FADE_IN_MS,
+    transitionTimingFunction: cubicBezier(0.2, 0.9, 0.3, 1)
+  }
+}
+
+/**
  * On the web, before `box` goes by `FADE_OUT`: Reanimated then moves what it
  * holds into a stand-in, where each `FADE_IN` or cross-fade to a new place
  * (`useMovedTransition`), over or still playing, would play over again from
@@ -723,6 +745,30 @@ const SLIDE = LinearTransition.duration(200)
 const WEB_SLIDE = LinearTransition.duration(200)
   .easing(Easing.bezier(0.2, 0.9, 0.3, 1))
   .reduceMotion(ReduceMotion.Never)
+
+// `WEB_SLIDE` on a curve the browser is given (`webBezier`).
+const WEB_ACROSS = LinearTransition.duration(200)
+  .easing(webBezier(0.2, 0.9, 0.3, 1))
+  .reduceMotion(ReduceMotion.Never)
+
+/**
+ * The `layout` of a view that keeps its size and is moved along its row, by
+ * what comes or goes beside it: a small slide, which Reduce Motion keeps. On
+ * the web it is given only in the render in which `arrangement`, which names
+ * what is beside it, changed: any other change of the page would slide it
+ * too. A phone always has it, since Android misses one given with the move.
+ */
+export function useSlidAcross(
+  arrangement: string
+): BaseAnimationBuilder | undefined {
+  const last = useRef(arrangement)
+  const moves = last.current !== arrangement
+  useEffect(() => {
+    last.current = arrangement
+  })
+  if (Platform.OS !== 'web') return SLIDE
+  return moves ? WEB_ACROSS : undefined
+}
 
 /** Whether the keys two orders share (each a line of them) changed places. */
 function reordered(before: string, after: string): boolean {

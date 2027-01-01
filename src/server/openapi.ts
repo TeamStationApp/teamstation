@@ -3202,6 +3202,13 @@ export function openApiDocument(version: string): OpenApiDocument {
             summary: { type: 'string', description: 'The rules in one line' }
           }
         },
+        TeamRulesAnswer: {
+          type: 'object',
+          required: ['rules'],
+          description:
+            "The rules a team plays under by itself: its division's, or its league's for a team in no division, or its own for a team in neither.",
+          properties: { rules: { $ref: '#/components/schemas/GameRules' } }
+        },
         ApiError: {
           type: 'object',
           required: ['code', 'message'],
@@ -9340,6 +9347,27 @@ export function openApiDocument(version: string): OpenApiDocument {
               }
             },
             400: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/teams/{teamId}/rules': {
+        get: {
+          summary: 'The rules a team plays under by default',
+          description:
+            "The rules the team plays under by itself (its division's, or its league's for a team in none, or its own for a team in neither), for its plan grid and its players' positions. **Who may call:** a member of the team (or a site admin), or a schedule admin of the team (an admin of the team, its division or its league). Anybody else, and a team that does not exist, gets 404.",
+          security: [{ bearer: [] }],
+          parameters: [teamIdParam],
+          responses: {
+            200: {
+              description: "The team's rules",
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/TeamRulesAnswer' }
+                }
+              }
+            },
+            401: errorResponse,
             404: errorResponse
           }
         }

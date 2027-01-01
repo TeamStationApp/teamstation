@@ -32,6 +32,8 @@ export interface SetupToast {
   message?: string
   onSetLineup?: () => void
   onAcceptLineup?: () => void
+  /** The filled button's words in place of "Set Lineup": "Select", say. */
+  actionLabel?: string
 }
 interface InstructionToastProps {
   setup?: SetupToast

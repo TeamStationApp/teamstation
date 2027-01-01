@@ -11,6 +11,8 @@
   "src/app/navigation/useAddressBar.ts",
   "src/app/components/AppNav.tsx",
   "src/app/components/PillTabs.tsx",
+  "src/app/components/PositionFieldPicker.tsx",
+  "src/app/components/PlayerForm.tsx",
   "src/app/field/BaseballScreen.tsx",
   "src/app/web/index.tsx",
   "src/app/field/StandaloneField.tsx",

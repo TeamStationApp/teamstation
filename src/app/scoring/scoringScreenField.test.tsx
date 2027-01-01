@@ -10,13 +10,16 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { tagTargets } from '../../common/eventTags'
+import { rulesForGame } from '../../common/gameRules/forGame'
+import type { SoftballSettings } from '../../common/gameRules/types'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { storedRecordOf } from '../../common/scoring/gumbo'
 import { baseIds, freshGame, overrideOf } from '../../common/scoring/rules'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
-import { setupOf } from '../../common/scoring/state'
+import { EMPTY_SPOT, setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { fadeDone } from '../../test/drawnFade'
 import { pass, untilGone } from '../../test/easedIn'
 import { propsOf } from '../../test/fiberProps'
 import { stubFieldInsets } from '../../test/fieldInsetsStub'
@@ -29,6 +32,7 @@ import {
 import { leaveRosters } from '../../test/rosterSheet'
 import { F } from '../../test/scoringGames'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import { ipride, softballGame } from '../../test/softballRules'
 import { steadily } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
 import { ENTER_MS } from '../components/stateMotion'
@@ -40,6 +44,7 @@ import type {
   FieldPlacement
 } from '../field/fieldTypes'
 import type { CachingClient } from '../sync/cachingClient'
+import type { OutboxNotice } from '../sync/outbox'
 import { localTagRevision } from '../sync/tagRevisions'
 import { ThemeProvider } from '../theme/ThemeContext'
 import webMusic from '../walkup/walkUpMusic'
@@ -56,7 +61,7 @@ import {
   memoryStore,
   type ScoringSource
 } from './scoringSource'
-import { POSITIONS } from './scoringTypes'
+import { POSITIONS, type ScoringSessionState } from './scoringTypes'
 import { TagBaseLabels } from './TagBaseLabels'
 
 type Props = Parameters<typeof BaseballScreen>[0]
@@ -173,6 +178,15 @@ async function settle(): Promise<void> {
 async function step(run: () => void): Promise<void> {
   await act(async () => {
     run()
+  })
+}
+/**
+ * Waits out the notice bar's way out, and its words' cross-fade, both run on
+ * Reanimated's clock, which `fadeDone` does not end.
+ */
+async function noticeLeft(): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, 400))
   })
 }
 
@@ -4464,5 +4478,273 @@ describe('a field kept under the screens that take it', function () {
       )
     })
     expect(canvases(host)).length(0)
+  })
+})
+
+describe('a game’s length on the scoring screen', function () {
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    HTMLCanvasElement.prototype.getContext = getContext
+    container?.remove()
+    container = undefined
+  })
+  const press = async (label: string): Promise<void> => {
+    const control = Array.from(
+      document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)
+    ).at(-1)
+    expect(control, label).not.equals(undefined)
+    await step(() => {
+      control!.click()
+    })
+    await fadeDone()
+  }
+  const text = (): string => document.body.textContent ?? ''
+  /** An iPride game at the start of the top of an inning. */
+  const open = async (
+    inning: number,
+    [away, home]: [number, number],
+    change: Partial<SoftballSettings> = {},
+    outs = 0,
+    begin: {
+      prepare?: (session: ScoringSessionState) => void
+      play?: ScoringAction[]
+    } = {}
+  ): Promise<ScoringSession> => {
+    const session = scoringSession(gameFixture)
+    // The fixture's nine bat, a full lineup unless `change` asks for more.
+    const rules = { ...ipride({ homeRunLimit: 1, fielders: 9 }), ...change }
+    session.gameData.rules = rulesForGame({
+      homeRules: rules,
+      awayRules: rules
+    })
+    const line = session.liveData.linescore
+    line.currentInning = inning
+    line.outs = outs
+    line.teams.away.runs = away
+    line.teams.home.runs = home
+    session.liveData.plays.currentPlay!.about.inning = inning
+    begin.prepare?.(session)
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    for (const action of begin.play ?? [])
+      expect(live.apply(action).problems).deep.equals([])
+    await mount({ open: async () => live })
+    return live
+  }
+
+  it('accepts a short lineup with its empty spot', async function () {
+    const live = await open(1, [0, 0], { fielders: 10 })
+    expect(props().setupToast?.message).equals(
+      'Only nine players in lineup. The empty spot is an automatic out.'
+    )
+    expect(props().canPitch).equals(false)
+    await step(() => props().setupToast?.onAcceptLineup?.())
+    expect(live.state.liveData.boxscore.teams.away.battingOrder).deep.equals([
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      EMPTY_SPOT
+    ])
+    expect(props().canPitch).equals(true)
+  })
+
+  it('says the out an empty spot takes until it is tapped, and again after an Undo', async function () {
+    const strikeOut: ScoringAction[] = [
+      { type: 'pitch', call: 'C' },
+      { type: 'pitch', call: 'C' }
+    ]
+    const endHalf: ScoringAction = { type: 'gameFlow', kind: 'endHalf' }
+    // Eight have struck out: the ninth is up, with nobody on or out.
+    const live = await open(1, [0, 0], { fielders: 10 }, 0, {
+      prepare: session => {
+        session.liveData.boxscore.teams.away.battingOrder.push(EMPTY_SPOT)
+      },
+      play: [
+        { type: 'pitch', call: 'C' },
+        ...strikeOut,
+        ...strikeOut,
+        ...strikeOut,
+        endHalf,
+        ...strikeOut,
+        ...strikeOut,
+        ...strikeOut,
+        endHalf,
+        ...strikeOut,
+        ...strikeOut,
+        endHalf,
+        endHalf
+      ]
+    })
+    const line = (): ScoringSessionState['liveData']['linescore'] =>
+      live.state.liveData.linescore
+    expect([line().offense.batter?.id, line().outs]).deep.equals([9, 0])
+    const strike = async (): Promise<void> => {
+      await press('Called Strike')
+      await settle()
+    }
+    const NOTICE = 'Empty spot — automatic out. 2 outs.'
+    await strike()
+    await strike()
+    expect([line().offense.batter?.id, line().outs]).deep.equals([1, 2])
+    expect(text()).includes(NOTICE)
+
+    // Undo takes the out back with the strikeout, and it is said again.
+    await step(() => {
+      props().onUndo()
+    })
+    await settle()
+    await fadeDone()
+    await noticeLeft()
+    expect([line().offense.batter?.id, line().outs]).deep.equals([9, 0])
+    expect(text()).not.includes('Empty spot')
+    await strike()
+    expect(text()).includes(NOTICE)
+
+    // It stays through the next batter's pitch.
+    await strike()
+    expect(text()).includes(NOTICE)
+    await press(`${NOTICE} Dismiss`)
+    await noticeLeft()
+    expect(text()).not.includes('Empty spot')
+  })
+
+  it('lets a rule notice leave by itself after five seconds, then says who was told of an add its full time', async function () {
+    this.timeout(40000)
+    const wait = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+    const TOLD = 'Mookie B was added. Their guardians were notified.'
+    const told = new Set<(notice: OutboxNotice) => void>()
+    // The spot after the batter up is empty: his strikeout brings its out.
+    const session = scoringSession(gameFixture)
+    const rules = ipride({ homeRunLimit: 1, fielders: 9 })
+    session.gameData.rules = rulesForGame({
+      homeRules: rules,
+      awayRules: rules
+    })
+    const { battingIndex, battingOrder } = session.liveData.boxscore.teams.away
+    battingOrder[(battingIndex + 1) % battingOrder.length] = EMPTY_SPOT
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    await mount({ open: async () => live }, undefined, {}, client => {
+      client.subscribeOutboxNotices = listener => {
+        told.add(listener)
+        return () => {
+          told.delete(listener)
+        }
+      }
+    })
+    for (let strike = 0; strike < 3; strike++) {
+      await press('Called Strike')
+      await settle()
+    }
+    expect(text()).includes('Empty spot — automatic out. 2 outs.')
+    // The add lands while the rule's notice stands.
+    await act(async () => {
+      for (const listener of [...told])
+        listener({ teamId: 'home', message: TOLD, added: true })
+    })
+    await wait(3500)
+    expect(text(), 'still up').includes('Empty spot — automatic out. 2 outs.')
+    expect(text()).not.includes(TOLD)
+    await wait(1500)
+    await noticeLeft()
+    await wait(500)
+    expect(text(), 'gone by itself').not.includes('Empty spot')
+    expect(text(), 'after it').includes(TOLD)
+    // Its full time: still up near the end of its 8 s.
+    await wait(6500)
+    expect(text(), 'standing').includes(TOLD)
+    await wait(1500)
+    await noticeLeft()
+    expect(text(), 'gone after its time').not.includes(TOLD)
+  })
+})
+
+describe('a home run under a home-run limit on the scoring screen', function () {
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    HTMLCanvasElement.prototype.getContext = getContext
+    container?.remove()
+    container = undefined
+  })
+  const press = async (label: string): Promise<void> => {
+    const control = Array.from(
+      document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)
+    ).at(-1)
+    expect(control, label).not.equals(undefined)
+    await step(() => {
+      control!.click()
+    })
+  }
+  const text = (): string => document.body.textContent ?? ''
+  /** Home Run from Swing in Play, its landing dropped over the fence. */
+  const overTheFence = async (): Promise<void> => {
+    await press('Swing in Play')
+    await press('Home Run')
+    await step(() =>
+      field().onLandingAccepted?.(
+        { target: { x: 0, z: -129 }, angle: 45, landingHeight: 7.75 },
+        field().interaction!.generation
+      )
+    )
+  }
+
+  it('takes the out past the limit at once, and says so until it is tapped', async function () {
+    const session = scoringSession(gameFixture)
+    session.gameData.rules = softballGame({
+      homeRunLimit: 0,
+      overLimit: 'out',
+      fielders: 9
+    })
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    const render = await mount({ open: async () => live })
+    await overTheFence()
+    expect(document.querySelector('[role="radio"]')).equals(null)
+    await step(() =>
+      field().onTrajectoryAccepted?.(45, field().interaction!.generation)
+    )
+    await settle()
+    if (live.state.liveData.plays.allPlays.length === 0)
+      await press('Finish at-bat')
+    expect(live.state.liveData.plays.allPlays.at(-1)?.result.eventType).equals(
+      'ts_hr_over_limit'
+    )
+    expect(text()).includes('Over the home-run limit — batter out.')
+    await press('Over the home-run limit — batter out. Dismiss')
+    // It fades away where it stands (Reduce Motion, as here), then is gone.
+    await fadeDone()
+    await noticeLeft()
+    expect(text()).not.includes('Over the home-run limit')
+    // Put away, it stays away across a redraw.
+    await render({})
+    expect(text()).not.includes('Over the home-run limit')
+  })
+
+  it('leaves a rule notice from before the screen opened unsaid', async function () {
+    const session = scoringSession(gameFixture)
+    session.liveData.plays.allPlays.push({
+      ...session.liveData.plays.currentPlay!,
+      about: { ...session.liveData.plays.currentPlay!.about, atBatIndex: 99 },
+      result: {
+        ...session.liveData.plays.currentPlay!.result,
+        eventType: 'ts_hr_over_limit'
+      }
+    })
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    await mount({ open: async () => live })
+    expect(text()).not.includes('Over the home-run limit')
   })
 })

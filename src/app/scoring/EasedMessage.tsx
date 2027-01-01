@@ -15,6 +15,7 @@ export function EasedMessage({
   gapBefore,
   gapAfter,
   toLose,
+  eases = false,
   testID,
   draw = words => <ScoringError message={words} />
 }: {
@@ -24,6 +25,8 @@ export function EasedMessage({
   gapAfter?: number
   /** As `Reveal`'s. */
   toLose?: React.Ref<ToLose>
+  /** As `Reveal`'s: it grows and shrinks with Reduce Motion on too. */
+  eases?: boolean
   testID?: string
   /** Draws it, with what belongs to it (a Retry); the sheet's red by default. */
   draw?: (words: string) => React.ReactNode
@@ -37,6 +40,7 @@ export function EasedMessage({
       gapBefore={gapBefore}
       gapAfter={gapAfter}
       toLose={toLose}
+      eases={eases}
       testID={testID}
     >
       <Swapped swapKey={words}>{draw(words)}</Swapped>

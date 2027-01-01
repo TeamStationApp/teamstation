@@ -85,7 +85,7 @@ import {
 } from './gamePlan'
 import { asGameRecap, type GameRecap } from './gameRecap'
 import { asGameRulesForGame, type GameRulesForGame } from './gameRules/forGame'
-import type { StoredGameRules } from './gameRules/stored'
+import type { HomeRunAnswer, StoredGameRules } from './gameRules/stored'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from './gameSocket'
 import type { GameStatistics, StatisticsQuery } from './gameStatistics'
 import {
@@ -266,7 +266,12 @@ import {
   type SeasonRef,
   type UpdateSeason
 } from './seasons'
-import { asGameRulesAnswer, type GameRulesAnswer } from './servedGameRules'
+import {
+  asGameRulesAnswer,
+  asTeamRulesAnswer,
+  type GameRulesAnswer,
+  type TeamRulesAnswer
+} from './servedGameRules'
 import { type ServerSentEvent, serverSentEvents } from './serverSentEvents'
 import type {
   GameSponsors,
@@ -8018,6 +8023,32 @@ export class TeamStationClient {
       'GET',
       `/games/${encodeURIComponent(gameId)}/rules`,
       asGameRulesAnswer
+    )
+  }
+
+  /** The rules a team plays under by default; for its members and schedule admins. */
+  async teamRules(teamId: string): Promise<TeamRulesAnswer> {
+    return await this.request(
+      'GET',
+      `/teams/${encodeURIComponent(teamId)}/rules`,
+      asTeamRulesAnswer
+    )
+  }
+
+  /**
+   * Answers whose home run limit applies, where the league leaves it to game
+   * start. Answers the rules the game has: another scorer's answer, where
+   * theirs came first.
+   */
+  async answerHomeRunRule(
+    gameId: string,
+    homeRuns: HomeRunAnswer
+  ): Promise<GameRulesAnswer> {
+    return await this.request(
+      'PUT',
+      `/games/${encodeURIComponent(gameId)}/rules/choices`,
+      asGameRulesAnswer,
+      { homeRuns }
     )
   }
 

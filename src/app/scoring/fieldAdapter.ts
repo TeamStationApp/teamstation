@@ -1,3 +1,5 @@
+import { fieldersOf } from '../../common/gameRules/play'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { isPosition } from '../../common/scoring/state'
 import { createStartingPlayers } from '../field/batterModel'
 import { BASES, createPlayers, type FieldPlayer } from '../field/fieldModel'
@@ -11,7 +13,8 @@ import {
 
 /** Every nested vector belongs to the renderer, never to the reducer/history. */
 export function fieldPlayersFor(session: ScoringSessionState): FieldPlayer[] {
-  const templates = createPlayers()
+  const { rules } = rulesOf(session)
+  const templates = createPlayers(fieldersOf(rules))
   const line = session.liveData.linescore
   const labels = shortPlayerNames(Object.values(session.gameData.players))
   const label = (id: number): string => labels.get(id) ?? ''
@@ -94,7 +97,7 @@ export function withStandIns(
   refs: Iterable<FielderRef | undefined>
 ): FieldPlayer[] {
   const defense = session.liveData.linescore.defense
-  const templates = createPlayers()
+  const templates = createPlayers(fieldersOf(rulesOf(session).rules))
   const fielding = fieldingSide(session)
   for (const ref of refs) {
     if (!isPosition(ref) || defense[ref] != null) continue

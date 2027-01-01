@@ -11,6 +11,7 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import type { GameRules } from '../../common/gameRules/types'
 import { asPublicGroup, asTeamBrief } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
 import { motionAbove } from '../../test/fiberProps'
@@ -25,6 +26,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { ipride } from '../../test/softballRules'
 import { onSteadyClock } from '../../test/steadyClock'
 import { FadingButton } from '../components/FadingButton'
 import { GroupSearchCard } from '../components/GroupSearchCard'
@@ -89,6 +91,8 @@ interface Server {
   home: () => Promise<HomeLists>
   stored?: HomeLists
   roster: (id: string) => Promise<RosterEntry[]>
+  /** The rules its teams play under; refused, as an older server does. */
+  rules?: GameRules
 }
 
 function server(answer: HomeLists = three): Server {
@@ -106,6 +110,10 @@ function server(answer: HomeLists = three): Server {
   client.cached = async <T,>(): Promise<T | undefined> =>
     made.stored as T | undefined
   client.roster = async id => await made.roster(id)
+  client.teamRules = async () => {
+    if (made.rules == null) throw new HttpError('notFound', 'Not found')
+    return { rules: made.rules }
+  }
   client.teamBrief = async id => {
     const league = 'Demo League'
     return asTeamBrief({
@@ -501,6 +509,17 @@ describe('Practice Scoring: the team search', function () {
     await tap('Retry')
     await settle()
     expect(held.home?.roster).deep.equals([])
+  })
+
+  it('takes a team with the rules it plays under', async function () {
+    const made = server()
+    made.rules = ipride({ homeRunLimit: 3 })
+    await mount(<Shell client={made.client} />)
+    await tap(HOME)
+    await settle()
+    await tap('Demo Owls')
+    await settle()
+    expect(held.home?.rules).deep.equals(made.rules)
   })
 
   it('picks a team with no signal by its stored roster alone, and fails on any other refusal', async function () {

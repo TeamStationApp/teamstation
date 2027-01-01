@@ -11,6 +11,8 @@ import {
   type RosterEntry
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import type { GameRules } from '../../common/gameRules/types'
 import type { ExistingRosterPlayer } from '../../common/playerSettings'
 import {
   candidate,
@@ -20,6 +22,7 @@ import {
 import { heldTimers } from '../../test/fakeScreenScope'
 import { propsOf } from '../../test/fiberProps'
 import { measureBoxes } from '../../test/measureBoxes'
+import { ipride } from '../../test/softballRules'
 import { Modal } from '../components/Modal'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { AddPlayerScene } from './AddPlayerScene'
@@ -68,8 +71,10 @@ const entry = { userId: 'usr_burnes' } as unknown as RosterEntry
 
 async function open({
   answer = async () => ({ entry, noticeId: 'req_1' }),
-  offline = false
+  offline = false,
+  rules = BASEBALL_GAME_RULES.rules
 }: {
+  rules?: GameRules
   answer?: () => Promise<ExistingPlayerAnswer>
   offline?: boolean
 } = {}): Promise<{
@@ -86,6 +91,7 @@ async function open({
   const added: string[] = []
   const cancelled: number[] = []
   Object.assign(fake, {
+    teamRules: async () => ({ rules }),
     addExistingRosterPlayer: async (
       teamId: string,
       body: ExistingRosterPlayer
@@ -186,6 +192,17 @@ describe('team settings Add Player', function () {
     } finally {
       Platform.OS = was
     }
+  })
+
+  it('offers SF to a team that fields ten, and adds the player with it', async () => {
+    const { fake, sent } = await open({ rules: ipride() })
+    await act(async () => {
+      fake.last().resolve([burnes])
+    })
+    await click('Choose Corbin B')
+    await click('Player position SF')
+    await click('Add to Roster')
+    expect(sent.map(({ body }) => body.positions)).deep.equals([['SF']])
   })
 
   it('lists the candidates for the team with no game, and Cancel changes nothing', async () => {

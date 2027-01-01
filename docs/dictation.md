@@ -17,10 +17,12 @@ applies the actions that come back.
 | --- | --- |
 | `{ gameId }`, `scoring` | Anyone who can see the game |
 | `{ gameId, side }`, `roster` | A scorekeeper of either team, or a coach or assistant of the team on `side` |
-| `{ practice: true, side? }`, both scopes | Any person signed in themselves, never a machine token |
+| `{ practice: true, side?, rules? }`, both scopes | Any person signed in themselves, never a machine token |
 
 A practice game lives only on the device that scores it, so there is no row to
-check. A target that names both a practice game and a `gameId` is refused.
+check. Its target says the rules it is played under when they are not Baseball's,
+and its tools are built from those. A target that names both a practice game and
+a `gameId` is refused.
 
 ## A phrase in the prompt is a real-model eval
 
@@ -34,16 +36,37 @@ Then run every real-model eval. A prompt written for one sentence changes how
 the others are read.
 
 ```sh
-npm run e2e -- exec --secret-names anthropic -- npm run test.models
+npm run e2e -- exec --secret-names anthropic,speech -- npm run test.models
 ```
 
 It runs each `*.models.ts` file and reports its cases passed and the tokens
 and dollars it spent (`scripts/testModels.mjs`). The key is the `anthropic`
 testing secret the end-to-end runner hands over, or `dictation.anthropic` in
 the file `TS_DICTATION_CONFIG` names. Without one every file is reported
-skipped, never passed.
+skipped, never passed. The recorded sentences also need xAI's key (below).
 
 These tests call Haiku and check the actions it returns. `*.test.ts` is the unit
 run (`npm test`). `*.e2e.ts` launches the app. A sentence whose reply cannot
 be scored is said once more by the file. A reply that scores the wrong play
 fails.
+
+## A recorded sentence goes through the whole engine
+
+[`src/server/dictation/recordedSpeech.models.ts`](../src/server/dictation/recordedSpeech.models.ts)
+sends recordings through the server's own path, with no app, server or
+database: xAI's recogniser hears the sound (`stt.ts`), the interpreter reads
+the words with the game's rules and rosters, and the actions are scored on the
+game. It is one of the real-model evals and runs with them. It needs xAI's key
+as well, the `speech` testing secret or `dictation.apiKey` in the config file;
+without it the file is reported skipped, never passed.
+
+Add a recording for a sentence whose hearing matters: words the recogniser
+may not know, or a play that only some rules have.
+
+1. Add a `spoken` line, the name and the words, to
+   [`make.sh`](../src/app/scoring/fixtures/audio/make.sh), and make that one
+   file with xAI's key in `XAI_API_KEY`. Use invented or major-league names
+   only.
+2. Add a test with the same name and words. It fails when the words heard are
+   not the words written, or the play is wrong. A sentence misheard is a
+   finding: fix the engine, never the check.

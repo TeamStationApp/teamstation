@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PixelRatio, Platform, Pressable, Text, View } from 'react-native'
+
 import { FadingOver } from '../components/FadeLayers'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
@@ -167,11 +168,15 @@ export const DEFENSE_CONTROL_ROW = 24
 export const DEFENSE_CORNERS_MINIMUM = 160
 /**
  * Where Help and Clear go: the field's top corners, over the outfield beside
- * CF, or a row of their own above a shorter field.
+ * CF, or a row of their own above a shorter field. A ten-fielder field's top
+ * row (SF and CF) runs across the corners at every size, so there they
+ * always take the row.
  */
 export function defenseControlsPlacement(
-  viewportHeight: number
+  viewportHeight: number,
+  positions: readonly Position[]
 ): 'corners' | 'row' {
+  if (fieldLocations(positions) === TEN_FIELDER_LOCATIONS) return 'row'
   return viewportHeight >= DEFENSE_CORNERS_MINIMUM ? 'corners' : 'row'
 }
 
@@ -266,10 +271,13 @@ export function DefensiveField({
   })
   const { cardHeight, singleLine, positionOnly, fontSize, lineHeight } =
     fieldCardMetrics(viewportHeight, compact)
-  // Unmeasured, the field is taken to be tall enough for its corners.
+  // Unmeasured, the nine's field is taken to be tall enough for its corners.
   const corners =
-    viewportHeight === 0 ||
-    defenseControlsPlacement(viewportHeight) === 'corners'
+    defenseControlsPlacement(
+      viewportHeight === 0 ? DEFENSE_CORNERS_MINIMUM : viewportHeight,
+      positions
+    ) === 'corners'
+  const locations = fieldLocations(positions)
   const controls = (
     <>
       {onHelp != null && (
@@ -334,7 +342,7 @@ export function DefensiveField({
           <DefensiveFieldArt />
           {positions.map(position => {
             const id = defense[position]
-            const [x, y] = DEFENSE_LOCATIONS[position]
+            const [x, y] = locations[position]
             const assigned = id != null
             const name = assigned ? display(id) : 'Unassigned'
             const said = assigned ? spoken(id) : 'Unassigned'

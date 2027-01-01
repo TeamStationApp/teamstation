@@ -235,6 +235,14 @@ describe('override settings editor', function () {
       outs: 2
     })
   })
+  it('offers up to three balls, two strikes and two outs', async function () {
+    await mount()
+    expect(
+      ['Balls', 'Strikes', 'Outs'].map(
+        label => node(label).querySelectorAll('[role="radio"]').length - 1
+      )
+    ).deep.equals([3, 2, 2])
+  })
   it('supports horizontal count drags, clamps endpoints and leaves vertical scroll alone', async function () {
     await mount()
     await responderDrag(node('Balls 0'), [

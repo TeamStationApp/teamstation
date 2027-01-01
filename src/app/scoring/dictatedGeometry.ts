@@ -188,7 +188,7 @@ export function foulSide(game: GameState, fielder?: number): 1 | -1 {
 
 /** Who catches a foul nobody named: the corner infielder on its side. */
 export function foulFielder(game: GameState): number | undefined {
-  const defense = game.liveData.linescore.defense
+  const defense = fieldersIn(game)
   return (foulSide(game) === 1 ? defense['1B'] : defense['3B'])?.id
 }
 
@@ -201,7 +201,7 @@ export function foulPoint(game: GameState, fielder?: number): GroundPoint {
   const position = fielder == null ? undefined : positionOf(game, fielder)
   if (position === 'C') return { x: side * 3, z: 5 }
   const depth =
-    position === 'LF' || position === 'CF' || position === 'RF' ? 70 : 28
+    position != null && ['LF', 'CF', 'RF', 'SF'].includes(position) ? 70 : 28
   return at(side * FOUL_ANGLE, depth)
 }
 

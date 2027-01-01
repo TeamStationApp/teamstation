@@ -1,7 +1,9 @@
 import React, { type ReactNode, useEffect, useRef, useState } from 'react'
 
 import type { DictationModel, Health, RosterEntry } from '../../common/api'
+import { isSoftball } from '../../common/gameRules/types'
 import { promptContext, type ScoringAction } from '../../common/scoring/actions'
+import { rulesOf } from '../../common/scoring/gameRules'
 import {
   applyRosterCommands,
   type ChosenRosterCommand,
@@ -86,8 +88,16 @@ export function useDictationHandover(
   return handed.current
 }
 
-/** What a sentence said in a practice game speaks about. */
-export const PRACTICE_TARGET = { practice: true }
+/**
+ * What a sentence said in a practice game speaks about. The server holds no
+ * such game, so one not played as Baseball says its rules.
+ */
+export const practiceTarget = (
+  game: Parameters<typeof rulesOf>[0]
+): Record<string, unknown> => {
+  const rules = rulesOf(game)
+  return { practice: true, ...(isSoftball(rules.rules) ? { rules } : {}) }
+}
 
 const NO_DICTATION = async (): Promise<Health> => ({
   status: 'ok',
@@ -357,7 +367,7 @@ export function useRosterDictation({
     openMicrophone: options?.openMicrophone,
     scope: 'roster',
     target: {
-      ...(practice ? PRACTICE_TARGET : { gameId: options?.gameId ?? '' }),
+      ...(practice ? practiceTarget(game) : { gameId: options?.gameId ?? '' }),
       ...(fixedSide == null ? {} : { side: fixedSide })
     },
     contextOf: () => rosterDictationContext(game, draft, sides),

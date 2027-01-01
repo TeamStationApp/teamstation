@@ -4,6 +4,11 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import {
+  CLOSE_BOX,
+  savedPasswordSheetNode,
+  tapIn
+} from '../core/savedPasswordSheetFakes'
+import {
   openInSafari,
   openMobileBrowser,
   privateTabInFront,
@@ -33,6 +38,8 @@ interface PhoneOptions {
    * there until Done is tapped.
    */
   editingAddress?: string
+  /** iOS's saved-password sheet covers the page and Safari's bar until its Close is tapped. */
+  passwordSheet?: boolean
 }
 
 /** An iPhone as maestro-d drives it, keeping each step it was sent. */
@@ -44,6 +51,7 @@ function phone(options: PhoneOptions = {}): { m: any; steps: string[] } {
   let keyboardUp = options.keyboardUp
   let tabMenu = options.tabMenu
   let editing = options.editingAddress
+  let passwordSheet = options.passwordSheet
   const m = {
     run: async () => {
       steps.push('portrait')
@@ -64,6 +72,7 @@ function phone(options: PhoneOptions = {}): { m: any; steps: string[] } {
         {
           id: `TabDocument?InReaderMode=false&IsPrivate=${String(options.privateTab === true)}&IsPageLoaded=true`
         },
+        ...(passwordSheet === true ? [savedPasswordSheetNode()] : []),
         ...(editing == null
           ? [{ id: 'TabBarItemTitle', text: 'Address' }]
           : [
@@ -74,7 +83,21 @@ function phone(options: PhoneOptions = {}): { m: any; steps: string[] } {
             ])
       ]
     }),
-    tapOn: async ({ id, text }: { id?: string; text?: string }) => {
+    tapOn: async ({
+      id,
+      text,
+      point
+    }: {
+      id?: string
+      text?: string
+      point?: string
+    }) => {
+      if (passwordSheet === true) {
+        if (!tapIn({ point }, CLOSE_BOX)) throw new Error('Element not found')
+        passwordSheet = false
+        steps.push('close the password sheet')
+        return
+      }
       if (editing != null) {
         steps.push(`try ${id ?? text}`)
         if (id !== 'Done') throw new Error(`Element not found: id ${id}`)
@@ -267,6 +290,18 @@ describe('Safari on a hub iPhone', function () {
     await openInSafari(ready.m, URL, QUICK)
     expect(ready.steps.slice(1)).deep.equals([
       'tap New Tab',
+      `type ${URL}`,
+      'key Enter'
+    ])
+  })
+
+  it("closes iOS's saved-password sheet over the page in front with its Close, and then types the address", async function () {
+    const { m, steps } = phone({ passwordSheet: true })
+    await openInSafari(m, URL, QUICK)
+    expect(steps).deep.equals([
+      `launch ${SAFARI} stopApp=true`,
+      'close the password sheet',
+      'tap TabBarItemTitle',
       `type ${URL}`,
       'key Enter'
     ])

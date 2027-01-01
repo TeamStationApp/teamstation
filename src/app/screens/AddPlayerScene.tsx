@@ -13,10 +13,11 @@ import {
   playerFormError,
   type PlayerFormValue
 } from '../../common/playerForm'
-import { PLAYER_POSITIONS } from '../../common/playerSettings'
+import { STORED_PLAYER_POSITIONS } from '../../common/playerSettings'
 import { Button, Card } from '../components'
 import { CandidateCard } from '../components/CandidateCard'
 import { PlayerForm } from '../components/PlayerForm'
+import { useOfferedPositions } from '../hooks/useOfferedPositions'
 import { useRosterCandidates } from '../hooks/useRosterCandidates'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -66,6 +67,7 @@ export function AddPlayerScene({
     },
     []
   )
+  const offered = useOfferedPositions(client, teamId)
   const list = useRosterCandidates({ client, teamId, query })
 
   const choose = (candidate: RosterCandidate): void => {
@@ -94,7 +96,7 @@ export function AddPlayerScene({
       const answer = await client.addExistingRosterPlayer(teamId, {
         userId: candidate.userId,
         jersey: jersey === '' ? null : jersey,
-        positions: PLAYER_POSITIONS.filter(position =>
+        positions: STORED_PLAYER_POSITIONS.filter(position =>
           value.positions.includes(position)
         )
       })
@@ -194,6 +196,7 @@ export function AddPlayerScene({
                   value={value}
                   onChange={setValue}
                   disabled={busy || pending}
+                  offeredPositions={offered}
                   fields={{
                     name: 'readOnly',
                     hands: 'readOnly',

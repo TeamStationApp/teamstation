@@ -1,5 +1,5 @@
 import React, { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { Platform, Text, View } from 'react-native'
+import { Platform, Pressable, Text, View } from 'react-native'
 import Animated, {
   ReduceMotion,
   useAnimatedStyle,
@@ -11,6 +11,7 @@ import { scheduleOnRN } from 'react-native-worklets'
 import { EASE_OUT } from '../components/presenceMotion'
 import { Swapped, useSwappedOut } from '../components/Swapped'
 import type { ScoringFrame } from '../field/scoringFrame'
+import { lstrings } from '../locales/strings'
 import { type HeldGameControl, PARKED_GAME_MESSAGE } from '../sync/useOffline'
 import { useTheme } from '../theme/ThemeContext'
 import { HeldGameNotice } from './HeldGameNotice'
@@ -106,6 +107,7 @@ export function useFittedNoticeFont(
 }
 
 function shortDetail(notice: ScoringNotice): string {
+  if (notice.kind === 'rule') return notice.text
   if (notice.kind === 'held')
     return notice.text === PARKED_GAME_MESSAGE
       ? 'Game changed on the server. Your edits are held here.'
@@ -214,7 +216,8 @@ export function ScoringNoticeBar({
   compact,
   held,
   stands = false,
-  onSettled
+  onSettled,
+  onRuleDismiss
 }: {
   frame: Pick<ScoringFrame, 'stripHeight' | 'stripTop' | 'fieldWidth'>
   reducedMotion: boolean
@@ -227,6 +230,8 @@ export function ScoringNoticeBar({
    */
   stands?: boolean
   onSettled: (arrived: boolean) => void
+  /** A tap on a rule's notice puts it away. */
+  onRuleDismiss?: () => void
 }): React.ReactElement | null {
   const theme = useTheme()
   const { stripHeight, stripTop, fieldWidth } = frame
@@ -268,6 +273,7 @@ export function ScoringNoticeBar({
   const current = last.current
   if (current == null || !(shown || drawn)) return null
   const report = shown && current.notice.kind === 'report'
+  const rule = current.notice.kind === 'rule'
   const words = (
     <Swapped swapKey={current.compact ?? current.notice.text}>
       <NoticeText
@@ -281,11 +287,13 @@ export function ScoringNoticeBar({
   return (
     <Animated.View
       testID={report ? 'scoringNotice' : undefined}
-      accessibilityLiveRegion={report ? 'polite' : undefined}
+      accessibilityLiveRegion={report || (shown && rule) ? 'polite' : undefined}
       accessibilityElementsHidden={!shown}
       importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
       aria-hidden={!shown}
-      pointerEvents={shown && current.held != null ? 'box-none' : 'none'}
+      pointerEvents={
+        shown && (current.held != null || rule) ? 'box-none' : 'none'
+      }
       style={[
         {
           position: 'absolute',
@@ -301,10 +309,24 @@ export function ScoringNoticeBar({
       ]}
     >
       <Swapped
-        swapKey={current.held == null ? 'words' : 'held'}
+        swapKey={current.held != null ? 'held' : rule ? 'rule' : 'words'}
         style={{ height: stripHeight }}
       >
-        {current.held == null ? (
+        {rule ? (
+          <Pressable
+            testID="scoringRuleNotice"
+            accessibilityRole="button"
+            accessibilityLabel={`${current.notice.text} ${lstrings.scoring_notice_dismiss}`}
+            // The text area only, as a notice's text: the strip's foot is the
+            // safe-area inset, where Android's navigation buttons take a tap.
+            style={{ height: NOTICE_TEXT_AREA }}
+            onPress={() => {
+              if (shown) onRuleDismiss?.()
+            }}
+          >
+            {words}
+          </Pressable>
+        ) : current.held == null ? (
           words
         ) : (
           <HeldGameNotice

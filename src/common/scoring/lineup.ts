@@ -2,6 +2,7 @@ import { DEFAULT_FENCE_DISTANCE_FT } from '../fenceDistance'
 import {
   BALLS_FOR_WALK,
   emptySpotIsOut,
+  fieldersOf,
   freeFoulOf,
   startCountOf,
   STRIKES_FOR_OUT
@@ -243,6 +244,21 @@ function noNewDuplicates(ids: number[], previous: number[] = []): boolean {
     counts.set(id, count)
   }
   return true
+}
+
+/**
+ * `order` with an empty spot at its end for each player it is short of a full
+ * lineup, where the rules take an automatic out for one; elsewhere, as it is.
+ */
+export function withEmptySpots(
+  order: readonly number[],
+  rules: GameRules
+): number[] {
+  const short =
+    emptySpotIsOut(rules) && order.length > 0
+      ? Math.max(0, fieldersOf(rules) - order.length)
+      : 0
+  return [...order, ...Array<number>(short).fill(EMPTY_SPOT)]
 }
 
 /**

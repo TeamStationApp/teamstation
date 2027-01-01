@@ -1,9 +1,13 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
 import {
   ACTION_TYPES,
+  NOBODY_AT_P,
   toolSchema,
   toolsWithoutKeptBases
 } from '../../common/scoring/actions'
@@ -17,6 +21,7 @@ import {
 } from '../../common/scoring/rosterCommands'
 import { DICTATION_VOCABULARY } from '../../common/scoring/vocabulary'
 import { placePhrases } from '../../test/dictationPlacePhrases'
+import { softballGame } from '../../test/softballRules'
 import {
   ASK_SCORER,
   asOpenAiTools,
@@ -28,6 +33,7 @@ import {
   Interpretation,
   type InterpreterConfig,
   MAX_FOLLOW_UPS,
+  offPlay,
   RESULT_MISSING,
   ROSTER_NOT_ASKED,
   sentenceRules,
@@ -117,6 +123,9 @@ describe('rules given only to the sentences that call for them', function () {
       given("Wild pitch, he steals third, but the batter's swinging")
     ).deep.equals(['A SWING ON A WILD PITCH'])
     expect(given('Flies out to the pitcher')).deep.equals([
+      'A FIELDER AND NO PLACE'
+    ])
+    expect(given('Flies out to the short fielder')).deep.equals([
       'A FIELDER AND NO PLACE'
     ])
     expect(given('Pop fly caught by the catcher')).deep.equals([
@@ -2510,6 +2519,120 @@ describe('dictation interpreter', function () {
           fielder: 16
         })
       })
+  })
+
+  describe('the pitcher of a team that pitches to itself', function () {
+    const line = `Fielders: P Team, C Al P. #2 ${writtenTag(11)}, 1B Liam O. #6 ${writtenTag(12)}.`
+    const field = `${line}\n${NOBODY_AT_P}`
+    const read = async (
+      game: string,
+      ...calls: Array<ReturnType<typeof call>>
+    ): Promise<unknown> =>
+      await new Interpretation(
+        config(provider(calls).fetch),
+        game,
+        'Grounds out to the pitcher.'
+      ).start()
+
+    for (const named of ['P', 'pitcher', 'the pitcher', 'Team'])
+      it(`is no fielder, and his ball stands (${named})`, async function () {
+        const calls = [
+          call('c1', 'ballInPlay', {
+            contact: 'swing',
+            trajectory: 'ground_ball',
+            fielder: named
+          }),
+          call('c2', 'result', { eventType: 'field_out', outBy: 'throw' }),
+          call('c3', 'runnerMovement', {
+            runner: tagOf(12),
+            to: '2B',
+            out: true,
+            fielders: [named, tagOf(11)]
+          })
+        ]
+        expect(await read(field, ...calls)).deep.equals({
+          kind: 'actions',
+          actions: [
+            {
+              type: 'ballInPlay',
+              contact: 'swing',
+              trajectory: 'ground_ball'
+            },
+            { type: 'result', eventType: 'field_out', outBy: 'throw' },
+            {
+              type: 'runnerMovement',
+              runner: 12,
+              to: '2B',
+              out: true,
+              fielders: [11]
+            }
+          ],
+          dropped: []
+        })
+      })
+
+    it('keeps the men of a relay he took', async function () {
+      const turn = await read(
+        field,
+        call('c1', 'runnerMovement', {
+          runner: tagOf(11),
+          to: 'home',
+          out: true,
+          fielders: [tagOf(12), tagOf(11), 'P']
+        })
+      )
+      expect(JSON.stringify(turn)).contains('"fielders":[12,11]')
+    })
+
+    it('leaves no thrower with the putout of a throw he took', async function () {
+      const turn = await read(
+        field,
+        call('c1', 'ballInPlay', { contact: 'swing', fielder: tagOf(12) }),
+        call('c2', 'result', { eventType: 'single' }),
+        call('c3', 'runnerMovement', {
+          runner: tagOf(11),
+          to: 'home',
+          out: true,
+          fielders: [tagOf(12), 'P']
+        })
+      )
+      expect(turn).deep.equals({
+        kind: 'actions',
+        actions: [
+          { type: 'ballInPlay', contact: 'swing', fielder: 12 },
+          { type: 'result', eventType: 'single' },
+          { type: 'runnerMovement', runner: 11, to: 'home', out: true }
+        ],
+        dropped: []
+      })
+    })
+
+    it('is charged with no error of a player, and nothing is said to be left out', async function () {
+      expect(
+        await read(
+          field,
+          call('c1', 'ballInPlay', { contact: 'swing', fielder: 'P' }),
+          call('c2', 'result', { eventType: 'field_error' }),
+          call('c3', 'fieldingPlay', { fielders: ['P'], error: 'P' })
+        )
+      ).deep.equals({
+        kind: 'actions',
+        actions: [
+          { type: 'ballInPlay', contact: 'swing' },
+          { type: 'result', eventType: 'field_error' }
+        ],
+        dropped: []
+      })
+    })
+
+    it('is a problem as ever where the game does not say so', async function () {
+      const turn = await read(
+        line,
+        call('c1', 'ballInPlay', { contact: 'swing', fielder: 'P' }),
+        call('c2', 'result', { eventType: 'field_out', outBy: 'throw' })
+      )
+      expect(JSON.stringify(turn)).contains('is no player in the game')
+    })
   })
 
   describe('a player the model left blank', function () {
@@ -5307,5 +5430,370 @@ describe('where the ball went and the pitch, in the prompt', function () {
       expect(PLACE_INSTRUCTIONS, word).includes(word)
     // No two-letter pitch code, which reads like a player tag.
     expect(PLACE_INSTRUCTIONS).not.match(/pitchType\s+[A-Z]{2}\b/)
+  })
+})
+
+describe("the plays a game's rules turn off", function () {
+  const iPride: GameRulesForGame = softballGame({ homeRunLimit: 1 })
+  const runner = `On second: Ian K. #9 ${writtenTag(3)}.`
+
+  it('drops a steal in an iPride game with "Stealing is off in this game." and keeps the rest', async function () {
+    const { fetch } = provider([
+      call('c1', 'pitch', { call: 'B' }),
+      call('c2', 'baseRunning', {
+        kind: 'steal',
+        runner: tagOf(3),
+        to: '3B'
+      })
+    ])
+    const turn = await new Interpretation(
+      config(fetch, { rules: iPride }),
+      runner,
+      'Ball, and he steals third.'
+    ).start()
+    expect(turn).deep.equals({
+      kind: 'actions',
+      actions: [{ type: 'pitch', call: 'B' }],
+      dropped: [{ code: 'illegal', message: 'Stealing is off in this game.' }]
+    })
+  })
+
+  it('drops a steal said as a plain move of the runner, and no other move', async function () {
+    const move = { runner: tagOf(3), to: '3B' }
+    const answered = async (
+      said: string,
+      rules: GameRulesForGame,
+      ...calls: Array<ReturnType<typeof call>>
+    ): Promise<unknown> => {
+      const { fetch } = provider(calls)
+      return await new Interpretation(
+        config(fetch, { rules }),
+        runner,
+        said
+      ).start()
+    }
+    const kept = { type: 'runnerMovement', runner: 3, to: '3B' }
+    const refused = {
+      code: 'illegal',
+      message: 'Stealing is off in this game.'
+    }
+    expect(
+      await answered(
+        'He steals third.',
+        iPride,
+        call('c1', 'runnerMovement', move)
+      )
+    ).deep.equals({
+      kind: 'error',
+      message: 'Nothing usable came back: Stealing is off in this game.'
+    })
+    expect(
+      await answered(
+        'Ball, and he stole third.',
+        iPride,
+        call('c1', 'pitch', { call: 'B' }),
+        call('c2', 'runnerMovement', move)
+      )
+    ).deep.equals({
+      kind: 'actions',
+      actions: [{ type: 'pitch', call: 'B' }],
+      dropped: [refused]
+    })
+    expect(
+      await answered(
+        'He steals third.',
+        iPride,
+        call('c1', 'gameFlow', {
+          kind: 'placeRunner',
+          runner: tagOf(3),
+          base: '3B'
+        })
+      )
+    ).deep.equals({
+      kind: 'error',
+      message: 'Nothing usable came back: Stealing is off in this game.'
+    })
+    // A steal its tool has no kind for is refused in the same words.
+    const kindless = call('c1', 'baseRunning', move)
+    expect(await answered('He steals third.', iPride, kindless)).deep.equals({
+      kind: 'error',
+      message: 'Nothing usable came back: Stealing is off in this game.'
+    })
+    expect(
+      JSON.stringify(await answered('He runs.', iPride, kindless))
+    ).not.contains('Stealing is off')
+    // Baseball's, a move that is no steal, and a runner's on a hit.
+    for (const [said, rules] of [
+      ['He steals third.', BASEBALL_GAME_RULES],
+      ['He goes to third.', iPride]
+    ] as const)
+      expect(
+        await answered(said, rules, call('c1', 'runnerMovement', move)),
+        said
+      ).deep.equals({ kind: 'actions', actions: [kept], dropped: [] })
+    const hit = JSON.stringify(
+      await answered(
+        'Single to left, he stole a look and goes to third.',
+        iPride,
+        call('c1', 'ballInPlay', { contact: 'swing', direction: 'left' }),
+        call('c2', 'result', { eventType: 'single' }),
+        call('c3', 'runnerMovement', move)
+      )
+    )
+    expect(hit).contains('"runnerMovement"').and.not.contains('Stealing is off')
+  })
+
+  it('teaches a softball game its short fielder, its steals and its fouls, and no Baseball game', function () {
+    const short = 'Flies out to the short fielder.'
+    expect(sentenceRules(short, false, iPride))
+      .contains('THE SHORT FIELDER')
+      .and.contains('the player after SF')
+    expect(sentenceRules(short)).not.contains('THE SHORT FIELDER')
+    for (const [said, name] of [
+      ['Courtesy foul.', 'A COURTESY FOUL'],
+      ["Foul ball, he's out.", 'A FOUL HE IS OUT ON']
+    ]) {
+      expect(sentenceRules(said, false, iPride), said)
+        .contains(name)
+        .and.contains('exactly one pitch F')
+      expect(sentenceRules(said), said).not.contains(name)
+    }
+    const steal = 'He steals second.'
+    expect(sentenceRules(steal, false, iPride))
+      .contains('A STEAL THIS GAME DOES NOT ALLOW')
+      .and.contains('Never a pitch he did not say')
+    expect(sentenceRules(steal)).equals('')
+    // A foul somebody caught is the caught foul it always was.
+    for (const said of [
+      'Foul pop, he is out.',
+      'Foul ball caught for the out.'
+    ])
+      expect(sentenceRules(said, false, iPride), said).not.contains(
+        'A FOUL HE IS OUT ON'
+      )
+    // Nor one somebody fielded, or an out that is a later ball's or a runner's.
+    for (const said of [
+      'Foul out to the catcher.',
+      'Foul ball to the first baseman for the out.',
+      'Foul ball to Remy for the out.',
+      'Foul ball, then he grounds out to short.',
+      'Foul ball. Grounder to second, he is out.',
+      'Foul ball, the runner on first is out for leaving early.',
+      "Foul ball, he's out to the catcher.",
+      "Foul ball to the left fielder, he's out.",
+      'Foul ball, then he bunts and is out at first.',
+      "Foul ball, he's out, the third baseman makes the play.",
+      "Foul ball, he's out, nice grab by the first baseman.",
+      "Foul ball, he's out by the catcher.",
+      'Foul ball. He hits it to short, out at first.',
+      'Foul ball. Hit to short, out at first.'
+    ])
+      expect(sentenceRules(said, false, iPride), said).not.contains(
+        'A FOUL HE IS OUT ON'
+      )
+    // Words before the foul or after the out, runners who hold and a part of
+    // the field it went to take nothing from it.
+    for (const said of [
+      "Strike two, then a foul ball, he's out.",
+      "Foul ball, he's out. Runner stays at first.",
+      "Foul ball, he's out, runners hold.",
+      "Foul ball, he's out, runner stays at first.",
+      "Foul ball, he's out. The catcher throws it back.",
+      "Foul ball hit to the right side, he's out.",
+      "Foul ball hit into the stands, he's out.",
+      "Foul ball, runners hold, he's out.",
+      "Foul ball with a runner on first, he's out.",
+      "Foul bunt, he's out.",
+      "Foul ball to the right side, he's out.",
+      "Foul ball, he's out. Then the next batter grounds one foul."
+    ])
+      expect(sentenceRules(said, false, iPride), said).contains(
+        'A FOUL HE IS OUT ON'
+      )
+  })
+
+  it('refuses a steal sent as leaving early with nobody out', async function () {
+    const said = 'The runner on second left early stealing third.'
+    const { fetch } = provider([
+      call('c1', 'runnerMovement', {
+        runner: tagOf(3),
+        to: '3B',
+        reason: 'Left Base Early'
+      })
+    ])
+    expect(
+      await new Interpretation(
+        config(fetch, { rules: iPride }),
+        runner,
+        said
+      ).start()
+    ).deep.equals({
+      kind: 'error',
+      message: 'Nothing usable came back: Stealing is off in this game.'
+    })
+  })
+
+  it('keeps the out of a softball runner who left early, whatever he was trying', async function () {
+    const said = "The runner on second left early trying to steal, he's out."
+    const { fetch } = provider([
+      call('c1', 'runnerMovement', {
+        runner: tagOf(3),
+        to: '3B',
+        out: true,
+        reason: 'Left Base Early'
+      })
+    ])
+    expect(
+      await new Interpretation(
+        config(fetch, { rules: iPride }),
+        runner,
+        said
+      ).start()
+    ).deep.equals({
+      kind: 'actions',
+      actions: [
+        {
+          type: 'runnerMovement',
+          runner: 3,
+          to: '3B',
+          out: true,
+          reason: 'Left Base Early'
+        }
+      ],
+      dropped: []
+    })
+    expect(sentenceRules(said, false, iPride)).contains(
+      'A runner called out for leaving his base early\n  is no steal'
+    )
+  })
+
+  it('says nothing of a dropped third strike nobody mentioned when the strikeout comes beside its pitch', async function () {
+    const answered = async (said: string): Promise<unknown> => {
+      const { fetch } = provider([
+        call('c1', 'pitch', { call: 'S' }),
+        call('c2', 'result', { eventType: 'strikeout' })
+      ])
+      return await new Interpretation(
+        config(fetch, { rules: iPride }),
+        runner,
+        said
+      ).start()
+    }
+    expect(await answered('Swing and a miss, he strikes out.')).deep.equals({
+      kind: 'actions',
+      actions: [{ type: 'pitch', call: 'S' }],
+      dropped: []
+    })
+    expect(
+      await answered('Swing and a miss, dropped third strike.')
+    ).deep.equals({
+      kind: 'actions',
+      actions: [{ type: 'pitch', call: 'S' }],
+      dropped: [
+        {
+          code: 'illegal',
+          message: 'A dropped third strike is off in this game.'
+        }
+      ]
+    })
+  })
+
+  it('keeps the same steal in a Baseball game, and with no rules given', async function () {
+    for (const rules of [BASEBALL_GAME_RULES, undefined]) {
+      const { fetch } = provider([
+        call('c1', 'baseRunning', {
+          kind: 'steal',
+          runner: tagOf(3),
+          to: '3B'
+        })
+      ])
+      const turn = await new Interpretation(
+        config(fetch, { rules }),
+        runner,
+        'He steals third.'
+      ).start()
+      expect(turn).deep.equals({
+        kind: 'actions',
+        actions: [{ type: 'baseRunning', kind: 'steal', runner: 3, to: '3B' }],
+        dropped: []
+      })
+    }
+  })
+
+  it('names each play the rules turn off', function () {
+    const off = (action: object): string | undefined =>
+      offPlay(action as Parameters<typeof offPlay>[0], iPride)
+    for (const kind of ['steal', 'caught_stealing', 'defensive_indifference'])
+      expect(off({ type: 'baseRunning', kind, runner: 3 })).equals(
+        'Stealing is off in this game.'
+      )
+    for (const kind of ['pickoff', 'pickoff_safe'])
+      expect(off({ type: 'baseRunning', kind, runner: 3 })).equals(
+        'A pickoff is off in this game.'
+      )
+    expect(off({ type: 'batteryEvent', kind: 'wild_pitch' })).equals(
+      'A wild pitch is off in this game.'
+    )
+    expect(off({ type: 'batteryEvent', kind: 'passed_ball' })).equals(
+      'A passed ball is off in this game.'
+    )
+    expect(off({ type: 'batteryEvent', kind: 'balk' })).equals(
+      'A balk is off in this game.'
+    )
+    expect(off({ type: 'result', eventType: 'strikeout' })).equals(
+      'A dropped third strike is off in this game.'
+    )
+    // What the rules keep: the illegal pitch, a pitch, a hit.
+    expect(off({ type: 'batteryEvent', kind: 'illegal_pitch' })).equals(
+      undefined
+    )
+    expect(off({ type: 'pitch', call: 'F' })).equals(undefined)
+    expect(off({ type: 'result', eventType: 'single' })).equals(undefined)
+    // Baseball turns none off.
+    expect(
+      offPlay(
+        { type: 'baseRunning', kind: 'steal', runner: 3 },
+        BASEBALL_GAME_RULES
+      )
+    ).equals(undefined)
+  })
+
+  it("offers the model the game's own tools when the scope gave none", async function () {
+    const { fetch, sent } = provider([call('c1', 'pitch', { call: 'B' })])
+    await new Interpretation(
+      config(fetch, { rules: iPride }),
+      'ctx',
+      'Ball.'
+    ).start()
+    const names = sent[0].body.tools.map(tool => tool.function.name)
+    expect(names).not.includes('baseRunning')
+    expect(names).includes('pitch')
+    const pitch = toolSchema(iPride).find(tool => tool.name === 'pitch')!
+    expect(JSON.stringify(sent[0].body.tools)).includes(
+      JSON.stringify(pitch.description)
+    )
+    // Baseball's, with no rules.
+    const baseball = provider([call('c1', 'pitch', { call: 'B' })])
+    await new Interpretation(config(baseball.fetch), 'ctx', 'Ball.').start()
+    expect(
+      baseball.sent[0].body.tools.map(tool => tool.function.name)
+    ).includes('baseRunning')
+  })
+
+  it('does not repeat the rules line the context already sends', async function () {
+    const context =
+      'Rules: iPride C.\nNot in this game: Steal.\nTop of the 1st.'
+    expect(gamePrompt(context)).equals(`GAME\n${context}`)
+    const { fetch, sent } = provider([call('c1', 'pitch', { call: 'B' })])
+    await new Interpretation(
+      config(fetch, { rules: iPride }),
+      context,
+      'Ball.'
+    ).start()
+    const prompt = sent[0].body.messages
+      .map(message => message.content ?? '')
+      .join('\n')
+    expect(prompt.split('Rules: iPride C.')).to.have.length(2)
+    expect(prompt.split('Not in this game:')).to.have.length(2)
   })
 })

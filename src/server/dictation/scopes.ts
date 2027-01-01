@@ -5,6 +5,7 @@ import { asLiteral } from '../../common/asLiteral'
 import { forbidden, unavailable } from '../../common/errors'
 import {
   BASEBALL_GAME_RULES,
+  checkGameRulesForGame,
   type GameRulesForGame
 } from '../../common/gameRules/forGame'
 import { type Tool, toolSchema } from '../../common/scoring/actions'
@@ -16,6 +17,18 @@ import { canCoach, canScore, roleScopes } from '../access'
 import { type Actor, isHumanSession } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { requireVisibleGame } from '../events/requireVisibleGame'
+import { loadGameRules } from '../gameRules/loadGameRules'
+
+/**
+ * What one `start` is offered: the tools of the game it names, built from
+ * that game's rules, in place of the scope's own. Each field absent keeps the
+ * scope's.
+ */
+export interface ScopeTools {
+  tools?: readonly Tool[]
+  rosterTools?: readonly RosterTool[]
+  rules?: GameRulesForGame
+}
 
 /**
  * What a dictation socket can be talking about.
@@ -36,12 +49,17 @@ export interface Scope {
    * socket takes the next `start` as soon as the words are sent.
    */
   transcriptOnly?: boolean
-  /** Throws, an `HttpError` or a `TypeError`, unless the actor may speak about the target. */
+  /**
+   * Throws, an `HttpError` or a `TypeError`, unless the actor may speak about
+   * the target. A scope about a game answers that game's own tools and rules;
+   * the static `tools` and `rosterTools` above are Baseball's, for the
+   * scope's listing.
+   */
   authorise: (
     db: Kysely<Database>,
     actor: Actor,
     target: Record<string, unknown>
-  ) => Promise<void>
+  ) => Promise<ScopeTools | undefined>
 }
 
 const asScoringTarget = asObject({ gameId: asString })
@@ -55,21 +73,25 @@ const asPracticeTarget = asObject({
 })
 
 /**
- * Whether the target is a practice game, which lives only on the device that
- * scores it, so there is no game here to ask about. Any person signed in
- * themselves may speak about one, and a machine token may not. A target that
- * also names a game is refused: it would skip that game's own check.
+ * The rules of the practice game the target is, or undefined when it is none.
+ * One lives only on the device that scores it, so there is no game here to ask
+ * about: the target says its rules, Baseball's when it says none. Any person
+ * signed in themselves may speak about one, and a machine token may not. A
+ * target that also names a game is refused: it would skip that game's own
+ * check.
  */
-function authorisePractice(
+function practiceRules(
   actor: Actor,
   target: Record<string, unknown>
-): boolean {
-  if (target.practice === undefined) return false
+): GameRulesForGame | undefined {
+  if (target.practice === undefined) return undefined
   asPracticeTarget(target)
   if (target.gameId !== undefined)
     throw new TypeError('A practice game has no gameId')
   if (!isHumanSession(actor)) throw forbidden('Sign in to practice scoring')
-  return true
+  return target.rules === undefined
+    ? BASEBALL_GAME_RULES
+    : checkGameRulesForGame(target.rules)
 }
 
 /**
@@ -80,8 +102,9 @@ async function authoriseRoster(
   db: Kysely<Database>,
   actor: Actor,
   target: Record<string, unknown>
-): Promise<void> {
-  if (authorisePractice(actor, target)) return
+): Promise<ScopeTools> {
+  const practice = practiceRules(actor, target)
+  if (practice != null) return rosterTools(practice)
   const { gameId, side } = asRosterTarget(target)
   await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
   const game = await db
@@ -90,13 +113,12 @@ async function authoriseRoster(
     .where('id', '=', gameId)
     .executeTakeFirstOrThrow()
   const roles = await roleScopes(db, actor.userId, actor.isAdmin)
-  if (canScore(roles, game.home_team_id) || canScore(roles, game.away_team_id))
-    return
-  if (
-    side != null &&
-    canCoach(roles, side === 'home' ? game.home_team_id : game.away_team_id)
-  )
-    return
+  const allowed =
+    canScore(roles, game.home_team_id) ||
+    canScore(roles, game.away_team_id) ||
+    (side != null &&
+      canCoach(roles, side === 'home' ? game.home_team_id : game.away_team_id))
+  if (allowed) return await gameRosterTools(db, gameId)
   throw forbidden(
     "Only the team's coach, an assistant or a scorekeeper may change its lineup"
   )
@@ -123,6 +145,8 @@ export function dictationScopes(options: {
           if (!options.tess)
             throw unavailable('Tess is not available on this server')
           if (!isHumanSession(actor)) throw forbidden('Sign in to talk to Tess')
+          // Tess is offered no tools, so the start has none of its own.
+          return undefined
         }
       }
     ]
@@ -146,6 +170,30 @@ export function scoringTools(rules: GameRulesForGame): {
   }
 }
 
+/** What a scoring start about this game is offered: its own rules' tools. */
+export async function gameScoringTools(
+  db: Kysely<Database>,
+  gameId: string
+): Promise<ScopeTools> {
+  return scoringTools(await loadGameRules(db, gameId))
+}
+
+/**
+ * What the roster sheet's start about this game is offered: its roster
+ * tools, so a ten-fielder game's positions hold SF.
+ */
+export async function gameRosterTools(
+  db: Kysely<Database>,
+  gameId: string
+): Promise<ScopeTools> {
+  return rosterTools(await loadGameRules(db, gameId))
+}
+
+/** The roster scope's tools under `rules`. */
+function rosterTools(rules: GameRulesForGame): ScopeTools {
+  return { rosterTools: rosterToolSchema(rules), rules }
+}
+
 const SCOPES_BUT_TESS: ReadonlyArray<[string, Scope]> = [
   [
     'scoring',
@@ -153,9 +201,11 @@ const SCOPES_BUT_TESS: ReadonlyArray<[string, Scope]> = [
       tools: scoringTools(BASEBALL_GAME_RULES).tools,
       rosterTools: scoringTools(BASEBALL_GAME_RULES).rosterTools,
       authorise: async (db, actor, target) => {
-        if (authorisePractice(actor, target)) return
+        const practice = practiceRules(actor, target)
+        if (practice != null) return scoringTools(practice)
         const { gameId } = asScoringTarget(target)
         await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
+        return await gameScoringTools(db, gameId)
       }
     }
   ],

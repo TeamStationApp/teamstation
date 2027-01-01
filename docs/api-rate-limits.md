@@ -440,6 +440,7 @@ The following table groups the published API contract by path and method. A cell
 | `/teams/{teamId}/players/{userId}/walk-up-song` | PUT, DELETE | — | — |
 | `/teams/{teamId}/roster` | — | GET | — |
 | `/teams/{teamId}/roster-players` | — | POST | — |
+| `/teams/{teamId}/rules` | GET | — | — |
 | `/teams/{teamId}/schedule` | — | GET | — |
 | `/teams/{teamId}/staff` | GET | — | — |
 | `/teams/{teamId}/stats` | — | GET | — |

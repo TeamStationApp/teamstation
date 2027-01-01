@@ -17,6 +17,7 @@ import {
 } from '../../test/gameFormDom'
 import { measureBoxes } from '../../test/measureBoxes'
 import { steadily } from '../../test/steadyClock'
+import { eventually } from '../../test/testTime'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { Modal } from '../components/Modal'
 import {
@@ -40,6 +41,25 @@ const leaf = (words: string): HTMLElement =>
   [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
     node => node.textContent === words
   )!
+
+/**
+ * Waits for what faded out to have gone. A set time will not do: on a busy
+ * machine it can pass before the fade has had its frames.
+ */
+const untilLeft = async (
+  what: string,
+  there: () => boolean = () => text().includes(what)
+): Promise<void> => {
+  await eventually(
+    `${what} gone`,
+    async () => {
+      await settle(20)
+      return there()
+    },
+    still => !still,
+    { timeoutMs: 10_000 }
+  )
+}
 
 describe('a scene that finds somebody', function () {
   let restore: Array<() => void> = []
@@ -140,19 +160,18 @@ describe('a scene that finds somebody', function () {
     ).not.equals(null)
     await redraw(search(found({ rows: ['Mookie Betts'] })))
     expect(states().at(-1)).equals('people ')
-    await settle()
-    expect(text()).includes('Mookie Betts')
-    expect(document.querySelector('[data-testid="Candidates loading"]')).equals(
-      null
+    await untilLeft(
+      'the spinner',
+      () => document.querySelector('[data-testid="Candidates loading"]') != null
     )
+    expect(text()).includes('Mookie Betts')
     // A search that keeps finding people fades from one answer to the next.
     await redraw(search(found({ rows: ['Mookie Betts'], query: 'mo' })))
     expect(states().at(-1)).equals('people mo')
     await redraw(search(found({ query: 'zz' })))
     expect(states().at(-1)).equals('nobody zz')
-    await settle()
+    await untilLeft('Mookie Betts')
     expect(text()).includes('No players match “zz”.')
-    expect(text()).not.includes('Mookie Betts')
     await redraw(search(found()))
     expect(states().at(-1)).equals('nobody ')
     expect(text()).includes('Nobody yet.')

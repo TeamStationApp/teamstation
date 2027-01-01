@@ -77526,6 +77526,158 @@
       "file": "e2e/tests/scoring/game-plan/share-print.e2e.ts"
     },
     {
+      "id": "scoring/game-rules/lock#first-pitch-locks",
+      "title": "A game's rules lock at its first pitch, refuse stale saves and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
+      "id": "scoring/game-rules/lock#older-app-updates",
+      "title": "A game's rules lock at its first pitch, refuse stale saves and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
+      "id": "scoring/game-rules/lock#served-to-readers",
+      "title": "A game's rules lock at its first pitch, refuse stale saves and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
+      "id": "scoring/game-rules/lock#stale-rules-refused",
+      "title": "A game's rules lock at its first pitch, refuse stale saves and are served to readers",
+      "kind": "e2e",
+      "covers": [
+        "src/server/gameRules/**",
+        "src/server/routes/gameRules.ts",
+        "src/server/events/postPlays.ts",
+        "src/server/events/eventWrite.ts",
+        "src/server/routes/groups.ts",
+        "src/server/groups/publicSummary.ts",
+        "src/server/routes/events.ts",
+        "src/common/servedGameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": []
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "scoring/game-rules/lock",
+      "file": "e2e/tests/scoring/game-rules/lock.e2e.ts"
+    },
+    {
       "id": "scoring/ground-ball-outs/double-play#six-four-three",
       "title": "A 6-4-3 ground out puts the runner out at second and the batter at first",
       "kind": "e2e",
@@ -91446,6 +91598,84 @@
       "sendsNoMail": true,
       "spec": "scoring/side-swap/before-first-pitch",
       "file": "e2e/tests/scoring/side-swap/before-first-pitch.e2e.ts"
+    },
+    {
+      "id": "scoring/softball-rules/hr-limit#inning-ending-out",
+      "title": "A home run limit chosen at game start: a pitch waits for the answer, and one over the limit is the out that ends the inning, with its notice and Undo",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/RuleChoicesSheet.tsx",
+        "src/app/scoring/ScoringRadioRow.tsx",
+        "src/app/scoring/ScoringScreen.tsx",
+        "src/app/scoring/ScoringSidePanel.tsx",
+        "src/app/scoring/ScoringHistory.tsx",
+        "src/app/field/BaseballScreen.tsx",
+        "src/app/scoring/InstructionToast.tsx",
+        "src/app/scoring/scoringNotice.ts",
+        "src/app/scoring/ScoringNoticeBar.tsx",
+        "src/app/scoring/scoringMachine.ts",
+        "src/server/routes/gameRules.ts",
+        "src/common/servedGameRules.ts",
+        "src/server/dev/fixtures/softballGame.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "softball-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "hidden-element",
+        "not-saved"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/softball-rules/hr-limit",
+      "file": "e2e/tests/scoring/softball-rules/hr-limit.e2e.ts"
     },
     {
       "id": "scoring/swing-menu/one-drag-outs#ball-caught",

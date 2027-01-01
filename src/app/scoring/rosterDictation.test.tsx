@@ -18,7 +18,7 @@ import {
   type StagedRunner
 } from '../../common/scoring/rosterCommands'
 import { ScoringSession as GameSession } from '../../common/scoring/session'
-import { copyState } from '../../common/scoring/state'
+import { copyState, SELF_PITCH_ID } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   dictatingHealth,
@@ -31,6 +31,7 @@ import { leaveRosters } from '../../test/rosterSheet'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
 import { act } from '../../test/settledAct'
+import { softballGame } from '../../test/softballRules'
 import { testCachingClient } from '../../test/testCachingClient'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { CreateRosterPlayer } from './createDictatedPlayers'
@@ -467,6 +468,50 @@ describe('dictation on the roster screen', function () {
     expect(chat('Roster chat problem')).deep.equals([
       'Only the Hawks roster changes here'
     ])
+  })
+
+  it('takes a lineup change said while the team pitches to itself, which goes on, until a pitcher is said', async function () {
+    const session = copyState(state.session)
+    session.gameData.rules = softballGame({ homeRunLimit: 1 })
+    session.liveData.boxscore.teams.home.defense.P = SELF_PITCH_ID
+    const { fake, say, saved } = await mount(initialScoringState(session), {
+      audience: 'coach'
+    })
+    const atP = (): string | null =>
+      document.body
+        .querySelector('[data-roster-target="defense-P"]')!
+        .getAttribute('aria-description')
+    await say('Number 1 bats fourth', [
+      {
+        type: 'placeInLineup',
+        side: 'home',
+        places: [{ player: { jersey: '1' }, slot: 4 }]
+      }
+    ])
+    const start = fake.socket().frames.find(frame => frame.kind === 'start')!
+    expect(start.context).includes('HOME — Hawks')
+    expect(chat('Roster chat problem')).deep.equals([])
+    await act(async () => {
+      node('Defense')!.click()
+    })
+    expect(atP()).equals('Team')
+    await act(async () => {
+      node('Save Rosters')!.click()
+    })
+    expect(saved[0].draft.liveData.boxscore.teams.home.defense.P).equals(
+      SELF_PITCH_ID
+    )
+    await say('Number 5 pitches', [
+      {
+        type: 'setPositions',
+        side: 'home',
+        places: [{ player: { jersey: '5' }, position: 'P' }]
+      }
+    ])
+    expect(chat('Roster chat line').at(-1)).equals(
+      `${said(home.battingOrder[4])} to P`
+    )
+    expect(atP()).not.equals('Team')
   })
 
   it('keeps the chat while a save is out and over one refused, and closes it once saved', async function () {

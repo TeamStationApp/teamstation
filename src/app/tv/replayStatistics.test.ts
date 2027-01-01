@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
+
 import {
   asGameDetail,
   type GameLineupsResponse,
@@ -12,6 +13,7 @@ import { lineupOf } from '../../common/scoring/lineupHistory'
 import { lineupsOf } from '../../common/scoring/state'
 import { nativeStatistics } from '../../test/gameStatisticsFixture'
 import { finalGame, replayContext } from '../../test/replayGameFixture'
+import { softballGame } from '../../test/softballRules'
 import {
   lineOf,
   readTvStatistics,
@@ -160,6 +162,34 @@ describe('TV replay statistics source', () => {
         home: { ...lineups.home, current: null }
       })
     ).equals(null)
+  })
+  it('fields the starters its rules name: a tenth fielder at SF keeps his place in the box', () => {
+    const ten = softballGame({ homeRunLimit: 1 })
+    const tenth = { gumboId: 9110, name: 'Tenth Fielder', jersey: '' }
+    const withSf = structuredClone(lineups)
+    withSf.away.current!.batters.push(tenth)
+    withSf.away.current!.defense.SF = tenth
+    const box = startingBox({ ...game, rules: ten }, withSf)!
+    expect(box.away.batting.map(row => row.id)).deep.equals([
+      ...lineups.away.current!.batters.map(person => person.gumboId),
+      9110
+    ])
+    // A detail with no rules folds as Baseball, as one serving Baseball does.
+    expect(
+      startingBox({ ...game, rules: BASEBALL_GAME_RULES }, withSf)
+    ).deep.equals(startingBox(game, withSf))
+    expect(
+      startingBox({ ...game, rules: BASEBALL_GAME_RULES }, lineups)
+    ).deep.equals(startingBox(game, lineups))
+  })
+  it('gives an empty spot in a starting order no row', () => {
+    const short = structuredClone(lineups)
+    const { batters } = short.away.current!
+    const present = batters.map(person => person.gumboId)
+    batters.splice(1, 0, { gumboId: null, name: '', jersey: '', empty: true })
+    expect(
+      startingBox(game, short)!.away.batting.map(row => row.id)
+    ).deep.equals(present)
   })
   it('keeps explicitly named unregistered starters without inventing an account', () => {
     const lineup = structuredClone(lineups)

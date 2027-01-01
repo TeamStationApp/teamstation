@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { menuLeft, menuSettled } from '../../../rigs/scoring/menuMotion'
 import {
   boxOf,
   check,
@@ -55,6 +56,7 @@ async function halves(
   })
   await press(desk, 'Put Batter on Base')
   await shown(desk, labelled('Batter base'))
+  await menuSettled(desk.page, labelled('Batter base'))
   // The keyboard's focus, moved with Tab until it reaches First.
   for (let n = 0; ; n++) {
     const focused = (await desk.page.evaluate(
@@ -89,11 +91,14 @@ async function halves(
   await key(desk, 'escape')
   await gone(desk, MORE)
   await check(desk, `escape-closes-more-${width}`, async () => {
+    // Once it has shrunk out and left the page.
+    await menuLeft(desk.page, MORE)
     expect(await present(desk, MORE)).equals(false)
   })
   await press(desk, 'Swing in Play')
   await press(desk, 'Batter Out')
   await shown(desk, labelled('Ground Out'))
+  await menuSettled(desk.page, labelled('Ground Out'))
   const outcomeType = await styleOf(desk, labelled('Ground Out'), [
     'fontSize',
     'fontWeight'

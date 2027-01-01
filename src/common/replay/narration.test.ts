@@ -19,16 +19,20 @@ import {
   single,
   strike,
   strikeout,
+  TEAMS,
   walk
 } from '../../test/scoringGames'
 import { softballGame } from '../../test/softballRules'
+import type { GameRulesForGame } from '../gameRules/forGame'
 import type { SoftballSettings } from '../gameRules/types'
 import type { ScoringAction } from '../scoring/actions'
 import { applyAction } from '../scoring/apply'
+import { freshGame, newSetup } from '../scoring/lineup'
 import { withReaderNames } from '../scoring/readerNames'
 import type { StoredGame } from '../scoring/session'
 import { EMPTY_SPOT, type GameState, setupOf } from '../scoring/state'
 import type { Transition } from '../scoring/transitions'
+import { userIdOfGumbo } from '../userId'
 import {
   direction,
   fit,
@@ -710,5 +714,135 @@ describe('narrating after an override that leaves out the bases', function () {
     expect(kept.liveData.linescore.outs).equals(2)
     expect(say(kept, ...homer).text).includes(both)
     expect(say(after(twoOn, override), ...homer).text).not.includes(both)
+  })
+})
+
+/** The kit's nine a side under `rules`, as the scoring library tests build it. */
+function gameUnder(rules: GameRulesForGame): GameState {
+  const side = (
+    start: number
+  ): Array<{
+    userId: string
+    gumboId: number
+    shortName: string
+    jersey: string
+  }> =>
+    Array.from({ length: 9 }, (_, i) => ({
+      userId: userIdOfGumbo(start + i),
+      gumboId: start + i,
+      shortName: `Player ${i + 1}`,
+      jersey: String(i + 1)
+    }))
+  const setup = newSetup(
+    TEAMS,
+    { away: side(1), home: side(10) },
+    false,
+    rules.rules
+  )
+  return freshGame('g1', TEAMS, setup, undefined, rules)
+}
+
+describe('narration under a game’s rules', function () {
+  const IPRIDE_C = softballGame({ homeRunLimit: 1 })
+  const pitch = (call: 'B' | 'C' | 'S' | 'F' | 'U'): ScoringAction => ({
+    type: 'pitch',
+    call
+  })
+  const overFence: ScoringAction[] = [
+    { type: 'ballInPlay', contact: 'swing', homeRunKind: 'out-of-park' },
+    { type: 'result', eventType: 'home_run' }
+  ]
+
+  it('under iPride C, an illegal pitch and the ball it is, ball four included', function () {
+    const onFirst = after(gameUnder(IPRIDE_C), ball, ball, ball, close)
+    expect(
+      say(onFirst, { type: 'batteryEvent', kind: 'illegal_pitch' }).text
+    ).equals('Illegal pitch. Ball two, two and one.')
+    const three = after(onFirst, ball, ball)
+    expect(
+      say(three, { type: 'batteryEvent', kind: 'illegal_pitch' }).text
+    ).match(/^Illegal pitch\. Ball four, .+ walks\.$/)
+  })
+
+  it('under iPride C, a hit batter as the ball or strike he stays at bat on', function () {
+    const start = gameUnder(IPRIDE_C)
+    const hit = (inZone: boolean): ScoringAction => ({
+      type: 'result',
+      eventType: 'hit_by_pitch',
+      inZone
+    })
+    expect(say(start, hit(false)).text).match(
+      /is hit by the pitch\. Ball two, two and one\.$/
+    )
+    expect(say(start, hit(true)).text).match(
+      /is hit by the pitch\. Strike two, one and two\.$/
+    )
+    expect(say(after(start, ball, ball), hit(false), close).text).match(
+      /is hit by the pitch\. Ball four, .+ walks\.$/
+    )
+    expect(say(after(start, strike), hit(true)).text).match(
+      /is hit by the pitch\. Strike three, .+ strikes out\.$/
+    )
+  })
+
+  it('names the short fielder as he moves and as he errs', function () {
+    const start = gameUnder(softballGame())
+    const moved = narrateStep(
+      start,
+      {
+        actions: [
+          { type: 'lineup', kind: 'position', player: 16, position: 'SF' }
+        ]
+      },
+      start,
+      []
+    )
+    expect(moved.text).match(/ moves to short fielder\.$/)
+  })
+
+  it('under iPride C, a foul after the courtesy foul: “Foul ball, he’s out.”', function () {
+    // iPride starts 1-1: one strike more is two.
+    const two = after(gameUnder(IPRIDE_C), strike)
+    expect(say(two, pitch('F')).text).equals('Fouled off, still one and two.')
+    const used = after(two, pitch('F'))
+    expect(say(used, pitch('F')).text).equals("Foul ball, he's out.")
+    // Closed in the same step, as a finished game has it.
+    expect(say(used, pitch('F'), close).text).equals("Foul ball, he's out.")
+  })
+
+  it('under iPride C, a two-strike own ball: “Hit by his own ball, he’s out.”', function () {
+    const start = gameUnder(IPRIDE_C)
+    expect(say(after(start, ball), pitch('U')).text).equals(
+      'Hit by his own ball, two and two.'
+    )
+    expect(say(after(start, strike), pitch('U')).text).equals(
+      "Hit by his own ball, he's out."
+    )
+  })
+
+  it('under iPride C, a bunt: “Illegal bunt, he’s out.”', function () {
+    const said = say(
+      gameUnder(IPRIDE_C),
+      {
+        type: 'ballInPlay',
+        contact: 'bunt',
+        fielder: 15,
+        trajectory: 'ground_ball'
+      },
+      { type: 'result', eventType: 'single' }
+    )
+    expect(said.text).equals("Illegal bunt, he's out.")
+  })
+
+  it('under iPride C, a home run over the limit: “Over the limit — Player 2 is out.” and “Over the home-run limit, inning over.”', function () {
+    // Player 1 uses the one home run, Player 2 is over the limit.
+    const used = after(gameUnder(IPRIDE_C), ...overFence, close)
+    const said = say(used, ...overFence)
+    expect(said.text).equals('Over the limit — Player 2 is out.')
+    expect(said.emphasis).equals('calm')
+    const over = after(used, ...overFence)
+    expect(say(over, close).text).match(
+      /^Over the home-run limit, inning over\. Middle of the 1st: /
+    )
   })
 })

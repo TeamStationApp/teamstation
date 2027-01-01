@@ -220,6 +220,9 @@ export const enUs = {
     'Innings. Arrow keys move between cells; a position\u2019s first letter sets one, and Delete benches.',
   plan_refused:
     '%s is not a position. Use P, C, 1B, 2B, 3B, SS, LF, CF, RF, DH or EH, or leave it blank to bench.',
+  /** The same for a team that fields ten. */
+  plan_refused_ten:
+    '%s is not a position. Use P, C, 1B, 2B, 3B, SS, LF, CF, RF, SF, DH or EH, or leave it blank to bench.',
   /** The field picker's title: who and which inning it assigns. */
   plan_assign_title: 'Assign: %1$s (Inn %2$s)',
   plan_bench: 'Bench',
@@ -1386,11 +1389,29 @@ export const enUs = {
   scoring_control_called_strike: 'CALLED\nSTRIKE',
   scoring_control_swing_miss: 'SWING\n& MISS',
   scoring_control_foul: 'FOUL\nBALL',
+  scoring_control_courtesy_foul: 'FREE\nFOUL',
+  scoring_control_foul_out: 'FOUL —\nOUT',
   scoring_control_bunt: 'BUNT',
   scoring_control_swing: 'SWING',
   scoring_control_undo: 'UNDO',
   scoring_in_play: 'IN PLAY',
   scoring_out_zone: 'OUT ZONE',
+  // A game's rules on the scoring screen
+  scoring_pitch_courtesy_foul: 'Free Foul',
+  scoring_pitch_foul_out: 'Foul — Out',
+  scoring_rule_choices_title: 'Rule choices',
+  scoring_rule_choices_start: 'Start with these rules',
+  scoring_rule_choices_home_runs: 'Home-run limit',
+  scoring_rule_choice_own: 'Each team its own — %1$s %2$s, %3$s %4$s',
+  scoring_rule_choice_home: "Home team's limit — %s each",
+  scoring_rule_choice_lower: 'Lower limit — %s each',
+  scoring_rule_choice_higher: 'Higher limit — %s each',
+  scoring_rule_choice_no_limit: 'no limit',
+  scoring_rule_notice_hr_inning:
+    'Over the home-run limit — batter out, inning over.',
+  scoring_rule_notice_hr_out: 'Over the home-run limit — batter out.',
+  scoring_rule_notice_automatic_out: 'Empty spot — automatic out. %s outs.',
+  scoring_rule_notice_automatic_out_one: 'Empty spot — automatic out. 1 out.',
   scoring_empty_spot: 'Empty — automatic out',
   scoring_empty_spot_remove: 'Remove empty spot %s',
   scoring_left_no_substitute: '%s left the game with no substitute',
@@ -1398,6 +1419,9 @@ export const enUs = {
     '%1$s in lineup. The empty spot is an automatic out.',
   scoring_lineup_short:
     '%1$s in lineup. The %2$s empty spots are automatic outs.',
+  scoring_more_pitch_hit_batter: 'Pitch Hit Batter',
+  scoring_more_hit_ball: 'Ball',
+  scoring_more_hit_strike: 'Strike (in zone)',
   scoring_no_plays: 'No plays yet',
   scoring_history_hint: 'Your last action appears here',
   scoring_undo_hint: 'Undo last action',
@@ -1804,9 +1828,11 @@ export const enUs = {
   tess_step_done: '%s, done',
   tess_step_failed: '%s, failed',
   remote_log_pitch_own_ball: 'Hit by own ball',
+  scoring_rule_choices_select: 'Select',
   scoring_rule_choices_message: 'Select game rule choices',
   scoring_rule_choices_theirs:
     'Another scorer chose the home run limit first; theirs is used.',
+  scoring_notice_dismiss: 'Dismiss',
   /** The Anthropic models section of a node administrator's settings. */
   node_models_title: 'AI models',
   node_models_hint:

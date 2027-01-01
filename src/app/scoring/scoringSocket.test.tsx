@@ -1,8 +1,10 @@
 import { mock } from 'node:test'
+
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+
 import {
   type GameLineupsResponse,
   liveEventsBody,
@@ -15,6 +17,7 @@ import type { PlanCell } from '../../common/gamePlan'
 import type { GameChangeData, GameSocketEvent } from '../../common/gameSocket'
 import { cleanAction, type ScoringAction } from '../../common/scoring/actions'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
+import {} from '../../common/scoring/gumbo'
 import { overrideOf } from '../../common/scoring/rules'
 import {
   sameScoringMutation,
@@ -190,8 +193,11 @@ async function click(label: string): Promise<void> {
     element?.click()
   })
 }
+/** Whether the screen offers it: one fading away, hidden, is not offered. */
 const shown = (label: string): boolean =>
-  document.querySelector(`[aria-label="${label}"]`) != null
+  [...document.querySelectorAll(`[aria-label="${label}"]`)].some(
+    node => node.closest('[aria-hidden="true"]') == null
+  )
 /** The batting order the roster sheet shows, by name. */
 const order = (): string[] =>
   [...document.querySelectorAll('[aria-label^="Reorder "]')].map(

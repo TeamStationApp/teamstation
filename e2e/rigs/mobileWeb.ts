@@ -1,10 +1,11 @@
 import { launchAppFresh } from '../core/cloudPhone'
 import { formToolbarUp } from '../core/keyboard'
 import { BlockedError } from '../core/result'
+import { closeSavedPasswordSheet } from '../core/savedPasswordSheet'
 import { forgetSignIn } from '../core/signedInHere'
 import { EMAIL_FIELD, PASSWORD_FIELD } from '../core/signIn'
 import type { Surface } from '../core/spec'
-import { readTextField, typeIntoField } from '../core/typeInto'
+import { type FocusNode, readTextField, typeIntoField } from '../core/typeInto'
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -102,6 +103,33 @@ async function closeFormToolbar(m: any, stepMs: number): Promise<void> {
   await sleep(stepMs)
 }
 
+/** How long the saved-password sheet may take to rest, and again to go. */
+const SHEET_MS = 5000
+
+/**
+ * Closes iOS's saved-password sheet over the page in front (an earlier run's
+ * sign-in form, its field focused), which hides Safari's address bar. Answers
+ * whether it closed one; the saved account is never filled in.
+ */
+async function closePasswordSheet(m: any): Promise<boolean> {
+  const flat = (node: FocusNode): FocusNode[] => [
+    node,
+    ...(node.children ?? []).flatMap(flat)
+  ]
+  return await closeSavedPasswordSheet(
+    m,
+    "Safari's address",
+    async () => {
+      try {
+        return flat(await m.hierarchy())
+      } catch {
+        return []
+      }
+    },
+    SHEET_MS
+  )
+}
+
 /**
  * Types `url` into Safari's own address bar and sends it. iOS opens a
  * universal link only when another app hands the address over (maestro-d's
@@ -116,7 +144,12 @@ async function typeAddress(m: any, url: string, stepMs: number): Promise<void> {
   // it away first, as it does a keyboard a page's field holds.
   await closeFormToolbar(m, stepMs)
   try {
-    await tapAddress(m)
+    await tapAddress(m).catch(async (error: unknown) => {
+      if (!(await closePasswordSheet(m))) throw error
+      await sleep(stepMs)
+      await closeFormToolbar(m, stepMs)
+      await tapAddress(m)
+    })
   } catch (error) {
     // A field of the page in front holds the keyboard (another run's sign-in
     // form): Safari then draws its address only as a pill above the

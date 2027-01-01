@@ -434,7 +434,8 @@ const BATTER_DID: Record<string, string> = {
   catcher_interf: "reaches on catcher's interference",
   batter_interference: 'is out on batter interference',
   ts_batter_out: 'is out',
-  ts_manual_placement: 'is placed on base'
+  ts_manual_placement: 'is placed on base',
+  ts_hr_over_limit: 'homers over the limit and is out'
 }
 
 /** Whether a result is the batter's: a plate appearance he completed. */

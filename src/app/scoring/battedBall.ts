@@ -156,14 +156,15 @@ export function placeLanding(
       pending.fielder = fieldPlayersFor(next.session)
         .filter(p => p.team === 'defense' && p.playerId != null)
         .sort((a, b) => {
+          const [from, other] = [playsFrom(a), playsFrom(b)]
           const difference =
             Math.hypot(
-              a.position.x - pending.location!.x,
-              a.position.z - pending.location!.z
+              from.x - pending.location!.x,
+              from.z - pending.location!.z
             ) -
             Math.hypot(
-              b.position.x - pending.location!.x,
-              b.position.z - pending.location!.z
+              other.x - pending.location!.x,
+              other.z - pending.location!.z
             )
           return difference === 0 ? a.playerId! - b.playerId! : difference
         })[0]?.playerId
