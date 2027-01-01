@@ -879,6 +879,56 @@ describe('reopening a finished game', function () {
     expect(await audits(both)).has.length(1)
   })
 
+  it('E9: counts an import’s turns at bat, not the plays it stores that are none', async function () {
+    const id = world.ids.importedFinal
+    const turns = (await scheduling('scorer', id)).reopen!
+    expect(turns).deep.equals({
+      effect: 'deletePlays',
+      atBats: (await plays(id)).length,
+      innings: new Set((await plays(id)).map(play => play.about.inning)).size
+    })
+    const last = (await readPlays(f.h.db, id)).at(-1)!
+    const gumbo = last.gumbo as GumboPlay
+    const { battingTeamId, source } = await f.h.db
+      .selectFrom('events')
+      .select(['battingTeamId', 'source'])
+      .where('id', '=', last.id)
+      .executeTakeFirstOrThrow()
+    const others = [
+      'pitching_substitution',
+      'defensive_switch',
+      'game_advisory',
+      'score_correction'
+    ]
+    for (const [index, eventType] of others.entries())
+      await f.h.db
+        .insertInto('events')
+        .values({
+          id: makeId('event'),
+          gameId: id,
+          battingTeamId,
+          source,
+          gumbo: {
+            ...gumbo,
+            about: { ...gumbo.about, atBatIndex: 900 + index, inning: 90 },
+            result: { ...gumbo.result, eventType }
+          }
+        })
+        .execute()
+    expect((await scheduling('scorer', id)).reopen).deep.equals(turns)
+    // Nothing but those: plays to delete, and no turn at bat among them.
+    await f.h.db
+      .deleteFrom('events')
+      .where('gameId', '=', id)
+      .where('atBatIndex', '<', 900)
+      .execute()
+    expect((await scheduling('scorer', id)).reopen).deep.equals({
+      effect: 'deletePlays',
+      atBats: 0,
+      innings: 0
+    })
+  })
+
   it('E9: is offered to a scorer of a final game, as the reopen takes it', async function () {
     for (const [name, effect] of Object.entries(EFFECTS)) {
       const id = world.ids[name]

@@ -28,7 +28,9 @@ import {
   systemCancelled
 } from '../../common/gameApprovals'
 import type { GroupRef } from '../../common/groupCreation'
+import type { GumboPlay } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
+import { isTurnAtBat } from '../../common/scoring/importedRecord'
 import {
   type PlaysLost,
   playsLost,
@@ -2403,7 +2405,12 @@ export async function schedulingGame(
       ? {
           reopen: {
             effect: reopenEffect({ plays, currentPlay: current }),
-            ...lost
+            // An import can store a lineup change or a corrected score as a
+            // play of its own, which is no at-bat.
+            ...playsLost({
+              plays: plays.filter(play => isTurnAtBat(play as GumboPlay)),
+              currentPlay: current
+            })
           }
         }
       : {}),
