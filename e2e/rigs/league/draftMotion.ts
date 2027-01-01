@@ -403,11 +403,11 @@ async function boardOf(
   return read.body
 }
 
-/** Starts the draft through the API, or resumes it, as the signed-in administrator. */
+/** Starts, resumes or finishes the draft through the API, as the signed-in administrator. */
 export async function startByApi(
   web: WebSession,
   board: string,
-  action: 'start' | 'resume' = 'start'
+  action: 'start' | 'resume' | 'finish' = 'start'
 ): Promise<void> {
   const { version } = await boardOf(web, board)
   const started = await api(web, 'POST', board + '/state', {
@@ -474,6 +474,78 @@ export async function poolRows(
     `[data-testid="draft-pool-${body}-rows"]`,
     ids
   )
+}
+
+/**
+ * Keeps an answer from the page's reads of `board`, so that a change made in
+ * the meantime reaches the page when a check is ready for it. After `catch`,
+ * the first answer that brings another version waits for `release`; `caught`
+ * waits until one does.
+ */
+export async function heldBoard(
+  web: WebSession,
+  board: string
+): Promise<{
+  catch: () => void
+  caught: () => Promise<void>
+  release: () => Promise<void>
+  stop: () => Promise<void>
+}> {
+  const cdp = await pageFor(web, REQUEST_HOLD_GAP).createCDPSession()
+  let catching = false
+  let shown = 0
+  const held: string[] = []
+  const answer = async (event: {
+    requestId: string
+    responseStatusCode?: number
+  }): Promise<void> => {
+    const { requestId } = event
+    if (event.responseStatusCode === 200) {
+      const read = await cdp.send('Fetch.getResponseBody', { requestId })
+      const text = read.base64Encoded
+        ? Buffer.from(read.body, 'base64').toString('utf8')
+        : read.body
+      const { version } = JSON.parse(text) as { version?: number }
+      if (version !== undefined && version > shown) {
+        shown = version
+        if (catching) {
+          catching = false
+          held.push(requestId)
+          return
+        }
+      }
+    }
+    await cdp.send('Fetch.continueRequest', { requestId })
+  }
+  cdp.on('Fetch.requestPaused', event => {
+    // A page that closes takes its requests with it.
+    answer(event).catch(() => undefined)
+  })
+  await cdp.send('Fetch.enable', {
+    patterns: [
+      { urlPattern: '*' + board + '?since=*', requestStage: 'Response' }
+    ]
+  })
+  const release = async (): Promise<void> => {
+    for (const requestId of held.splice(0))
+      await cdp.send('Fetch.continueRequest', { requestId })
+  }
+  return {
+    catch: () => {
+      catching = true
+    },
+    caught: async () => {
+      for (let wait = 0; held.length === 0; wait++) {
+        expect(wait, 'an answer with the change').lt(200)
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+    },
+    release,
+    stop: async () => {
+      await release()
+      await cdp.send('Fetch.disable').catch(() => undefined)
+    }
+  }
 }
 
 /**

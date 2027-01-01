@@ -87,7 +87,7 @@ import { randomUuid } from '../stream/randomUuid'
 import { StoredFirst } from '../sync/storedFirst'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
-import { holdAnchor, pageScroller, useBoardPlace } from './boardPlace'
+import { BoardPlace, holdAnchor, pageScroller } from './boardPlace'
 import { type DraftCommand, DraftCommandRow } from './DraftCommandRow'
 import { DraftDivisionPicker } from './DraftDivisionPicker'
 import { DraftImports } from './DraftImports'
@@ -523,11 +523,6 @@ export function LeagueDraftScreen({
     poolAnchor,
     board == null ? undefined : board.state !== 'setup',
     swapHoldMs
-  )
-  useBoardPlace(
-    page,
-    poolAnchor,
-    board == null || board.state === 'setup' ? undefined : board.version
   )
   // New words for it wait until the pool has been let go: the line's height
   // eases to them (`Expanding resize`), and while the pool is held each step
@@ -1042,6 +1037,10 @@ export function LeagueDraftScreen({
           onScrollBeginDrag={search.handleScrollBeginDrag}
           keyboardShouldPersistTaps="handled"
         >
+          <BoardPlace
+            page={page}
+            version={started ? board.version : undefined}
+          />
           <UmpireHeading>{board.name}</UmpireHeading>
           <StateCrossFade id={board.state}>
             <Text style={s.hint}>

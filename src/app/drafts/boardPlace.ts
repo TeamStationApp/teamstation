@@ -1,6 +1,5 @@
-import type React from 'react'
-import { useEffect, useLayoutEffect, useRef } from 'react'
-import { Platform, type View } from 'react-native'
+import { useEffect, useInsertionEffect, useLayoutEffect, useRef } from 'react'
+import { Platform } from 'react-native'
 
 import {
   type AnchorElement,
@@ -25,7 +24,7 @@ export function pageScroller(page: RosterPageScroll): HTMLElement | null {
 export const holdAnchor = (
   scroller: AnchorScroller,
   anchor: AnchorElement,
-  how: { ms: number; share?: number }
+  how: { ms: number; share?: number; yields?: boolean }
 ): (() => void) =>
   holdScrollAnchor(
     scroller,
@@ -60,62 +59,101 @@ const TABLE = '[data-testid="draft-pool-table"]'
 /** What stands under everything a pick changes. */
 const SETTINGS = '[data-testid="draft-settings"]'
 
+/** The keys that scroll a page, which tells of no wheel, touch or pointer. */
+const SCROLL_KEYS = new Set([
+  ' ',
+  'ArrowDown',
+  'ArrowUp',
+  'End',
+  'Home',
+  'PageDown',
+  'PageUp'
+])
+
 /** As long as the blocks a change eases may take on a slow page. */
 const HOLD_MS = ENTER_MS + STALL_MS
 
 /**
- * On the web, has one thing alone decide where a scrolled page stands while a
- * change of a started board (`version`) eases its blocks. The browser keeps
- * the first thing on the screen still, and takes another as the blocks at the
+ * On the web, has the board alone decide where a scrolled page stands while a
+ * change of a started one (`version`) eases its blocks. The browser would keep
+ * the first thing on the screen still, and take another as the blocks at the
  * top edge close, or none for a frame or more: half-way through, the rows
  * below would stop and go back. So while a block above the pool is on the
  * screen the page keeps its offset, and the rows go straight to their places.
- * With all of them past the top edge the pool stays where it is, and with the
- * whole pool past it, what stands under the picks. A page scrolled into the
- * pool's rows is left to the browser, which holds the row there.
+ * With all of them past the top edge the pool's table stays where it is,
+ * whatever Sort's row over it does; scrolled into its rows, the first of them
+ * on the screen; and with the whole pool past the edge, what stands under the
+ * picks.
+ *
+ * A scroll of the person's own ends that, and the rest of the change eases by
+ * itself. The browser is told on the page's content, not on the page: that
+ * has it forget what it kept still before, which it would otherwise go back
+ * to at the next change of the layout, in one frame.
+ *
+ * It draws nothing, and comes first on the page: React changes the page's
+ * blocks in their order, and a view of Sort's row that leaves reads where it
+ * stands as it goes. That lays the page out, and the browser, told only
+ * later, would by then have moved it after that view.
  */
-export function useBoardPlace(
-  page: RosterPageScroll,
-  pool: React.RefObject<React.ComponentRef<typeof View> | null>,
+export function BoardPlace({
+  page,
+  version
+}: {
+  page: RosterPageScroll
   version: number | undefined
-): void {
+}): null {
   const was = useRef(version)
   const release = useRef<(() => void) | undefined>(undefined)
-  useLayoutEffect(() => {
+  /** Ends the last following of a thing kept still; once ended, does nothing. */
+  const letGo = useRef<(() => void) | undefined>(undefined)
+  const changed = useRef(false)
+  // As the change is being made, before the blocks after it are.
+  useInsertionEffect(() => {
     const before = was.current
     was.current = version
     if (before === undefined || version === undefined || before === version)
       return
-    const scroller = pageScroller(page)
-    const node = pool.current as unknown as HTMLElement | null
-    if (scroller == null || node == null) return
+    const content = pageScroller(page)?.firstElementChild
+    if (content == null) return
     release.current?.()
-    release.current = undefined
-    const edge = scroller.getBoundingClientRect().top
-    const shows = (css: string): boolean => {
-      const block = scroller.querySelector(css)
-      return block != null && block.getBoundingClientRect().bottom > edge
+    const goOn = holdScrollAnchoring(content as HTMLElement)
+    const handleKey = ({ key }: KeyboardEvent): void => {
+      if (SCROLL_KEYS.has(key)) letGo.current?.()
     }
-    const flows = ABOVE.some(shows)
-    const inPool = shows(TABLE)
-    const atRows = scroller.querySelector(ROW) != null && !shows(ROW)
-    if (!flows && inPool && atRows) return
-    const still = inPool ? node : scroller.querySelector(SETTINGS)
-    const goOn = holdScrollAnchoring(scroller)
-    const letGo =
-      flows || still == null
-        ? undefined
-        : holdAnchor(scroller, still, { ms: HOLD_MS })
+    document.addEventListener('keydown', handleKey, { capture: true })
     const timer = setTimeout(() => {
       release.current?.()
     }, HOLD_MS)
     release.current = () => {
       release.current = undefined
       clearTimeout(timer)
-      letGo?.()
+      document.removeEventListener('keydown', handleKey, { capture: true })
+      letGo.current?.()
       goOn()
     }
-    // Only a new board holds it.
+    changed.current = true
+  }, [version])
+  useLayoutEffect(() => {
+    const scroller = pageScroller(page)
+    if (!changed.current || scroller == null) return
+    changed.current = false
+    const edge = scroller.getBoundingClientRect().top
+    const shown = (css: string): Element | undefined =>
+      [...scroller.querySelectorAll(css)].find(
+        block => block.getBoundingClientRect().bottom > edge
+      )
+    if (ABOVE.some(css => shown(css) != null)) return
+    const table = shown(TABLE)
+    const top = table?.querySelector(ROW)?.getBoundingClientRect().top ?? edge
+    const still =
+      table == null
+        ? scroller.querySelector(SETTINGS)
+        : top < edge
+          ? (shown(ROW) ?? table)
+          : table
+    if (still != null)
+      letGo.current = holdAnchor(scroller, still, { ms: HOLD_MS, yields: true })
+    // Only a new board moves it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version])
   useEffect(
@@ -124,4 +162,5 @@ export function useBoardPlace(
     },
     []
   )
+  return null
 }

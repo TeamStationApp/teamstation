@@ -17,6 +17,7 @@ import {
   countAnimatedBodies,
   dialogClosing,
   eased,
+  heldBoard,
   holdSweep,
   logged,
   type MotionRun,
@@ -804,9 +805,38 @@ async function endingCommands(ctx: HarnessContext): Promise<void> {
           log.push(`  ${id} strayed ${strayed.toFixed(1)} px from its place`)
           expect(strayed, `${label}: ${id} in its row`).lte(1)
         }
+        // Undo stays, and goes down a line that a taller command comes into.
+        const undoEases = (change: MotionReport, what: string): void => {
+          const row = inWindow(change, 'draft-commands')
+          const tops = inWindow(change, 'draft-command-undo').map(
+            (top, at) => top - row[at]
+          )
+          const step = Math.max(
+            ...tops.slice(1).map((top, at) => Math.abs(top - tops[at]))
+          )
+          log.push(
+            `  Undo went ${(tops[tops.length - 1] - tops[0]).toFixed(1)} px, at most ${step.toFixed(1)} px in a frame`
+          )
+          expect(step, `${what}: Undo eases`).lte(2)
+        }
+        undoEases(report, label)
+        const paused = '[data-testid="draft-command-resume"]'
+        const back = `that pick undone at ${size.width}`
+        const undone = await eased(run, back, async () => {
+          await undoByApi(run.web, board, `${tag}-last`)
+          await poolRows(run.web, 'available', [last])
+          await element(run.web, paused)
+        })
+        undoEases(undone, back)
+        const end = `Finish from paused at ${size.width}`
+        const finished = await eased(run, end, async () => {
+          await startByApi(run.web, board, 'finish')
+          await element(run.web, paused, true)
+        })
+        undoEases(finished, end)
         // The draft goes on, for its last pick to end it at the next width.
-        await undoByApi(run.web, board, `${tag}-last`)
-        await poolRows(run.web, 'available', [last])
+        await undoByApi(run.web, board, `${tag}-2`)
+        await element(run.web, paused)
         await resumed(run, board)
       }
       await run.web.close()
@@ -889,6 +919,270 @@ const topEdge =
       await run.web.close()
     })
   }
+
+/**
+ * Scrolls the draft page until the pool's first row begins `under` px under
+ * its top edge, or, below 0, past it, and checks that it stands there.
+ */
+async function firstRowAt(run: MotionRun, under: number): Promise<void> {
+  const from = await run.web.web.evaluate((wanted: number) => {
+    const page = document.querySelector('[data-testid="draft-page"]')!
+    const row = page.querySelector('[data-testid^="draft-pool-row-"]')!
+    const at = (): number =>
+      row.getBoundingClientRect().top - page.getBoundingClientRect().top
+    page.scrollTop += at() - wanted
+    return at()
+  }, under)
+  expect(from, 'the pool’s first row from the top edge').closeTo(under, 2)
+}
+
+/** Clicks what `css` names where it is, for a tap of Mason's may scroll to it. */
+async function clickInPlace(run: MotionRun, css: string): Promise<void> {
+  await run.web.web.evaluate((target: string) => {
+    document.querySelector<HTMLElement>(target)!.click()
+  }, css)
+}
+
+/**
+ * With the pool's first row past the top edge, across it and under it: that
+ * player picked and the pick undone, and then, with no scroll in between, a
+ * change of the page's layout. The page stays where the undo left it: nothing
+ * is left over for the browser to move it by.
+ */
+const placeKept =
+  (size: { width: number; height: number }) =>
+  async (ctx: HarnessContext): Promise<void> => {
+    const world = await ctx.fixture('umpire-league')
+    const name = `place-kept-${size.width}`
+    await logged(ctx, SPEC, name, name, async (log, file) => {
+      const { run, board } = await adminRoom(ctx, world, log, file)
+      await run.web.page.setViewport(size)
+      await startByApi(run.web, board)
+      await turnIs(run.web, 1, 'Demo Hawks')
+      const all = await poolOrder(run)
+      // A pick that stands keeps the history and Show picked on the page.
+      await pickByApi(run.web, board, all[all.length - 1], `${name}-stands`)
+      const order = all.slice(0, -1)
+      await poolRows(run.web, 'available', order)
+      await element(run.web, tab('Show picked'))
+      for (const [under, words] of [
+        [-80, 'past the top edge'],
+        [-30, 'across the top edge'],
+        [10, 'under the top edge']
+      ] as Array<[number, string]>)
+        for (const [css, change] of [
+          [`${HISTORY} ${tab('Demo Hawks')}`, 'another team’s pill'],
+          [tab('Show picked'), 'Show picked']
+        ]) {
+          const label = `${change}, the first row ${words}`
+          await atRest(run)
+          await firstRowAt(run, under)
+          await atRest(run)
+          const pickId = `${name}-${under}-${change.length}`
+          await pickByApi(run.web, board, order[0], pickId)
+          await poolRows(run.web, 'available', order.slice(1))
+          await atRest(run)
+          await undoByApi(run.web, board, pickId)
+          await poolRows(run.web, 'available', order)
+          await atRest(run)
+          // Past the time the board holds the page for.
+          await new Promise(resolve => setTimeout(resolve, 1500))
+          const offsets = await pageOffsets(run)
+          await eased(
+            run,
+            label,
+            async () => {
+              await clickInPlace(run, css)
+            },
+            { ignore: PILL_FILL }
+          )
+          const path = await offsets()
+          log.push(`  offsets ${path.join(' ')}`)
+          writeFileSync(file, log.join('\n') + '\n')
+          // A list that gets shorter may take a page at its end along, eased.
+          const most = Math.max(
+            ...path.slice(1).map((y, at) => Math.abs(y - path[at])),
+            0
+          )
+          expect(most, `${label}: the page’s offset in a frame`).lte(20)
+          await clickInPlace(
+            run,
+            change === 'Show picked'
+              ? tab('Show available')
+              : `${HISTORY} ${tab('All')}`
+          )
+          await poolRows(run.web, 'available', order)
+        }
+      await run.web.close()
+    })
+  }
+
+/**
+ * At 320 px the first pick takes Sort's row to a second line as it opens the
+ * history. With that row past the top edge, across it and under it, what is
+ * below goes straight to its place.
+ */
+async function firstPick(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('umpire-league')
+  const name = 'first-pick-320'
+  await logged(ctx, SPEC, name, name, async (log, file) => {
+    const { run, board } = await adminRoom(ctx, world, log, file)
+    await run.web.page.setViewport(SMALLEST)
+    await startByApi(run.web, board)
+    await turnIs(run.web, 1, 'Demo Hawks')
+    const order = await poolOrder(run)
+    const rows = ['Pick history', 'Draft settings']
+    for (const [under, words] of [
+      [-30, 'its first row across the top edge'],
+      [0, 'its first row at the top edge'],
+      [70, 'Sort’s row across the top edge'],
+      [110, 'Sort’s row under the top edge']
+    ] as Array<[number, string]>) {
+      await atRest(run)
+      await firstRowAt(run, under)
+      await atRest(run)
+      const pickId = `${name}-${under}`
+      const label = `the first pick with the pool scrolled to ${words}`
+      const report = await eased(
+        run,
+        label,
+        async () => {
+          await pickByApi(run.web, board, order[order.length - 1], pickId)
+          await poolRows(run.web, 'available', order.slice(0, -1))
+          await element(run.web, HISTORY)
+        },
+        { ignore: [...PILL_FILL, 'glass-tab-pill'] }
+      )
+      straight(run, report, label, rows)
+      const back = `${label}, undone`
+      const undone = await eased(run, back, async () => {
+        await undoByApi(run.web, board, pickId)
+        await poolRows(run.web, 'available', order)
+        await element(run.web, HISTORY, true)
+      })
+      straight(run, undone, back, rows)
+    }
+    await run.web.close()
+  })
+}
+
+/**
+ * Starts reading the draft page's offset in each frame. What it returns stops
+ * it, and gives each offset that differs from the one before.
+ */
+async function pageOffsets(run: MotionRun): Promise<() => Promise<number[]>> {
+  await run.web.web.evaluate(() => {
+    const w = window as unknown as {
+      __offsets: number[]
+      __offsetsOn: boolean
+      __arrived?: number
+    }
+    const page = document.querySelector('[data-testid="draft-page"]')!
+    const counts = (): string =>
+      String(
+        document.querySelector('[data-testid="draft-counts"]')!.textContent
+      )
+    const before = counts()
+    w.__offsets = [page.scrollTop]
+    w.__offsetsOn = true
+    delete w.__arrived
+    const frame = (): void => {
+      if (!w.__offsetsOn) return
+      if (page.scrollTop !== w.__offsets[w.__offsets.length - 1])
+        w.__offsets.push(page.scrollTop)
+      if (w.__arrived === undefined && counts() !== before)
+        w.__arrived = page.scrollTop
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  })
+  return async () =>
+    await run.web.web.evaluate(() => {
+      const w = window as unknown as {
+        __offsets: number[]
+        __offsetsOn: boolean
+      }
+      w.__offsetsOn = false
+      return w.__offsets
+    })
+}
+
+/**
+ * A Page Up or Page Down under way as a pick arrives, and as its undo does,
+ * with the whole pool past the top edge: it goes as far as with no change,
+ * but for the row the change takes or brings.
+ */
+async function scrollKept(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('umpire-league')
+  await logged(ctx, SPEC, 'scroll-kept', 'scroll-kept', async (log, file) => {
+    const { run, board } = await adminRoom(ctx, world, log, file)
+    await startByApi(run.web, board)
+    await turnIs(run.web, 1, 'Demo Hawks')
+    const order = await pickDownTo(run, board, 2, 'scroll')
+    const [, picked] = order
+    const held = await heldBoard(run.web, board)
+    let alone = 0
+    for (const key of ['PageUp', 'PageDown'] as const)
+      for (const change of ['none', 'pick', 'undo']) {
+        const pickId = `scroll-${key}`
+        if (change === 'none' || change === 'pick')
+          await poolRows(run.web, 'available', order)
+        await atRest(run)
+        await pastPool(run, key === 'PageUp' ? 150 : 20)
+        await atRest(run)
+        if (change === 'pick') {
+          held.catch()
+          await pickByApi(run.web, board, picked, pickId)
+          await held.caught()
+        }
+        if (change === 'undo') {
+          held.catch()
+          await undoByApi(run.web, board, pickId)
+          await held.caught()
+        }
+        const offsets = await pageOffsets(run)
+        await Promise.all([run.web.page.keyboard.press(key), held.release()])
+        await new Promise(resolve => setTimeout(resolve, 1500))
+        const path = (await offsets()).map(Math.round)
+        const arrived = await run.web.web.evaluate(
+          () => (window as unknown as { __arrived?: number }).__arrived
+        )
+        log.push(
+          `${key}, ${change}: arrived at ${arrived}, offsets ${path.join(' ')}`
+        )
+        writeFileSync(file, log.join('\n') + '\n')
+        const went = path[path.length - 1] - path[0]
+        if (change === 'none') {
+          alone = went
+          continue
+        }
+        const label = `${key} as ${change === 'pick' ? 'a pick' : 'its undo'} arrives`
+        // The two met: the page was on its way when the board changed.
+        expect(arrived, `${label}: the change came`).not.eq(undefined)
+        const rest = Math.abs(path[path.length - 1] - Number(arrived))
+        expect(rest, `${label}: still to go`).gt(40)
+        expect(went, `${label}: how far it went`).closeTo(alone, 110)
+      }
+    await held.stop()
+    await run.web.close()
+  })
+}
+
+/** Scrolls the draft page until the pool's table ends `by` px past its top edge. */
+async function pastPool(run: MotionRun, by: number): Promise<void> {
+  await run.web.web.evaluate((past: number) => {
+    const page = document.querySelector<HTMLElement>(
+      '[data-testid="draft-page"]'
+    )!
+    const table = page.querySelector('[data-testid="draft-pool-table"]')!
+    page.scrollTop +=
+      table.getBoundingClientRect().bottom -
+      page.getBoundingClientRect().top +
+      past
+    page.tabIndex = -1
+    page.focus()
+  }, by)
+}
 
 /**
  * A row grows into the pool with what is below it on the screen: a player
@@ -2112,6 +2406,11 @@ export default defineHarness({
     'top-edge-320': topEdge(SMALLEST),
     'top-edge-390': topEdge(NARROW),
     'top-edge-1440': topEdge(WIDE),
+    'place-kept-320': placeKept(SMALLEST),
+    'place-kept-390': placeKept(NARROW),
+    'place-kept-1440': placeKept(WIDE),
+    'first-pick-320': firstPick,
+    'scroll-kept': scrollKept,
     commands,
     'pool-grows': poolGrows,
     'pool-toggle': poolToggle,

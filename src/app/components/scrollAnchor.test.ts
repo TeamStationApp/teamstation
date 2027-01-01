@@ -7,6 +7,7 @@ interface Page {
   state: { above: number; below: number; offset: number }
   listeners: Map<string, () => void>
   scroller: { scrollTop: number }
+  anchor: { isConnected: boolean }
   hold: () => () => void
   resize: (px: number) => void
   observed: () => number
@@ -19,7 +20,13 @@ interface Page {
  * page shows at its scroll offset, clamped to its top and its end as a
  * browser clamps it.
  */
-function page(above: number, below: number, visible: number, share = 1): Page {
+function page(
+  above: number,
+  below: number,
+  visible: number,
+  share = 1,
+  yields = false
+): Page {
   const listeners = new Map<string, () => void>()
   const state = { above, below, offset: 0 }
   const max = (): number => Math.max(0, state.above + state.below - visible)
@@ -34,6 +41,10 @@ function page(above: number, below: number, visible: number, share = 1): Page {
       state.offset = value
       clamp()
     },
+    get scrollHeight(): number {
+      return state.above + state.below
+    },
+    clientHeight: visible,
     firstElementChild: {
       children: [{}, {}],
       getBoundingClientRect: () => ({ top: -state.offset })
@@ -46,6 +57,7 @@ function page(above: number, below: number, visible: number, share = 1): Page {
     }
   }
   const anchor = {
+    isConnected: true,
     getBoundingClientRect: () => ({ top: state.above - state.offset })
   }
   let resized = (): void => {}
@@ -56,7 +68,7 @@ function page(above: number, below: number, visible: number, share = 1): Page {
     null,
     scroller,
     anchor,
-    { ms: 500, share },
+    { ms: 500, share, yields },
     onResize => {
       resized = onResize
       return {
@@ -79,6 +91,7 @@ function page(above: number, below: number, visible: number, share = 1): Page {
     state,
     listeners,
     scroller,
+    anchor,
     hold: (): (() => void) => start(),
     /** The content above the anchor is now `px` high: laid out, then observed. */
     resize: (px: number): void => {
@@ -174,5 +187,49 @@ describe('holdScrollAnchor', function () {
     q.fire()
     expect(q.disconnected()).eq(true)
     expect(q.listeners.size).eq(0)
+  })
+
+  it('with `yields`, lets go of a page scrolled since it was left, but not of one pulled back to its end', function () {
+    const p = page(1600, 700, 800, 1, true)
+    p.scroller.scrollTop = 1500
+    p.hold()
+    // At its end, the shorter page is pulled back before it can follow.
+    p.resize(1500)
+    p.resize(1300)
+    expect(1300 - p.state.offset).eq(100)
+    expect(p.disconnected()).eq(false)
+    p.scroller.scrollTop = 1000
+    p.resize(1280)
+    expect(p.state.offset).eq(1000)
+    expect(p.disconnected()).eq(true)
+    expect(p.listeners.size).eq(0)
+
+    // Down as well, to the page's end too.
+    const q = page(1600, 1700, 800, 1, true)
+    q.scroller.scrollTop = 1500
+    q.hold()
+    q.scroller.scrollTop = 2500
+    q.resize(1620)
+    expect(q.state.offset).eq(2500)
+  })
+
+  it('with `yields`, lets go of an anchor taken off the page', function () {
+    const p = page(1600, 1700, 800, 1, true)
+    p.scroller.scrollTop = 1500
+    p.hold()
+    p.anchor.isConnected = false
+    p.resize(900)
+    expect(p.state.offset).eq(1500)
+    expect(p.disconnected()).eq(true)
+  })
+
+  it('without it, goes on as before: a scroll it was not told of is overwritten', function () {
+    const p = page(1600, 1700, 800)
+    p.scroller.scrollTop = 1500
+    p.hold()
+    p.scroller.scrollTop = 1400
+    p.resize(1580)
+    expect(p.state.offset).eq(1480)
+    expect(p.disconnected()).eq(false)
   })
 })

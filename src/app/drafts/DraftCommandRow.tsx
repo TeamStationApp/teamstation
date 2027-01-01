@@ -20,7 +20,10 @@ import { useUmpireStyles } from '../umpires/shared'
 /** One command of a started draft's row. */
 export interface DraftCommand {
   key: string
-  /** Whether it slides as one before it comes or goes. */
+  /**
+   * Whether it slides on a phone as another comes or goes. On the web each
+   * does, for a taller one moves its whole line down.
+   */
   slides: boolean
   button: React.ReactElement
 }
@@ -46,12 +49,7 @@ export function DraftCommandRow({
       {kept.map(({ key, item, open, appear }) => {
         if (Platform.OS === 'web' && eases != null)
           return (
-            <FadingCommand
-              key={key}
-              open={open}
-              appear={appear}
-              slides={item.slides}
-            >
+            <FadingCommand key={key} open={open} appear={appear}>
               {item.button}
             </FadingCommand>
           )
@@ -79,12 +77,10 @@ export function DraftCommandRow({
 function FadingCommand({
   open,
   appear,
-  slides,
   children
 }: {
   open: boolean
   appear: boolean
-  slides: boolean
   children: React.ReactElement
 }): React.ReactElement | null {
   const motion = useStateMotion()
@@ -132,7 +128,7 @@ function FadingCommand({
       ref={view}
       {...outOfReach}
       aria-hidden={!open}
-      layout={open && slides ? motion.layout : undefined}
+      layout={open ? motion.layout : undefined}
       style={[
         stood.current != null && {
           position: 'absolute' as const,

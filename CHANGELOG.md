@@ -82,6 +82,7 @@
 - fixed: Making a draft pick no longer pushes the pick history down past its place and back: the player's row leaves the pool as the pick's row opens, and the last player in the pool fades out instead of vanishing
 - fixed: The pick that ends a draft no longer drops Pause draft and Finish draft down the page before they fade: on the web each fades where it stands
 - fixed: On the web, a draft pick or its undo no longer carries the rows past their place and back while the turn, the draft's commands or the your-turn card is at the top edge of the page
+- fixed: On a wide window, Undo latest pick eases down as Review publication comes into its line, and back up as it goes, instead of jumping
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear
 - changed: On the web, what fades in place of something else, such as an icon, a label or a message, slows to a stop instead of fading at a constant rate
 - changed: Test infrastructure: a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation
