@@ -708,6 +708,14 @@ const PreviewWeek = memo(
 const mondayOf = (week: WeekWords): string => week.monday
 
 /**
+ * How long after another option or filter a phone draws the rest of its rows.
+ * A page further down than the new calendar reaches is pulled back once the
+ * heights have eased, and the pinned rows with it until the head, in a render,
+ * puts them back (`usePinnedHead`): rows drawn just then would hold that up.
+ */
+const SETTLED_MS = 500
+
+/**
  * The weeks of a schedule, one under another. Each week's day headers and
  * rows scroll sideways in a scroller of their own, outside which the header
  * can stick; the scrollers move together, and a calendar that takes another's
@@ -796,7 +804,7 @@ const PreviewCalendar = memo(function PreviewCalendar({
         drawn.fill()
       },
       // What moves beside another option or filter starts once this is drawn.
-      brief === 'sight' ? PAGE_MS : Math.max(0, due - Date.now())
+      brief === 'sight' ? SETTLED_MS : Math.max(0, due - Date.now())
     )
     return () => {
       clearTimeout(timer)

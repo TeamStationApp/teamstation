@@ -293,7 +293,11 @@ describe('the weeks of a schedule preview turned back to', () => {
           .querySelectorAll('[data-testid="preview-week-row"]').length
       await tapLabel('Majors')
       expect(shown(), 'filtered').equals(few)
-      await settle(600)
+      // Not as the heights come to rest: the pinned rows, pulled down with the
+      // page, would wait for it.
+      await settle(300)
+      expect(shown(), 'heights at rest').equals(few)
+      await settle(300)
       expect(rows(), 'filtered and settled').equals(14)
       await tapLabel('All divisions')
       expect(shown(), 'back').equals(few)
