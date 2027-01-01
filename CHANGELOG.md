@@ -22,6 +22,7 @@
 - changed: Tests: the tests of watching several cameras together move their own clock instead of waiting on the machine's, so the longest unit test file takes seconds instead of twelve minutes
 - changed: Tests: the tests of watching several cameras together also catch seven faults they used to miss, such as every angle stopping when another app pauses one
 - changed: Tests: the box score's growing lines and the questions a Back asks over unsaved switches and rosters are checked in seconds, so a slow machine no longer comes near their time limit
+- changed: Test infrastructure: an app build the end-to-end runner asks Mason for shows its branch's name in the run list, never a commit number, and a finished or running build is used only when it is at exactly the commit the run needs
 - fixed: Test infrastructure: the tests of two iPhones scoring one game run on the shared mesh browsers again, and a test that signs in on an iPhone puts away both of iOS's offers of a saved password
 - fixed: On Android, tapping back into Add People's Search users with a name still in it shows the accounts found again, under the field, without typing another letter
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost

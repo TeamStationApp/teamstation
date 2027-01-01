@@ -1,5 +1,5 @@
 // The app a role's device runs: the Mason build for the caller's app id,
-// made at the commit the run's stack runs, on the ref (`GET /api/v2/builds`
+// made at exactly the commit the run needs, on its refs (buildRefs.mjs; `GET /api/v2/builds`
 // on the run's Mason target, mason.mjs),
 // handed by its download URL (`GET /api/v2/builds/:id/download`, with the
 // target's key as a bearer header) to the Mason client's `installApp` on the
@@ -21,6 +21,7 @@
 import { join } from 'node:path'
 
 import { rememberedRuns, VARIANT_RUNS_FILE } from './appVariants.mjs'
+import { atCommit, FULL_COMMIT } from './buildRefs.mjs'
 import { MasonRefused, read, workflowFor } from './buildRuns.mjs'
 import {
   BACKOFF_MS,
@@ -129,27 +130,17 @@ const retrySaid =
  */
 export const MASON_LIST_LIMIT = 500
 
-/** A full commit, which Mason lists builds by without a branch. */
-const FULL_COMMIT = /^[0-9a-f]{40}$/i
-
-/** Whether a build's commit is `commit`: the same commit, either side possibly abbreviated (7 or more). */
-const atCommit = (built, commit) => {
-  const a = String(built ?? '').toLowerCase()
-  const b = String(commit ?? '').toLowerCase()
-  return a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a))
-}
-
 /**
  * The newest build of `appId` for `platform` made at `commit` (the commit
- * the run's stack runs), on the first of `refs` that has any build: its
- * default variant (`variant` empty), never a named variant the same run
- * published beside it. A ref
- * that is a full commit lists that commit's builds on every branch. Each
- * lookup asks for the newest MASON_LIST_LIMIT, the most Mason lists. Builds
- * on the ref but none at `commit` (the ref moved on, or its build lags) is
- * a harness fault naming both commits, and, when the answer was full, that
- * the build may be older than it lists; so is a commit ref with none among
- * a full answer. No build on any ref blocks naming the app, the platform
+ * the run needs, in full: buildRefs.mjs atCommit), on the first of `refs`
+ * that lists one: its default variant (`variant` empty), never a named
+ * variant the same run published beside it. A ref that is a full commit lists
+ * that commit's builds on every branch. Each lookup asks for the newest
+ * MASON_LIST_LIMIT, the most Mason lists. With none on any ref: a full
+ * answer for a branch, or for a commit that was the only ref, is a harness
+ * fault, since the build may be older than it lists; else builds on a branch
+ * but none at `commit` (the branch moved on, or its build lags) is
+ * LaggingBuild naming both commits; else NoBuild naming the app, the platform
  * and the refs. A lookup that fails on the network,
  * or that Mason's gateway answers 502, 503 or 504, is asked again after
  * each of BACKOFF_MS; once they run out, a network failure is a harness
@@ -202,7 +193,11 @@ export async function findBuild({
     if (run === REFUSED_RUN) return true
     return isOrdinaryRun(run, row, appId)
   }
-  for (const ref of refs) {
+  // Why each ref gave no build, by what it comes to once every ref is asked.
+  let outOfReach
+  let fromVariants
+  let lagging
+  for (const [index, ref] of refs.entries()) {
     const byCommit = FULL_COMMIT.test(ref)
     const limit = String(MASON_LIST_LIMIT)
     // The default variant alone (`variant=`, the file a stage published with none): a run's named variants are builds at the same commit.
@@ -258,13 +253,18 @@ export async function findBuild({
         (row.variant ?? '') === '' &&
         (byCommit ? atCommit(row.commit, ref) : true)
     )
+    // Said when a later ref is asked; the last ref's reason is the error's.
+    const goOn = reason => {
+      if (index < refs.length - 1) say(reason)
+    }
     if (builds.length === 0) {
-      // A commit older than the newest builds Mason lists is out of reach, not without a build.
-      if (window !== '')
-        throw new HarnessFault(
-          `no Mason build of ${appId} for ${platform} at ${short(ref)}${window}`
-        )
-      say(`no Mason build of ${appId} for ${platform} on ${ref}`)
+      // A commit older than the newest builds Mason lists is out of reach, not without a build, unless its branches are asked too.
+      if (window !== '') {
+        const reason = `no Mason build of ${appId} for ${platform} at ${short(ref)}${window}`
+        if (!byCommit || refs.length === 1)
+          outOfReach ??= new HarnessFault(reason)
+        goOn(reason)
+      } else say(`no Mason build of ${appId} for ${platform} on ${ref}`)
       continue
     }
     // The builds at the commit, newest first, less those a variant's run made (a bench or per-stack build of the same app).
@@ -279,29 +279,39 @@ export async function findBuild({
       }
       variants += 1
     }
-    if (build == null && variants > 0)
-      throw new NoBuild(
+    if (build == null && variants > 0) {
+      fromVariants ??= new NoBuild(
         `the ${variants} Mason build${variants === 1 ? '' : 's'} of ${appId} (${platform}) at ${short(commit)} came from variant runs (chatBench, or a seat other than production), none from the build workflow's default params`
       )
+      goOn(fromVariants.message)
+      continue
+    }
     if (build == null) {
-      const reason = `the Mason build of ${appId} (${platform}, ${ref}) is at ${short(builds[0].commit)}, the stack at ${short(commit)}`
+      const reason = `the Mason build of ${appId} (${platform}, ${ref}) is at ${short(builds[0].commit)}, the run needs ${short(commit)}`
       // Among a full answer the build may only be out of reach, not missing: never requested again.
       if (window !== '')
-        throw new HarnessFault(
+        outOfReach ??= new HarnessFault(
           `${reason}, and none at ${short(commit)}${window}`
         )
-      throw new LaggingBuild(reason)
+      else lagging ??= new LaggingBuild(reason)
+      goOn(reason)
+      continue
     }
     say(
-      `Mason build ${build.id} of ${appId} (${platform}, ${ref}): ${build.version} (${build.buildNumber}) at ${short(build.commit)}, the stack at ${short(commit)}`
+      `Mason build ${build.id} of ${appId} (${platform}, ${ref}): ${build.version} (${build.buildNumber}) at ${short(build.commit)}, the run needs ${short(commit)}`
     )
     return {
       ...build,
       url: `${base}${build.download ?? `/api/v2/builds/${build.id}/download`}`
     }
   }
-  throw new NoBuild(
-    `no Mason build of ${appId} for ${platform} on ${refs.join(' or ')}`
+  throw (
+    outOfReach ??
+    fromVariants ??
+    lagging ??
+    new NoBuild(
+      `no Mason build of ${appId} for ${platform} on ${refs.join(' or ')}`
+    )
   )
 }
 

@@ -1,0 +1,287 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import {
+  atCommit,
+  namedByCommit,
+  readBuildRef,
+  refsSaid,
+  resolveAppBuild
+} from './buildRefs.mjs'
+import { execFile } from './mason/remote.mjs'
+
+/** A commit no checkout here has. */
+const AWAY = 'beef000123456789beef000123456789beef0001'
+
+/** git in `cwd`, as an example person. */
+const git = (cwd, ...args) =>
+  execFileSync(
+    'git',
+    [
+      '-c',
+      'user.name=Example',
+      '-c',
+      'user.email=dev@example.test',
+      '-c',
+      'commit.gpgsign=false',
+      ...args
+    ],
+    { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  ).trim()
+
+describe('the app build a run installs', () => {
+  let dir
+  let checkout
+  // A second clone, whose pushes the checkout has not fetched.
+  let elsewhere
+  let calls
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'build-refs-'))
+    const origin = join(dir, 'origin.git')
+    checkout = join(dir, 'ts')
+    elsewhere = join(dir, 'elsewhere')
+    git(dir, 'init', '-q', '--bare', '-b', 'master', origin)
+    for (const clone of [checkout, elsewhere]) {
+      git(dir, 'init', '-q', '-b', 'start', clone)
+      git(clone, 'remote', 'add', 'origin', origin)
+    }
+    calls = []
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  let made = 0
+  /** A new commit on `from` (none, a root), pushed to each of `branches`; its full commit. */
+  const commit = (from, branches, clone = checkout) => {
+    if (from == null) git(clone, 'checkout', '-q', '--orphan', `o${++made}`)
+    else git(clone, 'checkout', '-q', '--detach', from)
+    git(clone, 'commit', '-q', '--allow-empty', '-m', `commit ${++made}`)
+    const at = git(clone, 'rev-parse', 'HEAD')
+    push(at, branches, clone)
+    return at
+  }
+  const push = (at, branches, clone = checkout) => {
+    for (const branch of branches)
+      git(clone, 'push', '-q', '-f', 'origin', `${at}:refs/heads/${branch}`)
+  }
+
+  /** The runner's exec on real git, recording each git command; `listing` answers `ls-remote` in its place. */
+  const execOf = listing => async (file, args) => {
+    calls.push(args[2])
+    if (listing != null && args[2] === 'ls-remote') return listing
+    return await execFile(file, args)
+  }
+  const OFFLINE = { code: 128, stdout: '', stderr: 'fatal: unable to access\n' }
+  const resolve = async (options, listing) => {
+    calls = []
+    return await resolveAppBuild({
+      checkout,
+      checkoutCommit: options.serverCommit,
+      exec: execOf(listing),
+      ...options
+    })
+  }
+  const read = async (options, listing) => {
+    calls = []
+    const { listing: taken, ...named } = await readBuildRef({
+      git: async args =>
+        await execOf(listing)('git', ['-C', checkout, ...args]),
+      ...options
+    })
+    return named
+  }
+
+  it('reads --build-ref as a branch or a commit, asking git only when a value may be either', async () => {
+    const older = commit(undefined, ['develop'])
+    const server = commit(older, ['paul/x'])
+    const at = { own: 'paul/x', checkoutCommit: older, serverCommit: server }
+    for (const [buildRef, own, expected] of [
+      [undefined, 'paul/x', { branch: 'paul/x' }],
+      ['', 'paul/x', { branch: 'paul/x' }],
+      [undefined, undefined, { commit: server }],
+      [AWAY.toUpperCase(), 'paul/x', { commit: AWAY }],
+      ['HEAD', 'paul/x', { commit: older }],
+      ['paul/y', 'paul/x', { branch: 'paul/y' }],
+      ['bad', 'paul/x', { branch: 'bad' }],
+      ['feedback', 'paul/x', { branch: 'feedback' }]
+    ]) {
+      assert.deepEqual(await read({ ...at, own, buildRef }), expected)
+      assert.deepEqual(calls, [], String(buildRef))
+    }
+    // The server's commit shortened needs no object here; another of this checkout's is read in full.
+    assert.deepEqual(
+      await read({ ...at, serverCommit: AWAY, buildRef: 'BEEF0001' }),
+      { commit: AWAY }
+    )
+    assert.deepEqual(calls, ['ls-remote'])
+    assert.deepEqual(await read({ ...at, buildRef: older.slice(0, 12) }), {
+      commit: older
+    })
+    assert.deepEqual(calls, ['ls-remote', 'rev-parse'])
+    // A branch of exactly that name wins over the commit.
+    push(older, [server.slice(0, 8)])
+    assert.deepEqual(await read({ ...at, buildRef: server.slice(0, 8) }), {
+      branch: server.slice(0, 8)
+    })
+  })
+
+  it('blocks a shortened value that names nothing, a local tag included, and one it cannot tell from a branch', async () => {
+    const server = commit(undefined, ['develop'])
+    const at = { own: 'paul/x', checkoutCommit: server, serverCommit: server }
+    git(checkout, 'tag', 'cafe0001', server)
+    for (const buildRef of ['cafe0001', 'beef0001'])
+      await assert.rejects(read({ ...at, buildRef }), {
+        name: 'Blocked',
+        message: `--build-ref ${buildRef} names no branch on origin, is not the server's commit (${server.slice(0, 7)}) and is no commit of this checkout: fetch it, or give the full commit`
+      })
+    await assert.rejects(
+      read({ ...at, buildRef: server.slice(0, 10) }, OFFLINE),
+      {
+        name: 'Blocked',
+        message: `--build-ref ${server.slice(0, 10)} may be a branch or a shortened commit, and origin's branches could not be listed to tell which (fatal: unable to access): give the full commit`
+      }
+    )
+    await assert.rejects(
+      read(
+        { ...at, buildRef: server.slice(0, 10) },
+        { code: 128, stdout: '', stderr: '' }
+      ),
+      /to tell which \(git exited 128\)/
+    )
+  })
+
+  it("is the server's commit on the branch named, with no git call, and for a commit one ls-remote and one for-each-ref", async () => {
+    const serverCommit = commit(undefined, ['paul/x'])
+    for (const [options, name] of [
+      [{ branch: 'paul/x' }, 'paul/x'],
+      [{ branch: 'paul/x', buildRef: 'paul/y' }, 'paul/y'],
+      [{ branch: 'HEAD', buildRef: 'paul/y' }, 'paul/y']
+    ]) {
+      assert.deepEqual(await resolve({ ...options, serverCommit }), {
+        commit: serverCommit,
+        branches: [name],
+        refs: [name]
+      })
+      assert.deepEqual(calls, [])
+    }
+    for (const options of [
+      { branch: 'HEAD' },
+      { branch: '', buildRef: 'HEAD' },
+      { buildRef: serverCommit },
+      { buildRef: serverCommit.slice(0, 10) }
+    ]) {
+      assert.deepEqual(await resolve({ ...options, serverCommit }), {
+        commit: serverCommit,
+        branches: ['paul/x'],
+        refs: [serverCommit, 'paul/x']
+      })
+      assert.deepEqual(calls, ['ls-remote', 'for-each-ref'])
+    }
+  })
+
+  it("shows the checkout's own branch first, then develop, then a tip, then the first by name", async () => {
+    const base = commit(undefined, ['develop'])
+    commit(base, ['develop'])
+    const own = commit(base, ['paul/own'])
+    const held = async (serverCommit, branch) => {
+      const { branches, refs } = await resolve({
+        serverCommit,
+        buildRef: serverCommit,
+        branch
+      })
+      assert.equal(refs[0], serverCommit)
+      return [branches, refs.slice(1)]
+    }
+    // Its own and develop, the one second choice; without its own, develop.
+    const both = ['paul/own', 'develop']
+    assert.deepEqual(await held(base, 'paul/own'), [both, both])
+    assert.deepEqual(await held(base, 'paul/z'), [['develop'], ['develop']])
+    assert.deepEqual(await held(base, 'develop'), [['develop'], ['develop']])
+    // Several without develop: the tip, though another comes first by name.
+    commit(own, ['paul/a', 'paul/b'])
+    assert.deepEqual(await held(own, undefined), [['paul/own'], ['paul/own']])
+    // No tip: the first by name.
+    git(checkout, 'push', '-q', 'origin', ':refs/heads/paul/own')
+    assert.deepEqual(await held(own, undefined), [['paul/a'], ['paul/a']])
+    assert.deepEqual(await held(own, 'paul/b'), [['paul/b'], ['paul/b']])
+    // None: the checkout's own, or nothing.
+    const unpushed = commit(own, [])
+    assert.deepEqual(await held(unpushed, 'paul/b'), [['paul/b'], ['paul/b']])
+    assert.deepEqual(await held(unpushed, undefined), [[], []])
+  })
+
+  it('never chooses master, nor origin/HEAD that points at it, with a listing or without', async () => {
+    const serverCommit = commit(undefined, ['master'])
+    git(checkout, 'remote', 'set-head', 'origin', 'master')
+    for (const listing of [undefined, OFFLINE]) {
+      assert.deepEqual(
+        (await resolve({ serverCommit, buildRef: serverCommit }, listing))
+          .branches,
+        []
+      )
+      assert.deepEqual(
+        (
+          await resolve(
+            { serverCommit, buildRef: serverCommit, branch: 'paul/x' },
+            listing
+          )
+        ).branches,
+        ['paul/x']
+      )
+    }
+  })
+
+  it('leaves out a branch origin no longer has, or has elsewhere since the last fetch, and keeps develop, which only moves on', async () => {
+    const serverCommit = commit(undefined, [
+      'develop',
+      'paul/gone',
+      'paul/moved'
+    ])
+    const chosen = async listing =>
+      (await resolve({ serverCommit, buildRef: serverCommit }, listing))
+        .branches
+    git(elsewhere, 'fetch', '-q', 'origin')
+    git(elsewhere, 'push', '-q', 'origin', ':refs/heads/paul/gone')
+    commit(undefined, ['paul/moved'], elsewhere)
+    commit(serverCommit, ['develop'], elsewhere)
+    assert.deepEqual(await chosen(), ['develop'])
+    git(elsewhere, 'push', '-q', 'origin', ':refs/heads/develop')
+    assert.deepEqual(await chosen(), [])
+    // With no listing the last fetch's serve alone, a tip there first, and it is said.
+    const said = []
+    git(checkout, 'update-ref', '-d', 'refs/remotes/origin/develop')
+    const offline = await resolve(
+      { serverCommit, buildRef: serverCommit, say: line => said.push(line) },
+      OFFLINE
+    )
+    assert.deepEqual(offline.branches, ['paul/gone'])
+    assert.deepEqual(said, [
+      `origin's branches could not be listed (fatal: unable to access): the branch of ${serverCommit.slice(0, 7)} is chosen from those last fetched`
+    ])
+  })
+
+  it('goes by the tips alone for a commit the checkout lacks', async () => {
+    commit(undefined, ['develop'])
+    const serverCommit = commit(undefined, ['paul/new'], elsewhere)
+    assert.deepEqual(await resolve({ serverCommit, buildRef: serverCommit }), {
+      commit: serverCommit,
+      branches: ['paul/new'],
+      refs: [serverCommit, 'paul/new']
+    })
+  })
+
+  it('matches a commit in full alone, in either case, and says its refs with it shortened', () => {
+    assert.equal(atCommit(AWAY.toUpperCase(), AWAY), true)
+    assert.equal(atCommit(AWAY.slice(0, 10), AWAY), false)
+    assert.equal(atCommit(undefined, undefined), false)
+    assert.equal(namedByCommit([AWAY, 'paul/x']), true)
+    assert.equal(namedByCommit(['paul/x']), false)
+    assert.equal(
+      refsSaid({ commit: AWAY, refs: [AWAY, 'paul/x', 'develop'] }),
+      'beef000, then paul/x, then develop'
+    )
+  })
+})
