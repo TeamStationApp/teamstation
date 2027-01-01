@@ -1322,7 +1322,27 @@ describe('the Plays tab stream, reopened and ended', function () {
     }
   })
 
-  it('gives a live line its chevron at the size the phone draws it', async () => {
+  it('leaves a line stored while it is watched with no slot and no fade once it stands, and shuts its chevron’s room again on an Undo', async () => {
+    const { become } = await stream(games.pitched, { status: 'inProgress' })
+    const at = games.pitched.currentPlay!.about.atBatIndex
+    const slot = (): HTMLElement | null =>
+      line(at).querySelector<HTMLElement>('[data-testid="slide-slot"]')
+    expect(slot()!.getAttribute('aria-hidden')).equals('true')
+    await become(games.stored)
+    expect(slot()!.getAttribute('aria-hidden')).equals(null)
+    await settle(500)
+    expect(slot()).equals(null)
+    expect(line(at).querySelectorAll('[aria-hidden="true"]')).length(0)
+    // The Undo: open as it was, then shutting, its chevron still drawn in it.
+    await become({ ...games.pitched, playsDigest: 'undone' })
+    expect(slot()!.getAttribute('aria-hidden')).equals('true')
+    expect(slot()!.firstElementChild!.childElementCount).equals(1)
+    expect(parseFloat(slot()!.style.width)).greaterThan(0)
+    await settle(500)
+    expect(parseFloat(slot()!.style.width)).equals(0)
+  })
+
+  it('keeps a live line’s chevron the room the phone draws it in', async () => {
     const motion = preferMotion(false)
     const get = Dimensions.get.bind(Dimensions)
     restore = () => {
@@ -1342,7 +1362,7 @@ describe('the Plays tab stream, reopened and ended', function () {
     )
     const { rem, cardContentInsetRem } = tsBallpark
     const widths = [
-      ...line(games.stored.plays.at(-1)!.about.atBatIndex).querySelectorAll(
+      ...line(games.stored.currentPlay!.about.atBatIndex).querySelectorAll(
         'div'
       )
     ].map(node => node.style.width)
