@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, createRef, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { AccessibilityInfo, Text } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { Easing } from 'react-native-reanimated'
 
 import {
@@ -11,6 +12,7 @@ import {
   installFrameClock,
   translationOf
 } from '../../test/frameClock'
+import { onPlatform } from '../../test/heldSheets'
 import { useHeaderHandoff } from '../components/headerSlot'
 import { useSceneCovered } from '../components/sceneShown'
 import {
@@ -66,7 +68,12 @@ async function show(
   props = { ...props, ...next }
   intent.current = said
   await act(async () => {
-    root!.render(<StackNavigator {...props} />)
+    // A phone's edge drag asks for it around the scenes, as the app has it.
+    root!.render(
+      <GestureHandlerRootView>
+        <StackNavigator {...props} />
+      </GestureHandlerRootView>
+    )
   })
   intent.current = undefined
 }
@@ -126,6 +133,13 @@ function covered(): string[] {
   return [
     ...host.querySelectorAll<HTMLElement>('[data-scene-role="covered"]')
   ].map(element => element.dataset.scene ?? '')
+}
+/** The clip around a scene, past what a phone's gestures put between them. */
+function clipOf(element: HTMLElement): HTMLElement {
+  let node = element.parentElement!
+  while (getComputedStyle(node).overflowX !== 'hidden')
+    node = node.parentElement!
+  return node
 }
 // A phone's window. jsdom lays nothing out, so the size React Native for Web
 // reads from the document element is given here.
@@ -573,6 +587,47 @@ describe('stack navigator', function () {
       expect(unmounts.get('team') ?? 0).equals(0)
     })
 
+    it('sets a covered scene aside on an iPhone, opaque, and has it back in place in the commit of a Back', async function () {
+      const web = onPlatform('ios')
+      try {
+        await start(scene('team'))
+        const element = wrapper('team')!
+        const clip = clipOf(element)
+        expect(translationOf(clip)).deep.equals({ x: 0, y: 0 })
+        await show(
+          {
+            top: scene('player', { depth: 2 }),
+            renderBelow: () => scene('team')
+          },
+          { direction: 'forward' }
+        )
+        await advance(96)
+        // Still seen beside the scene that slides over it.
+        expect(translationOf(clip).x).equals(0)
+        await advance(PUSH_MS)
+        expect(covered()).deep.equals(['team'])
+        // Past the container, which cuts it off. Glass made under a
+        // transparent parent is never drawn there.
+        expect(translationOf(clip).x).at.least(width())
+        expect(element.style.opacity).not.equals('0')
+        expect(element.style.visibility).not.equals('hidden')
+        expect(element.getAttribute('aria-hidden')).equals('true')
+        await show(
+          { top: scene('team'), renderBelow: () => undefined },
+          { direction: 'back' }
+        )
+        // No frame has run since the commit: the top has not moved yet.
+        expect(translationOf(clip)).deep.equals({ x: 0, y: 0 })
+        await advance(PUSH_MS + 32)
+        expect(sceneKeys()).deep.equals(['team'])
+        expect(wrapper('team')).equals(element)
+        expect(mounts.get('team')).equals(1)
+        expect(unmounts.get('team') ?? 0).equals(0)
+      } finally {
+        web()
+      }
+    })
+
     it('hides what has faded in on a covered scene too, until Back', async function () {
       const faded = (): string =>
         getComputedStyle(host.querySelector('[data-testid="faded"]')!)
@@ -699,6 +754,31 @@ describe('stack navigator', function () {
       expect(mounts.get('score')).equals(1)
       expect(unmounts.get('score') ?? 0).equals(0)
       expect(mounts.get('settings')).equals(2)
+    })
+
+    it('sets the retained scene aside on an iPhone, opaque, and has it back in place as the top', async function () {
+      const web = onPlatform('ios')
+      try {
+        const score = scene('score', { presentation: 'cover', immersive: true })
+        await start(score)
+        const element = wrapper('score')!
+        const clip = clipOf(element)
+        await show(
+          { top: scene('settings', { depth: 2 }), retained: score },
+          { direction: 'forward' }
+        )
+        await advance(PUSH_MS + 32)
+        expect(element.dataset.sceneRole).equals('retained')
+        expect(translationOf(clip).x).at.least(width())
+        expect(element.style.opacity).not.equals('0')
+        await show({ top: score, retained: undefined }, { direction: 'back' })
+        expect(translationOf(clip)).deep.equals({ x: 0, y: 0 })
+        await advance(PUSH_MS + 32)
+        expect(wrapper('score')).equals(element)
+        expect(mounts.get('score')).equals(1)
+      } finally {
+        web()
+      }
     })
   })
 

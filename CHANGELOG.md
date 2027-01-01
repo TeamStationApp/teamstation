@@ -30,6 +30,8 @@
 - changed: Tests: the tests of watching several cameras together also catch seven faults they used to miss, such as every angle stopping when another app pauses one
 - changed: Tests: the box score's growing lines and the questions a Back asks over unsaved switches and rosters are checked in seconds, so a slow machine no longer comes near their time limit
 - fixed: On the phones, a play, a half-inning or a half's closing figures scored while a live game's Plays tab is open is shown, without opening the page again
+- fixed: On an iPhone, going back to a page after creating a game, or from two pages deep, shows the highlight behind the selected tab again, instead of a white label on nothing
+- fixed: On a phone, sliding the Away and Home pill, or another like it, moves smoothly to your finger and to the side you let go on, instead of jumping, and its labels change color as the highlight reaches them, not after you let go
 - fixed: Test infrastructure: the tests of two iPhones scoring one game run on the shared mesh browsers again, and a test that signs in on an iPhone puts away both of iOS's offers of a saved password
 - fixed: On Android, tapping back into Add People's Search users with a name still in it shows the accounts found again, under the field, without typing another letter
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost
