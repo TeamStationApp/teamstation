@@ -17,7 +17,7 @@ import { isRealVideo } from '../db/realVideos'
 import { teamEventSchedule } from '../events/eventInfo'
 import type { SchedulePageAsk } from '../events/eventListQuery'
 import { gameIsLive } from '../games/gameLive'
-import { hasScoringEventsSql } from '../games/scoringActivity'
+import { showsScoringSql } from '../games/scoringActivity'
 import { leaguePictures } from '../groups/leaguePictures'
 import { imageUrl } from '../media/imageUrls'
 import type { MediaContext } from '../media/mediaContext'
@@ -438,7 +438,7 @@ export async function scheduleOf(
       'away.logo_path as awayLogoPath'
     ])
     .select(eb => eb.fn.count<number>('videos.id').as('videoCount'))
-    .select(hasScoringEventsSql.as('hasScoringEvents'))
+    .select(showsScoringSql.as('hasScoringEvents'))
     // The longest video of the game: on a multi-camera game that is the
     // full broadcast rather than whichever clip happens to sort first.
     .select(eb => eb.fn.max('videos.duration_sec').as('durationSec'))

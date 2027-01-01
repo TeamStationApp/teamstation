@@ -23,6 +23,19 @@ export const hasScoringEventsSql = scoringActivitySql(
 )
 
 /**
+ * The `hasScoringEvents` a reader is sent, which offers a game's Plays and
+ * says which section comes first: a final game that holds no more than a score
+ * put right, as one reopened by mistake and ended again, has no play to show.
+ */
+export const showsScoringSql = sql<boolean>`(
+    ${hasScoringEventsSql}
+    and (games.status <> 'final'
+      or exists(select 1 from events where events."gameId" = games.id
+        and ts_play_has_started(events.gumbo))
+      or ts_play_has_started(${sql.ref('games.currentPlay')}))
+  )`
+
+/**
  * A stored play with a result of its own: an intentional walk begins no game
  * by `hasScoringEventsSql`'s reading, and is on the record all the same, with
  * the game's lineup past reconciling. A lineup change stored ahead of a first
