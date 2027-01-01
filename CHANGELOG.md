@@ -24,6 +24,7 @@
 - fixed: On an Android phone with a hardware keyboard, moving quickly from one button to the next keeps the last one in sight, instead of letting the page scroll past it
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
 - fixed: In the Android app, the names on the field's nameplates draw whole, instead of losing the bottom of letters such as g and y
+- fixed: Tests: the people search test passes in any year, instead of failing once 2026 is over
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit
 - changed: Test infrastructure: most web tests of the scoreboard pages, and those of sponsors, chat history recovery, blocking in chat and dictated plays read their pages through Mason's own steps, so they run on the shared mesh browsers
 - changed: Test infrastructure: the tests of the game recap, the AI model settings, the Plays tab and a member's request from team stats read their pages through Mason's own steps, so they run on the shared mesh browsers
