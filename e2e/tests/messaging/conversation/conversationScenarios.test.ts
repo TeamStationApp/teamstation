@@ -613,4 +613,54 @@ describe('a tap the device driver acts on', function () {
       rmSync(runDir, { recursive: true, force: true })
     }
   })
+
+  it('signs in before the cold page opens, and never while its request is held', async function () {
+    const order: string[] = []
+    const held = new Error('the page opened')
+    const client = {
+      chatReads: async () => {
+        order.push('reads')
+        return [{ userId: 'usr_other', seq: 9 }]
+      }
+    }
+    const ui = {
+      surface: 'web-touch',
+      scenario: 'E11',
+      native: false,
+      steps: [],
+      step: async (_name: string, action: () => Promise<void>) => {
+        await action()
+      },
+      coldOpen: async () => {
+        order.push('open')
+        throw held
+      }
+    } as unknown as Chat2UI
+    const scenarios = new Scenarios(
+      {
+        ...viewerFixture,
+        viewers: { 'web-touch': 'V' },
+        scenarioViewers: {},
+        actors: { V: { userId: 'usr_v' } },
+        historyStress: { viewer: 'V' },
+        conversations: {
+          ...viewerFixture.conversations,
+          attentionStress: { id: 'cnv_stress' }
+        }
+      } as unknown as Chat2Fixture,
+      ui
+    )
+    scenarios.ownAccess = {
+      afterArchive: () => undefined,
+      client: async () => {
+        order.push('sign in')
+        return client
+      }
+    } as unknown as NonNullable<Scenarios['ownAccess']>
+    const error = await scenarios.E11().catch((caught: unknown) => caught)
+    expect(error).equals(held)
+    expect(order).deep.equals(['sign in', 'open'])
+    expect(await scenarios.stableReads(client, 'cnv_stress')).deep.equals([])
+    expect(order.slice(2)).deep.equals(['reads', 'reads', 'reads', 'reads'])
+  })
 })
