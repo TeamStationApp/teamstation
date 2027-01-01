@@ -9,7 +9,11 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 
-import { masonGap } from '../../../core/masonGap'
+import {
+  INIT_SCRIPT_GAP,
+  masonGap,
+  TEXT_SCALE_GAP
+} from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext, HarnessScenario } from '../../../core/spec'
 import {
@@ -33,6 +37,8 @@ export interface Check {
   check: string
   /** Set when the check cannot run on a harness at all, naming what is missing. */
   blocked?: string
+  /** Set when no browser runs the check, saying why, such as the step Mason lacks; a phone still may. */
+  webBlocked?: string
   /**
    * Set when the check drives only the API as the fixture's actors: it runs
    * alone, with no app sign-in and none of its method's earlier checks as
@@ -151,7 +157,8 @@ export const CHECKS: Record<string, Check> = {
   },
   'browser-without-webassembly': {
     method: 'E8',
-    check: 'E8 actual browser without WebAssembly retains native distinction'
+    check: 'E8 actual browser without WebAssembly retains native distinction',
+    webBlocked: INIT_SCRIPT_GAP
   },
   'middle-top-and-end-reader': {
     method: 'E9',
@@ -223,11 +230,13 @@ export const CHECKS: Record<string, Check> = {
   'dark-sweep': { method: 'variants', check: 'E12 dark changed-state sweep' },
   'large-text-sweep': {
     method: 'variants',
-    check: 'E12 large-text changed-state sweep'
+    check: 'E12 large-text changed-state sweep',
+    webBlocked: TEXT_SCALE_GAP
   },
   'reduced-transparency-sweep': {
     method: 'variants',
-    check: 'E12 reduced-transparency changed-state sweep'
+    check: 'E12 reduced-transparency changed-state sweep',
+    webBlocked: 'Reduce Transparency is neither supported nor tested'
   },
   'composition-capture': { method: 'capture', check: '' }
 }
@@ -256,9 +265,9 @@ function sweepGap(name: string, surface: Chat2Surface): string | undefined {
 }
 
 /**
- * The checks of `name`'s method it does not run, each with why: a blocked
- * one, every other one for an API check, and on a phone every other sweep,
- * since each puts the phone back and is none's setup.
+ * The checks of `name`'s method it does not run, each with why: one blocked
+ * on this surface, every other one for an API check, and on a phone every
+ * other sweep, since each puts the phone back and is none's setup.
  */
 export function skippedChecks(
   name: string,
@@ -266,17 +275,19 @@ export function skippedChecks(
 ): Map<string, string> {
   const check = CHECKS[name]
   const alone = native && check.method === 'variants'
+  const blocked = (other: Check): boolean =>
+    other.blocked != null || (!native && other.webBlocked != null)
   return new Map(
     Object.values(CHECKS)
       .filter(
         other =>
           other.method === check.method &&
-          (other.blocked != null || check.apiOnly === true || alone) &&
+          (blocked(other) || check.apiOnly === true || alone) &&
           other.check !== check.check
       )
       .map((other): [string, string] => [
         other.check,
-        other.blocked != null
+        blocked(other)
           ? 'blocked check'
           : alone
             ? 'a sweep of its own'
@@ -303,6 +314,8 @@ export function checkScenario(
     if (check.blocked != null) throw new BlockedError(check.blocked)
     const surface = chat2Surface(ctx, layout)
     const native = surface === 'ios' || surface === 'android'
+    if (!native && check.webBlocked != null)
+      throw new BlockedError(check.webBlocked)
     const gap =
       check.method === 'variants' ? sweepGap(name, surface) : undefined
     if (gap != null) throw new BlockedError(gap)
@@ -340,7 +353,7 @@ export function checkScenario(
               : avatarPicturesRefused(run.picturesFailure)
           )
         opened = await conversationUi(ctx, run.f, surface, check.method)
-        if (opened.web != null) run.observe(opened.web.page)
+        if (opened.web != null) run.observe(opened.web.network)
         scenarios = new Scenarios(run.f, opened.ui, check.method)
         scenarios.ownAccess = run.access
         scenarios.artifact = ctx.artifact

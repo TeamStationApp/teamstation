@@ -65,6 +65,13 @@ import {
 } from '../../../rigs/framingDrag'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { tapPoint } from '../../../rigs/tapPoint'
+import {
+  fingerSwipe,
+  type PointerSteps,
+  textPoint,
+  type WebSteps
+} from './conversationWeb'
+import { readMemberSearch } from './memberSearch'
 
 /** A chat engine acting for one fixture person, with that person's own API session. */
 export interface ConversationPeer {
@@ -2254,6 +2261,22 @@ export class Scenarios {
     return this.ui.native || this.ui.metrics().coarse
   }
 
+  /** Swipes the page as its reader does: with a finger on a touch page, from a message's text when `onText`. */
+  async swipe(
+    stroke: { direction: 'UP' | 'DOWN'; duration: number },
+    { onText = false } = {}
+  ): Promise<void> {
+    const { ui } = this
+    if (!ui.native && this.touchActions)
+      await fingerSwipe(
+        ui.device as unknown as PointerSteps,
+        ui.metrics(),
+        stroke,
+        onText ? await textPoint(ui) : undefined
+      )
+    else await ui.device.swipe(stroke)
+  }
+
   get copyLabel(): string {
     return this.touchActions ? 'Copy' : 'Copy text'
   }
@@ -2311,8 +2334,11 @@ export class Scenarios {
     ).userId
   }
 
-  async stableReads(conversation: string): Promise<unknown> {
-    const client = await this.client()
+  /** The viewer's own receipts once they stand still, read with `client`, which has signed in already. */
+  async stableReads(
+    client: Pick<TeamStationClient, 'chatReads'>,
+    conversation: string
+  ): Promise<unknown> {
     let previous = ''
     let stable = 0
     let result: unknown
@@ -2808,7 +2834,15 @@ export class Scenarios {
     if (retainedI2) {
       await this.accountVisible(actor.accountLabel)
       await ui.present('chat-conversation-list')
-    } else this.observations.push(await submitPasswordSignIn(ui, actor))
+    } else {
+      this.observations.push(await submitPasswordSignIn(ui, actor))
+      // Only a UI on a real browser has the step (`webSteps`).
+      const { submitWhileBusy } = ui as unknown as Partial<WebSteps>
+      if (submitWhileBusy != null)
+        this.observations.push({
+          submittedAgainWhileBusy: await submitWhileBusy()
+        })
+    }
     if (await ui.visible({ text: exactText('Not Now') }, 500))
       await ui.text('Not Now')
     if (ui.native) {
@@ -6970,8 +7004,8 @@ export class Scenarios {
           'conversation',
           'Verified short-message reader anchor on final glass conversation'
         )
-        await ui.device.swipe({ direction: 'UP', duration: 350 })
-        await ui.device.swipe({ direction: 'DOWN', duration: 350 })
+        await this.swipe({ direction: 'UP', duration: 350 })
+        await this.swipe({ direction: 'DOWN', duration: 350 })
         await this.openGroup(
           need(this.f.conversations.dm, 'Owned DM fixture required').id
         )
@@ -7269,7 +7303,6 @@ export class Scenarios {
           const mediaStart = Number(
             (
               await this.access.control(this.f, 'snapshot', {
-                kind: 'media',
                 conversationId: this.group
               })
             ).lastEvent
@@ -7958,7 +7991,7 @@ export class Scenarios {
           'floating-pins',
           'Actual translucent personal pins with target revealed clear of controls'
         )
-        await ui.device.swipe({ direction: 'UP', duration: 350 })
+        await this.swipe({ direction: 'UP', duration: 350 })
         await ui.present('chat-pinned-band')
         await ui.id('chat-pinned-summary')
         await ui.device.assertVisible({ text: exactText('Pinned messages') })
@@ -8076,7 +8109,11 @@ export class Scenarios {
           // desktop reader cancels with the wheel, toward newer posts.
           if (!ui.native && !this.touchActions)
             await ui.device.scroll({ direction: 'DOWN' })
-          else await ui.device.swipe({ direction: 'DOWN', duration: 250 })
+          else
+            await this.swipe(
+              { direction: 'DOWN', duration: 250 },
+              { onText: true }
+            )
           await this.access.control(this.f, 'clear-fault')
           await ui.absent(this.controlId('jumpRetry'))
           await ui.device.assertNotVisible({
@@ -8165,48 +8202,9 @@ export class Scenarios {
           'Duplicate-name current members required'
         )
         await ui.text('Search members')
-        const webSearch = !ui.native
-          ? async (): Promise<Json> => {
-              const selector =
-                '[data-testid="chat-picker-content"] input[aria-label="Search members"]'
-              const state = await ui.dom(
-                'const fields=document.querySelectorAll(' +
-                  scriptLiteral(selector) +
-                  ');const n=fields[0];return {count:fields.length,value:n?.value,focused:document.activeElement===n,connected:n?.isConnected,start:n?.selectionStart,end:n?.selectionEnd}'
-              )
-              assert.equal(
-                state.count,
-                1,
-                'Unique actual member Search required'
-              )
-              assert.equal(
-                state.focused,
-                true,
-                'Member Search must retain focus'
-              )
-              assert.equal(
-                state.connected,
-                true,
-                'Member Search must remain connected'
-              )
-              const session = need(
-                ui.cdp,
-                'Owned browser inspection session required'
-              )
-              const { root } = await session.send('DOM.getDocument', {
-                depth: 0
-              })
-              const { nodeId } = await session.send('DOM.querySelector', {
-                nodeId: root.nodeId,
-                selector
-              })
-              assert(nodeId > 0, 'Actual member Search DOM node required')
-              const { node } = await session.send('DOM.describeNode', {
-                nodeId
-              })
-              return { ...state, backendNodeId: node.backendNodeId }
-            }
-          : undefined
+        const webSearch = ui.native
+          ? undefined
+          : async () => await readMemberSearch(ui)
         const beforeSearch = await webSearch?.()
         await ui.append(first.search)
         if (ui.native) {
@@ -8281,8 +8279,8 @@ export class Scenarios {
             'Search selection must remain collapsed'
           )
           assert.equal(
-            afterSearch.backendNodeId,
-            beforeSearch!.backendNodeId,
+            afterSearch.element,
+            beforeSearch!.element,
             'Typing must retain the same actual Search node'
           )
           this.observations.push({
@@ -9223,6 +9221,9 @@ export class Scenarios {
       'E11 real cold workspace, deferred old-original request and completed classification',
       async () => {
         this.access.afterArchive(this.f)
+        // Signed in before the request is held: on a busy stack a sign-in
+        // may wait longer than the page waits for its request.
+        const client = await this.client()
         await ui.coldOpen('/chat/' + conversation, async () => {
           const state = await this.access.control(this.f, 'restore-attention', {
             viewerId: this.viewerId,
@@ -9269,10 +9270,14 @@ export class Scenarios {
           await ui.present(this.controlId('attentionLoading'))
           await ui.replaceDraft('Keep a cold synthetic draft')
           if (ui.native) await ui.hideKeyboard()
+          // The page shows itself offline once the deferred request is 10 s
+          // old: the read receipts settle while its picture is taken.
+          const settling = this.stableReads(client, conversation)
+          settling.catch(() => undefined)
           // Discovery is still deferred: the loading control and the draft.
           await this.shot('attention-loading')
           const before = await this.visibleReaderAnchor()
-          const reads = await this.stableReads(conversation)
+          const reads = await settling
           await this.access.control(this.f, 'clear-fault')
           await this.classification()
           await this.visibleReaderAnchor(
@@ -9281,7 +9286,7 @@ export class Scenarios {
           )
           assert.equal(await ui.draft(), 'Keep a cold synthetic draft')
           assert.deepEqual(
-            (await (await this.client()).chatReads(conversation)).filter(
+            (await client.chatReads(conversation)).filter(
               r => r.userId === this.viewerId
             ),
             reads,

@@ -27,6 +27,7 @@ import { exactText, type PublicNode } from '../../../rigs/chat2Maestro'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { type ImeDevice, type ImeMode, observeAndroidIme } from './androidIme'
 import { iphoneVariant } from './conversationAppearance'
+import { framePage, webSteps } from './conversationWeb'
 
 /** The sizes the chat2 web surfaces had: a desktop, a phone-width window, a touch phone, a 320 px phone. */
 export const WEB_SURFACES: Record<
@@ -98,7 +99,12 @@ export async function conversationUi(
     const size = WEB_SURFACES[surface]
     web = await ctx.browser(
       { width: size.width, height: size.height },
-      size.coarse ? { touch: { width: size.width, height: size.height } } : {}
+      {
+        observeNetwork: true,
+        ...(size.coarse
+          ? { touch: { width: size.width, height: size.height } }
+          : {})
+      }
     )
     fields.device = web.m
     // A browser of this run's own, as a fresh profile was.
@@ -233,36 +239,9 @@ export async function conversationUi(
   })
   if (web != null) {
     const size = WEB_SURFACES[surface as keyof typeof WEB_SURFACES]
-    const cdp = await web.page.createCDPSession()
-    const errors = ui.pageErrors
-    cdp.on('Runtime.exceptionThrown', event => {
-      if (errors.length < 50)
-        errors.push({
-          at: new Date().toISOString(),
-          kind: 'exception',
-          text: (
-            event.exceptionDetails.exception?.description ??
-            event.exceptionDetails.text
-          ).slice(0, 4000)
-        })
-    })
-    await cdp.send('Runtime.enable')
-    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true })
     await device.openLink({ link: f.webUrl })
-    await cdp.send('Emulation.setDeviceMetricsOverride', {
-      width: size.width,
-      height: size.height,
-      deviceScaleFactor: 2,
-      mobile: size.coarse
-    })
-    // Only a touch frame emulates touch: turning it off sends a headless
-    // Linux browser back to its detected pointer, none.
-    if (size.coarse)
-      await cdp.send('Emulation.setTouchEmulationEnabled', {
-        enabled: true,
-        maxTouchPoints: 1
-      })
     const metrics = { ...size, dpr: 2 }
+    await framePage(web.m, metrics)
     const actual = await ui.dom(
       'return {width:innerWidth,height:innerHeight,coarse:matchMedia("(pointer:coarse)").matches,dpr:devicePixelRatio}'
     )
@@ -281,7 +260,12 @@ export async function conversationUi(
       matches,
       'Actual viewport/pointer/pixel scale differs from requested surface'
     )
-    Object.assign(ui, { cdp, webFrame: metrics })
+    Object.assign(ui, {
+      webFrame: metrics,
+      ...webSteps(web.m, ui, metrics, frame => {
+        Object.assign(ui, { webFrame: frame })
+      })
+    })
   }
   ;(ui as unknown as { environment: unknown }).environment = native
     ? await device.platformInfo()
@@ -291,9 +275,7 @@ export async function conversationUi(
   return {
     ui,
     web,
-    // The session that set the frame stays attached: detaching it clears
-    // Chromium's metrics override before the harness takes its failure
-    // evidence. The harness's own browser close ends it.
+    // The harness takes its failure evidence from the open page, then closes it.
     close: async () => undefined
   }
 }

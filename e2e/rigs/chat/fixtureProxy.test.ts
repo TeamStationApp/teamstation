@@ -1,7 +1,11 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { fixtureProxy } from './fixtureProxy'
+import {
+  fixtureProxy,
+  type PageRequest,
+  type PageRequests
+} from './fixtureProxy'
 
 interface Call {
   method: string
@@ -30,6 +34,28 @@ function fakeControl(answers: (call: Call) => unknown = () => ({})): {
   }
 }
 
+/** A page's log: `sent` adds a request, and `lost` is how many of the oldest it let go. */
+function fakePage(): PageRequests & {
+  sent: (path: string) => void
+  lose: (count: number) => void
+} {
+  const log: PageRequest[] = []
+  let lost = 0
+  return {
+    sent: path => {
+      log.push({ method: 'GET', path })
+    },
+    lose: count => {
+      lost = count
+    },
+    mark: async () => log.length,
+    since: async mark => {
+      if (mark < lost) throw new Error('the log let go of some')
+      return log.slice(mark)
+    }
+  }
+}
+
 const query = (route: string): Record<string, string> =>
   Object.fromEntries(new URL(route, 'http://control/').searchParams)
 
@@ -39,7 +65,7 @@ describe('the conversation fixture proxy', function () {
     const { control, calls } = fakeControl(call => ({
       rule: { ...(call.body as object), id: 'r' + ++next }
     }))
-    const proxy = fixtureProxy(control, () => 0, 'usr_viewer')
+    const proxy = fixtureProxy(control, 'usr_viewer')
     const cases: Array<[Record<string, unknown>, Record<string, unknown>]> = [
       [
         { phase: 'send', viewerId: 'usr_a', conversationId: 'cnv_1' },
@@ -129,10 +155,9 @@ describe('the conversation fixture proxy', function () {
 
   it('installs a rule with no conversation when the fault names none', async function () {
     const { control, calls } = fakeControl(() => ({ rule: { id: 'r1' } }))
-    const answered = await fixtureProxy(control, () => 0, 'usr_v').answer(
-      'fault',
-      { phase: 'send' }
-    )
+    const answered = await fixtureProxy(control, 'usr_v').answer('fault', {
+      phase: 'send'
+    })
     expect(calls[0].body).deep.equals({
       class: 'send',
       action: 'fail',
@@ -143,7 +168,7 @@ describe('the conversation fixture proxy', function () {
 
   it('refuses an unknown phase or mode, naming it', async function () {
     const { control, calls } = fakeControl()
-    const proxy = fixtureProxy(control, () => 0, 'usr_v')
+    const proxy = fixtureProxy(control, 'usr_v')
     let failure: unknown
     try {
       await proxy.answer('fault', { phase: 'history-sideways' })
@@ -174,7 +199,7 @@ describe('the conversation fixture proxy', function () {
         )
       return { cleared: [id], settled: id === 'r1' ? 1 : 0 }
     })
-    const proxy = fixtureProxy(control, () => 0, 'usr_v')
+    const proxy = fixtureProxy(control, 'usr_v')
     await proxy.answer('fault', { phase: 'send', conversationId: 'cnv_1' })
     await proxy.answer('fault', { phase: 'history-jump' })
     await proxy.answer('fault', { phase: 'preferences' })
@@ -210,7 +235,7 @@ describe('the conversation fixture proxy', function () {
         )
       return { cleared: [call.route.slice(6)], settled: 0 }
     })
-    const proxy = fixtureProxy(control, () => 0, 'usr_v')
+    const proxy = fixtureProxy(control, 'usr_v')
     await proxy.answer('fault', { phase: 'send' })
     await proxy.answer('fault', { phase: 'send' })
     calls.length = 0
@@ -251,7 +276,7 @@ describe('the conversation fixture proxy', function () {
         )
       return { cleared: [id], settled: 0 }
     })
-    const proxy = fixtureProxy(control, () => 0, 'usr_v')
+    const proxy = fixtureProxy(control, 'usr_v')
     await control.call('PUT', 'rules', { class: 'send', action: 'defer' })
     await proxy.answer('fault', { phase: 'send', conversationId: 'cnv_1' })
     expect([...live.keys()]).deep.equals(['r1', 'r2'])
@@ -263,7 +288,7 @@ describe('the conversation fixture proxy', function () {
     const { control } = fakeControl()
     let failure: unknown
     try {
-      await fixtureProxy(control, () => 0, 'usr_v').answer('prepare' as never)
+      await fixtureProxy(control, 'usr_v').answer('prepare' as never)
     } catch (error) {
       failure = error
     }
@@ -302,7 +327,7 @@ describe('the conversation fixture proxy', function () {
             firstEvent: 1
           }
     )
-    const proxy = fixtureProxy(control, () => 0, 'usr_v')
+    const proxy = fixtureProxy(control, 'usr_v')
     const start = await proxy.answer('snapshot', { conversationId: 'cnv_1' })
     expect(start).deep.equals({ ok: true, events: [], lastEvent: 1 })
     const answered = await proxy.answer('snapshot', {
@@ -351,14 +376,14 @@ describe('the conversation fixture proxy', function () {
 
   it('reads the adapter viewer’s recording when a snapshot names no one', async function () {
     const { control, calls } = fakeControl(() => ({ events: [], lastEvent: 0 }))
-    await fixtureProxy(control, () => 0, 'usr_v').answer('snapshot', {})
+    await fixtureProxy(control, 'usr_v').answer('snapshot', {})
     expect(calls[0].route).equals('recording?after=0&person=usr_v')
   })
 
   it('answers a socket snapshot with the open sockets', async function () {
     const sockets = [{ connectionId: 's1', actorId: 'usr_a', status: 101 }]
     const { control, calls } = fakeControl(() => ({ sockets }))
-    const proxy = fixtureProxy(control, () => 0, 'usr_v')
+    const proxy = fixtureProxy(control, 'usr_v')
     expect(await proxy.answer('snapshot', { kind: 'socket' })).deep.equals({
       ok: true,
       activeSockets: sockets
@@ -371,7 +396,7 @@ describe('the conversation fixture proxy', function () {
   })
 
   it('merges recorded media requests with the page’s own after the remembered moment', async function () {
-    let clock = 100
+    const page = fakePage()
     let lastEvent = 10
     const { control, calls } = fakeControl(call =>
       call.route.startsWith('recording?') && query(call.route).type != null
@@ -389,16 +414,14 @@ describe('the conversation fixture proxy', function () {
           }
         : { events: [], lastEvent, firstEvent: 1 }
     )
-    const proxy = fixtureProxy(control, () => clock, 'usr_v')
-    proxy.pageRequest({ method: 'GET', path: '/early.png' })
-    clock = 200
+    const proxy = fixtureProxy(control, 'usr_v', page)
+    page.sent('/early.png')
     const start = await proxy.answer('snapshot', {
       viewerId: 'usr_v',
       conversationId: 'cnv_1'
     })
     expect(start.lastEvent).equals(1)
-    clock = 300
-    proxy.pageRequest({ method: 'GET', path: '/late.png' })
+    page.sent('/late.png')
     lastEvent = 12
     const media = await proxy.answer('snapshot', {
       kind: 'media',
@@ -423,8 +446,7 @@ describe('the conversation fixture proxy', function () {
           type: 'media-request',
           source: 'page',
           method: 'GET',
-          path: '/late.png',
-          at: 300
+          path: '/late.png'
         }
       ],
       lastEvent: 2
@@ -436,7 +458,7 @@ describe('the conversation fixture proxy', function () {
 
   it('reads media with the adapter viewer and no conversation filter', async function () {
     const { control, calls } = fakeControl(() => ({ events: [], lastEvent: 0 }))
-    await fixtureProxy(control, () => 0, 'usr_v').answer('snapshot', {
+    await fixtureProxy(control, 'usr_v').answer('snapshot', {
       kind: 'media',
       conversationId: 'cnv_1'
     })
@@ -449,27 +471,24 @@ describe('the conversation fixture proxy', function () {
   })
 
   it('takes the page requests after the later of two answers that share the recording’s last event', async function () {
-    let clock = 100
+    const page = fakePage()
     const { control, calls } = fakeControl(() => ({
       events: [],
       lastEvent: 5,
       firstEvent: 1
     }))
-    const proxy = fixtureProxy(control, () => clock, 'usr_v')
+    const proxy = fixtureProxy(control, 'usr_v', page)
     const earlier = await proxy.answer('snapshot', {
       kind: 'media',
       conversationId: 'cnv_1'
     })
-    clock = 200
     // The photo load a check waits for, before the next start.
-    proxy.pageRequest({ method: 'GET', path: '/photo.png' })
-    clock = 300
+    page.sent('/photo.png')
     const later = await proxy.answer('snapshot', {
       kind: 'media',
       conversationId: 'cnv_1'
     })
     expect([earlier.lastEvent, later.lastEvent]).deep.equals([1, 2])
-    clock = 400
     const quiet = await proxy.answer('snapshot', {
       kind: 'media',
       conversationId: 'cnv_1',
@@ -494,7 +513,7 @@ describe('the conversation fixture proxy', function () {
       lastEvent: 3,
       ...(firstEvent == null ? {} : { firstEvent })
     }))
-    const proxy = fixtureProxy(control, () => 0, 'usr_v')
+    const proxy = fixtureProxy(control, 'usr_v')
     // With no cursor, whatever the recording holds is read.
     firstEvent = 50
     const start = await proxy.answer('snapshot', {})
@@ -523,11 +542,28 @@ describe('the conversation fixture proxy', function () {
     )
   })
 
+  it('fails a media snapshot whose page requests the log let go of', async function () {
+    const page = fakePage()
+    const { control } = fakeControl(() => ({
+      events: [],
+      lastEvent: 5,
+      firstEvent: 1
+    }))
+    const proxy = fixtureProxy(control, 'usr_v', page)
+    const start = await proxy.answer('snapshot', {})
+    page.sent('/photo.png')
+    page.lose(1)
+    const error = await proxy
+      .answer('snapshot', { kind: 'media', afterEvent: start.lastEvent })
+      .catch((caught: unknown) => caught)
+    expect(String(error)).contains('the log let go of some')
+  })
+
   it('refuses a snapshot after an event it never handed out', async function () {
     const { control } = fakeControl(() => ({ events: [], lastEvent: 3 }))
     let failure: unknown
     try {
-      await fixtureProxy(control, () => 0, 'usr_v').answer('snapshot', {
+      await fixtureProxy(control, 'usr_v').answer('snapshot', {
         afterEvent: 2.5
       })
     } catch (error) {
@@ -540,7 +576,7 @@ describe('the conversation fixture proxy', function () {
     const { control } = fakeControl(() => ({ events: [], lastEvent: 3 }))
     let failure: unknown
     try {
-      await fixtureProxy(control, () => 0, 'usr_v').answer('snapshot', {
+      await fixtureProxy(control, 'usr_v').answer('snapshot', {
         kind: 'media',
         afterEvent: 7
       })

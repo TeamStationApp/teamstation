@@ -39,9 +39,10 @@ import {
   WORLD as IDENTITY_WORLD
 } from '../../../../src/server/dev/fixtures/identityFullWidthData'
 import { testPasswordKdf } from '../../../../src/test/passwordFixtures'
+import { retryWhileBusy } from '../../../core/busyRetry'
+import type { NetworkLog } from '../../../core/networkLog'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
-import type { HTTPRequest, Page } from '../../../core/web'
 import type {
   Chat2ControlAction,
   Chat2Fixture,
@@ -62,6 +63,7 @@ import type {
   ConversationAccess,
   ConversationPeer
 } from './conversationScenarios'
+import { pageRequests } from './conversationWeb'
 import { postOwnNoteWithReply } from './ownNoteReply'
 
 /** The conversation world's name, whose people the scenarios run as. */
@@ -98,7 +100,7 @@ export interface ConversationRun {
   /** Why the stack's Space refused the world's pictures, when it did. */
   picturesFailure?: string
   /** Lets the browser's own media requests answer `snapshot` `media`. */
-  observe: (page: Page) => void
+  observe: (network: Pick<NetworkLog, 'mark' | 'exchanges'>) => void
   close: () => void
 }
 
@@ -182,7 +184,10 @@ export async function conversationRun(
             }
           })
     })
-    await client.signInWithPassword(person.email, person.password)
+    await retryWhileBusy(
+      'a person of the conversation world signs in',
+      async () => await client.signInWithPassword(person.email, person.password)
+    )
     assert(
       (await client.whoAmI())?.id === person.userId,
       'API session belongs to another person'
@@ -656,10 +661,11 @@ export async function conversationRun(
 
     // The fault server's rules and recording, with the page's own media
     // requests in the browser, for `fault`, `clear-fault` and `snapshot`.
+    const page = pageRequests(origin)
     const proxy = fixtureProxy(
       control,
-      Date.now,
-      f.actors[f.viewers[surface]].userId
+      f.actors[f.viewers[surface]].userId,
+      page
     )
     const claims = new Set<string>()
     const answer = async (
@@ -803,14 +809,7 @@ export async function conversationRun(
       ...(ids.picturesFailure == null
         ? {}
         : { picturesFailure: ids.picturesFailure }),
-      observe: page => {
-        const app = new URL(origin).host
-        page.on('request', (request: HTTPRequest) => {
-          const url = new URL(request.url())
-          if (!url.protocol.startsWith('http') || url.host === app) return
-          proxy.pageRequest({ method: request.method(), path: url.pathname })
-        })
-      },
+      observe: page.observe,
       close: () => {
         for (const handle of open) handle.close()
       }

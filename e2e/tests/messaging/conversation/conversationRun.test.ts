@@ -48,6 +48,44 @@ describe('conversationRun: the appearance sweeps on a phone', function () {
   })
 })
 
+describe('conversationRun: the checks no browser runs', function () {
+  /** A context that fails when a check goes on to seed or open anything. */
+  const untouched = (surface: string): HarnessContext =>
+    ({
+      surface,
+      attached: () => {
+        throw new Error('it went on to the phone')
+      },
+      app: () => 'app.example.test'
+    }) as unknown as HarnessContext
+
+  for (const [name, reason] of [
+    ['browser-without-webassembly', /^mason-gap:browser-init-script: mason#80/],
+    ['large-text-sweep', /^mason-gap:browser-emulation: .*OS text scale/],
+    [
+      'reduced-transparency-sweep',
+      /^Reduce Transparency is neither supported nor tested$/
+    ]
+  ] as Array<[string, RegExp]>)
+    it(`blocks ${name} at every size before anything is seeded`, async function () {
+      for (const layout of ['web-wide', 'web-narrow', 'web-touch'] as const) {
+        const error = await checkScenario(
+          name,
+          layout
+        )(untouched('web-chromium')).catch((caught: unknown) => caught)
+        expect(error, layout).instanceOf(BlockedError)
+        expect((error as Error).message).match(reason)
+      }
+    })
+
+  it('still takes such a check to a phone', async function () {
+    const error = await checkScenario('browser-without-webassembly')(
+      untouched('ios-app')
+    ).catch((caught: unknown) => caught)
+    expect(String(error)).contains('it went on to the phone')
+  })
+})
+
 describe('conversationRun: the checks a scenario skips', function () {
   it('runs a sweep alone on a phone, and after the others in a browser', function () {
     const others = SWEEPS.filter(name => name !== 'dark-sweep').map(
@@ -56,24 +94,30 @@ describe('conversationRun: the checks a scenario skips', function () {
     const phone = skippedChecks('dark-sweep', true)
     expect([...phone.keys()]).to.have.members(others)
     expect([...new Set(phone.values())]).deep.equals(['a sweep of its own'])
-    expect(skippedChecks('dark-sweep', false).size).equals(0)
+    expect([...skippedChecks('dark-sweep', false)]).deep.equals([
+      ['E12 large-text changed-state sweep', 'blocked check'],
+      ['E12 reduced-transparency changed-state sweep', 'blocked check']
+    ])
   })
 
   it('skips only the blocked checks and an API check’s others elsewhere', function () {
     for (const [name, check] of Object.entries(CHECKS)) {
       if (check.method === 'variants') continue
-      const expected = Object.values(CHECKS)
-        .filter(
-          other =>
-            other.method === check.method &&
-            other.check !== check.check &&
-            (other.blocked != null || check.apiOnly === true)
-        )
-        .map(other => other.check)
-      for (const native of [true, false])
+      for (const native of [true, false]) {
+        const expected = Object.values(CHECKS)
+          .filter(
+            other =>
+              other.method === check.method &&
+              other.check !== check.check &&
+              (other.blocked != null ||
+                (!native && other.webBlocked != null) ||
+                check.apiOnly === true)
+          )
+          .map(other => other.check)
         expect([...skippedChecks(name, native).keys()], name).to.have.members(
           expected
         )
+      }
     }
   })
 })
