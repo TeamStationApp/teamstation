@@ -36,11 +36,17 @@ import {
   withNames,
   withoutNames
 } from '../../common/scoring/storedNames'
+import { SecureRandomUnavailable } from '../../common/secureRandom'
 import { dictatingHealth, FakeDictationSocket } from '../../test/dictationFakes'
 import { pass, untilGone } from '../../test/easedIn'
 import { cancelRosters, leaveRosters } from '../../test/rosterSheet'
 import { PLAN_SWAPPED } from '../../test/scoringPlans'
 import { scoringRoster } from '../../test/scoringSession'
+import {
+  refusingSource,
+  reportedErrors,
+  withSecureSource
+} from '../../test/secureSource'
 import { steadily } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
 import type { BaseballScreen } from '../field/BaseballScreen'
@@ -1459,6 +1465,70 @@ describe('the scoring screen on the game socket', function () {
     await changes.plays()
     expect(document.body.textContent).includes('1 balls 0 strikes 0 outs')
     expect(session().actions).deep.equals(peer.actions)
+  })
+
+  it('goes on following after a tap no identity could be made for', async function () {
+    const { changes, other, session } = await scoring()
+    const peer = await other()
+    peer.apply({ type: 'pitch', call: 'B' })
+    await peer.flush()
+    await changes.plays()
+    await withSecureSource(refusingSource, async () => {
+      const errors = await reportedErrors(async () => {
+        await click('Called Strike')
+      })
+      expect(errors).has.length(1)
+      expect(errors[0]).instanceOf(SecureRandomUnavailable)
+    })
+    expect(session().actions).deep.equals(peer.actions)
+    peer.apply({ type: 'pitch', call: 'B' })
+    await peer.flush()
+    await changes.plays()
+    expect(document.body.textContent).includes('2 balls 0 strikes 0 outs')
+    expect(session().actions).deep.equals(peer.actions)
+  })
+
+  it('holds a coach’s column no identity could be made for, silently, and applies it once one can', async function () {
+    const { changes, other, session } = await scoring({
+      homeColumn: { value: PLAN_SWAPPED }
+    })
+    const peer = await other()
+    const pitch = async (): Promise<void> => {
+      peer.apply({ type: 'pitch', call: 'B' })
+      await peer.flush()
+    }
+    await pitch()
+    await withSecureSource(refusingSource, async () => {
+      const errors = await reportedErrors(async () => {
+        await changes.emit({
+          type: 'change',
+          gameId: 'g1',
+          kind: 'plans',
+          at: '2026-10-12T12:00:00Z',
+          data: { teamId: 'home', inning: 1 }
+        })
+        // The screen's state changes meanwhile, which offers it again.
+        await changes.plays()
+      })
+      expect(errors).deep.equals([])
+    })
+    expect(document.body.textContent).includes('1 balls 0 strikes')
+    expect(session().actions).deep.equals(peer.actions)
+    expect(document.querySelector('[data-testid="planSyncNotice"]')).equals(
+      null
+    )
+    expect(document.querySelector('[data-testid="scoringPlanNotice"]')).equals(
+      null
+    )
+    await pitch()
+    await changes.plays()
+    await session().flush()
+    const after = session().actions.slice(peer.actions.length)
+    expect(session().actions.slice(0, peer.actions.length)).deep.equals(
+      peer.actions
+    )
+    expect(after).has.length(1)
+    expect(after[0]).to.include({ type: 'lineup', kind: 'roster' })
   })
 
   for (const notice of ['plans', 'resync'] as const)
