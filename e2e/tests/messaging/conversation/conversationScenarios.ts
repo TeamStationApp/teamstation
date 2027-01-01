@@ -2334,8 +2334,11 @@ export class Scenarios {
     ).userId
   }
 
-  async stableReads(conversation: string): Promise<unknown> {
-    const client = await this.client()
+  /** The viewer's own receipts once they stand still, read with `client`, which has signed in already. */
+  async stableReads(
+    client: Pick<TeamStationClient, 'chatReads'>,
+    conversation: string
+  ): Promise<unknown> {
     let previous = ''
     let stable = 0
     let result: unknown
@@ -9218,6 +9221,9 @@ export class Scenarios {
       'E11 real cold workspace, deferred old-original request and completed classification',
       async () => {
         this.access.afterArchive(this.f)
+        // Signed in before the request is held: on a busy stack a sign-in
+        // may wait longer than the page waits for its request.
+        const client = await this.client()
         await ui.coldOpen('/chat/' + conversation, async () => {
           const state = await this.access.control(this.f, 'restore-attention', {
             viewerId: this.viewerId,
@@ -9264,10 +9270,14 @@ export class Scenarios {
           await ui.present(this.controlId('attentionLoading'))
           await ui.replaceDraft('Keep a cold synthetic draft')
           if (ui.native) await ui.hideKeyboard()
+          // The page shows itself offline once the deferred request is 10 s
+          // old: the read receipts settle while its picture is taken.
+          const settling = this.stableReads(client, conversation)
+          settling.catch(() => undefined)
           // Discovery is still deferred: the loading control and the draft.
           await this.shot('attention-loading')
           const before = await this.visibleReaderAnchor()
-          const reads = await this.stableReads(conversation)
+          const reads = await settling
           await this.access.control(this.f, 'clear-fault')
           await this.classification()
           await this.visibleReaderAnchor(
@@ -9276,7 +9286,7 @@ export class Scenarios {
           )
           assert.equal(await ui.draft(), 'Keep a cold synthetic draft')
           assert.deepEqual(
-            (await (await this.client()).chatReads(conversation)).filter(
+            (await client.chatReads(conversation)).filter(
               r => r.userId === this.viewerId
             ),
             reads,
