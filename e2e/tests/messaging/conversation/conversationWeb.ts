@@ -313,10 +313,12 @@ const READ_DOCUMENT =
  * Has the page, which is at about:blank, open `link`, and returns once the
  * new document has loaded. Unlike `openLink`, it does not wait for the page's
  * requests to end. A script that fails, or has no answer within `answerMs`,
- * ends nothing: the page is read again. A page that stays at about:blank or at
- * any error page of the browser for `againMs` is navigated once more; one that
- * stays so after that too, or `limitMs` spent, throws an error that is no
- * failed check of the app. It answers how often it navigated.
+ * ends nothing: the page is read again. A page is navigated once more when it
+ * stays for `againMs` at any error page of the browser, or at about:blank with
+ * no mark of the script, which then never ran; one that stays so after that
+ * too throws an error that is no failed check of the app. So does `limitMs`
+ * spent, as for a page the script marked that never leaves. It answers how
+ * often it navigated.
  */
 export async function openFromPage(
   ui: Pick<Chat2UI, 'dom' | 'deadline'>,
