@@ -391,11 +391,23 @@ describe('conversationWeb: a browser page through Mason', function () {
       words: 'This site can’t be reached\nERR_CONNECTION_REFUSED'
     }
 
+    /** A script that gets no answer: it ends with its signal. */
+    const unanswered = async (signal?: AbortSignal): Promise<Json> =>
+      await new Promise((resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          reject(signal.reason)
+        })
+      })
+
     /** A page whose document reads answer `documents` in turn, the last one for good; it counts both kinds of script. */
     const pageOf = (
       ...documents: Array<Json | Error>
     ): {
-      open: (limitMs?: number) => Promise<number>
+      open: (
+        limitMs?: number,
+        navigate?: (nth: number, signal?: AbortSignal) => Promise<Json>,
+        againMs?: number
+      ) => Promise<number>
       reads: () => number
       navigations: () => number
       stop: AbortController
@@ -403,21 +415,30 @@ describe('conversationWeb: a browser page through Mason', function () {
       let reads = 0
       let navigations = 0
       const stop = new AbortController()
+      let navigate = async (
+        nth: number,
+        signal?: AbortSignal
+      ): Promise<Json> => ({ opening: true })
       const ui = {
         deadline: stop.signal,
-        dom: async (script: string) => {
-          if (script.includes('location.assign')) {
-            navigations++
-            return { opening: true }
-          }
+        dom: async (script: string, signal?: AbortSignal) => {
+          if (script.includes('location.assign'))
+            return await navigate(++navigations, signal)
           const answer = documents[Math.min(reads++, documents.length - 1)]
           if (answer instanceof Error) throw answer
           return answer
         }
       }
       return {
-        open: async (limitMs = 5000) =>
-          await openFromPage(ui, LINK, { limitMs, pauseMs: 1, againMs: 1 }),
+        open: async (limitMs = 5000, answer = navigate, againMs = 1) => {
+          navigate = answer
+          return await openFromPage(ui, LINK, {
+            limitMs,
+            answerMs: 20,
+            pauseMs: 1,
+            againMs
+          })
+        },
         reads: () => reads,
         navigations: () => navigations,
         stop
@@ -475,6 +496,77 @@ describe('conversationWeb: a browser page through Mason', function () {
         expect(error.message).contains(words)
         expect(isAssertion(error)).equals(false)
       }
+    })
+
+    /** Mason's refusal of a script that failed in the page, which the harness would count as a failed check. */
+    const scriptFailed = (): Error =>
+      Object.assign(new Error('the script failed in the page'), {
+        name: 'MasonError',
+        code: 'COMMAND_FAILED'
+      })
+
+    it('reads the page after a navigation script that failed, as the page may be loading', async function () {
+      const page = pageOf({ ...LOADED, state: 'loading' }, LOADED)
+      const navigations = await page.open(5000, async () => {
+        throw scriptFailed()
+      })
+      expect(navigations).equals(1)
+      expect(page.navigations()).equals(1)
+    })
+
+    it('navigates again when a failed or unanswered script left the page at about:blank', async function () {
+      for (const first of [
+        async () => {
+          throw scriptFailed()
+        },
+        unanswered
+      ]) {
+        const page = pageOf({ ...BLANK, left: false }, LOADED)
+        const navigations = await page.open(5000, async (nth, signal) =>
+          nth === 1 ? await first(signal) : { opening: true }
+        )
+        expect(navigations).equals(2)
+        expect(page.navigations()).equals(2)
+      }
+    })
+
+    it('reads on when the second navigation script fails as the error page goes', async function () {
+      const page = pageOf(ERROR_PAGE, LOADED)
+      const navigations = await page.open(5000, async nth => {
+        if (nth === 2) throw scriptFailed()
+        return { opening: true }
+      })
+      expect(navigations).equals(2)
+    })
+
+    it('leaves a page alone that loads by itself before the second navigation', async function () {
+      const page = pageOf(ERROR_PAGE, { ...LOADED, state: 'loading' }, LOADED)
+      expect(await page.open(5000, undefined, 4000)).equals(1)
+      expect(page.navigations()).equals(1)
+    })
+
+    it('names the navigation whose script failed twice, as no failed check', async function () {
+      const page = pageOf({ ...BLANK, left: false })
+      const error = await failure(
+        page.open(5000, async () => {
+          throw scriptFailed()
+        })
+      )
+      expect(error.message).equals(
+        `The navigation to ${LINK} failed twice: MasonError: the script failed in the page`
+      )
+      expect(isAssertion(error)).equals(false)
+      expect(page.navigations()).equals(2)
+    })
+
+    it('gives up at its limit when no script is answered', async function () {
+      const page = pageOf(BLANK)
+      const error = await failure(
+        page.open(10, async (nth, signal) => await unanswered(signal))
+      )
+      expect(error.message).contains('did not load within 10 ms')
+      expect(error.message).contains('TimeoutError')
+      expect(isAssertion(error)).equals(false)
     })
 
     it('ends with the run’s deadline', async function () {

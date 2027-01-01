@@ -222,63 +222,69 @@ export async function textPoint(
 const READ_DOCUMENT =
   'const failed=location.protocol==="chrome-error:";return {origin:location.origin,state:document.readyState,failed,left:window.__coldOpenLeft===true,words:failed&&document.body!==null?document.body.innerText:""}'
 
-/** How long one read of the page may take while its document changes. */
-const DOCUMENT_READ_MS = 5000
-
 /**
- * Has the page open `link`, and returns once the new document has loaded.
- * It waits for none of the page's requests, as `openLink` does. When the
- * browser shows its error page instead, it navigates once more `againMs`
- * later, as the harness's `retryNavigation` does; a second error page, or
- * `limitMs` spent, throws an error that is no failed check of the app.
- * It answers how often it navigated.
+ * Has the page, which is at about:blank, open `link`, and returns once the
+ * new document has loaded. Unlike `openLink`, it does not wait for the page's
+ * requests to end. A script that fails, or has no answer within `answerMs`,
+ * ends nothing: the page is read again. A page that stays at about:blank or at
+ * any error page of the browser for `againMs` is navigated once more; one that
+ * stays so after that too, or `limitMs` spent, throws an error that is no
+ * failed check of the app. It answers how often it navigated.
  */
 export async function openFromPage(
   ui: Pick<Chat2UI, 'dom' | 'deadline'>,
   link: string,
-  { limitMs = 30_000, pauseMs = 200, againMs = 2000 } = {}
+  { limitMs = 30_000, answerMs = 5000, pauseMs = 200, againMs = 2000 } = {}
 ): Promise<number> {
   const { origin } = new URL(link)
   const end = Date.now() + limitMs
-  // Scheduled, so the script answers before its document goes. The mark tells
-  // an error page the page is leaving from a new one.
-  const navigate = async (): Promise<void> => {
-    await ui.dom(
-      `window.__coldOpenLeft=true;setTimeout(()=>{location.assign(${scriptLiteral(link)})},0);return {opening:true}`
+  const ask = async (script: string): Promise<Json> => {
+    const ms = Math.max(0, Math.min(answerMs, end - Date.now()))
+    return await ui.dom(
+      script,
+      AbortSignal.any([ui.deadline, AbortSignal.timeout(ms)])
     )
   }
-  await navigate()
-  let navigations = 1
+  let navigations = 0
+  let navigateAt = 0
+  let refused = 'the page did not leave about:blank'
   let last = 'the page was not read'
   while (Date.now() < end) {
     ui.deadline.throwIfAborted()
-    let read: Json | undefined
+    const due = Date.now() >= navigateAt
+    if (due && navigations === 2)
+      throw new Error(`The navigation to ${link} failed twice: ${refused}`)
+    let stays = false
     try {
-      read = await ui.dom(
-        READ_DOCUMENT,
-        AbortSignal.any([ui.deadline, AbortSignal.timeout(DOCUMENT_READ_MS)])
-      )
-      last = JSON.stringify(read)
-    } catch (error) {
-      // A read fails when its document goes: the next one reads the new document.
-      last = String(error)
-    }
-    if (read?.state === 'complete') {
-      if (read.origin === origin) return navigations
-      if (read.failed === true && read.left !== true) {
-        if (navigations === 2)
-          throw new Error(
-            `The navigation to ${link} failed twice: ${/ERR_[A-Z_]+/.exec(String(read.words))?.[0] ?? 'the browser shows its error page'}`
-          )
-        await new Promise(resolve => setTimeout(resolve, againMs))
-        await navigate()
+      if (due) {
+        navigateAt = Infinity
         navigations++
+        // Scheduled, so the script answers before its document goes. The mark
+        // tells a page that is being left from one that stays.
+        await ask(
+          `window.__coldOpenLeft=true;setTimeout(()=>{location.assign(${scriptLiteral(link)})},0);return {opening:true}`
+        )
       }
+      const read = await ask(READ_DOCUMENT)
+      last = JSON.stringify(read)
+      if (read.state === 'complete') {
+        if (read.origin === origin) return navigations
+        stays =
+          (read.failed === true || read.origin === 'null') && read.left !== true
+        if (read.failed === true)
+          refused =
+            /ERR_[A-Z_]+/.exec(String(read.words))?.[0] ??
+            'the browser shows its error page'
+      }
+    } catch (error) {
+      // A script fails when its document goes: the next read is of the new one.
+      last = refused = String(error)
     }
+    navigateAt = stays ? Math.min(navigateAt, Date.now() + againMs) : Infinity
     await new Promise(resolve => setTimeout(resolve, pauseMs))
   }
   throw new Error(
-    `The navigation to ${link} did not load within ${limitMs} ms; last read: ${last}`
+    `The navigation to ${link} did not load within ${limitMs} ms; last: ${last}`
   )
 }
 
