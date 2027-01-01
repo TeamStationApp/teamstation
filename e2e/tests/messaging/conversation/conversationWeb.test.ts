@@ -50,6 +50,8 @@ function page(
     shot?: () => Buffer
     /** Whether the page ignores this colour scheme. */
     ignores?: (scheme: string) => boolean
+    /** How long a resize may take. */
+    resizeMs?: number
   } = {}
 ): Page {
   const sent: unknown[] = []
@@ -99,7 +101,8 @@ function page(
     surface: 'web-touch',
     deadline: AbortSignal.timeout(60_000),
     steps: [] as Json[],
-    dom: async (script: string) => {
+    dom: async (script: string, signal?: AbortSignal) => {
+      signal?.throwIfAborted()
       if (script.includes('prefers-color-scheme'))
         return {
           dark: media['prefers-color-scheme'] === 'dark',
@@ -111,9 +114,15 @@ function page(
     }
   } as unknown as Page['ui']
   return {
-    steps: webSteps(m as unknown as MaestroDevice, ui, TOUCH, frame => {
-      frames.push(frame)
-    }),
+    steps: webSteps(
+      m as unknown as MaestroDevice,
+      ui,
+      TOUCH,
+      frame => {
+        frames.push(frame)
+      },
+      { resizeMs: options.resizeMs }
+    ),
     ui,
     sent,
     read,
@@ -195,6 +204,33 @@ describe('conversationWeb: a browser page through Mason', function () {
         expect(ui.steps.at(-1)?.actual).deep.includes(wrong)
         expect(frames).deep.equals([])
       })
+
+    it('ends a page that stays wrong in the failed check, not in a read its limit cut off', async function () {
+      // One read, a pause longer than the limit, and the last read.
+      const { steps, ui } = page({
+        resizeMs: 50,
+        takes: frame => ({ ...frame, dpr: 1 })
+      })
+      const error = await failure(steps.resize(390, 600))
+      expect(isAssertion(error)).equals(true)
+      expect(ui.steps).length(1)
+      expect(ui.steps[0].outcome).equals('failed')
+      expect(ui.steps[0].actual).deep.includes({ dpr: 1 })
+    })
+
+    it('never passes a size the page took only after it was refused', async function () {
+      const { steps, ui, frames } = page({
+        takes: frame => ({ ...frame, width: 561 }),
+        onRead: read => {
+          read.width = 390
+        }
+      })
+      const error = await failure(steps.resize(390, 600))
+      expect(error).instanceOf(BlockedError)
+      expect(error.message).contains('asked 390x600, the page is 561x600')
+      expect(ui.steps).deep.equals([])
+      expect(frames).deep.equals([])
+    })
 
     it('is Blocked in a browser without the step', async function () {
       const { steps, ui } = page({
