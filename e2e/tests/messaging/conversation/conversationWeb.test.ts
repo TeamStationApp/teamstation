@@ -12,9 +12,10 @@ import type {
   NetworkLog,
   NetworkRequestEntry
 } from '../../../core/networkLog'
-import { BlockedError } from '../../../core/result'
+import { BlockedError, isAssertion } from '../../../core/result'
 import {
   fingerSwipe,
+  openFromPage,
   pageRequests,
   type PointerSteps,
   signInInPage,
@@ -33,6 +34,15 @@ type Json = Record<string, unknown>
 /** A PNG of one colour, `width` by `height`. */
 const picture = (width: number, height: number): Buffer =>
   PNG.sync.write(new PNG({ width, height }))
+
+/** What a page that has loaded the app answers of its document. */
+const LOADED: Json = {
+  origin: 'https://app.example.test',
+  state: 'complete',
+  failed: false,
+  left: false,
+  words: ''
+}
 
 interface Page {
   steps: WebSteps
@@ -63,6 +73,9 @@ function page(
   const read: Json = { ...TOUCH, scale: 1, scrollX: 0, scrollY: 0 }
   let reads = 0
   const m = {
+    openLink: async (value: Json) => {
+      sent.push(value)
+    },
     setViewport: async (value: Json) => {
       sent.push(value)
       const taken = {
@@ -92,7 +105,16 @@ function page(
     surface: 'web-touch',
     deadline: AbortSignal.timeout(60_000),
     steps: [] as Json[],
+    fixture: { webUrl: 'https://app.example.test/' },
+    coldOpen: async (path: string) => {
+      sent.push({ settled: path })
+    },
     dom: async (script: string) => {
+      if (script.includes('location.assign')) {
+        sent.push({ script })
+        return { opening: true }
+      }
+      if (script.includes('readyState')) return LOADED
       if (script.includes('prefers-color-scheme'))
         return {
           dark: media['prefers-color-scheme'] === 'dark',
@@ -303,6 +325,270 @@ describe('conversationWeb: a browser page through Mason', function () {
     })
   })
 
+  describe('coldOpen', function () {
+    it('has the page open the link itself after beforeLaunch, never waiting for its held requests', async function () {
+      const { steps, ui, sent } = page()
+      await steps.coldOpen('/chat/cnv_a', async () => {
+        sent.push('held')
+      })
+      expect(sent).deep.equals([
+        { link: 'about:blank' },
+        'held',
+        {
+          script:
+            'window.__coldOpenLeft=true;setTimeout(()=>{location.assign("https:\\u002f\\u002fapp.example.test\\u002fchat\\u002fcnv_a")},0);return {opening:true}'
+        }
+      ])
+      expect(ui.steps).to.have.length(1)
+      expect(ui.steps[0]).to.include({
+        name: 'Real cold workspace lifecycle',
+        platform: 'web-touch',
+        path: '/chat/cnv_a',
+        keysReset: false,
+        navigations: 1
+      })
+    })
+
+    it('never opens the link when beforeLaunch fails', async function () {
+      const { steps, ui, sent } = page()
+      const error = await failure(
+        steps.coldOpen('/chat/cnv_a', () => {
+          throw new Error('the rule was refused')
+        })
+      )
+      expect(error.message).equals('the rule was refused')
+      expect(sent).deep.equals([{ link: 'about:blank' }])
+      expect(ui.steps).deep.equals([])
+    })
+
+    it('opens as the chat UI does when nothing runs before the page', async function () {
+      const { steps, sent } = page()
+      await steps.coldOpen('/chat')
+      expect(sent).deep.equals([{ settled: '/chat' }])
+    })
+  })
+
+  describe('openFromPage', function () {
+    const LINK = 'https://app.example.test/chat/cnv_a'
+    const BLANK = { ...LOADED, origin: 'null', left: true }
+    const ERROR_PAGE = {
+      ...LOADED,
+      origin: 'null',
+      failed: true,
+      words: 'This site can’t be reached\nERR_CONNECTION_REFUSED'
+    }
+
+    /** A script that gets no answer: it ends with its signal. */
+    const unanswered = async (signal?: AbortSignal): Promise<Json> =>
+      await new Promise((resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          reject(signal.reason)
+        })
+      })
+
+    /** A page whose document reads answer `documents` in turn, the last one for good; it counts both kinds of script. */
+    const pageOf = (
+      ...documents: Array<Json | Error>
+    ): {
+      open: (
+        limitMs?: number,
+        navigate?: (nth: number, signal?: AbortSignal) => Promise<Json>,
+        againMs?: number
+      ) => Promise<number>
+      reads: () => number
+      navigations: () => number
+      stop: AbortController
+    } => {
+      let reads = 0
+      let navigations = 0
+      const stop = new AbortController()
+      let navigate = async (
+        nth: number,
+        signal?: AbortSignal
+      ): Promise<Json> => ({ opening: true })
+      const ui = {
+        deadline: stop.signal,
+        dom: async (script: string, signal?: AbortSignal) => {
+          if (script.includes('location.assign'))
+            return await navigate(++navigations, signal)
+          const answer = documents[Math.min(reads++, documents.length - 1)]
+          if (answer instanceof Error) throw answer
+          return answer
+        }
+      }
+      return {
+        // With no wait before it, a second navigation comes before the next read whatever the machine's load.
+        open: async (limitMs = 5000, answer = navigate, againMs = 0) => {
+          navigate = answer
+          return await openFromPage(ui, LINK, {
+            limitMs,
+            answerMs: 20,
+            pauseMs: 1,
+            againMs
+          })
+        },
+        reads: () => reads,
+        navigations: () => navigations,
+        stop
+      }
+    }
+
+    it('waits while the page is still at about:blank, then for its document to load', async function () {
+      const page = pageOf(BLANK, BLANK, { ...LOADED, state: 'loading' }, LOADED)
+      expect(await page.open()).equals(1)
+      expect(page.reads()).equals(4)
+      expect(page.navigations()).equals(1)
+    })
+
+    it('reads again after a read its document took with it', async function () {
+      const page = pageOf(new Error('Execution context was destroyed'), LOADED)
+      expect(await page.open()).equals(1)
+      expect(page.reads()).equals(2)
+    })
+
+    it('navigates once more from an error page, which it may still read while it leaves', async function () {
+      const page = pageOf(
+        BLANK,
+        ERROR_PAGE,
+        { ...ERROR_PAGE, left: true },
+        LOADED
+      )
+      expect(await page.open()).equals(2)
+      expect(page.navigations()).equals(2)
+    })
+
+    for (const [words, named] of [
+      [ERROR_PAGE.words, 'ERR_CONNECTION_REFUSED'],
+      ['', 'the browser shows its error page']
+    ])
+      it(
+        'names the navigation that failed twice, as no failed check: ' + named,
+        async function () {
+          const page = pageOf({ ...ERROR_PAGE, words })
+          const error = await failure(page.open())
+          expect(error.message).equals(
+            `The navigation to ${LINK} failed twice: ${named}`
+          )
+          expect(isAssertion(error)).equals(false)
+          expect(page.navigations()).equals(2)
+        }
+      )
+
+    it('gives up at its limit, as no failed check, with what it last read', async function () {
+      for (const [last, words] of [
+        [BLANK, '"origin":"null"'],
+        [new Error('the page is gone'), 'the page is gone']
+      ] as const) {
+        const error = await failure(pageOf(last).open(20))
+        expect(error.message).contains('did not load within 20 ms')
+        expect(error.message).contains(words)
+        expect(isAssertion(error)).equals(false)
+      }
+    })
+
+    /** Mason's refusal of a script that failed in the page, which the harness would count as a failed check. */
+    const scriptFailed = (): Error =>
+      Object.assign(new Error('the script failed in the page'), {
+        name: 'MasonError',
+        code: 'COMMAND_FAILED'
+      })
+
+    it('reads the page after a navigation script that failed, as the page may be loading', async function () {
+      const page = pageOf({ ...LOADED, state: 'loading' }, LOADED)
+      const navigations = await page.open(5000, async () => {
+        throw scriptFailed()
+      })
+      expect(navigations).equals(1)
+      expect(page.navigations()).equals(1)
+    })
+
+    it('navigates again when a failed or unanswered script left the page at about:blank', async function () {
+      for (const first of [
+        async () => {
+          throw scriptFailed()
+        },
+        unanswered
+      ]) {
+        const page = pageOf({ ...BLANK, left: false }, LOADED)
+        const navigations = await page.open(5000, async (nth, signal) =>
+          nth === 1 ? await first(signal) : { opening: true }
+        )
+        expect(navigations).equals(2)
+        expect(page.navigations()).equals(2)
+      }
+    })
+
+    it('reads on when the second navigation script fails as the error page goes', async function () {
+      const page = pageOf(ERROR_PAGE, LOADED)
+      const navigations = await page.open(5000, async nth => {
+        if (nth === 2) throw scriptFailed()
+        return { opening: true }
+      })
+      expect(navigations).equals(2)
+    })
+
+    it('leaves a page alone that loads by itself before the second navigation', async function () {
+      const page = pageOf(ERROR_PAGE, { ...LOADED, state: 'loading' }, LOADED)
+      expect(await page.open(5000, undefined, 4000)).equals(1)
+      expect(page.navigations()).equals(1)
+    })
+
+    it('reads on when the page that loaded by itself is left by the second navigation', async function () {
+      const page = pageOf(ERROR_PAGE, { ...LOADED, left: true }, LOADED)
+      expect(await page.open()).equals(2)
+      expect(page.reads()).equals(3)
+      expect(page.navigations()).equals(2)
+    })
+
+    it('names the navigation whose script failed twice, as no failed check', async function () {
+      const page = pageOf({ ...BLANK, left: false })
+      const error = await failure(
+        page.open(5000, async () => {
+          throw scriptFailed()
+        })
+      )
+      expect(error.message).equals(
+        `The navigation to ${LINK} failed twice: MasonError: the script failed in the page`
+      )
+      expect(isAssertion(error)).equals(false)
+      expect(page.navigations()).equals(2)
+    })
+
+    it('gives up at its limit when no script is answered', async function () {
+      const page = pageOf(BLANK)
+      const error = await failure(
+        page.open(50, async (nth, signal) => await unanswered(signal))
+      )
+      expect(error.message).contains('did not load within 50 ms')
+      expect(error.message).contains('TimeoutError')
+      expect(isAssertion(error)).equals(false)
+    })
+
+    it('names the page it last read beside the read its limit cut off', async function () {
+      const page = pageOf(
+        { ...LOADED, state: 'interactive' },
+        new Error('request aborted')
+      )
+      const { message } = await failure(page.open(300))
+      expect(message).contains('"state":"interactive"')
+      expect(message).contains('last failure: Error: request aborted')
+    })
+
+    it('says so when both navigations left the page at about:blank', async function () {
+      const page = pageOf({ ...BLANK, left: false })
+      expect((await failure(page.open())).message).equals(
+        `The navigation to ${LINK} failed twice: the page did not leave about:blank`
+      )
+    })
+
+    it('ends with the run’s deadline', async function () {
+      const page = pageOf(BLANK)
+      page.stop.abort(new Error('the run is over'))
+      expect((await failure(page.open())).message).equals('the run is over')
+      expect(page.reads()).equals(0)
+    })
+  })
+
   it('is Blocked without a script before the page, and runs no check', async function () {
     const { steps, sent } = page()
     const error = await failure(
@@ -362,6 +648,7 @@ describe('conversationWeb: a browser page through Mason', function () {
       }
     }
     const ui = {
+      coldOpen: async () => {},
       dom: async (script: string) =>
         signInInPage(script.endsWith('(true)')) as unknown as Json
     }
