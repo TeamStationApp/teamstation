@@ -3,14 +3,17 @@
  * the instant a tap was sent, the stalled link's offline-line windows, and
  * the swap's budget. Every time is ms since 1970 on the runner's clock.
  *
- * A frame has two times. From the recording's start (`frameTimesMs`): a
+ * A frame has up to three times. From the recording's start (`frameTimesMs`): a
  * device can begin drawing its recording after its start is answered, so
  * this time can read early, and a frame read as before the tap may have
  * been drawn after it. From the recording's stop (`provenBefore`): the last
  * frame is drawn before the stop is answered, so this time is the latest
  * the frame can have been drawn, and a frame it puts before the tap was.
  * The tap is timed before it is sent. So a swap is timed at the least: on a
- * phone whose recording begins late its time reads short by as much.
+ * phone whose recording begins late its time reads short by as much. From the
+ * first frame a tap changed (`stallDeadline`): that frame is drawn after the
+ * tap was sent, so this time is the earliest a frame can have been drawn. The
+ * stall deadline uses this one and the one from the stop, never the first.
  */
 
 /** When after the tap the scorer is taken as settled, to compare frames with. */
@@ -58,8 +61,11 @@ export function frameTimesMs(
 
 /**
  * The latest frame `i` can have been drawn: placed back from when the
- * recording's stop was answered. `endSeconds` is the recording's length,
- * which counts where it runs past the last frame.
+ * recording's stop was answered. `endSeconds` is a moment the recording was
+ * still running, which counts where it is past the last frame. Were it later
+ * than the recording's real end, this time would read early by as much: the
+ * stall deadline passes the start of the last packet, which never is, and
+ * the swap its container's length, which can be.
  */
 export function latestTimeMs(
   ptsSeconds: number[],
