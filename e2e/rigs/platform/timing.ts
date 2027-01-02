@@ -390,9 +390,10 @@ const proven = (holds: boolean, broken: boolean): boolean | undefined =>
  * frame no frame has an earliest time: nothing holds and the late limit is
  * open, but a line whose latest time is too soon still breaks the early one.
  *
- * The line arrives after a frame without it. Where the first frame with it
- * may have been drawn before the stall, by its earliest time and by when the
- * recording's start was asked for, something else was up then, and which
+ * The line arrives between the last frame without it and the first with it.
+ * It arrived after the stall only when that last frame without it was drawn at
+ * or after the stall, by its earliest time or by when the recording's start
+ * was asked for. Otherwise something else may have been up by then, and which
  * later frame is the line is not guessed: nothing is proven.
  *
  * A line in no frame is absent until the screenshot at the end when both
@@ -450,11 +451,6 @@ export function stallDeadline(
 
   const first = lit.findIndex(share => share > litAt)
   const firstWith = first < 0 ? undefined : frameAt(first)
-  const arrived =
-    first > 0 &&
-    ((firstWith?.stall.earliest ?? -Infinity) >= 0 ||
-      soonest(first, 0, film.startAskedAtMs) >= at.stalledAtMs)
-  const upBefore = first >= 0 && !arrived
   const lost = first < 0 && (isLit(earlyShot) || isLit(endShot))
   const drawnWithout =
     first > 0
@@ -465,6 +461,11 @@ export function stallDeadline(
           ? shotAt(endShot)
           : undefined
   const withoutFrom = drawnWithout?.stall.earliest ?? -Infinity
+  const arrived =
+    first > 0 &&
+    (withoutFrom >= 0 ||
+      soonest(first - 1, 0, film.startAskedAtMs) >= at.stalledAtMs)
+  const upBefore = first >= 0 && !arrived
   /** A screenshot had the line before that last frame without it. */
   const shownBefore = [earlyShot, endShot].some(
     shot =>

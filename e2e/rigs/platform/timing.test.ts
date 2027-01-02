@@ -897,13 +897,32 @@ describe('timing', function () {
         expect(verdict.unproven).includes(LATE_START).and.includes(MAY)
       })
 
-      it('is broken from the first moment the pitch places after the stall', function () {
+      it('is unproven when it came in frames lost across the stall', function () {
+        // A notice from 1 s before the stall, in no frame until the pitch's.
+        for (const pitched of [QUIET, PITCHED]) {
+          const verdict = stallDeadline(
+            film([
+              [-3, 0],
+              [0.2, 0.9, pitched],
+              [3, 0.9]
+            ]),
+            at
+          )
+          expect(verdict.firstWith?.stall.latest).equals(200)
+          expect(verdict.absentEarly).equals(undefined)
+          expect(verdict.shownInTime).equals(undefined)
+          expect(verdict.unproven).includes(MAY)
+        }
+      })
+
+      it('is broken when the pitch places the last frame without it at the stall', function () {
         const shown = (tappedAtMs: number): StallVerdict =>
           stallDeadline(
             {
               ...film([
                 [-1, 0],
-                [0.2, 0.9]
+                [0.2, 0],
+                [0.25, 0.9]
               ]),
               startAskedAtMs: 0
             },
@@ -911,15 +930,17 @@ describe('timing', function () {
           )
         expect(shown(100_000).absentEarly).equals(false)
         expect(shown(99_999).absentEarly).equals(undefined)
+        expect(shown(99_999).unproven).includes(MAY)
       })
 
-      it('is broken without the pitch from the first moment after the stall', function () {
+      it("is broken when the recording's start places that frame at the stall", function () {
         const shown = (startAskedAtMs: number): StallVerdict =>
           stallDeadline(
             {
               ...film([
                 [-3, 0],
-                [0.2, 0.9, QUIET]
+                [0.2, 0, QUIET],
+                [0.25, 0.9, QUIET]
               ]),
               startAskedAtMs
             },
