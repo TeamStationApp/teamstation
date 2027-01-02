@@ -1,4 +1,4 @@
-import { HarnessError } from '../../core/result'
+import { BlockedError, HarnessError } from '../../core/result'
 import { toolPath } from '../../core/tools'
 import {
   eachGrayFrame,
@@ -139,7 +139,9 @@ const reasonOf = (error: unknown): string =>
  * Records the screen as `<name>.mp4` while `act` stalls the link and throws
  * the pitch, until the line must long have shown, and reads the recording
  * for the line. `card` is the undo card's bounds, read before. An error
- * from `act` is passed on as it is.
+ * from `act` is passed on as it is, and the first error of the recorded steps
+ * also when the stop then fails. A recording that does not start is the
+ * harness's fault: nothing was stalled or pitched yet.
  */
 export async function recordedLine(
   phone: Pick<OfflinePhone, 'ctx' | 'm' | 'png' | 'screen'>,
@@ -170,21 +172,40 @@ export async function recordedLine(
   let acted:
     { at: PitchTimes; earlyShot: FilmShot; endShot: FilmShot } | undefined
   let stopAskedAtMs = 0
+  const steps = async (): Promise<void> => {
+    await pause(LEAD_MS)
+    const at = await act()
+    await until(at.stalledAtMs + STALL_ABSENT_MS)
+    const earlyShot = await shoot('early')
+    await until(at.pitchedAtMs + STALL_SHOWN_MS + TAIL_MS)
+    acted = { at, earlyShot, endShot: await shoot('last') }
+    stopAskedAtMs = Date.now()
+  }
+  let started = false
+  let failure: Error | undefined
   const startAskedAtMs = Date.now()
   const recorded = await recordMeasured(
     phone.m,
     phone.ctx.runDir,
     name,
     async () => {
-      await pause(LEAD_MS)
-      const at = await act()
-      await until(at.stalledAtMs + STALL_ABSENT_MS)
-      const earlyShot = await shoot('early')
-      await until(at.pitchedAtMs + STALL_SHOWN_MS + TAIL_MS)
-      acted = { at, earlyShot, endShot: await shoot('last') }
-      stopAskedAtMs = Date.now()
+      started = true
+      try {
+        await steps()
+      } catch (error) {
+        failure = error instanceof Error ? error : new Error(reasonOf(error))
+        throw failure
+      }
     }
-  )
+  ).catch((error: unknown) => {
+    // The stop of a recording whose steps failed may fail too, and its error
+    // would stand in for theirs.
+    if (failure != null) throw failure
+    if (started || error instanceof BlockedError) throw error
+    throw new HarnessError(
+      `the recording ${name} did not start: ${reasonOf(error)}`
+    )
+  })
   if (acted == null) throw new HarnessError(`the recording ${name} ran nothing`)
   const { at, earlyShot, endShot } = acted
   const { file, startedAtMs, stoppedAtMs } = recorded

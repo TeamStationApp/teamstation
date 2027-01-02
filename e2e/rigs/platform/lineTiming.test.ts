@@ -137,10 +137,20 @@ describe('the offline line, recorded', function () {
       return () => (++taken < nth ? DARK : LINE)
     }
 
+    /** Screenshots of which the `nth` fails. */
+    const failingShot = (nth: number): (() => Buffer) => {
+      let taken = 0
+      return () => {
+        if (++taken === nth) throw new Error('no screen')
+        return DARK
+      }
+    }
+
     /** A phone whose start takes 400 ms to answer, its stop 250, a screenshot 900. */
     const phone = (
       png: () => Buffer = lineFromShot(2),
-      artifact: () => Uint8Array = () => Buffer.from('film')
+      artifact: () => Uint8Array = () => Buffer.from('film'),
+      fails: { start?: Error; stop?: Error } = {}
     ): Parameters<typeof recordedLine>[0] =>
       ({
         ctx: { runDir },
@@ -154,10 +164,12 @@ describe('the offline line, recorded', function () {
           startRecording: async () => {
             log.push('start')
             clock += 400
+            if (fails.start != null) throw fails.start
           },
           stopRecording: async () => {
             log.push('stop')
             clock += 250
+            if (fails.stop != null) throw fails.stop
             return { data: 'recordings/line.mp4' }
           },
           artifact: async () => artifact()
@@ -295,12 +307,29 @@ describe('the offline line, recorded', function () {
       expect(error.message).includes('was lost: gone')
     })
 
-    it('is a harness error when the screenshot at the end fails', async function () {
+    for (const [nth, which] of [
+      [1, 'early'],
+      [2, 'last']
+    ] as const)
+      it(`is a harness error when the ${which} screenshot fails`, async function () {
+        const error = await thrownBy(
+          recordedLine(phone(failingShot(nth)), 'line', card, act, {
+            pause,
+            read: async () => film
+          })
+        )
+        expect(error).instanceOf(HarnessError)
+        expect(error.message)
+          .includes(`no ${which} screenshot`)
+          .and.includes('no screen')
+        expect(log.filter(step => step === 'screenshot').length).equals(nth)
+        expect(log.at(-1)).equals('stop')
+      })
+
+    it('is a harness error when the recording does not start', async function () {
       const error = await thrownBy(
         recordedLine(
-          phone(() => {
-            throw new Error('no screen')
-          }),
+          phone(undefined, undefined, { start: new Error('no encoder') }),
           'line',
           card,
           act,
@@ -308,8 +337,62 @@ describe('the offline line, recorded', function () {
         )
       )
       expect(error).instanceOf(HarnessError)
-      expect(error.message).includes('no screen')
-      expect(log.at(-1)).equals('stop')
+      expect(error.message).includes('did not start: no encoder')
+      expect(log).deep.equals(['start'])
+    })
+
+    it('is blocked when the phone cannot be recorded', async function () {
+      const start = new BlockedError('mason-gap:recording')
+      expect(
+        await thrownBy(
+          recordedLine(
+            phone(undefined, undefined, { start }),
+            'line',
+            card,
+            act,
+            { pause, read: async () => film }
+          )
+        )
+      ).equals(start)
+    })
+
+    it('passes on the first error when the stop fails after it', async function () {
+      const fails = { stop: new Error('no recording') }
+      const options = { pause, read: async () => film }
+      const blocked = new BlockedError('mason-gap:network-shaping')
+      expect(
+        await thrownBy(
+          recordedLine(
+            phone(undefined, undefined, fails),
+            'line',
+            card,
+            async () => await Promise.reject(blocked),
+            options
+          )
+        )
+      ).equals(blocked)
+      const shot = await thrownBy(
+        recordedLine(
+          phone(failingShot(1), undefined, fails),
+          'line',
+          card,
+          act,
+          options
+        )
+      )
+      expect(shot).instanceOf(HarnessError)
+      expect(shot.message).includes('no early screenshot')
+      const lost = await thrownBy(
+        recordedLine(
+          phone(undefined, undefined, fails),
+          'line',
+          card,
+          act,
+          options
+        )
+      )
+      expect(lost).instanceOf(HarnessError)
+      expect(lost.message).includes('was lost: no recording')
     })
 
     it('passes on what the stall or the pitch threw', async function () {
