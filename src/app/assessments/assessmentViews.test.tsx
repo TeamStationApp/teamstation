@@ -15,6 +15,11 @@ import {
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  withSecureSource
+} from '../../test/secureSource'
 import { steadily } from '../../test/steadyClock'
 import { Expanding, MOST_EASED } from '../components/Expanding'
 import { ListCard } from '../components/ListCard'
@@ -1128,6 +1133,11 @@ describe('assessment rubric corrections and result filters', () => {
         onBack={() => {}}
       />
     )
+    await withSecureSource(refusingSource, async () => {
+      await click('Add rating')
+    })
+    expect(page()).contains(NO_SECURE_SOURCE_MESSAGE)
+    expect(document.querySelector('[data-testid="rubric-E-name"]')).eq(null)
     await click('Add rating')
     await changeField('E name', 'Speed')
     await changeField('E minimum', '6')

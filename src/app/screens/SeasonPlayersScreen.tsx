@@ -10,6 +10,7 @@ import {
   type SeasonPlayerMatch,
   seasonTeamsLine
 } from '../../common/seasons'
+import { secureUuid } from '../../common/secureRandom'
 import {
   type PoolChoice,
   type PoolList,
@@ -19,7 +20,6 @@ import {
 } from '../assessments/PoolSearch'
 import { Screen } from '../components'
 import { StateCrossFade } from '../components/StateCrossFade'
-import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { searchFieldOnTop } from './SearchFieldDock'
@@ -233,7 +233,7 @@ export function SeasonPlayersScreen({
               }
               const changes = JSON.stringify(body)
               if (sent.current?.changes !== changes)
-                sent.current = { changes, key: randomUuid() }
+                sent.current = { changes, key: secureUuid() }
               await client.saveSeasonPlayers(seasonId, body, sent.current.key)
             }}
             confirmRemoval={async removed =>

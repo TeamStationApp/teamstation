@@ -21,6 +21,7 @@ import type {
   ResultQuery
 } from '../../common/leagueAssessments'
 import type { SeasonRef } from '../../common/seasons'
+import { secureUuid } from '../../common/secureRandom'
 import {
   Button,
   ListCard,
@@ -39,7 +40,6 @@ import { TextField } from '../components/TextField'
 import { useRunPage } from '../screens/runPages'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
 import { SeasonPoolPicker } from '../screens/SeasonPoolPicker'
-import { randomUuid } from '../stream/randomUuid'
 import { StoredFirst } from '../sync/storedFirst'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
@@ -495,7 +495,7 @@ export function LeagueAssessmentsScreen({
     }
     while (operation.offset < rows.length) {
       if (choice != null && operation.chunk == null)
-        operation.chunk = { key: randomUuid(), decisions: [choice] }
+        operation.chunk = { key: secureUuid(), decisions: [choice] }
       if (operation.chunk == null) {
         const reviewed = await api.preview(
           leagueId,
@@ -510,7 +510,7 @@ export function LeagueAssessmentsScreen({
           return null
         }
         operation.chunk = {
-          key: randomUuid(),
+          key: secureUuid(),
           decisions: reviewed.rows.map((r, index) => ({
             ...rows[operation.offset + index],
             review: r.review,
@@ -779,11 +779,16 @@ export function LeagueAssessmentsScreen({
                   <TextWidthButton
                     label="Create assessment"
                     onPress={() => {
-                      setCreate({
-                        id: randomUuid(),
-                        name: '',
-                        season: list.season!
-                      })
+                      setError('')
+                      try {
+                        setCreate({
+                          id: secureUuid(),
+                          name: '',
+                          season: list.season!
+                        })
+                      } catch (e: unknown) {
+                        fail(e)
+                      }
                     }}
                   />
                 )}
@@ -1089,12 +1094,17 @@ export function LeagueAssessmentsScreen({
             </React.Fragment>
             <React.Fragment key="duplicate">
               {row('Duplicate setup', () => {
-                setCreate({
-                  id: randomUuid(),
-                  name: info.name + ' copy',
-                  copyFrom: info.id,
-                  season: info.season
-                })
+                setError('')
+                try {
+                  setCreate({
+                    id: secureUuid(),
+                    name: info.name + ' copy',
+                    copyFrom: info.id,
+                    season: info.season
+                  })
+                } catch (e: unknown) {
+                  fail(e)
+                }
               })}
             </React.Fragment>
           </MotionListCard>

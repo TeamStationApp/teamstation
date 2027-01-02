@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import type { ManagePage, TeamStationClient } from '../../common/api'
+import { secureUuid } from '../../common/secureRandom'
 import { Button, DangerText, Emblem, SectionHeader } from '../components'
 import { ActionList, ActionRow } from '../components/ActionRow'
 import { useSceneReveals } from '../components/sceneShown'
@@ -75,7 +76,7 @@ export function InvitationsWaiting({
     try {
       let key = keys.current.get(invite.requestId)
       if (key == null) {
-        key = `resend-${Date.now()}-${Math.random().toString(36).slice(2)}`
+        key = `resend-${secureUuid()}`
         keys.current.set(invite.requestId, key)
       }
       await client.decideRelationship(invite.requestId, 'resend', key)

@@ -341,6 +341,13 @@ function SignedInCameraAnglesPanel(
   const readAccess = useCallback((): void => {
     accessRead.current += 1
     const read = accessRead.current
+    // Asked with every read: an id that could not be made can be later.
+    askDeviceId.current().then(
+      found => {
+        if (live.current) setMyId(found)
+      },
+      () => {}
+    )
     client.streamAccess(gameId).then(
       found => {
         if (!live.current || read !== accessRead.current) return
@@ -366,12 +373,6 @@ function SignedInCameraAnglesPanel(
     phone.capabilities().then(
       found => {
         if (live.current) setCapabilities(found)
-      },
-      () => {}
-    )
-    askDeviceId.current().then(
-      found => {
-        if (live.current) setMyId(found)
       },
       () => {}
     )
@@ -507,6 +508,7 @@ function SignedInCameraAnglesPanel(
     if (uploadingNamed(name))
       throw new Error(sprintf(lstrings.stream_error_uploading, name))
     const id = myId ?? (await deviceId())
+    setMyId(id)
     const { canRecordLocally } = await phone.capabilities()
     const stream = await client.addLiveStream(gameId, name, {
       deviceId: id,

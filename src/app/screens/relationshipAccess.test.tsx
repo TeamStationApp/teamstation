@@ -19,6 +19,12 @@ import {
   settle,
   text
 } from '../../test/gameFormDom'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import { type AppModalProps, Modal } from '../components/Modal'
 import {
   createModalPresence,
@@ -362,11 +368,17 @@ describe('relationship list access regression', () => {
         onChanged={() => changes++}
       />
     )
+    await withSecureSource(refusingSource, async () => {
+      await press('Resend invitation to pending@example.com')
+    })
+    expect(text()).includes(NO_SECURE_SOURCE_MESSAGE)
+    expect(keys).deep.equals([])
     await press('Resend invitation to pending@example.com')
     expect(text()).includes('Resend unavailable')
     fail = false
     await press('Resend invitation to pending@example.com')
     expect(keys).length(2)
+    expect(keys[0]).match(uuidAfter('resend-'))
     expect(keys[0]).equals(keys[1])
     await render(
       <InvitationsWaiting

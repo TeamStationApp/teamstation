@@ -32,6 +32,7 @@
 - fixed: on an iPhone, Coach Game's notice that a player was added no longer touches the line over the buttons
 - fixed: The rosters sheet leaves no empty gap above the players when there is no next batter to choose
 - fixed: The ids the app makes for new players, waiting changes and city searches come from the system's secure random source
+- fixed: On a phone where chat is not available because its encryption does not pass the check at the app's start, plays, lineups and new players are still saved and sent
 - fixed: In the Android app, the names on the field's nameplates draw whole, instead of losing the bottom of letters such as g and y
 - fixed: Tests: the people search test passes in any year, instead of failing once 2026 is over
 - changed: Tests: the two unit test jobs share the test files by how long they take, and start the slowest first, so neither runs close to its time limit
@@ -501,6 +502,7 @@
 - changed: An open draft board and an assessment's open results ask only whether anything changed, and read themselves again when something did, so a draft that many coaches watch and an assessment of a whole season stay quick
 - changed: Tests: nothing checks what the app does with Reduce Motion on any more; the tests that only use the setting to hold a page still are kept
 - changed: Tests: large text is tested up to a phone's largest ordinary size, 1.35 times on an iPhone and 1.3 on Android; the unit tests' cases for the accessibility sizes, which the apps do not support, are gone
+- changed: Every id and key the app makes comes from the system's secure random generator
 - added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
 - fixed: On the web, switching tabs on Set Team Rosters in a short window no longer shifts the team and tab pills sideways as the header's scroll bar comes and goes; the header shows no scroll bar
 - fixed: On the web, in a browser whose scroll bar takes room, a player's settings opened from a game's rosters no longer narrow as "Saved." makes them long enough to scroll; the sheet keeps the bar's room from the start
@@ -529,6 +531,7 @@
 - fixed: Changes that could not be sent after swapping home and away stay on the phone when another scorer adds a pitch, instead of being deleted
 - fixed: A phone whose scoring was stuck behind a placeholder on the wrong side, after home and away were swapped, sends what it holds once the app is updated
 - fixed: After swapping home and away without a signal, scoring no longer stops with "Some saved plays could not be read back" when somebody else changed a lineup meanwhile, or when the game was being read as the swap was sent
+- fixed: Linking teams, promoting a placeholder team and inviting a guardian no longer stay busy when the device cannot make a secure random number; the form says so
 
 ## 1.6.2 (2026-12-18)
 

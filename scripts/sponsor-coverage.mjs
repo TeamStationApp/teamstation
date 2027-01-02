@@ -89,11 +89,9 @@ const tsSuites = [
   'src/server/sponsors/eligibility.test.ts',
   // Sponsored rows placed among a Schedule's games (M6).
   'src/app/sponsors/sponsoredRows.test.ts',
-  // The sponsor events' contract, the row view timers and the random id the
-  // TV's analytics use without the device's storage (M7).
+  // The sponsor events' contract and the row view timers (M7).
   'src/common/observability/contract.test.ts',
   'src/app/sponsors/viewTimers.test.ts',
-  'src/app/stream/randomUuid.test.ts',
   'src/app/stream/deviceId.test.ts',
   // Where the node places sponsor logos and reels, and its sample (M8).
   'src/common/nodeSettings.test.ts',
@@ -138,6 +136,8 @@ const appSuites = [
   // store and the TV's provider (M7).
   'src/app/player/sponsors/useReelViews.test.tsx',
   'src/app/sponsors/sponsorRowEvents.test.tsx',
+  // The ids of the TV's events.
+  'src/app/tv/tvSecureRandom.test.tsx',
   'src/app/components/PagedList.test.tsx',
   'src/app/components/PagedList.native.test.tsx',
   'src/app/observability/AnalyticsContext.test.tsx',

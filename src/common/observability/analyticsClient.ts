@@ -32,7 +32,8 @@ export class AnalyticsClient {
   private token?: string
   private generation = 0
   private transition: Promise<void> = Promise.resolve()
-  private session: string
+  /** Made when an event first needs it, and again for a new identity. */
+  private session?: string
   private startedAt: number
   private page?: { name: string; at: number }
   private active = true
@@ -52,7 +53,6 @@ export class AnalyticsClient {
   constructor(private readonly options: AnalyticsOptions) {
     this.now = options.now ?? Date.now
     this.monotonic = options.monotonic ?? (() => performance.now())
-    this.session = options.id()
     this.startedAt = this.monotonic()
     this.anonymous = this.queue()
     this.anonymous.start()
@@ -99,7 +99,7 @@ export class AnalyticsClient {
     this.identity = identity
     this.token = token
     const generation = ++this.generation
-    this.session = this.options.id()
+    this.session = undefined
     this.startedAt = this.monotonic()
     this.page = undefined
     this.transition = this.transition
@@ -133,7 +133,7 @@ export class AnalyticsClient {
           E: event,
           L: 'info',
           R: 1,
-          S: this.session,
+          S: (this.session ??= this.options.id()),
           ...(/^[0-9][0-9A-Za-z.+_-]{0,63}$/.test(this.options.version)
             ? { V: this.options.version }
             : {}),

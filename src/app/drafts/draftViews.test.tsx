@@ -26,6 +26,12 @@ import {
 } from '../../test/assessmentUiHarness'
 import { FRAME_MS, installFrameClock, runFrames } from '../../test/frameClock'
 import { preferMotion } from '../../test/gameFormDom'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import { steadily } from '../../test/steadyClock'
 import { fakeWindowSize } from '../../test/windowSize'
 import { Button } from '../components/Button'
@@ -1492,8 +1498,15 @@ describe('league draft screens', () => {
     )
     await click('Cancel')
     await click('Player details for Ted Williams, League age unavailable')
+    await withSecureSource(refusingSource, async () => {
+      await fromDetails('Select player')
+    })
+    expect(text()).contains(NO_SECURE_SOURCE_MESSAGE)
+    expect(text()).not.contains('Confirm pick')
+    await click('Player details for Ted Williams, League age unavailable')
     await fromDetails('Select player')
     await click('Confirm pick')
+    expect((picks[0][2] as { pickId: string }).pickId).match(uuidAfter(''))
     expect(picks[0][2]).deep.include({
       playerId: 'ted',
       teamId: 'comets',
@@ -1812,12 +1825,23 @@ describe('draft administration from the league', () => {
         onBack={() => {}}
       />
     )
+    await withSecureSource(refusingSource, async () => {
+      await click('Create draft')
+    })
+    expect(text()).contains(NO_SECURE_SOURCE_MESSAGE)
+    expect(document.querySelector('[aria-label="Draft name"]')).eq(null)
     await click('Create draft')
+    // The line fades out.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 600))
+    })
+    expect(text()).not.contains(NO_SECURE_SOURCE_MESSAGE)
     // A gap above Create.
     expect(stackGap(field('Draft name'), button('Create'))).eq('16px')
     await changeField('Draft name', 'Junior draft')
     await click('Create')
     expect(created).length(1)
+    expect(created[0][1]).match(uuidAfter(''))
     expect(created[0].slice(2)).deep.eq(['Junior draft', 'spring', 'snake'])
     expect(opened).deep.eq(['draft-new'])
   })

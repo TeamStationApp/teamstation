@@ -14,6 +14,8 @@ export const PHONE_APP = 'TS'
 
 /** One stored event, as the query selects it. */
 export interface AnalyticsRow {
+  /** The id the app gave it, as the query answers it. */
+  event_id?: string
   event_name: string
   user_id: string | null
   session_id: string | null
@@ -87,7 +89,7 @@ export function eventsQuery(options: {
   videoId?: string
 }): AnalyticsQuery {
   const columns =
-    'SELECT event_name, properties, user_id, session_id, occurred_at'
+    'SELECT event_id, event_name, properties, user_id, session_id, occurred_at'
   const where = 'FROM analytics.events WHERE occurred_at >= $1 AND app = $2'
   if (options.videoId == null) {
     return {
@@ -144,6 +146,23 @@ export function signedOutBetween(
     const at = Date.parse(String(row.occurred_at))
     return at >= start && at <= end
   })
+}
+
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+
+/**
+ * The sessions a signed-out app started, with a random UUID for the event
+ * and for the session: what an app that can make ids sends first.
+ */
+export function sessionsStarted(rows: AnalyticsRow[]): AnalyticsRow[] {
+  return rows.filter(
+    row =>
+      row.event_name === 'session_started' &&
+      row.user_id == null &&
+      UUID.test(row.event_id ?? '') &&
+      UUID.test(row.session_id ?? '')
+  )
 }
 
 /** The events in `names` no row has. */

@@ -10,6 +10,7 @@ typedef void (^TVReject)(NSString *, NSString *, NSError *);
 - (void)load:(TVResolve)resolve reject:(TVReject)reject;
 - (void)save:(NSString *)value resolve:(TVResolve)resolve reject:(TVReject)reject;
 - (void)clear:(TVResolve)resolve reject:(TVReject)reject;
+- (NSArray<NSNumber *> *)secureRandomBytes:(NSInteger)length;
 @end
 @interface IsolatedTVSession : TVSession
 @end
@@ -77,6 +78,20 @@ typedef void (^TVReject)(NSString *, NSString *, NSError *);
   [store save:@"fixture" resolve:resolve reject:reject];
   [store clear:resolve reject:reject];
   XCTAssertEqual(failures,3);
+}
+- (void)testSecureRandomBytes {
+  TVSession *store = [TVSession new];
+  NSArray<NSNumber *> *first = [store secureRandomBytes:16];
+  XCTAssertEqual(first.count, 16);
+  for (NSNumber *byte in first) {
+    XCTAssertGreaterThanOrEqual(byte.integerValue, 0);
+    XCTAssertLessThanOrEqual(byte.integerValue, 255);
+  }
+  XCTAssertNotEqualObjects(first, [store secureRandomBytes:16]);
+  XCTAssertEqual([store secureRandomBytes:1024].count, 1024);
+  XCTAssertEqualObjects([store secureRandomBytes:0], @[]);
+  XCTAssertNil([store secureRandomBytes:-1]);
+  XCTAssertNil([store secureRandomBytes:1025]);
 }
 @end
 

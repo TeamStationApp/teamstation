@@ -19,6 +19,12 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import { TEAM_GAME_NOTE } from './gameDraft'
 import { GameFormScreen, type GameSettingsResult } from './GameFormScreen'
 
@@ -308,6 +314,44 @@ describe('create game in the shared game scene', () => {
     expect(f.sent[1].idempotencyKey).not.equals(f.sent[0].idempotencyKey)
   })
 
+  it('keeps a placeholder’s retry key until it is made, and gives another placeholder its own', async () => {
+    const f = api()
+    const create = f.client.createGroup.bind(f.client)
+    const keys: string[] = []
+    f.client.createGroup = async body => {
+      keys.push(body.idempotencyKey)
+      if (keys.length === 1) throw new Error('No answer')
+      return await create(body)
+    }
+    f.client.proposeGame = async body => {
+      f.sent.push(body)
+      throw new Error('Offline')
+    }
+    await open(f)
+    const stage = async (name: string): Promise<void> => {
+      await settle()
+      await press('Create Placeholder Team')
+      await fill('Team name', name)
+      await press('Continue')
+      await press('Skip')
+      await press('Skip')
+    }
+    await press('Choose Away Team')
+    await stage('Riverside Owls')
+    await press('Save')
+    expect(text()).includes('No answer')
+    expect(f.sent).length(0)
+    await press('Save')
+    expect(text()).includes('Offline')
+    expect(keys[1]).equals(keys[0])
+    await press('Riverside Owls, Away · Placeholder')
+    await stage('Lakeside Owls')
+    await press('Save')
+    expect(keys).length(3)
+    expect(keys[2]).match(uuidAfter('placeholder-'))
+    expect(keys[2]).not.equals(keys[0])
+  })
+
   it('creates a staged placeholder once, just before the proposal, and not at all on Cancel', async () => {
     const f = api()
     f.client.proposeGame = async body => {
@@ -325,10 +369,18 @@ describe('create game in the shared game scene', () => {
     await press('Skip')
     await press('Skip')
     expect(f.created).length(0)
+    await withSecureSource(refusingSource, async () => {
+      await press('Save')
+    })
+    expect(text()).includes(NO_SECURE_SOURCE_MESSAGE)
+    expect(f.created).length(0)
+    expect(f.sent).length(0)
     await press('Save')
     expect(text()).includes('Offline')
     await press('Save')
     expect(f.created).length(1)
+    expect(f.created[0].idempotencyKey).match(uuidAfter('placeholder-'))
+    expect(f.sent[0].idempotencyKey).match(uuidAfter('game-'))
     expect(f.created[0].custodian).deep.equals({ kind: 'team', id: team.id })
     expect(f.sent.map(body => body.game.awayTeamId)).deep.equals([
       'team_placeholder',
