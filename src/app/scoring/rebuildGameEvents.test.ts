@@ -7,6 +7,7 @@ import {
   type LineupPerson,
   type RosterEntry
 } from '../../common/api'
+import { tagMetadata } from '../../common/eventTags'
 import type { GumboPlay } from '../../common/gumboPlay'
 import type { ScoringAction } from '../../common/scoring/actions'
 import {
@@ -190,6 +191,33 @@ describe('rebuilding a save a build queued from the log it kept', function () {
     )
     // Stored form, with the names kept beside it.
     expect(rebuilt!.names).not.equals(undefined)
+  })
+
+  it('gives no id twice, whether the server, the queue or an earlier rebuild gave it', async function () {
+    const server = await servedGame()
+    const served = copied(server.games.get(game.id)!)
+    const queued = await phoneQueues(served, [...strikeout, ...walk])
+    const ids = (plays: GumboPlay[]): string[] =>
+      plays
+        .map(tagMetadata)
+        .flatMap(({ play, events }) => [
+          ...(play == null ? [] : [play.id]),
+          ...events.map(event => event.id)
+        ])
+    const stored = ids(served.plays)
+    const taken = new Set([...stored, ...ids(queued.plays)])
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const rebuilt = ids(
+        (await rebuildGameEvents(game.id, queued.log!, reads(served)))!.plays
+      )
+      expect(new Set(rebuilt).size).equals(rebuilt.length)
+      const added = rebuilt.filter(id => !stored.includes(id))
+      expect(added).length.greaterThan(5)
+      for (const id of added) {
+        expect(taken.has(id), id).equals(false)
+        taken.add(id)
+      }
+    }
   })
 
   it('answers the server’s game again when the log adds nothing to it', async function () {

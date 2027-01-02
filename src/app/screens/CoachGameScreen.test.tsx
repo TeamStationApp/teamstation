@@ -55,6 +55,7 @@ import { preferMotion } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { measureBoxes } from '../../test/measureBoxes'
 import { completeMotions } from '../../test/scoringHelpers'
+import { refusingSource, withSecureSource } from '../../test/secureSource'
 import { onSteadyClock, steadily } from '../../test/steadyClock'
 import { App } from '../App'
 import {
@@ -1998,6 +1999,44 @@ describe('Coach Game (U25)', function () {
     // Read from the server, as every open but the scoring screen's is.
     expect(reads.filter(read => read.endsWith(':stored'))).deep.equals([])
     expect(reads).includes('events')
+  })
+
+  it('says the game could not be loaded when its stored plays carry no ids and none can be made, and opens it once one can', async function () {
+    const store = memoryStore()
+    const scorer = ScoringSession.start(
+      store,
+      'g1',
+      createDevelopmentSession(gameFixture, roster('away'), roster('home'))
+    )
+    scorer.apply({ type: 'pitch', call: 'B' })
+    await scorer.flush()
+    const { plays, currentPlay } = store.games.get('g1')!
+    delete (currentPlay as { tagTargets?: unknown }).tagTargets
+    const held = server()
+    held.client.gameEvents = async () => ({ plays, currentPlay })
+    await withSecureSource(
+      refusingSource,
+      async () => {
+        await render(
+          <CoachGameScreen
+            client={held.client}
+            gameId="g1"
+            teamId="home"
+            onExit={() => undefined}
+          />
+        )
+        await waitFor(
+          () => document.body.textContent!.includes('Unable to load the game'),
+          'the failure'
+        )
+      },
+      { mathRandom: true }
+    )
+    await act(async () => {
+      root?.unmount()
+    })
+    await coach(held)
+    expect(document.body.textContent).not.includes('Unable to load the game')
   })
 
   it('says so to somebody who does not coach the team, and when the game cannot be read', async function () {

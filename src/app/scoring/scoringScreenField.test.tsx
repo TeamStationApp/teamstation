@@ -15,6 +15,7 @@ import { storedRecordOf } from '../../common/scoring/gumbo'
 import { baseIds, freshGame, overrideOf } from '../../common/scoring/rules'
 import { applyAction, ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
+import { SecureRandomUnavailable } from '../../common/secureRandom'
 import { userIdOfGumbo } from '../../common/userId'
 import { pass, untilGone } from '../../test/easedIn'
 import { propsOf } from '../../test/fiberProps'
@@ -28,6 +29,12 @@ import {
 import { leaveRosters } from '../../test/rosterSheet'
 import { F } from '../../test/scoringGames'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
+import {
+  refusingSource,
+  reportedErrors,
+  sourceFor,
+  withSecureSource
+} from '../../test/secureSource'
 import { steadily } from '../../test/steadyClock'
 import { testCachingClient } from '../../test/testCachingClient'
 import { ENTER_MS } from '../components/stateMotion'
@@ -229,6 +236,322 @@ async function mount(
   await render({})
   return render
 }
+
+describe('scoring without a secure source', function () {
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    HTMLCanvasElement.prototype.getContext = getContext
+    container?.remove()
+    container = undefined
+  })
+  /** `run` with no source: everything it asks for fails by that alone. */
+  async function refused(
+    run: () => Promise<void>,
+    options?: { mathRandom: boolean }
+  ): Promise<void> {
+    await withSecureSource(
+      refusingSource,
+      async () => {
+        const errors = await reportedErrors(async () => {
+          try {
+            await run()
+          } catch (error: unknown) {
+            expect(error).instanceOf(SecureRandomUnavailable)
+          }
+        })
+        for (const error of errors)
+          expect(error).instanceOf(SecureRandomUnavailable)
+      },
+      options
+    )
+  }
+  const game = (
+    session: ScoringSession,
+    store: ReturnType<typeof memoryStore>
+  ): string =>
+    JSON.stringify([
+      session.actions,
+      session.pending,
+      [...session.picture().plays],
+      session.picture().current,
+      [...store.games]
+    ])
+  function counted(store: ReturnType<typeof memoryStore>): () => number {
+    let saves = 0
+    const save = store.save.bind(store)
+    store.save = async (id, change) => {
+      saves++
+      return await save(id, change)
+    }
+    return () => saves
+  }
+
+  it('leaves the game and the screen as they are for a tap, an Undo and a dictated Undo, and takes each after', async function () {
+    const store = memoryStore()
+    const live = ScoringSession.start(store, 'g1', scoringSession(gameFixture))
+    live.apply({ type: 'pitch', call: 'B' })
+    await live.flush()
+    const saves = counted(store)
+    await mount({ open: async () => live })
+    const shown = (): string | null => document.body.textContent
+    const tries: Array<[() => void, string]> = [
+      [
+        () => {
+          props().onPitch('ball')
+        },
+        '2 balls'
+      ],
+      [
+        () => {
+          props().onUndo?.()
+        },
+        '1 balls'
+      ],
+      [
+        () => {
+          dictate('Undo', [], true)
+        },
+        '0 balls'
+      ]
+    ]
+    for (const [tap, after] of tries) {
+      const before = [game(live, store), shown(), saves()]
+      await refused(async () => {
+        await step(tap)
+        await live.flush()
+      })
+      expect([game(live, store), shown(), saves()]).deep.equals(before)
+      await step(tap)
+      await live.flush()
+      expect(props().summary).includes(after)
+      expect(saves()).equals((before[2] as number) + 1)
+    }
+    expect(live.actions).deep.equals([])
+  })
+
+  it('takes a dictated Undo of several steps back whole or not at all, wherever the source gives out', async function () {
+    const left = new Set<number>()
+    for (const draws of [0, 1, 2, 3, 40]) {
+      const store = memoryStore()
+      const live = ScoringSession.start(
+        store,
+        'g1',
+        scoringSession(gameFixture)
+      )
+      live.apply({ type: 'ballInPlay', contact: 'swing' })
+      live.apply({ type: 'result', eventType: 'single' })
+      await live.flush()
+      await mount({ open: async () => live })
+      const stepsBack = live.actions.length
+      await withSecureSource(sourceFor(draws), async () => {
+        const errors = await reportedErrors(async () => {
+          await step(() => {
+            try {
+              dictate('Undo', [], true)
+            } catch (error: unknown) {
+              expect(error).instanceOf(SecureRandomUnavailable)
+            }
+          })
+        })
+        for (const error of errors)
+          expect(error).instanceOf(SecureRandomUnavailable)
+      })
+      await live.flush()
+      expect(live.actions.length, `${draws} draws`).to.be.oneOf([0, stepsBack])
+      left.add(live.actions.length)
+      await step(() => root?.unmount())
+      container?.remove()
+    }
+    expect(left.size).equals(2)
+  })
+
+  it('makes no player for a place on the field it cannot save, and one after', async function () {
+    const initial = scoringSession(gameFixture)
+    initial.liveData.boxscore.teams.home.defense.P = null
+    const live = ScoringSession.start(memoryStore(), 'g1', initial, {
+      requireCurrentSetup: true
+    })
+    const client = testCachingClient()
+    client.game = async () => gameFixture
+    client.roster = async teamId =>
+      scoringRoster(teamId === gameFixture.awayTeamId ? 1 : 10)
+    let made = 0
+    client.createRosterPlayer = async (_teamId, player) => {
+      made++
+      return mintedRosterEntry(player)
+    }
+    await mount({ persistent: false, open: async () => live }, {}, { client })
+    const click = async (selector: string): Promise<void> => {
+      await step(() => {
+        Array.from(document.querySelectorAll<HTMLElement>(selector))
+          .at(-1)!
+          .click()
+      })
+    }
+    const create = '[aria-label="Create Player"], [aria-label="Add Player"]'
+    await step(() => field().onPlayerTap?.('empty-P'))
+    await click(create)
+    await step(() => {
+      const input = document.querySelector('[aria-label="First Name"]')!
+      Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value'
+      )!.set!.call(input, 'Mookie')
+      input.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    await refused(
+      async () => {
+        await click(create)
+      },
+      { mathRandom: true }
+    )
+    expect(made).equals(0)
+    expect(document.body.textContent).includes(
+      'Unable to create the player. Please try again.'
+    )
+    const held = (): number =>
+      live.state.liveData.boxscore.teams.home.players.length
+    const before = held()
+    await click(create)
+    expect(made).equals(1)
+    expect(held()).equals(before + 1)
+  })
+
+  it('places a new fielder once when the source gives out after the player is made', async function () {
+    const initial = scoringSession(gameFixture)
+    initial.liveData.boxscore.teams.home.defense.P = null
+    const live = ScoringSession.start(memoryStore(), 'g1', initial, {
+      requireCurrentSetup: true
+    })
+    const client = testCachingClient()
+    client.game = async () => gameFixture
+    client.roster = async teamId =>
+      scoringRoster(teamId === gameFixture.awayTeamId ? 1 : 10)
+    const { crypto } = globalThis
+    let made = 0
+    let refusals = 0
+    client.createRosterPlayer = async (_teamId, player) => {
+      made++
+      return mintedRosterEntry(player)
+    }
+    await mount({ persistent: false, open: async () => live }, {}, { client })
+    const click = async (selector: string): Promise<void> => {
+      await step(() => {
+        Array.from(document.querySelectorAll<HTMLElement>(selector))
+          .at(-1)!
+          .click()
+      })
+    }
+    const create = '[aria-label="Create Player"], [aria-label="Add Player"]'
+    await step(() => field().onPlayerTap?.('empty-P'))
+    await click(create)
+    await step(() => {
+      const input = document.querySelector('[aria-label="First Name"]')!
+      Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value'
+      )!.set!.call(input, 'Mookie')
+      input.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    const home = live.state.liveData.boxscore.teams.home
+    const before = home.players.length
+    await withSecureSource(
+      piece => {
+        if (made === 0) return crypto.getRandomValues(piece)
+        refusals++
+        throw new Error('The generator is not ready')
+      },
+      async () => {
+        await click(create)
+      },
+      { mathRandom: true }
+    )
+    expect([made, refusals]).deep.equals([1, 0])
+    expect(live.state.liveData.boxscore.teams.home.players.length).equals(
+      before + 1
+    )
+    expect(document.querySelector('[aria-label="First Name"]')).equals(null)
+  })
+
+  it('leaves a runner of an earlier play where he is, and sends him back after', async function () {
+    const { session, store } = priorRunnerFixture('first')
+    await session.flush()
+    const saves = counted(store)
+    await mount(
+      { persistent: false, open: async () => session },
+      { away: priorRunnerRoster('away'), home: priorRunnerRoster('home') }
+    )
+    const sendBack = async (): Promise<void> => {
+      await step(() =>
+        field().onRunnerDrop?.(
+          'offense-100',
+          1,
+          'safe',
+          field().interaction!.generation
+        )
+      )
+    }
+    const before = [game(session, store), document.body.textContent]
+    await refused(sendBack)
+    await session.flush()
+    expect([game(session, store), document.body.textContent]).deep.equals(
+      before
+    )
+    expect(saves()).equals(0)
+    await sendBack()
+    await session.flush()
+    expect(baseIds(session.state)[0]).equals(100)
+    expect(saves()).equals(1)
+  })
+
+  it('keeps the roster sheet and its edit, saying why, and saves it after', async function () {
+    const opening = scoringSession(gameFixture)
+    opening.liveData.boxscore.teams.away.battingOrder = []
+    const store = memoryStore()
+    const live = ScoringSession.start(
+      store,
+      'g1',
+      freshGame(opening.gamePk, opening.gameData.teams, setupOf(opening))
+    )
+    const saves = counted(store)
+    await mount({ open: async () => live })
+    await step(() => props().setupToast?.onSetLineup?.())
+    const press = async (label: string): Promise<void> => {
+      const control = document.querySelector<HTMLElement>(
+        `[aria-label="${label}"]`
+      )
+      expect(control, label).not.equals(null)
+      await step(() => {
+        control!.click()
+      })
+    }
+    await press('Add Player 1 to Lineup')
+    const sentence =
+      'This device could not make a secure random number. Try again.'
+    expect(document.body.textContent).not.includes(sentence)
+    // The sheet's list samples its own drawing with `Math.random`.
+    await refused(
+      async () => {
+        await press('Save Rosters')
+      },
+      { mathRandom: true }
+    )
+    await live.flush()
+    expect(live.actions).deep.equals([])
+    expect(saves()).equals(0)
+    expect(document.body.textContent).includes(sentence)
+    await press('Save Rosters')
+    await live.flush()
+    expect(live.state.liveData.boxscore.teams.away.battingOrder).deep.equals([
+      1
+    ])
+    expect(live.actions).has.length(1)
+    expect(saves()).equals(1)
+  })
+})
 
 describe('scoring screen field wiring', function () {
   it('restores a saved unfinished pitch on a dictated Undo of End Game', async function () {
