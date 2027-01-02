@@ -281,6 +281,48 @@ export function fairnessLine(row: FairnessRow): string {
   return `${games} · ${days === '' ? 'no days' : days} · ${plural(row.mornings, 'morning')}, ${plural(row.afternoons, 'afternoon')}, ${plural(row.evenings, 'evening')}${gaps}${row.doubleheaders > 0 ? ` · ${plural(row.doubleheaders, 'doubleheader')}` : ''}${crossed}`
 }
 
+/** What `words` has under a key, written the first time it is asked for. */
+function onceIn<Words>(
+  words: Map<string, Words>,
+  key: string,
+  write: () => Words
+): Words {
+  let said = words.get(key)
+  if (said == null) {
+    said = write()
+    words.set(key, said)
+  }
+  return said
+}
+
+/**
+ * What the boxes of each option's practices say, from one answer of the server
+ * to the next: the page keeps the very practices it has (`withPracticesOf`).
+ */
+class PracticeWordsKept {
+  private by = ''
+  private options = new WeakMap<object, Map<string, PracticeWords>>()
+
+  /**
+   * Those of an option's practices, written with the names and zones in `by`:
+   * with others, all are written again.
+   */
+  under(
+    by: string,
+    practices: readonly PlannedPractice[] | undefined
+  ): Map<string, PracticeWords> {
+    if (by !== this.by) {
+      this.by = by
+      this.options = new WeakMap()
+    }
+    const kept = practices == null ? undefined : this.options.get(practices)
+    if (kept != null) return kept
+    const words = new Map<string, PracticeWords>()
+    if (practices != null) this.options.set(practices, words)
+    return words
+  }
+}
+
 /** A line that comes, goes and changes on the page, moving what is below it. */
 function Line({
   text,
@@ -1030,18 +1072,20 @@ export function SchedulePreviewScreen({
       ? []
       : editedPractices(shown, preview.edits, option)
   }, [preview, option])
+  const { joinedTeamIds, bookedOver } = preview?.options[option] ?? {}
+  const practiced = useMemo<PreviewEvent[]>(
+    () => practiceEvents(practices, { joinedTeamIds, bookedOver }),
+    [practices, joinedTeamIds, bookedOver]
+  )
   const events = useMemo(() => {
     const played = games.map(gameEvent)
-    const practiced: PreviewEvent[] = practiceEvents(
-      practices,
-      preview?.options[option] ?? {}
-    )
     return {
       all: [...played, ...practiced],
       games: played,
       practices: practiced
     }
-  }, [games, practices, preview, option])
+  }, [games, practiced])
+  const [keptWords] = useState(() => new PracticeWordsKept())
   // What each event's box says, whichever tab and filter are chosen.
   const boxes = useMemo(() => {
     if (preview == null) return undefined
@@ -1117,23 +1161,30 @@ export function SchedulePreviewScreen({
           ? undefined
           : bookedOverWords(practice.bookedOver)
     })
-    // Written as an event is first shown: a pill writes only what it adds.
-    const written = new Map<string, EventWords>()
-    const wordsOf = (event: PreviewEvent): EventWords => {
-      const key = event.kind === 'game' ? event.game.key : event.key
-      const before = written.get(key)
-      if (before != null) return before
-      const words =
-        event.kind === 'game' ? writeGame(event.game) : writePractice(event)
-      written.set(key, words)
-      return words
-    }
+    // Written as an event is first shown: a pill writes only what it adds, and
+    // the answer to an edit, which changes no practice, writes none of them.
+    const gameWords = new Map<string, GameWords>()
+    const practiceWords = keptWords.under(
+      JSON.stringify([
+        zone,
+        several,
+        [...names],
+        [...places],
+        [...divisions],
+        known.map(({ timezone }) => timezone)
+      ]),
+      preview.options[option]?.practices
+    )
+    const wordsOf = (event: PreviewEvent): EventWords =>
+      event.kind === 'game'
+        ? onceIn(gameWords, event.game.key, () => writeGame(event.game))
+        : onceIn(practiceWords, event.key, () => writePractice(event))
     const settled = ({ key }: PlannedGame): string => {
       const state = states.get(key)
       return state == null || stands(state) ? '' : ` ${state}`
     }
     return { away, zone, fields, names, divisions, wordsOf, settled }
-  }, [preview, games])
+  }, [preview, option, games, keptWords])
   const view = useMemo(() => {
     if (preview == null || boxes == null) return undefined
     const { away, zone, fields, names, divisions, wordsOf, settled } = boxes

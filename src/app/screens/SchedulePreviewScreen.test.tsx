@@ -2831,6 +2831,46 @@ describe('a schedule preview', () => {
       expect(said.at(-1)).equals('Game added and proposed.')
     })
 
+    it('writes no practice’s box again for an edit, and those of a renamed team for its name', async () => {
+      const fake = fakeClient(both())
+      await show(fake.client)
+      const before = boxes('practice')
+      const counted = countFormats()
+      const practiceTimes = (): string[] =>
+        counted.written.filter(at =>
+          PRACTICES.some(({ startAt, endAt }) => [startAt, endAt].includes(at))
+        )
+      try {
+        await tapLabel(
+          standing('[aria-label^="Reject "]')[0].getAttribute('aria-label')!
+        )
+        await tapText('Reject')
+        await settle(400)
+        expect(boxes('game')).length(1)
+        // The game left is written again, and neither practice.
+        expect(counted.written).not.deep.equals([])
+        expect(practiceTimes()).deep.equals([])
+        expect(boxes('practice')).deep.equals(before)
+        // A team renamed meanwhile is named as the answer has it.
+        const publish = fake.client.publishSchedulePreview.bind(fake.client)
+        fake.client.publishSchedulePreview = async (id, chosen) => {
+          const result = await publish(id, chosen)
+          const teams = result.preview.teams.map(team =>
+            team.id === 'tem_owls' ? { ...team, name: 'Demo Herons' } : team
+          )
+          return { ...result, preview: { ...result.preview, teams } }
+        }
+        await tapText('Publish this option')
+        await settle(400)
+        expect(boxes('practice')[0]).equals(before[0])
+        expect(boxes('practice')[1]).equals(
+          before[1].replace('Demo Owls', 'Demo Herons')
+        )
+      } finally {
+        counted.restore()
+      }
+    })
+
     it('says how many of both a publication put in and replaced', async () => {
       for (const [counts, words] of [
         [
