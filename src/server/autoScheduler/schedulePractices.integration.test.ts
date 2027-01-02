@@ -1524,6 +1524,44 @@ describe('practices prepared, checked and stored with a schedule', function () {
       expect(await onCalendar()).deep.equals([])
     })
 
+    it('is stale once a division has left its league, with whatever else no longer fits', async () => {
+      await practicesOn(majors(), [ids.westsideField2])
+      const { prepared, view } = await build({
+        run: run(),
+        existing: 'workAround'
+      })
+      const [{ games }] = view.options
+      const [game] = games
+      await published(
+        ids.westsideTeamRockets,
+        ids.westsideCurrentMinors,
+        game.fieldId,
+        local(game.startAt).slice(0, 10),
+        local(game.startAt).slice(11, 16),
+        {},
+        'none'
+      )
+      const taken = games
+        .filter(each => each.fieldId === game.fieldId && meet(each, game))
+        .map(({ key }) => key)
+      const move = async (league: 'eastside' | 'westside'): Promise<void> => {
+        await the()
+          .updateTable('divisions')
+          .set({
+            league_id: ids[`${league}League`],
+            season_id: ids[`${league}CurrentSeason`]
+          })
+          .where('id', '=', majors())
+          .execute()
+      }
+      await move('eastside')
+      try {
+        await stale(prepared.id, [...taken, majors()])
+      } finally {
+        await move('westside')
+      }
+    })
+
     it('is stale once a field only its practices use is closed or deleted', async () => {
       const area = ids.westsideField2
       await the()

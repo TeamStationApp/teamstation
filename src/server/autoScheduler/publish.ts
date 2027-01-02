@@ -60,7 +60,7 @@ type Db = Kysely<Database>
 
 /** One game or practice that can no longer be published as it was built. */
 interface Stale {
-  /** The game's key, or the practice's. */
+  /** The game's key, or the practice's; the id of a team or a division. */
   gameKey: string
   problem: string
 }
@@ -216,7 +216,8 @@ async function recheck(
 /**
  * Checks an option's practices, with its games planned, against the calendars
  * and settings of their leagues as they stand now, from one read for them all,
- * passing over `leaveOut`.
+ * passing over `leaveOut`. A division that has left its league since is stale
+ * itself, and its practices are checked no further.
  */
 async function recheckPractices(
   trx: Db,
@@ -229,21 +230,47 @@ async function recheckPractices(
 ): Promise<Stale[]> {
   if (practices.length === 0) return []
   const snap = snapshotOf(row)
+  const built = practiceLeaguesOf(snap)
+  const rows = await trx
+    .selectFrom('divisions')
+    .select(['id', 'league_id'])
+    .where(
+      'id',
+      'in',
+      built.flatMap(league => league.divisionIds)
+    )
+    .execute()
+  const leagueOf = new Map(rows.map(each => [each.id, each.league_id]))
+  const left = new Set(
+    built.flatMap(({ leagueId, divisionIds }) =>
+      divisionIds.filter(id => leagueOf.get(id) !== leagueId)
+    )
+  )
   const leagues = await practiceInputs(
     trx,
     actor,
-    practiceLeaguesOf(snap),
+    built.flatMap(({ leagueId, divisionIds }) => {
+      const standing = divisionIds.filter(id => !left.has(id))
+      return standing.length === 0 ? [] : [{ leagueId, divisionIds: standing }]
+    }),
     clock,
     { leaveOut, runLeagueIds: runLeagueIds(snap, row.league_id) }
   )
-  const unfit = await unfitPractices(leagues, practices, {
-    games,
-    ...heldBy(snap)
-  })
-  return unfit.map(key => ({
-    gameKey: key,
-    problem: 'A practice no longer fits its field, its team or its dates.'
-  }))
+  const unfit = await unfitPractices(
+    leagues,
+    practices.filter(({ divisionId }) => !left.has(divisionId)),
+    { games, ...heldBy(snap) }
+  )
+  return [
+    ...[...left].map(id => ({
+      gameKey: id,
+      problem: 'A division in this preview has since left its league.'
+    })),
+    ...unfit.map(key => ({
+      gameKey: key,
+      problem: 'A practice no longer fits its field, its team or its dates.'
+    }))
+  ]
 }
 
 /** Two teams, either way round. */
