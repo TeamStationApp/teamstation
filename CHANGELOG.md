@@ -568,6 +568,7 @@
 - fixed: On an iPhone, the scoring sounds come back on the next tap after another player or a call switched the app's sound off
 - fixed: On an iPhone, the scoring sounds come back on the next tap after iOS restarts its audio or the sound output changes, without closing the app
 - fixed: In the iPhone and Android apps, a scoring sound that fails to load is tried again on the next tap
+- fixed: Tests: the scoring screen's test of End Game counts only what the scoring menu still offers, instead of failing when the menu is caught fading out
 
 ## 1.6.2 (2026-12-18)
 

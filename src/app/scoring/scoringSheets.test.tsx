@@ -1687,14 +1687,19 @@ describe('ending the game from the menu', function () {
   })
 
   it('requires exiting the roster and the tiebreaker’s sheet, and resumes the same tiebreaker choice on Cancel', async function () {
+    // The menu is drawn while it fades out, and offers nothing by then.
+    const offersEndGame = (): boolean =>
+      [...document.querySelectorAll('[aria-label="End Game"]')].some(
+        node => node.closest('[aria-hidden="true"]') == null
+      )
     await mount()
     await menu('Set Team Rosters')
-    expect(document.querySelector('[aria-label="End Game"]')).equals(null)
+    expect(offersEndGame()).equals(false)
     await leaveRosters()
     await click('More')
     await click('Place a Runner (Tiebreaker)')
     // The question itself offers no End Game.
-    expect(document.querySelector('[aria-label="End Game"]')).equals(null)
+    expect(offersEndGame()).equals(false)
     await click('Place runner on base')
     await menu('End Game')
     await click('Cancel')
