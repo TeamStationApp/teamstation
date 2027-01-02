@@ -1561,13 +1561,24 @@ describe('practices prepared, checked and stored with a schedule', function () {
           .where('id', '=', was.id)
           .execute()
       }
-      // It leaves one league, then joins the other.
-      await change({ league_id: null })
-      await change({ league_id: ids.eastsideLeague })
+      // The teams it manages are of its league, so it lets go of them first.
+      const managed = await the()
+        .deleteFrom('division_team_parents')
+        .where('division_id', '=', was.id)
+        .returningAll()
+        .execute()
       try {
+        // It leaves one league, then joins the other.
+        await change({ league_id: null })
+        await change({ league_id: ids.eastsideLeague })
         await stale(prepared.id, [...taken, was.id])
       } finally {
+        await change({ league_id: null })
         await change(was)
+        await the()
+          .insertInto('division_team_parents')
+          .values(managed)
+          .execute()
       }
     })
 
