@@ -7,6 +7,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { watchOverscroll } from '../../test/overscrollStyle'
+import { steadily } from '../../test/steadyClock'
 import type { Insets } from '../platform/insets'
 import {
   useFieldInsets,
@@ -936,16 +937,19 @@ describe('the scorer on a page Safari has scrolled', function () {
         expect(carried[0].frames[0]).equals(103)
       })
 
-      it('follows again once a field has gone from a page that stays still', async function () {
-        toolbar(641, 0)
-        await still()
-        expect(offset()).equals('103px')
-        first.remove()
-        await still(800)
-        expect(offset()).equals('0px')
-        expect(carried).has.length(1)
-        expect(carried[0].frames[0]).equals(103)
-      })
+      it(
+        'follows again once a field has gone from a page that stays still',
+        steadily(async () => {
+          toolbar(641, 0)
+          await still()
+          expect(offset()).equals('103px')
+          first.remove()
+          await still(800)
+          expect(offset()).equals('0px')
+          expect(carried).has.length(1)
+          expect(carried[0].frames[0]).equals(103)
+        })
+      )
 
       it('takes the step at once under a pushed page', async function () {
         move(322)
