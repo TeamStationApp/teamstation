@@ -2961,9 +2961,8 @@ describe('a schedule preview', () => {
           bookedOver: {}
         })
       }
+      /** How far down the page stands: a tab turned to, as far as the last. */
       let scrolled = 0
-      /** The page that stands at its top, however far the last was scrolled. */
-      let turnedTo = ''
       const calendar = (): HTMLElement =>
         standing('[data-testid="preview-calendar"]')[0]
       const weeks = (): HTMLElement[] =>
@@ -2997,20 +2996,34 @@ describe('a schedule preview', () => {
 
       beforeEach(() => {
         scrolled = 0
-        turnedTo = ''
+        // A tab turned to stands where the last was scrolled, until the screen
+        // writes its own place to the page. The browser tells of that later.
+        const isPage = (node: HTMLElement): boolean =>
+          node.querySelector('[data-testid="preview-calendar"]') != null
+        Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
+          configurable: true,
+          get(this: HTMLElement) {
+            return isPage(this) ? scrolled : 0
+          },
+          set(this: HTMLElement, to: number) {
+            if (!isPage(this) || to === scrolled) return
+            scrolled = to
+            setTimeout(() => {
+              this.dispatchEvent(new window.Event('scroll'))
+            }, 0)
+          }
+        })
         Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
           configurable: true,
           value(this: HTMLElement) {
-            const scrolls =
-              this.dataset.testid === 'preview-calendar' &&
-              (turnedTo === '' ||
-                this.closest(`[data-page="${turnedTo}"]`) == null)
+            const scrolls = this.dataset.testid === 'preview-calendar'
             return new window.DOMRect(0, scrolls ? -scrolled : 0, 300, 40)
           }
         })
       })
       afterEach(() => {
         Reflect.deleteProperty(HTMLElement.prototype, 'getBoundingClientRect')
+        Reflect.deleteProperty(HTMLElement.prototype, 'scrollTop')
       })
 
       it('draws no more than the rows near the screen on each tab, with every week’s head', async () => {
@@ -3050,8 +3063,6 @@ describe('a schedule preview', () => {
             options: [preview.options[0], preview.options[0]]
           }).client
         )
-        // A page turned to starts at its top.
-        turnedTo = 'games'
         const above = (): string[] =>
           standing('[data-testid="preview-rows-above"]').map(
             node => node.style.height
@@ -3063,14 +3074,21 @@ describe('a schedule preview', () => {
                 ...node.querySelectorAll('[data-testid="preview-week-row"]')
               ]
             : []
-        /** How many rows this drew only to take them away again. */
+        const isTab = (node: Node): boolean =>
+          node instanceof window.HTMLElement &&
+          (node.dataset.page != null ||
+            node.querySelector('[data-page]') != null)
+        /**
+         * How many rows this drew only to take them away again. Those of a tab
+         * that goes are not: it stands at its top too as it slides away.
+         */
         const inVain = async (pressed: string): Promise<number> => {
           const before = new Set<Node>(rows())
           const taken = new Set<Node>()
           const take = (records: MutationRecord[]): void => {
             for (const { removedNodes } of records)
               for (const node of removedNodes)
-                for (const row of rowsIn(node))
+                for (const row of isTab(node) ? [] : rowsIn(node))
                   if (!before.has(row)) taken.add(row)
           }
           const watch = new window.MutationObserver(take)
@@ -3090,6 +3108,7 @@ describe('a schedule preview', () => {
           expect(above(), pressed).deep.equals(stood)
         }
         expect(await inVain('Games')).equals(0)
+        expect(scrolled).lessThan(200)
         expect(above()).deep.equals([])
       })
 

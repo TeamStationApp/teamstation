@@ -803,9 +803,10 @@ const PreviewCalendar = memo(function PreviewCalendar({
   const { height } = useWindowDimensions()
   const block = useRef<React.ComponentRef<typeof View>>(null)
   const place = useBlockPlace(page, block)
+  const [turned] = useState(() => turning.current)
   const [brief] = useState<Brief | undefined>(() => {
     if (Platform.OS === 'web') return undefined
-    if (turning.current) return 'top'
+    if (turned) return 'top'
     return before.current == null ? undefined : 'sight'
   })
   const [drawn] = useState(
@@ -819,7 +820,7 @@ const PreviewCalendar = memo(function PreviewCalendar({
         },
         brief,
         // A page turned to has a place of its own, and starts with its rows.
-        turning.current ? undefined : before.current
+        turned ? undefined : before.current
       )
   )
   drawn.show(weeks, height)
@@ -828,14 +829,17 @@ const PreviewCalendar = memo(function PreviewCalendar({
     drawn.tell()
   }, [drawn, weeks, height])
   // Before it is painted: a page scrolled down shows other rows than the first.
+  // One just turned to still stands where the last tab was scrolled, until the
+  // screen around this one has put it at its top (`usePinnedHead`).
   useLayoutEffect(() => {
-    drawn.refresh()
+    if (!turned) drawn.refresh()
     return place.watch(drawn.scrolled)
-  }, [drawn, place])
+  }, [turned, drawn, place])
   useEffect(() => {
+    if (turned) drawn.refresh()
     turning.current = false
     before.current = drawn
-  }, [turning, before, drawn])
+  }, [turned, turning, before, drawn])
   const moves = usePageMoves()
   const [due] = useState(() => Date.now() + PAGE_MS)
   useEffect(() => {
