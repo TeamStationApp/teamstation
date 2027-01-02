@@ -318,6 +318,9 @@ export default offlineSpec({
           online = offlineLineLit(await phone.png())
           if (online >= 0.3) await pauseMs(1000)
         }
+        // Before the recording: one that begins with the line proves nothing,
+        // and would be the harness's fault.
+        expect(online, 'the line is gone online first').lessThan(0.3)
         await untilQuiet(ctx, since)
         const ball = await phone.waitFor(
           /^Ball$/,
@@ -353,7 +356,6 @@ export default offlineSpec({
           'offline-line-stalled',
           {
             readBack: async () => {
-              expect(online, 'the line is gone online first').lessThan(0.3)
               for (const { holds, what } of limitChecks(verdict))
                 expect(holds, what).equals(true)
               expect(line, "the lit band is scoring's own line").not.equals(
