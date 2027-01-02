@@ -18,6 +18,12 @@ import { onAndroid } from '../../test/androidFrames'
 import { copyOf } from '../../test/fadingCopy'
 import { propsAbove, propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import { steadily } from '../../test/steadyClock'
 import { Reveal, type RevealProps } from '../components/Reveal'
 import { SceneShownProvider } from '../components/sceneShown'
@@ -664,6 +670,11 @@ describe('the Season screen', () => {
       await press('Copy divisions from a previous season')
       await press(from)
     }
+    await withSecureSource(refusingSource, async () => {
+      await copy('Fall 2026')
+    })
+    expect(text()).includes(NO_SECURE_SOURCE_MESSAGE)
+    expect(f.calls.filter(call => call[0] === 'copy')).deep.equals([])
     await copy('Fall 2026')
     expect(text()).includes('The season is busy')
     // Chosen again after a failure, the same copy sends the same key, so one
@@ -686,7 +697,7 @@ describe('the Season screen', () => {
       'szn_fall'
     ])
     const fall = keys[0][1] as string
-    expect(fall).match(/^copy-.{8,}/)
+    expect(fall).match(uuidAfter('copy-'))
     expect(keys.slice(1, 4).map(([, key]) => key === fall)).deep.equals([
       true,
       false,
