@@ -576,6 +576,25 @@ function divisionsView({
   }))
 }
 
+/**
+ * A row as it was read, for the answer to a write. Checking games brings the
+ * divisions and fields of the snapshot in hand up to date
+ * (`currentHoldings`), which the stored one, and so its view, never is.
+ */
+export function asRead(row: PreviewRow): PreviewRow {
+  const snap = snapshotOf(row)
+  const { divisions, fields } = snap.engine
+  const input: Snapshot = {
+    ...snap,
+    engine: {
+      ...snap.engine,
+      divisions: divisions.map(division => ({ ...division })),
+      fields: fields.map(field => ({ ...field }))
+    }
+  }
+  return { ...row, input }
+}
+
 /** Whether a build made practices, for one of its divisions at least. */
 export function buildsPractices(snap: Snapshot): boolean {
   return snap.divisions.some(division => division.practices === true)
@@ -1628,6 +1647,10 @@ export async function editPreview(
 ): Promise<SchedulePreview> {
   return await atomic(db, async trx => {
     const row = await previewFor(trx, actor, previewId, { forUpdate: true })
+    // The answer is made from it: a row's practices can be megabytes, and it
+    // is held until the write ends.
+    const read = asRead(row)
+    let editsNow = editsOf(row)
     const snap = snapshotOf(row)
     const leagueIds = runLeagueIds(snap, row.league_id)
     const options = optionsOf(row)
@@ -1730,18 +1753,17 @@ export async function editPreview(
               snap,
               stored
             )
+      editsNow = {
+        option: body.option,
+        rejectedGameKeys: [...rejected].filter(key =>
+          option.games.some(game => game.key === key)
+        ),
+        addedGames: added,
+        ...(displaced.length > 0 && { displacedPracticeKeys: displaced })
+      }
       await trx
         .updateTable('schedule_previews')
-        .set({
-          edits: JSON.stringify({
-            option: body.option,
-            rejectedGameKeys: [...rejected].filter(key =>
-              option.games.some(game => game.key === key)
-            ),
-            addedGames: added,
-            ...(displaced.length > 0 && { displacedPracticeKeys: displaced })
-          })
-        })
+        .set({ edits: JSON.stringify(editsNow) })
         .where('id', '=', row.id)
         .execute()
     } else {
@@ -1788,23 +1810,16 @@ export async function editPreview(
           before.option === publishedOption
             ? before
             : { option: publishedOption, rejectedGameKeys: [], addedGames: [] }
+        editsNow = { ...edits, addedGames: [...edits.addedGames, ...games] }
         await trx
           .updateTable('schedule_previews')
-          .set({
-            edits: JSON.stringify({
-              ...edits,
-              addedGames: [...edits.addedGames, ...games]
-            })
-          })
+          .set({ edits: JSON.stringify(editsNow) })
           .where('id', '=', row.id)
           .execute()
       }
     }
-    const updated = await trx
-      .selectFrom('schedule_previews')
-      .select(PREVIEW_COLUMNS)
-      .where('id', '=', row.id)
-      .executeTakeFirstOrThrow()
-    return await previewView(trx, updated, clock, { practices: false })
+    return await previewView(trx, { ...read, edits: editsNow }, clock, {
+      practices: false
+    })
   })
 }

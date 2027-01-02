@@ -6739,8 +6739,8 @@
   "src/server/autoScheduler/previews.ts:315",
   "src/server/autoScheduler/previews.ts:321",
   "src/server/autoScheduler/previews.ts:330",
-  "src/server/autoScheduler/previews.ts:875",
-  "src/server/autoScheduler/previews.ts:920",
+  "src/server/autoScheduler/previews.ts:894",
+  "src/server/autoScheduler/previews.ts:939",
   "src/server/autoScheduler/publish.integration.test.ts:3185",
   "src/server/autoScheduler/publish.integration.test.ts:3186",
   "src/server/autoScheduler/publish.integration.test.ts:3191",
@@ -6842,10 +6842,10 @@
   "e2e/tests/app-shell/settings/state-motion.e2e.ts:890",
   "e2e/tests/app-shell/settings/state-motion.e2e.ts:915",
   "src/server/autoScheduler/schedulePractices.integration.test.ts:213",
-  "src/server/autoScheduler/schedulePractices.integration.test.ts:2031",
-  "src/server/autoScheduler/schedulePractices.integration.test.ts:2110",
-  "src/server/autoScheduler/schedulePractices.integration.test.ts:2151",
-  "src/server/autoScheduler/schedulePractices.integration.test.ts:2190",
+  "src/server/autoScheduler/schedulePractices.integration.test.ts:2078",
+  "src/server/autoScheduler/schedulePractices.integration.test.ts:2157",
+  "src/server/autoScheduler/schedulePractices.integration.test.ts:2198",
+  "src/server/autoScheduler/schedulePractices.integration.test.ts:2237",
   "src/server/autoScheduler/schedulePractices.unit.test.ts:223",
-  "src/server/autoScheduler/schedulePractices.unit.test.ts:1372"
+  "src/server/autoScheduler/schedulePractices.unit.test.ts:1389"
 ]
