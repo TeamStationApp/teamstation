@@ -318,10 +318,9 @@ describe('preparing practices with a schedule', () => {
       practices: true
     })
     // Of every division, also of the one it makes no practices for.
-    expect(replaceable.mock.calls[0].arguments[1]).deep.equals([
-      'majors',
-      'minors',
-      'tee'
+    expect(replaceable.mock.calls[0].arguments.slice(1, 3)).deep.equals([
+      ['lea_west'],
+      ['majors', 'minors', 'tee']
     ])
     expect(read.mock.calls[0].arguments[1]).deep.include({
       kinds,
@@ -403,8 +402,9 @@ describe('preparing practices with a schedule', () => {
       details: { existingGames: 0, existingPractices: 2 }
     })
     // Every division's, whichever kind it is now set up for.
-    for (const { arguments: asked } of [read.mock.calls[0], old.mock.calls[0]])
-      expect(asked[1]).deep.equals(['majors', 'minors', 'tee'])
+    const every = ['majors', 'minors', 'tee']
+    expect(read.mock.calls[0].arguments[1]).deep.equals(every)
+    expect(old.mock.calls[0].arguments[2]).deep.equals(every)
     ahead.push({ status: 'scheduled', start_at: new Date('2027-04-01') })
     await assert.rejects(prepare(ask), {
       message: 'These divisions already have upcoming games and practices',
@@ -1425,16 +1425,24 @@ describe('the practice inputs of a run', () => {
       },
       async db => {
         expect(
-          await calendars.schedulerPractices(db, [], clock.now())
+          await calendars.schedulerPractices(db, ['lea_west'], [], clock.now())
         ).deep.equals([])
         expect(
-          await calendars.schedulerPractices(db, ['majors'], clock.now())
+          await calendars.schedulerPractices(
+            db,
+            ['lea_west'],
+            ['majors'],
+            clock.now()
+          )
         ).deep.equals(['tev_one'])
       }
     )
     expect(statements).length(1)
     expect(statements[0].parameters).deep.equals([
       'majors',
+      // Of the league's own teams and its divisions', as for the games.
+      'lea_west',
+      'lea_west',
       clock.now(),
       'practice',
       'scheduled'

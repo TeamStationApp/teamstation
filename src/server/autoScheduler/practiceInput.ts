@@ -69,13 +69,15 @@ export interface PracticeSnapshot {
 }
 
 /**
- * The upcoming practices of these divisions that the Auto-Scheduler made, a
- * practice build's or a schedule's: those a build may replace. One an admin
- * has since edited is still one of them. One that was canceled, turned into
- * another kind of event, or entered by hand is not.
+ * The upcoming practices of these leagues' teams in these divisions that the
+ * Auto-Scheduler made, a practice build's or a schedule's: those a build may
+ * replace. One an admin has since edited is still one of them. One that was
+ * canceled, turned into another kind of event, or entered by hand is not, nor
+ * is one of a team these leagues have no authority over.
  */
 export async function schedulerPractices(
   db: Db,
+  leagueIds: readonly string[],
   divisionIds: readonly string[],
   now: Date
 ): Promise<string[]> {
@@ -83,7 +85,7 @@ export async function schedulerPractices(
   const rows = await db
     .selectFrom('team_events')
     .select('id')
-    .where(replaceable(divisionIds, now))
+    .where(replaceable(leagueIds, divisionIds, now))
     .orderBy('id')
     .execute()
   return rows.map(row => row.id)
@@ -98,10 +100,11 @@ export type RemovedPractice = Pick<
 /**
  * Those of these practices that a build may still replace, held as they are
  * until the write that takes them off. One that has started since the build,
- * was canceled or left these divisions is not among them.
+ * was canceled, or left these divisions or leagues is not among them.
  */
 export async function lockReplaceable(
   db: Db,
+  leagueIds: readonly string[],
   divisionIds: readonly string[],
   ids: readonly string[],
   now: Date
@@ -111,18 +114,47 @@ export async function lockReplaceable(
     .selectFrom('team_events')
     .select(['id', 'team_id', 'division_id', 'field_id'])
     .where('id', '=', anyOf(ids))
-    .where(replaceable(divisionIds, now))
+    .where(replaceable(leagueIds, divisionIds, now))
     .orderBy('id')
     .forNoKeyUpdate()
     .execute()
 }
 
-/** Whether an event is a coming practice of these divisions a scheduler made. */
+/**
+ * Whether an event is a coming practice of these divisions a scheduler made,
+ * of a team these leagues have authority over: their own and their divisions',
+ * by the rule for the games a build replaces (`leagueTeamIds`). Another
+ * league's team may play in a division while its practices are not theirs to
+ * place: what it has stays.
+ */
 const replaceable =
-  (divisionIds: readonly string[], now: Date) =>
+  (leagueIds: readonly string[], divisionIds: readonly string[], now: Date) =>
   (eb: ExpressionBuilder<Database, 'team_events'>): Expression<SqlBool> =>
     eb.and([
       eb('division_id', 'in', divisionIds),
+      eb.or([
+        eb(
+          'team_id',
+          'in',
+          eb
+            .selectFrom('teams')
+            .select('teams.id')
+            .where('teams.league_id', 'in', leagueIds)
+        ),
+        eb(
+          'team_id',
+          'in',
+          eb
+            .selectFrom('division_team_parents')
+            .innerJoin(
+              'divisions',
+              'divisions.id',
+              'division_team_parents.division_id'
+            )
+            .select('division_team_parents.team_id')
+            .where('divisions.league_id', 'in', leagueIds)
+        )
+      ]),
       eb('start_at', '>', now),
       eb('event_type', '=', 'practice'),
       eb('status', '=', 'scheduled'),

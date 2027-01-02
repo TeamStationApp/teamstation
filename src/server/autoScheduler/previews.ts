@@ -891,7 +891,12 @@ export async function preparePreview(
     const practicesAhead =
       kinds == null || existing === 'workAround'
         ? []
-        : await schedulerPractices(trx, [...kinds.keys()], now)
+        : await schedulerPractices(
+            trx,
+            run?.leagues.map(league => league.leagueId) ?? [leagueId],
+            [...kinds.keys()],
+            now
+          )
     if (existing == null) {
       const ahead = (await runGames(trx, divisionIds)).filter(game =>
         upcoming(game, now)
