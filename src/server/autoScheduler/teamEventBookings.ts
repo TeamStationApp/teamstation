@@ -20,6 +20,21 @@ export interface RunRole {
   run?: ReadonlySet<string>
 }
 
+/**
+ * The leagues whose own bookings hold a run's fields hard: all of them, in a
+ * run of several asked for with practices, whether or not a division has any
+ * (`Snapshot.practices`). The build, its edits and its publication all read it
+ * here.
+ */
+export function runHolds(
+  leagueIds: readonly string[],
+  withPractices: boolean
+): Pick<RunRole, 'run'> {
+  return withPractices && leagueIds.length > 1
+    ? { run: new Set(leagueIds) }
+    : {}
+}
+
 const HOLDS = ['none', 'soft', 'hard'] as const
 
 /**
