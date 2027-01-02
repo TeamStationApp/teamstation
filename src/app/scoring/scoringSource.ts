@@ -28,6 +28,10 @@ import {
 } from '../../common/scoring/gameRules'
 import { gameRosterEntries } from '../../common/scoring/rosterAvailability'
 import {
+  sameScoringMutation,
+  type ScoringMutation
+} from '../../common/scoring/scoringMutation'
+import {
   type EventStore,
   sameAction,
   samePlayAction,
@@ -418,6 +422,13 @@ export interface GameReads {
   server: () => Promise<StoredGame>
 }
 
+/** The server's game a save was scored on, as the save names it. */
+export interface ScoredOn {
+  mutation: ScoringMutation
+  /** The digest of its lineups. */
+  lineups?: string
+}
+
 /** How many actions of the game's log its plays hold. */
 function actionsIn(stored: StoredGame): number {
   return [...stored.plays, stored.currentPlay].reduce<number>((count, play) => {
@@ -432,7 +443,11 @@ function actionsIn(stored: StoredGame): number {
  * the whole session log a build kept beside a save it queued, is played on
  * the server's plays: what is sent in place of that save, whose plays an
  * older build folded and may name at other indexes. The server's log has to
- * be where `log` began, action for action; only what follows is played.
+ * be where `log` began, action for action; only what follows is played. One
+ * that goes on past there is cut back to it, as the scorer's Undo did, only
+ * where the server's game is still the one the log's saves were scored on
+ * (`scoredOn`), and through a lineup change only where its lineups are too:
+ * another scorer's is saved under the same identity.
  * It folds with `rules` when given (the rules a game locked, which refused
  * the save), else the phone's copy of the game's, else Baseball, and the
  * change carries the rules it folded with, but none when neither gave any.
@@ -446,7 +461,8 @@ export async function rebuildGameEvents(
   gameId: string,
   log: SessionLog,
   reads: GameReads,
-  rules?: GameRulesForGame
+  rules?: GameRulesForGame,
+  scoredOn?: ScoredOn
 ): Promise<SaveChange | null> {
   const actions: ScoringAction[] = []
   for (const raw of log.actions) {
@@ -513,12 +529,27 @@ export async function rebuildGameEvents(
   // that was refused is the log's own, though the server's read of it names
   // its players and the log does not.
   const same = rules == null ? sameAction : samePlayAction
-  if (
-    actions.length < base.length ||
-    base.some((action, i) => !same(action, actions[i]))
+  let shared = 0
+  while (
+    shared < base.length &&
+    shared < actions.length &&
+    same(base[shared], actions[shared])
   )
-    return null
-  for (let i = base.length; i < actions.length; i++) {
+    shared++
+  if (shared < base.length) {
+    if (
+      scoredOn == null ||
+      !sameScoringMutation(scoredOn.mutation, served.scoringMutation) ||
+      ((scoredOn.lineups == null ||
+        scoredOn.lineups !== served.lineupsDigest) &&
+        base.slice(shared).some(action => action.type === 'lineup')) ||
+      server.sync(base.slice(0, shared)).length > 0
+    )
+      return null
+    at = undefined
+    playAt(log.times[shared])
+  }
+  for (let i = shared; i < actions.length; i++) {
     const time = log.times[i]
     playAt(time)
     const applied = server.apply(

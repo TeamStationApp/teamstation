@@ -28,7 +28,8 @@ import {
 import {
   defaultsOf,
   olderSaveFoldsAlike,
-  rebuildGameEvents
+  rebuildGameEvents,
+  type ScoredOn
 } from '../scoring/scoringSource'
 import { matchupLines, matchupTitle } from '../screens/format'
 import { deleteDocumentCaches } from './cache'
@@ -495,7 +496,8 @@ export class CachingClient extends TeamStationClient {
         log,
         signal,
         rules?: GameRulesForGame,
-        homeTeamId?: string
+        homeTeamId?: string,
+        scoredOn?: ScoredOn
       ) => {
         const kept = async <T>(
           path: string,
@@ -537,7 +539,8 @@ export class CachingClient extends TeamStationClient {
                 signal == null ? {} : { signal }
               )
           },
-          rules
+          rules,
+          scoredOn
         )
       },
       olderSave: async (gameId, foldVersion, signal) => {

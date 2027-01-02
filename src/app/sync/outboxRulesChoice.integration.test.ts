@@ -56,12 +56,21 @@ interface Phone {
   held: boolean
   /** Reads go through, and writes wait. */
   writesHeld?: boolean
+  /** Runs before each request goes, with the body it carries. */
+  sending?: (method: string, path: string, body: unknown) => Promise<void>
+  /** The phone's file, once it is open. */
+  file?: ReturnType<typeof nodeSqliteExecutor>
 }
 
 function phoneOn(f: GroupFixture, dir: string, held = false): Phone {
   const fetchThrough = (async (url: string, init: RequestInit) => {
     if (phone.held || (phone.writesHeld === true && init.method !== 'GET'))
       throw new TypeError('Load failed')
+    await phone.sending?.(
+      String(init.method),
+      url.replace(`${f.h.origin}/api/v1`, '').split('?')[0],
+      init.body == null ? null : JSON.parse(init.body as string)
+    )
     const response = await fetch(url, init)
     if (init.method !== 'GET')
       phone.writes.push({
@@ -78,18 +87,18 @@ function phoneOn(f: GroupFixture, dir: string, held = false): Phone {
     baseUrl: `${f.h.origin}/api/v1`,
     token: f.h.tokens.get(101),
     fetch: fetchThrough,
-    openCache: async (userId, apiBaseUrl) =>
-      await openCacheStore(
-        nodeSqliteExecutor(
-          join(
-            dir,
-            cacheFileName(
-              userId,
-              new URL(apiBaseUrl, 'https://app.example.test').href
-            )
+    openCache: async (userId, apiBaseUrl) => {
+      phone.file = nodeSqliteExecutor(
+        join(
+          dir,
+          cacheFileName(
+            userId,
+            new URL(apiBaseUrl, 'https://app.example.test').href
           )
         )
-      ),
+      )
+      return await openCacheStore(phone.file)
+    },
     outbox: { setTimer: () => 0, clearTimer: () => undefined }
   })
   const kept = new Map<string, string>()
@@ -648,6 +657,202 @@ describe('the answer at game start against the server', function () {
     read.close()
     for (const { client } of [ours, theirs, reader])
       await client.sessionRefused()
+  })
+
+  describe('a pitch scored around a rebuild of a phone’s waiting saves', () => {
+    /** What a save leaves out, as the build that queued it did. */
+    type LeftOut = 'nothing' | 'rules' | 'identity'
+
+    /** The waiting saves of plays, or the last alone, without `left`. */
+    const leaveOut = (phone: Phone, left: LeftOut, lastOnly = false): void => {
+      if (left === 'nothing') return
+      const { db } = phone.file!
+      const saves = db
+        .prepare(
+          "SELECT id, body FROM outbox WHERE path LIKE '%/events' ORDER BY seq"
+        )
+        .all() as Array<{ id: string; body: string }>
+      for (const { id, body } of lastOnly ? saves.slice(-1) : saves) {
+        const kept = JSON.parse(body) as Record<string, unknown>
+        delete kept.rules
+        if (left === 'identity') {
+          delete kept.scoringBase
+          delete kept.scoringMutation
+          delete kept.scoringHistory
+        }
+        db.prepare('UPDATE outbox SET body = ? WHERE id = ?').run(
+          JSON.stringify(kept),
+          id
+        )
+      }
+    }
+    /** The phone's copy of the plays as such a build wrote it. */
+    const copyWithoutIdentity = (phone: Phone): void => {
+      const { db } = phone.file!
+      const copies = db
+        .prepare("SELECT key, body FROM documents WHERE key LIKE '%events%'")
+        .all() as Array<{ key: string; body: string }>
+      for (const { key, body } of copies) {
+        const { scoringMutation: _identity, ...kept } = JSON.parse(
+          body
+        ) as Record<string, unknown>
+        db.prepare('UPDATE documents SET body = ? WHERE key = ?').run(
+          JSON.stringify(kept),
+          key
+        )
+      }
+    }
+    const callsOf = (session: ScoringSession): string =>
+      session.actions
+        .flatMap(action => (action.type === 'pitch' ? [action.call] : []))
+        .join('')
+    const homeOrder = (session: ScoringSession): number[] =>
+      setupOf(session.state).sides.home.battingOrder
+
+    interface Case {
+      /** What rebuilds them: other rules locked first, or this build. */
+      by: 'an answer that came first' | 'an update of the app'
+      moment: 'during the rebuild' | 'as the rebuilt save is sent' | 'landed'
+      /** What the waiting saves left out, and the third pitch's. */
+      waiting?: LeftOut
+      third?: LeftOut
+      lineup?: boolean
+      /** Undoes the second pitch first, and scores a foul. */
+      undo?: boolean
+    }
+    const ANSWER = 'an answer that came first'
+    const UPDATE = 'an update of the app'
+    const DURING = 'during the rebuild'
+    const SENT = 'as the rebuilt save is sent'
+    const older = { by: UPDATE, waiting: 'rules' } as const
+    const bare = { by: UPDATE, waiting: 'identity' } as const
+    const cases: Case[] = [
+      { by: ANSWER, moment: DURING },
+      { by: ANSWER, moment: SENT },
+      { ...older, moment: DURING },
+      { ...older, moment: DURING, third: 'rules' },
+      { ...older, moment: SENT },
+      { ...older, moment: SENT, third: 'rules' },
+      { by: ANSWER, moment: SENT, lineup: true },
+      { ...older, moment: DURING, lineup: true },
+      { ...older, moment: SENT, lineup: true },
+      { ...bare, moment: DURING },
+      { ...bare, moment: SENT },
+      { ...bare, moment: DURING, lineup: true },
+      { ...bare, moment: SENT, lineup: true },
+      { by: ANSWER, moment: 'landed' },
+      { ...older, moment: 'landed' },
+      { ...bare, moment: 'landed' },
+      { by: ANSWER, moment: DURING, undo: true },
+      { by: ANSWER, moment: SENT, undo: true },
+      { by: ANSWER, moment: 'landed', undo: true },
+      { by: ANSWER, moment: SENT, lineup: true, undo: true },
+      { ...older, moment: SENT, undo: true },
+      { ...bare, moment: 'landed', undo: true }
+    ]
+    for (const {
+      by,
+      moment,
+      waiting = 'nothing',
+      third,
+      lineup,
+      undo
+    } of cases) {
+      const name = [
+        `is stored once, rebuilt for ${by}`,
+        moment === 'landed' ? 'after the rebuilt save landed' : moment,
+        ...(waiting === 'identity' ? ['saves with no scoring identity'] : []),
+        ...(third === 'rules' ? ['its own save naming no rules'] : []),
+        ...(lineup === true ? ['a lineup change the last of them'] : []),
+        ...(undo === true ? ['after an Undo'] : [])
+      ].join(', ')
+      const kept = undo === true ? 'BF' : 'BCB'
+      it(`${name}, and both scorers end with the same game`, async () => {
+        const answered = by === ANSWER
+        const gameId = await makeGame(answered ? teams.away : teams.mate)
+        const ours = phoneOn(f, newDir())
+        const theirs = phoneOn(f, newDir())
+        ;(await opened(ours, gameId)).close()
+        ours.held = true
+        if (answered) await ours.client.answerHomeRunRule(gameId, 'higher')
+        let session = await opened(ours, gameId)
+        await score(session, ['B', 'C'])
+        const before = homeOrder(session)
+        if (lineup === true) await reorder(session, 'home')
+        leaveOut(ours, waiting)
+        if (waiting === 'identity') {
+          copyWithoutIdentity(ours)
+          session.close()
+          session = await opened(ours, gameId)
+        }
+        if (answered) await theirs.client.answerHomeRunRule(gameId, 'lower')
+
+        const act = async (): Promise<void> => {
+          if (undo === true) {
+            expect(session.undo().problems).deep.equals([])
+            await session.flush()
+          }
+          await score(session, [undo === true ? 'F' : 'B'])
+        }
+        let scored = false
+        let posts = 0
+        const rebuilt = (body: unknown): boolean =>
+          !answered ||
+          asGameRulesForGame((body as { rules?: unknown }).rules)?.answer ===
+            'lower'
+        ours.sending = async (method, path, body) => {
+          if (!path.endsWith('/events')) return
+          if (method === 'POST') posts++
+          const now =
+            moment === DURING
+              ? method === 'GET' && (!answered || posts > 0)
+              : moment === SENT && method === 'POST' && rebuilt(body)
+          if (!now || scored) return
+          scored = true
+          await act()
+          leaveOut(ours, third ?? 'nothing', true)
+        }
+        await reconnect(ours)
+        await reconnect(ours)
+        if (moment === 'landed') {
+          expect((await ours.client.outboxSummary()).count).equals(0)
+          // With no signal an Undo waits, to be refused for its rules.
+          ours.held = undo === true
+          await act()
+          scored = true
+          await reconnect(ours)
+        }
+        expect(scored).equals(true)
+        expect(await ours.client.outboxSummary()).deep.include({
+          count: 0,
+          games: {}
+        })
+
+        const order = homeOrder(session)
+        const other = await opened(theirs, gameId)
+        expect(callsOf(other)).equals(kept)
+        await score(other, ['F'])
+        await reconnect(theirs)
+        // The phone keeps what it read before until it reads the game again.
+        await ours.client.gameEvents(gameId)
+        const again = await opened(ours, gameId)
+        expect(callsOf(again)).equals(kept + 'F')
+        expect(callsOf(other)).equals(kept + 'F')
+        expect(await ours.client.gameEvents(gameId)).deep.equals(
+          await theirs.client.gameEvents(gameId)
+        )
+        for (const each of [again, other])
+          expect(homeOrder(each)).deep.equals(
+            undo === true
+              ? order
+              : lineup === true
+                ? before.toReversed()
+                : before
+          )
+        for (const each of [session, other, again]) each.close()
+        for (const { client } of [ours, theirs]) await client.sessionRefused()
+      })
+    }
   })
 
   describe('home and away swapped with no connection', function () {

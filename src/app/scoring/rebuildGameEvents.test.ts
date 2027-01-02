@@ -312,6 +312,99 @@ describe('rebuilding a save a build queued from the log it kept', function () {
     ).equals(null)
   })
 
+  describe('from the log of a scorer who undid what the server has', function () {
+    const identity = { at: 5, id: 'landed', revision: 0, frontier: 7 }
+    /** The server's game, and a phone's log with its last pitches undone. */
+    const undone = async (
+      last: ScoringAction[],
+      undos: number
+    ): Promise<{ served: StoredGame; log: SessionLog; phone: SaveChange }> => {
+      const server = await servedGame()
+      const scorer = await ScoringSession.open(server, game.id, context)
+      applied(scorer, last)
+      await scorer.flush()
+      const served: StoredGame = {
+        ...copied(server.games.get(game.id)!),
+        scoringMutation: identity,
+        lineupsDigest: 'D1'
+      }
+      let queued: SaveChange | undefined
+      const phone = await ScoringSession.open(
+        {
+          load: async () => copied(served),
+          save: async (_id, change) => {
+            queued = change
+            return {}
+          }
+        },
+        game.id,
+        context
+      )
+      for (let i = 0; i < undos; i++)
+        expect(phone.undo().problems).deep.equals([])
+      applied(phone, [strike, strike])
+      await phone.flush()
+      return { served, log: queued!.log!, phone: copied(phone.wholeChange()) }
+    }
+    const setup = copied(context.setup)
+    setup.sides.home.battingOrder.reverse()
+    const lineup: ScoringAction = { type: 'lineup', kind: 'roster', setup }
+
+    for (const rules of [undefined, BASEBALL_GAME_RULES])
+      it(`takes it off while the server’s game is the one the saves were scored on, under rules ${rules == null ? 'of the game' : 'it is given'}`, async function () {
+        const { served, log, phone } = await undone([ball, ball], 2)
+        const rebuilt = await rebuildGameEvents(
+          game.id,
+          log,
+          reads(served),
+          rules,
+          { mutation: { ...identity, frontier: 0 }, lineups: 'D1' }
+        )
+        expect(rebuilt).not.equals(null)
+        expect(results(rebuilt!.plays)).deep.equals(results(phone.plays))
+        expect(rebuilt!.remove).deep.equals(phone.remove)
+        expect(
+          (rebuilt!.currentPlay as unknown as GumboPlay).count
+        ).deep.equals((phone.currentPlay as unknown as GumboPlay).count)
+        expect(rebuilt!.scoringBase).deep.equals(identity)
+      })
+
+    it('rebuilds nothing where that is another game, or not said', async function () {
+      const { served, log } = await undone([ball, ball], 1)
+      for (const scoredOn of [
+        undefined,
+        { mutation: { ...identity, id: 'another' }, lineups: 'D1' }
+      ])
+        expect(
+          await rebuildGameEvents(
+            game.id,
+            log,
+            reads(served),
+            BASEBALL_GAME_RULES,
+            scoredOn
+          )
+        ).equals(null)
+    })
+
+    it('takes a lineup change off only while the lineups are the ones the scorer had', async function () {
+      const { served, log } = await undone([ball, lineup], 1)
+      const [same, ...moved] = await Promise.all(
+        ['D1', 'D0', undefined].map(
+          async lineups =>
+            await rebuildGameEvents(
+              game.id,
+              log,
+              reads(served),
+              BASEBALL_GAME_RULES,
+              { mutation: identity, lineups }
+            )
+        )
+      )
+      expect(same).not.equals(null)
+      expect(moved).deep.equals([null, null])
+    })
+  })
+
   it('rebuilds nothing from a log with an action it cannot read, or that the game refuses', async function () {
     const server = await servedGame()
     const served = copied(server.games.get(game.id)!)
