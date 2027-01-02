@@ -4,7 +4,7 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
 
-import { layOutAll, pass } from '../../test/easedIn'
+import { layOutAll, pass, untilGone } from '../../test/easedIn'
 import { guestCreator } from '../../test/guestPlayers'
 import { preferMotion, restoreMotion } from '../../test/heldSheets'
 import { scoringSession } from '../../test/scoringSession'
@@ -27,7 +27,7 @@ async function click(label: string): Promise<void> {
   await act(async () => {
     node(label).click()
   })
-  // A held sheet closed by this has gone.
+  // What it asks for is drawn. A sheet it closes may still be leaving.
   await pass(20)
 }
 async function mount(child: React.ReactNode): Promise<void> {
@@ -81,13 +81,13 @@ describe('placeholder count sheet and platform adapters', function () {
         .at(-1)!
         .click()
     })
-    await pass(20)
+    await untilGone('Number of placeholder players')
     expect(node('First Name')).not.equals(null)
     await click('Create Placeholder Player')
     await click('Player count 3')
     await click('Create')
-    expect(node('First Name')).equals(null)
-    expect(node('Number of placeholder players')).equals(null)
+    await untilGone('First Name')
+    await untilGone('Number of placeholder players')
     expect(node('Save Rosters')).not.equals(null)
     await click('Create Player')
     expect(document.activeElement).not.equals(node('First Name'))
@@ -164,6 +164,7 @@ describe('placeholder count sheet and platform adapters', function () {
       'B',
       'C'
     ])
+    await untilGone('Number of placeholder players')
     await click('Save Rosters')
     const savedNames = Object.values(saved!.gameData.players).map(
       player => player.fullName
@@ -221,10 +222,10 @@ describe('placeholder count sheet and platform adapters', function () {
         release()
         await pending
       })
-      await pass(20)
-      expect(node('Number of placeholder players')).equals(null)
+      await untilGone('Number of placeholder players')
       await open()
       await click('Create')
+      await untilGone('Number of placeholder players')
       await click('Save Rosters')
       expect(persisted).deep.equals(['OWLS A', 'OWLS B'])
       const visible = Object.values(saved!.gameData.players).filter(player =>
@@ -287,11 +288,11 @@ describe('placeholder count sheet and platform adapters', function () {
       )
       cancels[cancels.length - 1].click()
     })
-    await pass(20)
-    expect(node('Number of placeholder players')).equals(null)
+    await untilGone('Number of placeholder players')
     await click('Create Player')
     await click('Player count 2')
     await click('Create')
+    await untilGone('Number of placeholder players')
     await click('Save Rosters')
     expect(guests).equals(2)
     expect(rosterRequests).equals(0)
