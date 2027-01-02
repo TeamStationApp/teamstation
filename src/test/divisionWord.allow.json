@@ -6325,7 +6325,7 @@
   "src/common/search/types.test.ts:103",
   "src/server/autoScheduler/devicePreview.unit.test.ts:92",
   "src/server/autoScheduler/devicePreview.unit.test.ts:93",
-  "src/server/autoScheduler/managerPreview.unit.test.ts:628",
+  "src/server/autoScheduler/managerPreview.unit.test.ts:627",
   "src/server/autoScheduler/practicePreviewsOpenApi.ts:247",
   "src/server/autoScheduler/practices.ts:41",
   "src/server/autoScheduler/practices.ts:128",
@@ -6847,5 +6847,5 @@
   "src/server/autoScheduler/schedulePractices.integration.test.ts:2198",
   "src/server/autoScheduler/schedulePractices.integration.test.ts:2237",
   "src/server/autoScheduler/schedulePractices.unit.test.ts:223",
-  "src/server/autoScheduler/schedulePractices.unit.test.ts:1389"
+  "src/server/autoScheduler/schedulePractices.unit.test.ts:1390"
 ]
