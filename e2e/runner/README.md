@@ -452,7 +452,8 @@ MASON_BUILD_API_KEY …` without one, before anything is asked. It is
   (`GET /api/v2/runs`, when the key may list runs; for an app named by its
   commit on any branch but `master`, whose runs publish another app, the
   queued ones read before the running ones, so one that starts in between is
-  not missed), else requests one,
+  not missed; of several, a running one, then one on the branch a request
+  would go on first), else requests one,
   `POST /api/v2/runs` with `{ project: 'teamstation', workflow, branch,
 commit, params: { seat: 'production' } }` (the seat a string: a branch other than master
   on `production` builds the develop app against the standing develop

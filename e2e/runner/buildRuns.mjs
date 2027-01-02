@@ -11,7 +11,8 @@
 //              with the workflow's default params, never a variant's
 //              (`GET /api/v2/runs`), when the key may list runs: on any
 //              branch but master for an app named by its commit, on its
-//              branch for one named by that (buildRefs.mjs); else
+//              branch for one named by that (buildRefs.mjs); of several, a
+//              running one, then one on the branch preferred (toFollow); else
 //   2 request  one: `POST /api/v2/runs` with the project, that workflow,
 //              the commit, the branch and the seat `production`, a
 //              string (the TeamStation Masonfile's `seat`: a branch other
@@ -333,6 +334,22 @@ export async function branchFor(base, { branches, runs, ...asked }) {
   return chosen
 }
 
+/**
+ * The run to follow among `runs`, or undefined: a running one before a queued
+ * one, which may wait long behind another of its branch, then the one whose
+ * branch comes first in `branches`, any other's last.
+ */
+function toFollow(runs, branches) {
+  const waits = run => (run.status === 'running' ? 0 : 1)
+  const place = run => {
+    const at = branches.indexOf(run.branch)
+    return at < 0 ? branches.length : at
+  }
+  return [...runs].sort(
+    (a, b) => waits(a) - waits(b) || place(a) - place(b)
+  )[0]
+}
+
 /** Whether a listed run is `workflow`'s default (isOrdinaryRun); false for one listed with no params. */
 function ordinaryListed(run, workflow) {
   try {
@@ -443,11 +460,14 @@ export async function obtainBuild(
             { branch: branches[0], limit: '50' },
             { ...asked, workflow }
           )) ?? [])
-      let run = runs.find(
-        row =>
-          (!anywhere || (row.branch ?? RELEASE_BRANCH) !== RELEASE_BRANCH) &&
-          atCommit(row.commit_sha, commit) &&
-          ordinaryListed(row, workflow)
+      let run = toFollow(
+        runs.filter(
+          row =>
+            (!anywhere || (row.branch ?? RELEASE_BRANCH) !== RELEASE_BRANCH) &&
+            atCommit(row.commit_sha, commit) &&
+            ordinaryListed(row, workflow)
+        ),
+        branches
       )
       // Never a branch-less run: Mason's Masonfile builds master's production app for one.
       if (run == null && branches.length === 0)

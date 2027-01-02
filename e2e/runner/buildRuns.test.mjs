@@ -806,6 +806,47 @@ describe('the build of an app named by its commit', () => {
     )
   })
 
+  it('follows, of several runs at the commit, a running one before a queued one, then the one on the preferred branch', async () => {
+    const at = (id, branch, status) =>
+      runOf(id, branch, { status, commit_sha: AT })
+    for (const [underWay, expected] of [
+      [
+        [
+          at('run-1', 'develop', 'queued'),
+          at('run-2', 'paul/x', 'queued'),
+          at('run-3', 'paul/other', 'running')
+        ],
+        'run-3'
+      ],
+      [
+        [
+          at('run-1', 'paul/other', 'running'),
+          at('run-2', 'develop', 'running'),
+          at('run-3', 'paul/x', 'running')
+        ],
+        'run-3'
+      ],
+      [
+        [
+          at('run-1', 'paul/other', 'queued'),
+          at('run-2', 'develop', 'queued')
+        ],
+        'run-2'
+      ]
+    ]) {
+      const mason = fakeMason([], { runs: { underWay, publishes: PUBLISHED } })
+      const said = []
+      assert.equal((await obtainBuild(named(mason, said), ON)).id, 50)
+      assert.ok(
+        said.some(line =>
+          new RegExp(`^following .*\\(${expected}\\)`).test(line)
+        ),
+        said.join('\n')
+      )
+      assert.deepEqual(posts(mason), [])
+    }
+  })
+
   it('follows a run that starts between the two reads, reading the running ones only once the queued ones are in', async () => {
     // The queued ones are read while it is queued, or just after it left: either way the second read has it.
     for (const inFirst of [true, false]) {
