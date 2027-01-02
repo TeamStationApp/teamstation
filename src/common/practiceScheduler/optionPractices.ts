@@ -123,6 +123,20 @@ const ofLeague = (
   return practices.filter(practice => ids.has(practice.divisionId))
 }
 
+/** Those of a league's practices that still fit beside what is planned. */
+async function fitting(
+  { input }: PreparedPractices,
+  own: readonly PlannedPractice[],
+  planned: Planned,
+  signal?: AbortSignal
+): Promise<PlannedPractice[]> {
+  const around = await inTurns(withPlannedSteps(input, planned), signal)
+  const stale = new Set(
+    await inTurns(practiceConflictSteps(around, own), signal)
+  )
+  return own.filter(practice => !stale.has(practice.key))
+}
+
 /**
  * The practices of a recalculated preview that still stand beside the
  * option's games: league by league, those that meet neither a game nor a
@@ -138,14 +152,9 @@ async function standing(
   for (const league of leagues) {
     const own = ofLeague(league, practices)
     if (own.length === 0) continue
-    const input = await inTurns(
-      withPlannedSteps(league.input, { ...planned, practices: kept }),
-      signal
+    kept.push(
+      ...(await fitting(league, own, { ...planned, practices: kept }, signal))
     )
-    const stale = new Set(
-      await inTurns(practiceConflictSteps(input, own), signal)
-    )
-    kept.push(...own.filter(practice => !stale.has(practice.key)))
   }
   return kept
 }
@@ -154,9 +163,13 @@ async function standing(
  * Places the practices of each option of a build on this device: option by
  * option and league by league, each run around the option's games and what the
  * runs before it placed. A recalculation's kept practices that still stand
- * hold their places in every run. When a run breaks, every option answers that
- * its practices failed, so options never differ by where it broke; with no
- * game in any option there is nothing left to show, and the failure is thrown.
+ * hold their places in every run. An earlier league's run does not know a
+ * later league's coach rule, so before a league's own run its kept practices
+ * are checked again beside what the leagues before it have, as the server
+ * checks them, and those that no longer fit are placed anew. When a run
+ * breaks, every option answers that its practices failed, so options never
+ * differ by where it broke; with no game in any option there is nothing left
+ * to show, and the failure is thrown.
  */
 export async function buildOptionPractices(
   {
@@ -197,8 +210,11 @@ export async function buildOptionPractices(
       named = options.length > 1 ? { option: index + 1 } : {}
       workedMs = 0
       const planned = { games: [...keep.games, ...games], buffers, zones }
-      const placed = await standing(leagues, keep.practices, planned, signal)
+      let placed = await standing(leagues, keep.practices, planned, signal)
       const shortfalls: PracticeShortfall[] = []
+      /** What the leagues built so far have, kept and new. */
+      const before: PlannedPractice[] = []
+      let placedAnew = false
       for (const league of leagues) {
         const about = {
           kind: 'phase-start' as const,
@@ -207,6 +223,14 @@ export async function buildOptionPractices(
           ...(leagues.length > 1 && { league: league.name })
         }
         onProgress?.(about)
+        let own = ofLeague(league, placed)
+        if (placedAnew && own.length > 0) {
+          const unfit = new Set(own)
+          const beside = { ...planned, practices: before }
+          own = await fitting(league, own, beside, signal)
+          for (const practice of own) unfit.delete(practice)
+          placed = placed.filter(practice => !unfit.has(practice))
+        }
         const around = await inTurns(
           withPlannedSteps(league.input, { ...planned, practices: placed }),
           signal
@@ -233,6 +257,8 @@ export async function buildOptionPractices(
         workedMs += limit.stop()
         if (signal?.aborted === true) throw canceled()
         placed.push(...result.practices)
+        before.push(...own, ...result.practices)
+        placedAnew ||= result.practices.length > 0
         shortfalls.push(...result.shortfalls)
       }
       built.push({ practices: placed, shortfalls })

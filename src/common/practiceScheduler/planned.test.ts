@@ -853,30 +853,34 @@ describe('the practices of a build’s options', () => {
       expect(again[0].startAt.slice(0, 10)).not.equals(monday)
     })
 
-    it('keeps one league’s displaced practice off the field another league’s kept one has', async () => {
-      const hours = [1, 2].map(weekday => ({
+    /** One team that practices once, at 4 PM on one of these days, on a field. */
+    const single = (
+      { input: whole, ...rest }: typeof east,
+      id: string,
+      team: string,
+      fieldId = 'east',
+      weekdays = [1, 2]
+    ): typeof east => {
+      const hours = weekdays.map(weekday => ({
         weekday,
         start: '16:00',
         end: '17:30'
       }))
-      /** One team that practices once, on Monday or Tuesday, on one field. */
-      const league = (
-        { input: whole, ...rest }: typeof east,
-        id: string,
-        team: string
-      ): typeof east => ({
+      return {
         ...rest,
         input: {
           ...whole,
-          fields: whole.fields.slice(0, 1).map(field => ({
-            ...field,
-            availability: { ...field.availability, hours }
-          })),
+          fields: whole.fields
+            .filter(field => field.id === fieldId)
+            .map(field => ({
+              ...field,
+              availability: { ...field.availability, hours }
+            })),
           divisions: [division(id, { teamIds: [team] })].map(item => ({
             ...item,
             settings: {
               ...item.settings,
-              fieldIds: ['east'],
+              fieldIds: [fieldId],
               blocks: item.settings.blocks.map(block => ({
                 ...block,
                 until: '2027-03-07',
@@ -885,15 +889,65 @@ describe('the practices of a build’s options', () => {
             }
           }))
         }
-      })
+      }
+    }
+
+    it('keeps one league’s displaced practice off the field another league’s kept one has', async () => {
       const rays = practice('rays', '16:00', 'east', tuesday, 'summer')
       const { practices, shortfalls } = await recalculated(
-        [league(east, 'spring', 'hawks'), league(west, 'summer', 'rays')],
+        [single(east, 'spring', 'hawks'), single(west, 'summer', 'rays')],
         [game(['hawks', 'mets'], 'east', '16:00', '17:30')],
         [practice('hawks'), rays]
       )
       expect(practices).deep.equals([rays])
       expect(shortfalls.map(({ teamId }) => teamId)).deep.equals(['hawks'])
+    })
+
+    it('places a later league’s kept practice anew, or not at all, where an earlier one without its coach rule has taken its time', async () => {
+      const spring = single(east, 'spring', 'hawks')
+      const summer = (weekdays?: number[]): typeof east => {
+        const league = single(west, 'summer', 'rays', 'west', weekdays)
+        const headCoaches = { hawks: 'coach:1', rays: 'coach:1' }
+        return { ...league, input: { ...league.input, headCoaches } }
+      }
+      const rays = practice('rays', '16:00', 'west', tuesday, 'summer')
+      // The Hawks' practice can only go to Tuesday, when the Rays have theirs.
+      const over = [game(['hawks', 'mets'], 'east', '16:00', '17:30')]
+      const where = ({ practices }: PracticeResult): string[][] =>
+        practices.map(({ teamId, startAt }) => [teamId, startAt])
+
+      const moved = await recalculated([spring, summer()], over, [
+        practice('hawks'),
+        rays
+      ])
+      expect(where(moved)).to.have.deep.members([
+        ['hawks', at(tuesday, '16:00')],
+        ['rays', at(monday, '16:00')]
+      ])
+      expect(moved.shortfalls).deep.equals([])
+
+      const short = await recalculated([spring, summer([2])], over, [
+        practice('hawks'),
+        rays
+      ])
+      expect(where(short)).deep.equals([['hawks', at(tuesday, '16:00')]])
+      expect(short.shortfalls.map(({ teamId }) => teamId)).deep.equals(['rays'])
+
+      // An option whose games leave the Hawks' practice be keeps both.
+      const options = await buildOptionPractices(
+        {
+          input: engine,
+          practices: [spring, summer()],
+          keep: { games: [], practices: [practice('hawks'), rays] }
+        },
+        [{ games: over }, { games: [] }],
+        buildDevicePractices
+      )
+      expect(where(placedOf(options[0]))).to.have.deep.members(where(moved))
+      expect(placedOf(options[1]).practices).deep.equals([
+        practice('hawks'),
+        rays
+      ])
     })
 
     it('drops the later league’s of two kept practices whose teams have come to share a head coach', async () => {
