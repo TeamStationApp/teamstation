@@ -90,7 +90,12 @@ export function usePriorRunnerCorrection(
     )
     if (
       corrected == null ||
-      game.sync(corrected.log, corrected.retainedEvents, true).length > 0
+      game.sync(
+        corrected.log,
+        corrected.retainedEvents,
+        true,
+        game.captureScoringAction()
+      ).length > 0
     )
       return
     dispatch({ type: 'RESET', session: game.state, log: corrected.log })

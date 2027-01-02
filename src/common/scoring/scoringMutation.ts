@@ -78,25 +78,3 @@ export function scoringFingerprintInput(value: unknown): string {
   }
   return JSON.stringify(value) ?? 'null'
 }
-
-let serial = 0
-export function authoredScoringMutation(at: number): ScoringMutation {
-  const bytes = new Uint8Array(16)
-  // Native targets do not include DOM globals and may not provide Web Crypto.
-  const { crypto } = globalThis as {
-    crypto?: { getRandomValues: (bytes: Uint8Array) => Uint8Array }
-  }
-  if (crypto?.getRandomValues != null) crypto.getRandomValues(bytes)
-  else
-    for (let i = 0; i < bytes.length; i++)
-      bytes[i] = Math.floor(Math.random() * 256)
-  return {
-    at,
-    id:
-      String(++serial).padStart(16, '0') +
-      '-' +
-      [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join(''),
-    revision: 0,
-    frontier: 0
-  }
-}

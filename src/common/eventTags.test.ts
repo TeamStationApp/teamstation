@@ -1,10 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { refusingSource, withSecureSource } from '../test/secureSource'
 import {
   completedPlayTag,
   eventSignature,
   historyTargets,
+  newTagTargetId,
   normalizeTag,
   TagIdentityRegistry,
   tagMetadata,
@@ -12,6 +14,7 @@ import {
   withPreviousTagIdentities,
   withTargetTags
 } from './eventTags'
+import { SecureRandomUnavailable } from './secureRandom'
 
 const pitch = (code = 'B', description = 'Ball'): Record<string, unknown> => ({
   type: 'pitch',
@@ -30,6 +33,61 @@ const play = (): {
 })
 
 describe('event tag identity and labels', () => {
+  it('names a new target by a secure UUID, and keeps every one already stored', async () => {
+    const uuid =
+      /^tag_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+    const made = tagMetadata(new TagIdentityRegistry().decorate(play(), true))
+    const ids = [made.play!.id, ...made.events.map(event => event.id)]
+    for (const id of ids) expect(id).matches(uuid)
+    expect(new Set(ids).size).equals(3)
+
+    // One an earlier version stored, scored on and then taken back.
+    const old = {
+      ...play(),
+      tagTargets: {
+        ...made,
+        play: { ...made.play!, id: 'tag_lz1_2_abc' },
+        events: made.events.map((event, at) => ({
+          ...event,
+          id: `tag_lz1_${at + 3}_abc`
+        }))
+      }
+    }
+    const registry = new TagIdentityRegistry()
+    registry.restore(old)
+    const longer = play()
+    longer.playEvents.push(pitch('F', 'Foul'))
+    const scored = tagMetadata(registry.decorate(longer, false)).events
+    expect(scored.slice(0, 2).map(event => event.id)).deep.equals([
+      'tag_lz1_3_abc',
+      'tag_lz1_4_abc'
+    ])
+    expect(scored[2].id).matches(uuid)
+    await withSecureSource(refusingSource, () => {
+      expect(
+        tagMetadata(registry.decorate(play(), false)).events.map(({ id }) => id)
+      ).deep.equals(['tag_lz1_3_abc', 'tag_lz1_4_abc'])
+      expect(() => new TagIdentityRegistry().decorate(play(), true)).throws(
+        SecureRandomUnavailable
+      )
+    })
+  })
+
+  it('takes the longest id a scoring session can give', () => {
+    const longest = `${newTagTargetId()}_${Number.MAX_SAFE_INTEGER}`
+    const document = {
+      ...new TagIdentityRegistry().decorate(
+        { about: { atBatIndex: 0 }, playEvents: [pitch()] },
+        false,
+        () => longest
+      )
+    }
+    expect(tagMetadata(document).events.map(({ id }) => id)).deep.equals([
+      longest
+    ])
+    expect(longest.length).lessThan(80)
+  })
+
   it('shows six logical Undo events without duplicating the terminal strikeout pitch', () => {
     const registry = new TagIdentityRegistry()
     const names: Record<string, string> = {
