@@ -1,6 +1,7 @@
 import { conflict } from './errors'
 import { GAME_POSITIONS } from './gumbo/reference'
 import { eventTypeName } from './gumboEventTypes'
+import { secureUuid } from './secureRandom'
 
 /** Labels have one canonical spelling across assignments and account history. */
 export function normalizeTag(value: unknown): string {
@@ -214,10 +215,9 @@ function identitySlots(
   )
 }
 
-let serial = 0
-/** Opaque identity, not a credential; also works in the native JS runtime. */
+/** Opaque identity of a play or event a tag can go on. */
 export function newTagTargetId(): string {
-  return `tag_${Date.now().toString(36)}_${(++serial).toString(36)}_${Math.random().toString(36).slice(2)}`
+  return `tag_${secureUuid()}`
 }
 
 /** Keeps the identity of surviving events and forgets every removed target. */

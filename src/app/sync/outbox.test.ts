@@ -3631,6 +3631,34 @@ describe('the phone outbox', function () {
       expect(p.rows()).deep.equals([])
     })
 
+    it('holds a save whose plays the phone could not identify for that alone, and sends it on Try Again', async function () {
+      let source = false
+      const p = await queuedByOlderBuild(
+        {
+          rebuildEvents: async () => {
+            if (!source) throw new SecureRandomUnavailable(null)
+            return { plays: [play(0), play(1)], remove: [] }
+          }
+        },
+        true,
+        eventsDoc('g1', 'D0'),
+        kept
+      )
+      expect(sentEvents(p)).length(0)
+      const { games } = await p.client.outboxSummary()
+      expect(games.g1).deep.equals({
+        state: 'dead',
+        message: new SecureRandomUnavailable(null).message,
+        cause: 'noSource'
+      })
+      source = true
+      await p.client.retryGame('g1')
+      p.client.wakeOutbox(true)
+      await p.client.drainOutbox()
+      expect(indexes(sentEvents(p)[0])).deep.equals([0, 1])
+      expect(p.rows()).deep.equals([])
+    })
+
     it('lets the phone judge a save whose log it cannot play again for want of the game: sent where nothing kept an at-bat', async function () {
       const p = await queuedByOlderBuild({}, true, eventsDoc('g1', 'D0'), kept)
       expect(indexes(sentEvents(p)[0])).deep.equals([1])
