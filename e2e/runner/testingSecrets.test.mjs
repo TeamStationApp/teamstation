@@ -65,6 +65,16 @@ describe('the testing secrets a scenario needs', () => {
       }).names,
       ['testingSpace', 'webcam']
     )
+    // The capture card's stream, for a tv-picture role and no other.
+    assert.equal(TESTING_SECRETS.benchTv, 'BENCH_TV_URL')
+    assert.deepEqual(
+      neededSecrets({ roles: [{ needs: ['apple-tv', 'tv-picture'] }] }).names,
+      ['testingSpace', 'benchTv']
+    )
+    assert.deepEqual(
+      neededSecrets({ roles: [{ needs: ['apple-tv'] }] }).names,
+      ['testingSpace']
+    )
     // The feature `webcam` only says the screen is in view: no stream goes with it.
     assert.deepEqual(
       neededSecrets({
@@ -104,8 +114,8 @@ describe('the testing secrets a scenario needs', () => {
     assert.ok(!Object.values(TESTING_SECRETS).includes('STREAMING_SOAK'))
     // The dev Space is Mason's DEV_SPACE: a pool stack's caller asks for it, never a spec's needs.
     assert.equal(TESTING_SECRETS.devSpace, 'DEV_SPACE')
-    // Ten, and the site's two (site.mjs).
-    assert.equal(Object.keys(TESTING_SECRETS).length, 12)
+    // Eleven, and the site's two (site.mjs).
+    assert.equal(Object.keys(TESTING_SECRETS).length, 13)
   })
 
   it("fetches no AI key for a browser row: a Mason mesh browser runs its AI checks on the hub's keys", () => {
@@ -233,6 +243,31 @@ describe('fetching from Mason', () => {
         error.message ===
           "secret apns is not among Mason's teamstation-e2e secrets (APNS)"
     )
+  })
+
+  it("blocks, naming the capture card's stream, when Mason does not hold it", async () => {
+    await assert.rejects(
+      fetchTestingSecrets({
+        target: TARGET,
+        names: ['benchTv'],
+        fetchFn: fakeSecrets([]).fetchFn
+      }),
+      error =>
+        error.name === 'Blocked' &&
+        error.message ===
+          "secret benchTv is not among Mason's teamstation-e2e secrets (BENCH_TV_URL)"
+    )
+    const url = 'rtsp://card.example.test/stream-fetched-3'
+    assert.deepEqual(
+      await fetchTestingSecrets({
+        target: TARGET,
+        names: ['benchTv'],
+        fetchFn: fakeSecrets([{ id: 1, name: 'BENCH_TV_URL', value: url }])
+          .fetchFn
+      }),
+      { benchTv: url }
+    )
+    assert.equal(redact(`card ${url}`), 'card <hidden>')
   })
 
   it('takes an optional name only when Mason has its default, and never blocks on one', async () => {

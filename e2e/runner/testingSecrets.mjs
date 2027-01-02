@@ -21,7 +21,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
-import { BENCH_WEBCAM } from './capabilities.mjs'
+import { BENCH_WEBCAM, TV_PICTURE } from './capabilities.mjs'
 import { spaceClient } from './goldens.mjs'
 import { Blocked, HarnessFault, remember, spaceKeyOf } from './secrets.mjs'
 import { hasSite, setSite, SITE_SECRETS, stackAddressesOf } from './site.mjs'
@@ -50,6 +50,7 @@ export const TESTING_SECRETS = {
   googlePlaces: 'GOOGLE_PLACES',
   testingSpace: 'TESTING_SPACE',
   webcam: 'WEBCAM_URL',
+  benchTv: 'BENCH_TV_URL',
   gogKeyring: 'GOG_KEYRING',
   apns: 'APNS',
   devSpace: 'DEV_SPACE',
@@ -71,7 +72,8 @@ const unique = names => [...new Set(names)]
  * Space's key (goldens), the spec's declared secrets (a fixture secret
  * pulls in the testing Space too), its stack services' (real-dictation:
  * speech and anthropic; google-maps: googleMaps), `webcam` for a
- * bench-webcam role, and `gogKeyring` for the mail fixture. `optional` is
+ * bench-webcam role, `benchTv` (the capture card's stream) for a tv-picture
+ * role, and `gogKeyring` for the mail fixture. `optional` is
  * empty: a browser row's browser is a Mason mesh browser, whose AI checks
  * run on the hub's own keys, so no AI key is fetched for it.
  */
@@ -86,6 +88,8 @@ export function neededSecrets({
     names.push(...SERVICE_SECRETS[service])
   if (roles.some(role => (role.needs ?? []).includes(BENCH_WEBCAM)))
     names.push('webcam')
+  if (roles.some(role => (role.needs ?? []).includes(TV_PICTURE)))
+    names.push('benchTv')
   if (fixtures.includes(MAIL_FIXTURE)) names.push('gogKeyring')
   const required = unique(names)
   return {

@@ -3,6 +3,8 @@ import {
   CLOCK_ORIGIN,
   clockLayout,
   COUNTER_ORIGIN,
+  counterLayout,
+  FPS,
   glyph,
   HEIGHT,
   LABEL_ORIGIN,
@@ -102,27 +104,38 @@ const PATTERNS = new Map(
 /** The clock's characters that are digits: HH:MM:SS.mmm. */
 const DIGIT_AT = [0, 1, 3, 4, 6, 7, 9, 10, 11]
 
-/** Reads the clock and label in `tile` (pixel box in `picture`), or null when the clock is not there. */
-export function readClock(picture: Picture, tile: Box): ClockReading | null {
-  const frame = frameIn(tile)
-  const layout = clockLayout()
-  const digits = DIGIT_AT.map(index => {
-    const box = layout.boxes[index]
+/** The digits a row of seven-segment `boxes` shows, null where one does not read as a digit. */
+function readDigits(
+  picture: Picture,
+  frame: Box,
+  boxes: Box[],
+  stroke: number,
+  ink: (r: number, g: number, b: number) => boolean
+): Array<string | null> {
+  return boxes.map(box => {
     const pattern = 'abcdefg'
       .split('')
       .map(segment =>
-        lit(
-          picture,
-          frame,
-          segmentCentre(box, CLOCK_ORIGIN.stroke, segment),
-          isInk
-        )
+        lit(picture, frame, segmentCentre(box, stroke, segment), ink)
           ? '1'
           : '0'
       )
       .join('')
     return PATTERNS.get(pattern) ?? null
   })
+}
+
+/** Reads the clock and label in `tile` (pixel box in `picture`), or null when the clock is not there. */
+export function readClock(picture: Picture, tile: Box): ClockReading | null {
+  const frame = frameIn(tile)
+  const layout = clockLayout()
+  const digits = readDigits(
+    picture,
+    frame,
+    DIGIT_AT.map(index => layout.boxes[index]),
+    CLOCK_ORIGIN.stroke,
+    isInk
+  )
   const read = digits.filter(digit => digit != null).length
   if (read === 0) return null
   const confidence = read / digits.length
@@ -143,6 +156,79 @@ export function readClock(picture: Picture, tile: Box): ClockReading | null {
     label: readLabel(picture, frame),
     confidence: valid ? confidence : Math.min(confidence, 0.5)
   }
+}
+
+/** The time a fixture burned into a frame: milliseconds since its clock read zero. */
+export interface BurnedTime {
+  ms: number
+  /** What gave it: the clock, or the frame counter under it when something covers the clock. */
+  by: 'clock' | 'counter'
+}
+
+/**
+ * The ink by its colour and not its brightness: tvOS dims the whole HDMI
+ * picture to about 43% while Mason drives the TV.
+ */
+const isDimInk = (r: number, g: number, b: number): boolean =>
+  r - b > 40 && g - b > 25
+
+/**
+ * The time burned into the fixture's frame in `tile` (pixel box in
+ * `picture`), dimmed or not: its clock, or its frame counter when something
+ * covers the clock, such as the banner tvOS floats over an automated app. A
+ * fixture starts both at zero, so one frame gives the same time by either.
+ * Only a whole reading counts; null when neither reads. A tile that does not
+ * read is read once more `insetPx` in from its edges, where a focused tile's
+ * border moves its video.
+ */
+export function readBurnedTime(
+  picture: Picture,
+  tile: Box,
+  insetPx = 0
+): BurnedTime | null {
+  const frame = frameIn(tile)
+  const layout = clockLayout()
+  const clock = readDigits(
+    picture,
+    frame,
+    DIGIT_AT.map(index => layout.boxes[index]),
+    CLOCK_ORIGIN.stroke,
+    isDimInk
+  )
+  if (!clock.includes(null)) {
+    const text = clock.join('')
+    const hours = Number(text.slice(0, 2))
+    const minutes = Number(text.slice(2, 4))
+    const seconds = Number(text.slice(4, 6))
+    if (hours < 24 && minutes < 60 && seconds < 60) {
+      return {
+        ms:
+          ((hours * 60 + minutes) * 60 + seconds) * 1000 +
+          Number(text.slice(6)),
+        by: 'clock'
+      }
+    }
+  }
+  const counter = readDigits(
+    picture,
+    frame,
+    counterLayout().boxes,
+    COUNTER_ORIGIN.stroke,
+    isDimInk
+  )
+  if (!counter.includes(null)) {
+    // Rounded as `frameEpochMs` rounds the clock.
+    const ms = Math.round((Number(counter.join('')) * 1000) / FPS)
+    return { ms, by: 'counter' }
+  }
+  return insetPx > 0
+    ? readBurnedTime(picture, {
+        x: tile.x + insetPx,
+        y: tile.y + insetPx,
+        w: tile.w - 2 * insetPx,
+        h: tile.h - 2 * insetPx
+      })
+    : null
 }
 
 /**

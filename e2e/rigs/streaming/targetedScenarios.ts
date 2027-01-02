@@ -2,6 +2,7 @@ import { type Disabled, issueLabel } from '../../core/spec'
 import { IPAD_TILE_DRIFT } from './knownAppBugs'
 import { tvCodeIn } from './soakSignIn'
 import { TILE_NOTICE } from './surfaces/surface'
+import { TV_PICTURE_GAP } from './surfaces/tv'
 import {
   type Look,
   type LookTile,
@@ -46,12 +47,20 @@ export function moments(tiles: LookTile[]): number[] {
 /** What a look saw, tile by tile, for a step's record. */
 export function describeLook(look: Look): string {
   if (look.tiles == null) return `no tiles (${look.reason ?? 'no answer'})`
-  return look.tiles
+  const tiles = look.tiles
     .map(
       t =>
         `${t.angle}: ${t.advancing === true ? 'moving' : t.advancing === false ? 'still' : '?'}${t.wallMs == null ? '' : ` @${new Date(t.wallMs).toISOString().slice(11, 23)}`}${t.notice == null ? '' : ` "${t.notice}"`}`
     )
     .join('; ')
+  return look.reason == null ? tiles : `${tiles} (${look.reason})`
+}
+
+/** Why the TV's capture card gave a look no picture, or undefined: no other watcher's look carries this. */
+function cardGap(look: Look): string | undefined {
+  return look.reason?.includes(TV_PICTURE_GAP) === true
+    ? look.reason
+    : undefined
 }
 
 /**
@@ -796,7 +805,8 @@ export const tvCameras: TargetedScenario = {
       describeLook(first),
       (first.tiles ?? []).length === 4
     )
-    await tv.surface.cut('SynthD')
+    // Directly below the first tile: the remote reaches no other but that one.
+    await tv.surface.cut('SynthC')
     await tv.surface.skip([10, -10, -10])
     const skipped = await session.look(tv)
     const landed = moments(skipped.tiles ?? [])
@@ -886,36 +896,71 @@ function delayOf(look: Look, angle: string): number | null {
   return shown == null ? null : look.atMs - shown
 }
 
+/** How a watcher came back from a cut, as `backAfter` read it. */
+interface Recovery {
+  /** When the look that showed it back began, or null when none did. */
+  seenAtMs: number | null
+  last: Look | null
+  /**
+   * How far past the return the other angles had got in a look that did not
+   * show this one back: the measure for a grid, read from its own picture,
+   * not from when a slow look happened to land.
+   */
+  missedMs: number | null
+  grid: boolean
+  /** How long past the due moment the whole TV was seen standing still, when that is `missedMs`. */
+  stoodMs: number | null
+  /** The card's cause, when looks without a picture hid whether it came back in time. */
+  blocked?: string
+}
+
 /**
  * Waits for a watcher to show `angle` again after its return at `backMs`:
  * moving, and, where its clock reads, a frame from after the return. Gives
- * when that look began, or null when it never did within `giveUpMs`.
+ * when that look began, or null when it never did within `GIVE_UP_MS` beyond
+ * `delayMs`, the watcher's own delay before the cut.
+ *
+ * When `angle` carries the TV app's clock, the app pauses the other cameras
+ * while it buffers, so they never get past the return however late it is. A
+ * look at the TV with every other angle still therefore counts them as if
+ * they had played on: how far the wall clock is past the moment the return
+ * was due there.
+ *
+ * A look the TV's capture card gave no picture for shows nothing. When such
+ * looks came directly before the one that showed `angle` back, it came back
+ * somewhere among them: in time only if that look still proves it.
  */
 async function backAfter(
   session: TargetedSession,
   watcher: Watcher,
   angle: string,
   backMs: number,
-  giveUpMs: number
-): Promise<{
-  seenAtMs: number | null
-  last: Look | null
-  missedMs: number | null
-  grid: boolean
-}> {
-  const end = session.now() + giveUpMs
+  delayMs: number
+): Promise<Recovery> {
+  const end = session.now() + GIVE_UP_MS + delayMs
   let last: Look | null = null
-  // How far past the return the other angles had got in a look that did not
-  // show this one back: the measure for a grid, read from its own picture,
-  // not from when a slow look happened to land.
   let missedMs: number | null = null
+  let stoodMs: number | null = null
   let grid = false
+  // The cause of the looks without a picture directly before this one, and of any.
+  let gap: string | undefined
+  let anyGap: string | undefined
+  const late = (): boolean => missedMs != null && missedMs > RECOVER_MS
   while (session.now() < end) {
     const look = await session.look(watcher)
     last = look
+    const unseen = cardGap(look)
+    if (unseen != null) {
+      gap = unseen
+      anyGap = unseen
+      await session.sleep(1000)
+      continue
+    }
     const shown = tile(look, angle)
     const rest = moments(others(look, angle))
     if (rest.length > 0) grid = true
+    const past = rest.length === 0 ? null : Math.max(...rest) - backMs
+    const overdueMs = look.atMs - backMs - delayMs
     // Back is moving with a frame from after the return, read off its clock:
     // a watcher whose clock reads (it is only asked of one whose delay was
     // read before the cut) is not back on a picture whose clock is unread.
@@ -924,44 +969,81 @@ async function backAfter(
       shown.wallMs != null &&
       shown.wallMs >= backMs
     ) {
-      return { seenAtMs: look.atMs, last, missedMs, grid }
+      const inTime =
+        past != null && past <= RECOVER_MS && overdueMs <= RECOVER_MS
+      return {
+        seenAtMs: look.atMs,
+        last,
+        missedMs,
+        grid,
+        stoodMs,
+        ...(gap == null || inTime || late() ? {} : { blocked: gap })
+      }
     }
-    if (rest.length > 0) {
-      const past = Math.max(...rest) - backMs
-      missedMs = missedMs == null ? past : Math.max(missedMs, past)
+    gap = undefined
+    if (past != null) {
+      if (missedMs == null || past > missedMs) {
+        missedMs = past
+        stoodMs = null
+      }
+    }
+    const rested = others(look, angle)
+    if (
+      watcher.role === 'tv' &&
+      rested.length > 0 &&
+      rested.every(t => t.advancing === false)
+    ) {
+      grid = true
+      if (missedMs == null || overdueMs > missedMs) {
+        missedMs = overdueMs
+        stoodMs = overdueMs
+      }
     }
     await session.sleep(1000)
   }
-  return { seenAtMs: null, last, missedMs, grid }
+  return {
+    seenAtMs: null,
+    last,
+    missedMs,
+    grid,
+    stoodMs,
+    ...(anyGap == null || late() ? {} : { blocked: anyGap })
+  }
 }
 
 /** How long a watcher with no clock is watched for the cut reaching it. */
 export const NO_CLOCK_WATCH_MS = 75_000
 
 /**
- * For a watcher whose clock cannot be read (the TV): watches it from the
- * cut's start, while the stream is away, for the hole reaching it. A stall is
+ * For a watcher whose clock did not read just before the cut (a TV's covered
+ * tile, or its card giving no picture): watches it from the cut's start, while the stream is away, for the hole reaching it. A stall is
  * the hole; the stream comes back to it `seconds` after the stall begins, and
  * it should move again within 5 s of that. Watched only from the return, a
  * watcher less far behind live than the cut was already stalled, and was
  * timed from the return: up to a whole cut late passed. A watcher that never
- * stalls played through the hole.
+ * stalls played through the hole. A look the TV's capture card gave no picture
+ * for may hide a stall, its start or its end, so with one the cut is blocked:
+ * all but a stall seen, and still there in a last look with a picture.
  */
 async function throughStall(
   session: TargetedSession,
   watcher: Watcher,
   angle: string,
   seconds: number
-): Promise<{ late: number | null; observed: string }> {
+): Promise<{ late: number | null; observed: string; blocked?: string }> {
   const end = session.now() + seconds * 1000 + NO_CLOCK_WATCH_MS
   let stalledAtMs: number | null = null
   // The first of a run of still looks: a stall is two in a row, as one
   // look's motion read can miss. A look without the tile reads nothing.
   let stillAtMs: number | null = null
   let last: Look | null = null
+  let gap: string | undefined
+  const unless = (): { blocked?: string } =>
+    gap == null ? {} : { blocked: gap }
   while (session.now() < end || stalledAtMs != null) {
     const look = await session.look(watcher)
     last = look
+    gap = cardGap(look) ?? gap
     const shown = tile(look, angle)
     const moving = shown?.advancing === true && shown.notice == null
     const still =
@@ -978,7 +1060,8 @@ async function throughStall(
       const late = Math.max(0, look.atMs - stalledAtMs - seconds * 1000)
       return {
         late,
-        observed: `${angle} stalled at the hole and moved again ${(late / 1000).toFixed(1)} s after the stream would have reached it (no clock: timed from the stall)`
+        observed: `${angle} stalled at the hole and moved again ${(late / 1000).toFixed(1)} s after the stream would have reached it (no clock: timed from the stall)`,
+        ...unless()
       }
     }
     if (
@@ -992,12 +1075,14 @@ async function throughStall(
   if (stalledAtMs == null) {
     return {
       late: 0,
-      observed: `${angle} moved throughout the cut and the ${Math.round(NO_CLOCK_WATCH_MS / 1000)} s after the stream returned (no clock: no stall seen)`
+      observed: `${angle} moved throughout the cut and the ${Math.round(NO_CLOCK_WATCH_MS / 1000)} s after the stream returned (no clock: no stall seen)`,
+      ...unless()
     }
   }
   return {
     late: null,
-    observed: `${angle} stalled and not back after ${Math.round((seconds * 1000 + GIVE_UP_MS) / 1000)} s: ${last == null ? 'no look' : describeLook(last)}`
+    observed: `${angle} stalled and not back after ${Math.round((seconds * 1000 + GIVE_UP_MS) / 1000)} s: ${last == null ? 'no look' : describeLook(last)}`,
+    ...(last != null && cardGap(last) == null ? {} : unless())
   }
 }
 
@@ -1006,10 +1091,11 @@ async function throughStall(
  * for 4, 8, 16, 32 and 64 s in turn until the run's minutes are up, and
  * checks every watcher shows it again within 5 s of its return, beyond the
  * watcher's own delay behind live, measured just before each cut. A watcher
- * whose clock cannot be read (the TV) is timed from its stall instead. Ten
+ * whose clock did not read just then is timed from its stall instead. Ten
  * seconds after a watcher reaches the return in its own picture, a watcher showing several angles must have
  * them within a second of each other: a camera back from a cut must not run
- * ahead of, or behind, the rest.
+ * ahead of, or behind, the rest. What the TV's capture card gave no picture of
+ * is blocked, neither passed nor failed.
  */
 export function streamCuts(
   minutes: number,
@@ -1061,14 +1147,33 @@ export function streamCuts(
         for (const stall of stalls.values()) stall.catch(() => undefined)
         await session.publishers.get(angle)!.cut(seconds)
         const backMs = session.now()
+        // The watchers whose cut the card did not show.
+        const unjudged = new Set<Watcher>()
         await Promise.all(
           session.watchers.map(async watcher => {
             const delay = before.get(watcher) ?? null
             const step = `cut-${seconds}s-${round + 1}`
             const expected = `after a ${seconds} s cut the camera is shown again within ${RECOVER_MS / 1000} s of its return`
+            const unseen = async (
+              observed: string,
+              cause: string
+            ): Promise<void> => {
+              unjudged.add(watcher)
+              await session.record.step(
+                watcher,
+                step,
+                expected,
+                `looks without a picture hid the recovery: ${cause}; ${observed}`,
+                'blocked'
+              )
+            }
             if (delay == null) {
               // Watched since the cut's start (`stalls`).
-              const { late, observed } = await stalls.get(watcher)!
+              const { late, observed, blocked } = await stalls.get(watcher)!
+              if (blocked != null) {
+                await unseen(observed, blocked)
+                return
+              }
               await session.record.check(
                 watcher,
                 step,
@@ -1078,13 +1183,8 @@ export function streamCuts(
               )
               return
             }
-            const { seenAtMs, last, missedMs, grid } = await backAfter(
-              session,
-              watcher,
-              angle,
-              backMs,
-              GIVE_UP_MS + delay
-            )
+            const { seenAtMs, last, missedMs, grid, stoodMs, blocked } =
+              await backAfter(session, watcher, angle, backMs, delay)
             // A grid is judged by its other angles: how far past the return
             // they had got while this one was not back. A single picture
             // (Safari's) by the time it was seen, less its delay.
@@ -1094,19 +1194,31 @@ export function streamCuts(
                 : grid
                   ? Math.max(0, missedMs ?? 0)
                   : seenAtMs - backMs - delay
+            const stood =
+              stoodMs == null || stoodMs <= 0
+                ? ''
+                : `; every angle stood still until at least ${(stoodMs / 1000).toFixed(1)} s past the moment the return was due`
             const observed =
               late == null
-                ? `${angle} not back after ${Math.round((GIVE_UP_MS + delay) / 1000)} s: ${last == null ? 'no look' : describeLook(last)}`
+                ? `${angle} not back after ${Math.round((GIVE_UP_MS + delay) / 1000)} s${stood}: ${last == null ? 'no look' : describeLook(last)}`
                 : grid
                   ? missedMs == null || missedMs <= 0
                     ? `${angle} back before the other angles reached the stream's return`
-                    : `${angle} back; the other angles had got ${(missedMs / 1000).toFixed(1)} s past the stream's return without it`
+                    : stood !== ''
+                      ? `${angle} back${stood}`
+                      : `${angle} back; the other angles had got ${(missedMs / 1000).toFixed(1)} s past the stream's return without it`
                   : `${angle} back ${(late / 1000).toFixed(1)} s after the stream, beyond the ${(delay / 1000).toFixed(1)} s it ran behind`
+            if (blocked != null) {
+              await unseen(observed, blocked)
+              return
+            }
             // A single picture (Safari's) keeps the 5 s only while its
             // cushion lasts: a cut longer than the delay it had left runs it
             // dry, and it takes as long as the player needs (Paul's
-            // decision; #322). It is then asked only to come back.
-            const outlasted = !grid && delay < seconds * 1000
+            // decision; #322). It is then asked only to come back. The TV
+            // shows a grid, whether its other angles' clocks read or not.
+            const outlasted =
+              !grid && watcher.role !== 'tv' && delay < seconds * 1000
             await session.record.check(
               watcher,
               step,
@@ -1137,33 +1249,56 @@ export function streamCuts(
               others(seen, angle).some(
                 t => t.wallMs != null && t.wallMs >= backMs + ALIGN_AFTER_MS
               )
-            // One picture (Safari's) has no other angles to wait for.
-            while (
-              moments(others(look, angle)).length > 0 &&
-              !reached(look) &&
-              session.now() < until
-            ) {
-              await session.sleep(2000)
-              look = await session.look(watcher)
-            }
-            // A still angle is looked at once more before it counts: one
-            // look's motion read can miss on a phone, and an angle truly
-            // left still is still on the next.
+            // One picture (Safari's) has no other angles to wait for, and a
+            // look the card gave no picture for says nothing of them.
+            const early = (seen: Look): boolean =>
+              cardGap(seen) != null ||
+              (moments(others(seen, angle)).length > 0 && !reached(seen))
             const stillIn = (seen: Look): LookTile[] =>
               (seen.tiles ?? []).filter(t => t.advancing === false)
-            if (stillIn(look).length > 0) {
-              await session.sleep(2000)
-              look = await session.look(watcher)
+            const align = `aligned-after-cut-${seconds}s-${round + 1}`
+            const aligned = `every angle moves, within ${ALIGNED_MS / 1000} s of each other, ${ALIGN_AFTER_MS / 1000} s after the camera is back`
+            // After a cut the card did not show, this one look is all: a
+            // card that is gone must not hold up every cut. It is judged
+            // only when it can bear it alone.
+            const once = unjudged.has(watcher)
+            if (!once) {
+              while (early(look) && session.now() < until) {
+                await session.sleep(2000)
+                look = await session.look(watcher)
+              }
+              // A still angle is looked at once more before it counts: one
+              // look's motion read can miss on a phone, and an angle truly
+              // left still is still on the next.
+              if (stillIn(look).length > 0) {
+                do {
+                  await session.sleep(2000)
+                  look = await session.look(watcher)
+                } while (cardGap(look) != null && session.now() < until)
+              }
+            }
+            if (
+              cardGap(look) != null ||
+              (once && (early(look) || stillIn(look).length > 0))
+            ) {
+              await session.record.step(
+                watcher,
+                align,
+                aligned,
+                `no look could tell: ${describeLook(look)}`,
+                'blocked'
+              )
+              return
             }
             const spread = spreadMs(moments(look.tiles ?? []))
-            // One angle (Safari's player) or no clocks (the TV): nothing to align.
+            // One angle (Safari's player) or no clocks: nothing to align.
             if (spread == null) return
             // An angle left still, with no clock to compare, is not aligned.
             const still = stillIn(look)
             await session.record.check(
               watcher,
-              `aligned-after-cut-${seconds}s-${round + 1}`,
-              `every angle moves, within ${ALIGNED_MS / 1000} s of each other, ${ALIGN_AFTER_MS / 1000} s after the camera is back`,
+              align,
+              aligned,
               `spread ${Math.round(spread)} ms${still.length > 0 ? `, ${still.map(t => t.angle).join(', ')} still` : ''}: ${describeLook(look)}`,
               spread <= ALIGNED_MS && still.length === 0
             )

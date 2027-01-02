@@ -11,10 +11,25 @@ import {
   frameIn,
   MIN_CONFIDENCE,
   type Picture,
+  readBurnedTime,
   readClock,
   readingEpochMs
 } from './clockReader'
-import { HEIGHT, renderFrame, WIDTH } from './syntheticFrames'
+import { tvScreen } from './surfaces/fakes.test'
+import {
+  type Box,
+  CLOCK_ORIGIN,
+  clockLayout,
+  clockText,
+  COUNTER_ORIGIN,
+  counterLayout,
+  counterText,
+  HEIGHT,
+  renderFrame,
+  segmentRects,
+  SEGMENTS,
+  WIDTH
+} from './syntheticFrames'
 
 /** 17:04:05.678 UTC on a day in November 2026. Frames 0–2 of each ten seconds are the white flash, so the picture is frame 10. */
 const SHOWN = Date.UTC(2026, 10, 14, 17, 4, 5, 678)
@@ -238,5 +253,143 @@ describe('the clock reader', function () {
         data: new Uint8Array(400).fill(255)
       })
     ).equals(null)
+  })
+})
+
+describe('the time burned into a tile of the TV', function () {
+  const GRID = [
+    { x: 0, y: 0, width: 960, height: 540 },
+    { x: 960, y: 0, width: 960, height: 540 },
+    { x: 0, y: 540, width: 960, height: 540 },
+    { x: 960, y: 540, width: 960, height: 540 }
+  ]
+  const box = (rect: (typeof GRID)[number]): Box => ({
+    x: rect.x,
+    y: rect.y,
+    w: rect.width,
+    h: rect.height
+  })
+  const FULL = { x: 0, y: 0, width: 1920, height: 1080 }
+  /** Frame 12345 is 6 min 51.5 s in. */
+  const INDEX = 12_345
+  const MS = 411_500
+  /** A part of a tile's frame, in frame pixels, as it lies on the screen. */
+  const part = (
+    tile: (typeof GRID)[number],
+    y: number,
+    h: number
+  ): (typeof GRID)[number] => ({
+    x: tile.x,
+    y: tile.y + Math.round((y * tile.height) / HEIGHT),
+    width: tile.width,
+    height: Math.round((h * tile.height) / HEIGHT)
+  })
+  const overClock = (tile: (typeof GRID)[number]): (typeof GRID)[number] =>
+    part(tile, CLOCK_ORIGIN.y - 20, CLOCK_ORIGIN.h + 40)
+  const overCounter = (tile: (typeof GRID)[number]): (typeof GRID)[number] =>
+    part(tile, COUNTER_ORIGIN.y - 20, COUNTER_ORIGIN.h + 40)
+
+  it('reads the clock at the size of the grid and of the whole screen, at full brightness and dimmed to 43%', function () {
+    for (const dim of [1, 0.43]) {
+      const grid = tvScreen(
+        GRID.map((tile, i) => ({ box: tile, index: INDEX + i })),
+        { dim }
+      )
+      GRID.forEach((tile, i) => {
+        expect(readBurnedTime(grid, box(tile)), `tile ${i}`).deep.equals({
+          ms: Math.round(((INDEX + i) * 1000) / 30),
+          by: 'clock'
+        })
+      })
+      expect(
+        readBurnedTime(
+          tvScreen([{ box: FULL, index: INDEX }], { dim }),
+          box(FULL)
+        )
+      ).deep.equals({ ms: MS, by: 'clock' })
+    }
+  })
+
+  it('reads the counter when a banner covers the clock, and nothing when both are covered', function () {
+    const [tile] = GRID
+    for (const dim of [1, 0.43]) {
+      const drawn = [{ box: tile, index: INDEX }]
+      expect(
+        readBurnedTime(
+          tvScreen(drawn, { dim, covers: [overClock(tile)] }),
+          box(tile)
+        )
+      ).deep.equals({ ms: MS, by: 'counter' })
+      expect(
+        readBurnedTime(
+          tvScreen(drawn, {
+            dim,
+            covers: [overClock(tile), overCounter(tile)]
+          }),
+          box(tile)
+        )
+      ).equals(null)
+    }
+  })
+
+  it('reads a focused tile, whose border moves its video in by 4 points', function () {
+    const [tile] = GRID
+    const inner = { x: 4, y: 4, width: 952, height: 532 }
+    const picture = tvScreen([{ box: inner, index: INDEX }])
+    expect(readBurnedTime(picture, box(tile), 4)).deep.equals({
+      ms: MS,
+      by: 'clock'
+    })
+    // Nothing there either way is still nothing.
+    expect(readBurnedTime(tvScreen([]), box(tile), 4)).equals(null)
+  })
+
+  it('reads nothing on a flash, nor in a quarter behind a camera that fills the screen', function () {
+    const [tile] = GRID
+    expect(
+      readBurnedTime(tvScreen([{ box: tile, index: 300 }]), box(tile), 4)
+    ).equals(null)
+    const full = tvScreen([{ box: FULL, index: INDEX }])
+    for (const quarter of GRID)
+      expect(readBurnedTime(full, box(quarter), 4)).equals(null)
+  })
+
+  it('gives one frame the same millisecond by its clock alone and by its counter alone', function () {
+    // Drawn here, since the fixture's frames 0 to 2 are a white flash.
+    const draw = (
+      text: string,
+      layout: ReturnType<typeof clockLayout>
+    ): Picture => {
+      const data = new Uint8Array(WIDTH * HEIGHT * 4).fill(24)
+      Array.from(text).forEach((char, i) => {
+        const rects = segmentRects(layout.boxes[i], layout.stroke)
+        for (const segment of SEGMENTS[char] ?? '') {
+          const r = rects[segment]
+          for (let y = r.y; y < r.y + r.h; y++) {
+            for (let x = r.x; x < r.x + r.w; x++)
+              data.set([255, 200, 0, 255], (y * WIDTH + x) * 4)
+          }
+        }
+      })
+      return { width: WIDTH, height: HEIGHT, data }
+    }
+    const whole = { x: 0, y: 0, w: WIDTH, h: HEIGHT }
+    for (const [index, ms] of [
+      [0, 0],
+      [1, 33],
+      [2, 67],
+      [31, 1033]
+    ]) {
+      expect(
+        readBurnedTime(draw(clockText(ms), clockLayout()), whole)
+      ).deep.equals({ ms, by: 'clock' })
+      expect(
+        readBurnedTime(draw(counterText(index), counterLayout()), whole)
+      ).deep.equals({ ms, by: 'counter' })
+    }
+    // A clock that shows no time of day is not one.
+    expect(readBurnedTime(draw('00:61:00.000', clockLayout()), whole)).equals(
+      null
+    )
   })
 })

@@ -55,7 +55,8 @@ describe('the handover (U20)', () => {
       googlePlaces: 'gp-1',
       directorTake: '/state/fixtures/director-take/take.mov',
       gogKeyring: 'k',
-      webcam: 'w'
+      webcam: 'w',
+      benchTv: 't'
     }
     // Only what the spec declares: the AI keys and the director take only when declared, an empty one never.
     assert.deepEqual(handedSecrets(secrets, ['jev']), { jev: 'jev-1' })
@@ -72,10 +73,10 @@ describe('the handover (U20)', () => {
     assert.deepEqual(handedSecrets({ block: { a: [1] } }, ['block']), {
       block: '{"a":[1]}'
     })
-    assert.deepEqual(SETTINGS_SECRETS, ['gogKeyring', 'webcam'])
+    assert.deepEqual(SETTINGS_SECRETS, ['gogKeyring', 'webcam', 'benchTv'])
   })
 
-  it('hands the settings: the committed ones, the gog keyring file and the webcam when the run has them, and never a soak block', () => {
+  it("hands the settings: the committed ones, the gog keyring file, the webcam and the TV's capture card when the run has them, and never a soak block", () => {
     assert.deepEqual(handedSettings(CONFIG), {
       mailbox: 'tester@example.test',
       seats: {},
@@ -87,7 +88,11 @@ describe('the handover (U20)', () => {
     assert.deepEqual(
       handedSettings(
         { ...CONFIG, seats: undefined },
-        { webcam: 'rtsps://cam.test/1', soak },
+        {
+          webcam: 'rtsps://cam.test/1',
+          benchTv: 'rtsp://card.example.test/1',
+          soak
+        },
         { gogEnvFile: '/r/gog-keyring.env' }
       ),
       {
@@ -97,7 +102,8 @@ describe('the handover (U20)', () => {
         seatManifest: '/s/seat-manifest.json',
         judgeBudgetUsd: DEFAULTS.judgeBudgetUsd,
         gogEnvFile: '/r/gog-keyring.env',
-        webcam: { url: 'rtsps://cam.test/1' }
+        webcam: { url: 'rtsps://cam.test/1' },
+        benchTv: { url: 'rtsp://card.example.test/1' }
       }
     )
     // Mason holds no test mailbox: none is handed, so the harness's own check blocks a scenario that needs one.

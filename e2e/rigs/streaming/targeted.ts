@@ -107,6 +107,7 @@ export interface LookTile {
 export interface Look {
   atMs: number
   tiles: LookTile[] | null
+  /** Why there are no tiles, or what the look could not tell of them. */
   reason?: string
 }
 
@@ -464,7 +465,8 @@ export function lookFrom(
       advancing: tile.advancing,
       notice: tile.notice,
       wallMs: moments.get(tile.angle) ?? null
-    }))
+    })),
+    ...(probe.reason == null ? {} : { reason: probe.reason })
   }
 }
 
@@ -596,7 +598,12 @@ export async function runTargeted(
             writeFileSync(ctx.artifact('tv-signin-dump.txt'), error.lastDump)
           }
           await record.step(
-            { role, ...(capture == null ? {} : { screenshot: capture }) },
+            {
+              role,
+              ...(capture == null
+                ? {}
+                : { screenshot: async () => (await capture())[1] })
+            },
             'sign-in',
             'TeamStation TV opens and signs in',
             (error as Error).message,

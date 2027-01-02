@@ -12,8 +12,9 @@
 //  - declared features: camera, microphone, push, keyboard-hardware,
 //    bench-webcam, webcam, stopwatch and apple-music (the media,
 //    notifications, keyboard, place on our bench and signed-in account a
-//    phone in a farm does not have), and those Mason serves only on our own
-//    devices: network-shaping, appearance, tv-picture and memory-profiling;
+//    phone in a farm does not have), and those only
+//    our own devices get: network-shaping, appearance, tv-picture and
+//    memory-profiling;
 //    gpu is a real phone's, so it may go;
 //  - a class Device Farm offers no model of here: tablets and TVs;
 //  - a step the spec's source, or a rig it imports, calls (a call form,

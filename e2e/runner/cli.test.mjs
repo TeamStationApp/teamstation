@@ -264,6 +264,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
       googlePlaces: 'places-key-value',
       testingSpace: 'AK:space-key-value',
       webcam: 'webcam-url-value',
+      benchTv: 'bench-tv-url-value',
       gogKeyring: 'keyring-value',
       apns: '{"keyId":"apns-key-value"}',
       devSpace: 'bucket-value/sfo3',

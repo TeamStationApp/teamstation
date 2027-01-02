@@ -4578,7 +4578,8 @@ describe('the runner', () => {
           seatCommand: 3,
           judgeBudgetUsd: -1,
           gogEnvFile: 4,
-          webcam: {}
+          webcam: {},
+          benchTv: { url: 5 }
         }
       }),
       [
@@ -4595,6 +4596,7 @@ describe('the runner', () => {
         'settings.judgeBudgetUsd is not a number of dollars',
         'settings.gogEnvFile is not a string',
         'settings.webcam.url is not a string',
+        'settings.benchTv.url is not a string',
         'apps.k is not a string',
         'browser.placement is not mesh',
         'browser.features is not a list',
@@ -6901,6 +6903,7 @@ describe('the runner', () => {
         googlePlaces: 'places-key-value-88',
         gogKeyring: 'GOG_KEYRING_PASSWORD=keyring-value-99\n',
         webcam: 'rtsps://bench-cam.test/stream-1',
+        benchTv: 'rtsp://card.example.test/stream-2',
         soak: {
           tvRemote: { command: ['/opt/bench/bin/tv-remote', 'press'] },
           ndiCapture: { command: ['ndi-grab'] }
@@ -6923,7 +6926,8 @@ describe('the runner', () => {
         seatManifest: config.seatManifest,
         judgeBudgetUsd: DEFAULTS.judgeBudgetUsd,
         gogEnvFile: gog,
-        webcam: { url: 'rtsps://bench-cam.test/stream-1' }
+        webcam: { url: 'rtsps://bench-cam.test/stream-1' },
+        benchTv: { url: 'rtsp://card.example.test/stream-2' }
       })
       // U20: the file, 0600, with the target, the tools, the settings and only the named secrets.
       assert.equal(seen.file, join(dir, 'run', 'handover.json'))

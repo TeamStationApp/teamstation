@@ -6,7 +6,8 @@ import { describe, it } from 'mocha'
 import { PNG } from 'pngjs'
 
 import type { MaestroDevice } from '../../../core/maestro'
-import type { Rect } from './regions'
+import { HEIGHT, renderFrame, WIDTH } from '../syntheticFrames'
+import type { Image, Rect } from './regions'
 
 /**
  * Stand-ins the surface tests share: a maestro-d device that records every call and
@@ -68,6 +69,74 @@ export function png(
       image.data[at + 3] = 255
     }
   }
+  return PNG.sync.write(image)
+}
+
+/** One camera's tile in a drawn picture of the TV: frame `index` of its fixture (a frame of a flash is white). */
+export interface DrawnTile {
+  box: Rect
+  index: number
+}
+
+const frames = new Map<number, Buffer>()
+function frameOf(index: number): Buffer {
+  const held =
+    frames.get(index) ?? renderFrame({ index, startEpochMs: 0, label: 'SYNTH' })
+  frames.set(index, held)
+  return held
+}
+
+/**
+ * The TV's screen as its capture card gives it: black, with each tile's
+ * frame scaled into its box, all of it dimmed to `dim` as tvOS does while
+ * Mason drives it, and `covers` (a banner) over it in grey.
+ */
+export function tvScreen(
+  tiles: DrawnTile[],
+  options: {
+    width?: number
+    height?: number
+    dim?: number
+    covers?: Rect[]
+  } = {}
+): Image {
+  const { width = 1920, height = 1080, dim = 1, covers = [] } = options
+  const data = new Uint8Array(width * height * 4)
+  for (let at = 3; at < data.length; at += 4) data[at] = 255
+  for (const { box, index } of tiles) {
+    const frame = frameOf(index)
+    const sx = WIDTH / box.width
+    const sy = HEIGHT / box.height
+    for (let y = 0; y < box.height; y++) {
+      for (let x = 0; x < box.width; x++) {
+        const to = ((box.y + y) * width + box.x + x) * 4
+        for (let c = 0; c < 3; c++) {
+          let sum = 0
+          for (const dy of [0.25, 0.75]) {
+            for (const dx of [0.25, 0.75]) {
+              const fx = Math.floor((x + dx) * sx)
+              const fy = Math.floor((y + dy) * sy)
+              sum += frame[(fy * WIDTH + fx) * 3 + c]
+            }
+          }
+          data[to + c] = Math.round((sum / 4) * dim)
+        }
+      }
+    }
+  }
+  for (const r of covers) {
+    for (let y = r.y; y < r.y + r.height; y++) {
+      for (let x = r.x; x < r.x + r.width; x++)
+        data.set([70, 70, 72, 255], (y * width + x) * 4)
+    }
+  }
+  return { width, height, data }
+}
+
+/** A drawn picture as a PNG. */
+export function encoded({ width, height, data }: Image): Uint8Array {
+  const image = new PNG({ width, height })
+  image.data.set(data)
   return PNG.sync.write(image)
 }
 

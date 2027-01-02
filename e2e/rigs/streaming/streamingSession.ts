@@ -7,9 +7,10 @@ import {
   HARNESS_MAILBOX,
   isTestAddress
 } from '../../../src/server/dev/fixtures/address'
+import { readCardPictures } from '../../core/cardPicture'
 import { isHubDevice, type MaestroDevice } from '../../core/maestro'
 import { BlockedError, HarnessError } from '../../core/result'
-import { loadSettings } from '../../core/settings'
+import { loadSettings, UNDER_RUNNER } from '../../core/settings'
 import type { E2eContext } from '../../core/spec'
 import {
   attachedLegacyStack,
@@ -31,10 +32,11 @@ import {
 } from './soakSignIn'
 import { SAFARI } from './surfaces/mobileSafari'
 import {
-  masonTvCapture,
+  cardTvCapture,
   masonTvRemote,
   type TvCapture,
   type TvDevice,
+  type TvPictures,
   type TvRemote,
   TvSurface
 } from './surfaces/tv'
@@ -459,20 +461,27 @@ export interface TvKit {
   device: () => Promise<LeasedTv>
 }
 
-/** The leased TV as the remote, the capture and the memory sampler use it. */
+/** The leased TV as the remote and the memory sampler use it. */
 export type LeasedTv = TvDevice & MemoryDevice
 
 /**
- * The TV's surface, its remote and its picture, all on the TV leased through
- * Mason, attached once with TeamStation TV as it is installed there.
+ * The TV's surface and remote, on the TV leased through Mason, attached once
+ * with TeamStation TV as it is installed there, and its picture, from the
+ * capture card attached to it, whose stream the runner hands over. Blocked at
+ * once without one. Each look is a line of `tv-looks.jsonl` in the run
+ * directory: how long it took, and what told whether each tile moves.
  */
 export function tvKit(
   ctx: E2eContext,
   options: {
     write?: (file: string, data: Uint8Array) => void
     sleep?: (ms: number) => Promise<void>
+    now?: () => number
+    /** The card's two pictures; a stand-in in the tests. */
+    readPictures?: () => Promise<TvPictures>
   } = {}
 ): TvKit {
+  const readPictures = options.readPictures ?? cardReader()
   const write =
     options.write ??
     ((file: string, data: Uint8Array) => {
@@ -499,11 +508,16 @@ export function tvKit(
     pressKey: async options => await (await device()).pressKey(options),
     launchApp: async options => await (await device()).launchApp(options),
     stopApp: async options => await (await device()).stopApp(options),
-    hierarchy: async () => await (await device()).hierarchy(),
-    screenshot: async () => await (await device()).screenshot()
+    hierarchy: async () => await (await device()).hierarchy()
   }
   const remote = masonTvRemote(lazy, options.sleep)
-  const capture = masonTvCapture(lazy, ctx.artifact('tv-picture.png'), write)
+  const capture = cardTvCapture(
+    readPictures,
+    ctx.artifact('tv-picture.png'),
+    write,
+    options.now
+  )
+  const looks = ctx.artifact('tv-looks.jsonl')
   const tv = new TvSurface({
     remote,
     capture,
@@ -511,6 +525,10 @@ export function tvKit(
     appName: 'TeamStation',
     joinSteps: [...TV_JOIN_STEPS],
     ...(options.sleep == null ? {} : { sleep: options.sleep }),
+    ...(options.now == null ? {} : { now: options.now }),
+    onLook: look => {
+      appendFileSync(looks, `${JSON.stringify(look)}\n`)
+    },
     restartForLive: async () => {
       const m = await device()
       await m.stopApp({ appId: TV_APP })
@@ -518,6 +536,17 @@ export function tvKit(
     }
   })
   return { tv, remote, capture, device }
+}
+
+/** Reads the capture card whose stream the runner handed over; Blocked without one. */
+function cardReader(): () => Promise<TvPictures> {
+  const url = loadSettings().benchTv?.url
+  if (url == null || url === '') {
+    throw new BlockedError(
+      `settings.benchTv.url, the stream of the TV's capture card, was not handed over: ${UNDER_RUNNER}`
+    )
+  }
+  return async () => await readCardPictures(url)
 }
 
 /** TeamStation TV past sign-in: its home (which offers Sign out) or its player. */

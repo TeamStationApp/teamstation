@@ -969,7 +969,7 @@ const namesOf = value =>
  * (`--run-dir`, else one under the runs directory); the testing secrets
  * `--secret-names` names (fetched from the target, which it needs) or
  * `--secrets -` hands, as the handover's secrets (never the runner's own
- * keys; `gogKeyring` and `webcam` go in its settings); the handover
+ * keys; `gogKeyring`, `webcam` and `benchTv` go in its settings); the handover
  * file and environment; the command in its own process group, SIGINT and
  * SIGTERM forwarded once to that whole group (the command and what it started), as is a SIGTERM should exec exit first; the handover's files deleted; the command's exit code.
  */
@@ -1030,7 +1030,7 @@ export async function execCommand(flags, command, deps, say) {
   const tools = (deps.toolPaths ?? toolPaths)()
   const client = (deps.loadMasonClient ?? loadMasonClient)()
   say(`exec: Mason client ${MASON_CLIENT} ${client.version} at ${client.root}`)
-  // The names the command asked for or was handed, as a spec declares them: never the runner's own keys (testingSpace among them), nor those the handover carries in its settings (gogKeyring, webcam).
+  // The names the command asked for or was handed, as a spec declares them: never the runner's own keys (testingSpace among them), nor those the handover carries in its settings (gogKeyring, webcam, benchTv).
   const declared = [...new Set([...names, ...Object.keys(given)])].filter(
     name => !RUNNER_KEYS.includes(name) && !SETTINGS_SECRETS.includes(name)
   )

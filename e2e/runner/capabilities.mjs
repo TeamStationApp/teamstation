@@ -9,12 +9,12 @@
 // Another installation may put any other keys beside these; they are ignored.
 // Most features are set by hand in the configured `features`, and nothing
 // checks them: `camera`, `microphone`, `push`, `gpu`, `keyboard-hardware`,
-// `appearance`, `stopwatch`, `webcam` and `apple-music`. Three come from a
+// `appearance`, `stopwatch`, `webcam`, `apple-music` and `tv-picture`, which
+// says that an HDMI capture card is attached to this TV. Two come from a
 // field of Mason's listing alone, and a configured `features` entry naming
 // one is ignored: `network-shaping`, when it says `trafficShaping: true`
 // (Mason or maestro-d has a traffic shaper configured for it, for
-// setTrafficShape); `tv-picture`, when it says `tvPicture: true`, which no
-// Mason lists, so no TV has it; and `memory-profiling`, when it says
+// setTrafficShape); and `memory-profiling`, when it says
 // `memoryProfiling: true`, which is not in Mason yet (requested in mason#72).
 // The README's "Device capabilities" says what each one promises.
 // A device with no `class` matches nothing. A role's needs (from the spec,
@@ -37,7 +37,7 @@ export const DEVICE_CLASSES = [
 /** The feature a device has when its listing says `trafficShaping: true`. */
 export const NETWORK_SHAPING = 'network-shaping'
 
-/** The feature a device has when its listing says `tvPicture: true`: Mason returns the picture it draws, video included. No Mason lists it. */
+/** The feature set by hand on the TV whose HDMI capture card the testing secret `benchTv` names: the tests read its picture from the card. */
 export const TV_PICTURE = 'tv-picture'
 
 /** The feature a device has when its listing says `memoryProfiling: true`: Mason samples its per-process memory. Not in Mason yet (mason#72). */
@@ -46,11 +46,10 @@ export const MEMORY_PROFILING = 'memory-profiling'
 /** The features the Mason listing's own fields give, by field: never read from the configured `features`. */
 export const LISTED_FEATURES = {
   trafficShaping: NETWORK_SHAPING,
-  tvPicture: TV_PICTURE,
   memoryProfiling: MEMORY_PROFILING
 }
 
-/** What Mason itself must do for a physical device, listed or, for `appearance`, set by hand: a role short of one names the gap (masonGap). */
+/** What a role short of it is Blocked on, naming it (masonGap): what Mason must do for a physical device, listed or, for `appearance`, set by hand, and the hand-set `tv-picture`, which no wait brings to a TV without a card. */
 export const MASON_FEATURES = [
   NETWORK_SHAPING,
   'appearance',

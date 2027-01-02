@@ -259,6 +259,11 @@ describe('the targeted helpers', function () {
       )
     ).deep.equals({ atMs: T0, tiles: null, reason: 'gone' })
     expect(
+      lookFrom({ ...probe, reason: 'tv: no picture' }, [], T0, () =>
+        benchClock()
+      ).reason
+    ).equals('tv: no picture')
+    expect(
       lookFrom({ tiles: null, bar: null, foreground: null }, [], T0, () =>
         benchClock()
       )
@@ -1100,7 +1105,16 @@ describe('a TV that never signs in', function () {
     const kit = r.deps.tvKit
     r.deps.tvKit = ctx => ({
       ...kit(ctx),
-      capture: async () => png(2, 2)
+      capture: async () => [png(2, 2), png(4, 4)]
+    })
+    const shots: Array<[string, Uint8Array]> = []
+    const devices = r.deps.deviceKit
+    r.deps.deviceKit = (...args) => ({
+      ...devices(...args),
+      saveShot: (name, picture) => {
+        shots.push([name, picture])
+        return name
+      }
     })
     r.deps.signInTv = async () => {
       throw new TvSignInError(
@@ -1124,5 +1138,7 @@ describe('a TV that never signs in', function () {
       .map(line => JSON.parse(line) as { step: string; screenshot?: string })
       .find(step => step.step === 'sign-in')
     expect(signIn?.screenshot).equals('sign-in-tv-1.png')
+    // The later of the two.
+    expect(shots[0]).deep.equals(['sign-in-tv-1.png', png(4, 4)])
   })
 })
