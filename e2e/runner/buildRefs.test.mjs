@@ -28,6 +28,8 @@ const git = (cwd, ...args) =>
       'user.email=dev@example.test',
       '-c',
       'commit.gpgsign=false',
+      '-c',
+      'tag.gpgSign=false',
       ...args
     ],
     { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
