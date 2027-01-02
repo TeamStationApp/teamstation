@@ -502,22 +502,26 @@ const PracticeBox = memo(
   (was, now) => sameEventWords(was.words, now.words)
 )
 
-/**
- * How long after its last move a week's scroller still leads the others on a
- * phone: longer than they take to tell of a place they were sent to.
- */
-const LEAD_MS = 500
 /** A glide has ended once it tells of no move for so long. */
 const GLIDE_QUIET_MS = 300
 
 type Scroller = React.ComponentRef<typeof ScrollView>
 
+/** What a week's rows on a phone have told, and have yet to. */
+interface Told {
+  /** The place they told of last. */
+  at: number
+  /** Those they were sent to since, oldest first, and have not told of. */
+  sent: number[]
+}
+
 /** The scrollers of a calendar's weeks, which move sideways together. */
 interface Together {
-  all: Set<Scroller>
+  /** None told by the headers, which are only ever sent. */
+  all: Map<Scroller, Told | undefined>
   /** Where they stand. */
   x: React.RefObject<number>
-  /** The one the others follow, and when it last moved. */
+  /** The one the others follow, and when it last told of a place. */
   lead: React.RefObject<{
     scroller: Scroller | null
     at: number
@@ -526,12 +530,37 @@ interface Together {
   gliding: Map<Scroller, ReturnType<typeof setTimeout>>
 }
 
+/** Sends a scroller to the others' place. */
+function send({ all, x: { current: x } }: Together, scroller: Scroller): void {
+  const told = all.get(scroller)
+  if (told != null && Platform.OS !== 'web') {
+    // A phone's scroller tells of no place it stands at already.
+    if (Math.abs(x - (told.sent.at(-1) ?? told.at)) < 1) return
+    told.sent.push(x)
+  }
+  scroller.scrollTo({ x, animated: false })
+}
+
+/**
+ * Whether rows that tell of `x` moved there themselves. A place they were sent
+ * to is no move of theirs, however late they tell of it; nor is one told twice.
+ * Of several places they may tell of the last alone.
+ */
+function movedItself(told: Told, x: number): boolean {
+  const sent = told.sent.findIndex(place => Math.abs(place - x) < 1)
+  told.sent.splice(0, sent + 1)
+  if (sent < 0 && Math.abs(told.at - x) < 1) return false
+  told.at = x
+  return sent < 0
+}
+
 /** Lets a scroller glide to its end, and only then sends it to the others. */
-function letGlide({ gliding, x }: Together, scroller: Scroller): void {
+function letGlide(together: Together, scroller: Scroller): void {
+  const { gliding } = together
   clearTimeout(gliding.get(scroller))
   const sent = setTimeout(() => {
     gliding.delete(scroller)
-    scroller.scrollTo({ x: x.current, animated: false })
+    send(together, scroller)
   }, GLIDE_QUIET_MS)
   gliding.set(scroller, sent)
 }
@@ -556,13 +585,13 @@ function Sideways({
   useLayoutEffect(() => {
     const own = scroller.current
     if (own == null) return
-    together.all.add(own)
-    own.scrollTo({ x: together.x.current, animated: false })
+    together.all.set(own, leads ? { at: 0, sent: [] } : undefined)
+    send(together, own)
     return () => {
       together.all.delete(own)
       endGlide(together, own)
     }
-  }, [together])
+  }, [together, leads])
   const lead = useCallback((): void => {
     const own = scroller.current
     if (own == null) return
@@ -570,31 +599,41 @@ function Sideways({
     const { scroller: was, at } = together.lead.current
     together.lead.current = { scroller: own, at: now }
     endGlide(together, own)
+    // Wherever it is now, it took itself, or the others are to come there too.
+    together.all.get(own)?.sent.splice(0)
     if (Platform.OS === 'web' || was == null || was === own) return
-    if (now - at < LEAD_MS && together.all.has(was)) letGlide(together, was)
+    if (now - at < GLIDE_QUIET_MS && together.all.has(was))
+      letGlide(together, was)
   }, [together])
-  // On a phone one that leads or still glides is told nothing, and the others,
-  // which tell late of each place they were sent to, move none: on an iPhone a
-  // week was seen to take taps long after its swipe. The web is never late: it
-  // reads where each stands now.
+  // On a phone one that leads or still glides is sent nowhere, and one that
+  // tells of where it was sent moves none: on an iPhone a week was seen to take
+  // taps long after its swipe. The web reads where each stands now, never late.
   const follow = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
       const own = scroller.current
       if (own == null) return
-      if (together.gliding.has(own)) {
-        letGlide(together, own)
-        return
+      const { contentOffset, contentSize, layoutMeasurement } =
+        event.nativeEvent
+      let { x } = contentOffset
+      if (Platform.OS !== 'web') {
+        // As far as the others can go: none of them is sent into a bounce.
+        const end = contentSize.width - layoutMeasurement.width
+        x = Math.max(0, Math.min(x, end))
+        const told = together.all.get(own)
+        const moved = told == null || movedItself(told, x)
+        const leading = together.lead.current
+        if (together.gliding.has(own)) {
+          letGlide(together, own)
+          return
+        }
+        if (leading.scroller === own) leading.at = Date.now()
+        else if (!moved) return
       }
-      const { scroller: leader, at } = together.lead.current
-      const late = own !== leader && Date.now() - at < LEAD_MS
-      if (late && Platform.OS !== 'web') return
-      const x = event.nativeEvent.contentOffset.x
       if (Math.abs(x - together.x.current) < 1) return
       lead()
       together.x.current = x
-      for (const each of together.all)
-        if (each !== own && !together.gliding.has(each))
-          each.scrollTo({ x, animated: false })
+      for (const each of together.all.keys())
+        if (each !== own && !together.gliding.has(each)) send(together, each)
     },
     [together, lead]
   )
@@ -855,7 +894,7 @@ const PreviewCalendar = memo(function PreviewCalendar({
 }): React.ReactElement {
   const together = useMemo<Together>(
     () => ({
-      all: new Set(),
+      all: new Map(),
       x: scrollX,
       lead: { current: { scroller: null, at: 0 } },
       gliding: new Map()

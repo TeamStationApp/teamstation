@@ -40,6 +40,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { holdTimers } from '../../test/heldTimers'
 import { layOutEach, onPhone } from '../../test/revealDom'
 import {
   chooseCalendarDate,
@@ -647,6 +648,9 @@ describe('a schedule preview', () => {
         told.push((to as { x: number }).x)
         scrollTo(to as ScrollToOptions)
       }
+      // It scrolls as far as 400.
+      Object.defineProperty(node, 'scrollWidth', { value: 700 })
+      Object.defineProperty(node, 'offsetWidth', { value: 300 })
       return {
         node,
         told,
@@ -699,9 +703,11 @@ describe('a schedule preview', () => {
     })
 
     describe('on a phone', () => {
+      const GLIDE_QUIET_MS = 300
       const clock = Date.now
       let putBack = (): void => {}
       let now = 0
+      let timers: ReturnType<typeof holdTimers>
       let first: Scroller
       let second: Scroller
       let heads: Scroller[]
@@ -711,33 +717,55 @@ describe('a schedule preview', () => {
         heads = weeks.heads
         now = clock()
         Date.now = () => now
+        timers = holdTimers(GLIDE_QUIET_MS)
         putBack = onPhone()
       })
       afterEach(() => {
         Date.now = clock
+        timers.restore()
         putBack()
       })
 
-      it('moves none for a week that tells late of where it was sent, or stops short of a bounce', async () => {
+      it('moves none for a week that tells of where it was sent, however late', async () => {
         await first.touched()
-        await first.at(120)
-        await first.at(260)
-        for (const late of [120, 250]) await second.at(late)
+        for (const x of [120, 260, 300]) await first.at(x)
+        now += 5000
+        // The place between was never told of, and the last is told twice.
+        for (const late of [120, 300, 300]) await second.at(late)
         expect(first.told).deep.equals([])
-        for (const head of heads) expect(head.told).deep.equals([120, 260])
+        await first.at(330)
+        await second.at(330)
+        expect(first.told).deep.equals([])
+        for (const each of [second, ...heads])
+          expect(each.told).deep.equals([120, 260, 300, 330])
       })
 
-      it('follows another week that moves without a finger, once the swiped one has stood for a while', async () => {
+      it('sends the others to the edge, and no further, as the swiped one bounces', async () => {
+        await first.touched()
+        for (const x of [380, 430, 450, 410]) await first.at(x)
+        for (const late of [380, 400]) await second.at(late)
+        await first.at(400)
+        expect(first.told).deep.equals([])
+        for (const each of [second, ...heads])
+          expect(each.told).deep.equals([380, 400])
+      })
+
+      it('follows a week that moves without a finger at once, though another was just swiped', async () => {
         await first.touched()
         await first.at(120)
-        now += 600
+        await second.at(120)
         await second.at(40)
-        for (const each of [first, ...heads])
-          expect(each.told.at(-1)).equals(40)
-        // It leads now, so the first one's late word moves none.
-        await first.at(120)
-        expect(second.told).deep.equals([120])
         for (const head of heads) expect(head.told).deep.equals([120, 40])
+        // The swiped one may glide still: it comes once it is quiet.
+        expect(first.told).deep.equals([])
+        await timers.end(GLIDE_QUIET_MS)
+        expect(first.told).deep.equals([40])
+        await first.at(40)
+        expect(second.told).deep.equals([120])
+        // It stands now, so it is sent at once.
+        await second.at(70)
+        expect(first.told).deep.equals([40, 70])
+        for (const head of heads) expect(head.told).deep.equals([120, 40, 70])
       })
 
       it('lets a week glide to its end as another is swiped, then sends it to the others', async () => {
@@ -752,7 +780,7 @@ describe('a schedule preview', () => {
         now += 600
         await first.at(230)
         expect(first.told).deep.equals([])
-        await settle(500)
+        await timers.end(GLIDE_QUIET_MS)
         expect(first.told).deep.equals([40])
         expect(second.told).deep.equals([120])
         for (const head of heads) expect(head.told).deep.equals([120, 40])
@@ -765,7 +793,7 @@ describe('a schedule preview', () => {
         await second.at(40, 0)
         await first.touched()
         await first.at(90)
-        await settle(500)
+        await timers.end(GLIDE_QUIET_MS)
         expect(first.told).deep.equals([])
         expect(second.told).deep.equals([120, 90])
       })
