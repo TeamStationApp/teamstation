@@ -23,6 +23,7 @@ import {
 } from '../../common/divisionScheduling'
 import { badRequest, conflict, notFound } from '../../common/errors'
 import type { WindowPeriod } from '../../common/fieldAvailability'
+import { gameCalendarDay } from '../../common/gameTime'
 import { calendarDateText } from '../../common/groupCreation'
 import {
   hasPracticeDates,
@@ -444,13 +445,16 @@ export async function schedulingTeams(
  */
 async function practiceFieldsOf(
   db: Db,
-  divisionIds: string[]
+  divisions: ReadonlyArray<{ id: string; timezone: string }>,
+  clock: Clock
 ): Promise<Map<string, NonNullable<SetupDivision['practices']>>> {
-  if (divisionIds.length === 0) return new Map()
+  if (divisions.length === 0) return new Map()
+  const zones = new Map(divisions.map(({ id, timezone }) => [id, timezone]))
+  const now = clock.now().toISOString()
   const rows = await db
     .selectFrom('division_practice_settings')
     .select(['division_id', 'field_ids', 'field_ranks', 'blocks'])
-    .where('division_id', 'in', divisionIds)
+    .where('division_id', 'in', [...zones.keys()])
     .execute()
   return new Map(
     rows.map(row => [
@@ -458,11 +462,14 @@ async function practiceFieldsOf(
       {
         fieldIds: row.field_ids,
         fieldRanks: asFieldRanks(row.field_ranks ?? {}),
-        scheduled: hasPracticeDates({
-          fieldIds: row.field_ids,
-          // Saved through the settings' cleaner, whose windows have these.
-          blocks: row.blocks as PracticeBlock[]
-        })
+        scheduled: hasPracticeDates(
+          {
+            fieldIds: row.field_ids,
+            // Saved through the settings' cleaner, whose windows have these.
+            blocks: row.blocks as PracticeBlock[]
+          },
+          gameCalendarDay(now, zones.get(row.division_id)!)
+        )
       }
     ])
   )
@@ -711,7 +718,7 @@ export async function scheduleSetup(
   // Keep it in the registry for practices, and drop the stale game selections.
   const allIds = divisions.map(division => division.id)
   const teamsOf = await schedulingTeamsOf(db, allIds)
-  const practices = await practiceFieldsOf(db, allIds)
+  const practices = await practiceFieldsOf(db, divisions, clock)
   const sendRows =
     divisions.length === 0
       ? []

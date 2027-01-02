@@ -540,11 +540,12 @@ describe('what each division of a build has to schedule', () => {
   })
   const kindsWith = async (
     regularGames: number,
-    practices: PracticeSettings
+    practices: PracticeSettings,
+    at = clock
   ): Promise<Map<string, DivisionKind>> => {
     mock.restoreAll()
     mock.method(setup, 'divisionRows', async () => [
-      { id: 'majors', name: 'Majors' }
+      { id: 'majors', name: 'Majors', timezone: 'America/Los_Angeles' }
     ])
     mock.method(
       setup,
@@ -558,7 +559,7 @@ describe('what each division of a build has to schedule', () => {
     )
     let answer: Map<string, DivisionKind> | undefined
     await withQueryReplies([], async db => {
-      answer = await snapshots.divisionKinds(db, ['majors'])
+      answer = await snapshots.divisionKinds(db, ['majors'], at)
     })
     return answer!
   }
@@ -584,9 +585,21 @@ describe('what each division of a build has to schedule', () => {
       practices: true,
       startsOn: '2027-03-01'
     })
-    await assert.rejects(kindsWith(0, none), {
+    const neither = {
       status: 400,
       message: 'Majors has no games or practices to schedule.'
+    }
+    await assert.rejects(kindsWith(0, none), neither)
+    // The one window ends on March 7, by the division's own date.
+    const evening = { now: () => new Date('2027-03-08T05:00:00Z') }
+    const after = { now: () => new Date('2027-03-08T09:00:00Z') }
+    expect(
+      (await kindsWith(0, settings(), evening)).get('majors')?.practices
+    ).equals(true)
+    await assert.rejects(kindsWith(0, settings(), after), neither)
+    expect((await kindsWith(8, settings(), after)).get('majors')).deep.equals({
+      playsGames: true,
+      practices: false
     })
   })
 })

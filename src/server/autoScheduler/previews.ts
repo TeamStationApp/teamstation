@@ -881,7 +881,7 @@ export async function preparePreview(
           (await chosenDivisionIds(trx, leagueId)))
     // Placing just some teams' games again works around the practices.
     if (earlier == null && request.practices === true && teamIds == null)
-      kinds = await divisionKinds(trx, divisionIds)
+      kinds = await divisionKinds(trx, divisionIds, clock)
     const playingIds = divisionIds.filter(
       id => kinds?.get(id)?.playsGames !== false
     )

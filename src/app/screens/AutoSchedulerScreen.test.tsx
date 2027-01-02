@@ -16,7 +16,10 @@ import type {
 } from '../../common/divisionScheduling'
 import { setupFieldDetail } from '../../common/divisionScheduling'
 import { HttpError } from '../../common/errors'
-import { asPracticeSettings } from '../../common/practiceSettings'
+import {
+  asPracticeSettings,
+  type PracticeSettings
+} from '../../common/practiceSettings'
 import type { ClearSelection } from '../../common/scheduleClearing'
 import type {
   BuildSession,
@@ -867,21 +870,24 @@ describe('the Auto-Scheduler setup', () => {
     const MUST_FIX =
       'Must fix: Demo Regular has no games or practices to schedule.'
     /** One practice a week, on Mondays. */
-    const DATES = asPracticeSettings({
-      fieldIds: ['fld_one'],
-      blocks: [
-        {
-          from: '2027-03-01',
-          until: '2027-03-31',
-          hours: [{ weekday: 1, start: '16:00', end: '18:00' }],
-          weekdayPractices: 1,
-          weekendPractices: 0,
-          practiceMinutes: 90,
-          sameSlot: false,
-          shareTeams: 0
-        }
-      ]
-    })
+    const datesIn = (year: number): PracticeSettings =>
+      asPracticeSettings({
+        fieldIds: ['fld_one'],
+        blocks: [
+          {
+            from: `${year}-03-01`,
+            until: `${year}-03-31`,
+            hours: [{ weekday: 1, start: '16:00', end: '18:00' }],
+            weekdayPractices: 1,
+            weekendPractices: 0,
+            practiceMinutes: 90,
+            sameSlot: false,
+            shareTeams: 0
+          }
+        ]
+      })
+    /** Still to come, whenever this runs. */
+    const DATES = datesIn(new Date().getFullYear() + 1)
     const opacityOf = (node: Element): number => {
       const { opacity } = getComputedStyle(node)
       return opacity === '' ? 1 : Number(opacity)
@@ -937,6 +943,23 @@ describe('the Auto-Scheduler setup', () => {
       await tapText('Build Schedule')
       await settle(20)
       expect(fake.builds).deep.equals([])
+      await act(async () => {
+        finish[0]()
+      })
+      await settle(20)
+      expect(fake.builds).deep.equals([])
+      expect(disabled(buildButton())).equals(false)
+    })
+
+    it('stops at the check when the dates just saved have all passed', async () => {
+      const fake = fakeClient(noGames(true))
+      const finish = heldPracticeSaves(fake.client)
+      await show(fake.client, { fieldManager: 0, divisions: [], builds: 0 })
+      savePracticeDraft(fake.client, 'sea_a', datesIn(2025)).catch(
+        () => undefined
+      )
+      await tapText('Build Schedule')
+      await settle(20)
       await act(async () => {
         finish[0]()
       })
