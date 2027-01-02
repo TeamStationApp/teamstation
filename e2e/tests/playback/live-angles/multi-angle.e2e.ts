@@ -7,7 +7,10 @@ import {
   readMarkerSource,
   unwrapMarker
 } from '../../../rigs/media/readMarker'
-import { untilBroadcast } from '../../../rigs/media/stackSpace'
+import {
+  type BroadcastStatus,
+  untilBroadcast
+} from '../../../rigs/media/stackSpace'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   type Box,
@@ -407,18 +410,35 @@ async function liveTiles(ctx: HarnessContext): Promise<void> {
       throw new Error(
         `the reads above ran past angle 2's stop, ${STALL.at} s into its publish`
       )
+    const hasStopped = (status: BroadcastStatus): boolean =>
+      status.events.some(event => event.event === 'stall')
+    /** When the last poll that did not yet show the stop was sent. */
+    let notYetAt = null as number | null
     await untilBroadcast(
-      pw.media,
+      {
+        broadcastStatus: async id => {
+          const sentAt = Date.now()
+          const status = await pw.media.broadcastStatus(id)
+          if (!hasStopped(status)) notYetAt = sentAt
+          return status
+        }
+      },
       second.id,
       "angle 2's camera stopping",
-      status => status.events.some(event => event.event === 'stall'),
+      hasStopped,
       { timeoutMs: STALL.at * 1000 + 60_000 }
     )
+    if (notYetAt == null)
+      throw new Error("angle 2's camera had stopped before the first poll")
     const stoppedAt = Date.now()
-    // Let go, the camera sends all it owes at once, so the reads end four
-    // seconds before that: one for the poll that sees the stop, the rest for
-    // the way to the stack and to the browser.
-    const stopped = await readFor(web, (STALL.seconds - 4) * 1000)
+    // Let go, the camera sends all it owes at once, so the reads end before
+    // that. It stopped after the last poll that did not show it, so a poll
+    // that was lost and sent again shortens the reads. Three seconds are left
+    // for the way to the browser.
+    const stopped = await readFor(
+      web,
+      notYetAt + (STALL.seconds - 3) * 1000 - stoppedAt
+    )
     const states = stopped.flatMap(one => one.state ?? [])
     /** Angle 2's newest footage, as its player sees it, through the stop. */
     const ends = stopped.flatMap(one => one.seekableEnd ?? [])
