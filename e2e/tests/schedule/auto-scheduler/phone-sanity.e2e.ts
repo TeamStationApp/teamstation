@@ -4,6 +4,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { expect } from 'chai'
 
 import type { CrossGroup } from '../../../../src/common/divisionScheduling'
+import type {
+  LatestPreview,
+  SchedulePreview
+} from '../../../../src/common/schedulePreviews'
 import { launchAppFresh } from '../../../core/cloudPhone'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
@@ -27,6 +31,7 @@ import {
   openInApp,
   pointAtStack
 } from '../../../rigs/app/pointAtStack'
+import { apiAs } from '../../../rigs/platform/existingPlayerNative'
 import { BUILDING } from '../../../rigs/schedule/autoScheduler'
 import {
   literal,
@@ -784,10 +789,18 @@ async function buildWindow(ctx: HarnessContext): Promise<void> {
   )
 }
 
+/** A game's ✕ on a phone's screen. */
+interface Cross {
+  name: string
+  box: Box
+}
+
 /**
  * A game's ✕ in the calendar of a built preview, pressed for real: each press
  * asks whether to reject the game, the second as the first, and the answer
- * takes it out. An iPhone once took a press back as the ✕ went faint.
+ * takes it out. An iPhone once took a press back as the ✕ went faint. The
+ * rejection is read from what stays, the page and the server's preview: the
+ * toast is gone before an iPhone's tree of the whole calendar has been read.
  */
 async function rejectsGame(ctx: HarnessContext): Promise<void> {
   const { m, world, open, photograph } = await phoneOf(ctx)
@@ -802,24 +815,27 @@ async function rejectsGame(ctx: HarnessContext): Promise<void> {
   await m.assertVisible({ text: 'Fairness', timeout: 180_000 })
   await m.waitForAnimationToEnd()
   const { width: wide, height: tall } = await screenOf(m)
-  /** A ✕ wholly in sight, clear of the pinned rows and of the bar. */
-  const inSight = async (): Promise<Box | undefined> =>
-    flatten(await m.hierarchy())
-      .filter(node =>
-        (node.accessibilityText ?? node.text ?? '').startsWith('Reject ')
-      )
-      .map(node => boxOf(node))
-      .find(
-        (box): box is Box =>
-          box != null &&
-          box.width >= 24 &&
-          box.height >= 24 &&
-          box.x > 0 &&
-          box.x + box.width < wide &&
-          box.y > tall * 0.4 &&
-          footOf(box) < tall * 0.75
-      )
-  let found: Box | undefined
+  /** Each game's ✕ on the page, named for its teams and its time. */
+  const crosses = async (): Promise<Cross[]> =>
+    flatten(await m.hierarchy()).flatMap(node => {
+      const name = node.accessibilityText ?? node.text ?? ''
+      const box = boxOf(node)
+      return box != null && name.startsWith('Reject ') && name.includes(' at ')
+        ? [{ name, box }]
+        : []
+    })
+  /** One wholly in sight, clear of the pinned rows and of the bar. */
+  const inSight = async (): Promise<Cross | undefined> =>
+    (await crosses()).find(
+      ({ box }) =>
+        box.width >= 24 &&
+        box.height >= 24 &&
+        box.x > 0 &&
+        box.x + box.width < wide &&
+        box.y > tall * 0.4 &&
+        footOf(box) < tall * 0.75
+    )
+  let found: Cross | undefined
   for (let screen = 0; screen < 6 && found == null; screen++) {
     // By the page's edge, which no week's own scroller takes.
     await m.swipe({ start: '3%,72%', end: '3%,42%', duration: 500 })
@@ -835,7 +851,8 @@ async function rejectsGame(ctx: HarnessContext): Promise<void> {
     }
   }
   if (found == null) throw new Error('No game’s ✕ was brought in sight')
-  const point = `${Math.round(found.x + found.width / 2)},${Math.round(found.y + found.height / 2)}`
+  const { name, box } = found
+  const point = `${Math.round(box.x + box.width / 2)},${Math.round(box.y + box.height / 2)}`
   const asked = { text: 'Reject this game\\?', timeout: 10_000 }
   await m.tapOnPoint({ point })
   await m.assertVisible(asked)
@@ -847,9 +864,39 @@ async function rejectsGame(ctx: HarnessContext): Promise<void> {
   await m.assertVisible(asked)
   await m.waitForAnimationToEnd()
   await m.tapOn({ text: 'Reject' })
+  // The question first: an iPhone has nothing of the page while it stands.
+  await m.assertNotVisible(asked)
   await ctx.checkpoint(
     'rejected',
-    { expect: [{ text: 'Game rejected.*', timeout: 20_000 }] },
+    {
+      expect: [{ text: literal(name), absent: true, timeout: 20_000 }],
+      readBack: async () => {
+        // That one alone: the page is there, with the other games' own.
+        const left = (await crosses()).map(cross => cross.name)
+        expect(left, 'the other games’ ✕').not.deep.equals([])
+        expect(left).not.includes(name)
+        const read = await apiAs(ctx, world.accounts.admin)
+        const league = encodeURIComponent(leagueOf(world, 'westside'))
+        const latest = (await read(
+          `/leagues/${league}/schedule-previews/latest`
+        )) as LatestPreview
+        const { edits, options, teams } = (await read(
+          `/schedule-previews/${encodeURIComponent(latest.id)}`
+        )) as SchedulePreview
+        const teamOf = (id: string): string | undefined =>
+          teams.find(team => team.id === id)?.name
+        const rejected = options[edits.option].games
+          .filter(({ key }) => edits.rejectedGameKeys.includes(key))
+          .map(
+            ({ awayTeamId, homeTeamId }) =>
+              `Reject ${teamOf(awayTeamId)} at ${teamOf(homeTeamId)}`
+          )
+        expect(edits.rejectedGameKeys, 'the games rejected').length(1)
+        expect(rejected, 'the game rejected').deep.equals([
+          name.slice(0, name.indexOf(','))
+        ])
+      }
+    },
     m
   )
 }
