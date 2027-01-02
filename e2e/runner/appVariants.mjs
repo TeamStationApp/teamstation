@@ -467,6 +467,12 @@ export async function variantRun(
       { appId: request.appId, platform: request.platform, variant: null },
       { ...asked, clock, pollMs, waitMs }
     ))
+    // Mason's answer to a request has no commit_sha, and is what is handed back when the build was listed at the first look.
+    if (run.commit_sha == null)
+      run = await read(`${base}/api/v2/runs/${encodeURIComponent(run.id)}`, {
+        ...asked,
+        what: runName(run)
+      })
     if (!atCommit(run.commit_sha, request.commit))
       throw new HarnessFault(
         `${runName(run)} was made for ${request.kind} at ${short(run.commit_sha)}, and the run needs ${short(request.commit)}`
