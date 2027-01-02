@@ -403,6 +403,7 @@ export async function publishPreview(
     // One that has started or changed since the build stays, and counts.
     const replaced = await lockReplaceable(
       trx,
+      leagueIds,
       snap.divisions.map(({ id }) => id),
       snap.replacePracticeIds ?? [],
       clock.now()

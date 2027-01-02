@@ -1277,6 +1277,63 @@ describe('practices prepared, checked and stored with a schedule', function () {
       expect((await scheduledGames()).map(({ id }) => id)).not.include(game)
     })
 
+    it('leaves a team of another league playing in its division the practices it has, and counts none of them', async () => {
+      const guest = ids.eastsideTeamHawks
+      const place = [ids.westsideField2, addDays(monday, 1)] as const
+      await practicesOn(majors(), [ids.westsideField2])
+      await the()
+        .insertInto('division_teams')
+        .values({ division_id: majors(), team_id: guest, active: true })
+        .execute()
+      try {
+        const theirs = await published(guest, majors(), ...place, '17:00')
+        // Alone, it is nothing to replace, so nothing is asked.
+        const asked = await build({ run: run() })
+        expect(asked.view.replacingPractices).equals(0)
+        const own = await published(
+          ids.westsideTeamHawks,
+          majors(),
+          ...place,
+          '19:00'
+        )
+        await assert.rejects(prepare({ run: run() }), {
+          status: 409,
+          details: { existingGames: 0, existingPractices: 1 }
+        })
+        const { prepared, view } = await build({
+          run: run(),
+          existing: 'replace'
+        })
+        expect(view.replacingPractices).equals(1)
+        // It holds its field and its team like any other event.
+        const [{ input }] = (await inputOf(prepared.id))!
+        const start = wallInstant(place[1], '17:00', TIMEZONE)
+        expect(
+          input.fieldBusy.filter(hold => hold.fieldId === place[0])
+        ).deep.equals([
+          {
+            fieldId: place[0],
+            divisionId: majors(),
+            teamId: guest,
+            start,
+            end: start + 90 * 60_000
+          }
+        ])
+        expect(input.teamBusy.map(hold => hold.teamIds)).deep.include([guest])
+        const answer = await publish(prepared.id)
+        expect(answer.practices?.removed).equals(1)
+        const left = (await onCalendar()).map(({ id }) => id)
+        expect(left).include(theirs)
+        expect(left).not.include(own)
+      } finally {
+        await the()
+          .deleteFrom('division_teams')
+          .where('division_id', '=', majors())
+          .where('team_id', '=', guest)
+          .execute()
+      }
+    })
+
     it('counts a practice it would have replaced that has started since', async () => {
       const day = addDays(monday, 0)
       await practicesOn(majors(), [ids.westsideField1], {
