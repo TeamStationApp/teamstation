@@ -7,7 +7,9 @@ import {
   bookedPractice,
   type Booking,
   gameOver,
-  meetings
+  gameOverNext,
+  meetings,
+  PAIRED_EVENINGS
 } from './bookings'
 
 const booking = (change: Partial<Booking>): Booking => ({
@@ -164,6 +166,116 @@ describe('schedule bookings', () => {
       'sameDay'
     )
     expect({ date, time }).deep.equals({ date: '2027-03-01', time: '17:00' })
+  })
+
+  it('finds a game for each cause in every schedule of the paired evenings', () => {
+    const teams = {
+      d1: ['a', 'b', 'c', 'd', 'e'],
+      d2: ['m', 'n', 'o', 'p', 'q', 'r']
+    }
+    const divisionIds = ['d1', 'd2'] as const
+    const startOf = (day: number, start: string): number =>
+      Date.parse(`2027-03-0${day}T${start}:00.000-08:00`)
+    type Practice = NonNullable<
+      SchedulePreview['options'][number]['practices']
+    >[number]
+    const practice = (
+      which: 0 | 1,
+      teamId: string,
+      day: number,
+      fieldId: string
+    ): Practice => {
+      const { start, end } = PAIRED_EVENINGS[which][day - 1]
+      return {
+        key: teamId,
+        divisionId: divisionIds[which],
+        teamId,
+        fieldId,
+        startAt: new Date(startOf(day, start)).toISOString(),
+        endAt: new Date(startOf(day, end)).toISOString()
+      }
+    }
+    /** How many practices each weekday can have, of so many in the week. */
+    const weeks = (left: number, days = 5): number[][] =>
+      days === 0
+        ? left === 0
+          ? [[]]
+          : []
+        : [0, 1, 2]
+            .filter(count => count <= left)
+            .flatMap(count =>
+              weeks(left - count, days - 1).map(rest => [count, ...rest])
+            )
+    /** A division's week; a day's one practice is on the `single` field. */
+    const placed = (which: 0 | 1, week: number[], single: string): Practice[] =>
+      week
+        .flatMap((count, index) =>
+          (count === 2 ? ['f1', 'f2'] : count === 1 ? [single] : []).map(
+            fieldId => ({ day: index + 1, fieldId })
+          )
+        )
+        .map(({ day, fieldId }, index) =>
+          practice(which, teams[divisionIds[which]][index], day, fieldId)
+        )
+    const shown = preview()
+    const [base] = shown.options
+    const built = (
+      practices: Practice[],
+      games = base.games
+    ): SchedulePreview => ({
+      ...shown,
+      divisions: divisionIds.map(id => ({
+        ...shown.divisions[0],
+        id,
+        participants: teams[id]
+      })),
+      fields: ['f1', 'f2'].map(id => ({ ...shown.fields[0], id })),
+      options: [{ ...base, games, practices }]
+    })
+    let schedules = 0
+    // The days are alike: of the first division's weeks that differ by their
+    // order alone, one stands for all.
+    const falling = weeks(5).filter(week =>
+      week.every((count, day) => day === 0 || count <= week[day - 1])
+    )
+    for (const first of falling)
+      for (const second of weeks(6)) {
+        const single = ++schedules % 2 === 0 ? 'f1' : 'f2'
+        const practices = [
+          ...placed(0, first, 'f1'),
+          ...placed(1, second, single)
+        ]
+        const over = gameOver(built(practices), 0, 'd1', 'overlap')
+        const next = gameOverNext(built(practices), 0, 'd1', over)
+        expect(next.date).not.equals(over.date)
+        expect(next.practice.key).not.equals(over.practice.key)
+        // Recalculated: the game stays, and its practice has another start.
+        const kept = practices.filter(({ key }) => key !== over.practice.key)
+        const game = { ...over.game, key: 'over' }
+        const which = over.practice.divisionId === 'd1' ? 0 : 1
+        const free = [1, 2, 3, 4, 5]
+          .flatMap(day =>
+            ['f1', 'f2'].map(fieldId =>
+              practice(which, over.practice.teamId, day, fieldId)
+            )
+          )
+          .filter(
+            each =>
+              meetings(
+                [bookedPractice(each)],
+                [...kept.map(bookedPractice), bookedGame(game)]
+              ).length === 0
+          )
+        expect(free).not.deep.equals([])
+        for (const again of [free[0], free[free.length - 1]])
+          gameOver(
+            built([...kept, again], [...base.games, game]),
+            0,
+            'd1',
+            'sameDay'
+          )
+      }
+    expect(schedules).equals(3 * 45)
   })
 
   it('says when there is none', () => {

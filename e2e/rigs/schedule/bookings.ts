@@ -155,3 +155,53 @@ export function gameOver(
     }
   throw new Error(`No game takes the place of one practice alone: ${cause}`)
 }
+
+/**
+ * Another game over one practice, once `first` is added: on another day, as
+ * the day tells the two games' boxes apart where their teams are the same.
+ */
+export function gameOverNext(
+  preview: SchedulePreview,
+  option: number,
+  divisionId: string,
+  first: GameOver
+): GameOver {
+  const { fields, edits, options } = preview
+  const field = fields.find(({ id }) => id === first.game.fieldId)
+  const thatDay = (options[option].practices ?? []).filter(
+    ({ startAt }) =>
+      new Date(startAt).toLocaleDateString('sv-SE', {
+        timeZone: field?.timezone
+      }) === first.date
+  )
+  const others: SchedulePreview = {
+    ...preview,
+    edits: { ...edits, displacedPracticeKeys: thatDay.map(({ key }) => key) }
+  }
+  return gameOver(others, option, divisionId, 'overlap', [first.game])
+}
+
+/**
+ * The hours two divisions' practices of an hour keep on the world's weekdays,
+ * so that `gameOver` finds a game for each cause whatever schedule is built.
+ * The first division has one start an evening on each of the two fields, and
+ * the second the one after it. So:
+ *
+ * - At most two of the first's five teams practice on a day, and three or
+ *   more, two to play a game and one to spare, do not.
+ * - `overlap`: a game at 6:30 PM meets the second division's practice on its
+ *   field and keeps its quarter hour clear of the first's; where there is
+ *   none, a game at 5 PM meets the first's alone.
+ * - `sameDay`: at 7:30 PM, a quarter hour and more after every practice, a
+ *   team that practiced can play one that did not, on either field.
+ * - A week has ten starts for each division's five or six teams, so every
+ *   practice is placed, and one a game displaced has another start.
+ *
+ * The world's own games are on Saturdays, so none is in the way.
+ */
+export const PAIRED_EVENINGS = [
+  ['17:00', '18:00'],
+  ['18:00', '19:00']
+].map(([start, end]) =>
+  [1, 2, 3, 4, 5].map(weekday => ({ weekday, start, end }))
+)
