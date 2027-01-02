@@ -1,5 +1,5 @@
 import { spawn, type SpawnOptions, spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -70,6 +70,37 @@ describe('the video layer: a real FFmpeg’s log', function () {
       expect(peakLevel(sound('silence.m4a', 'aevalsrc=0'))).lessThan(-50)
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the video layer: a phone’s recording', function () {
+  it('reads each frame once, however unevenly they were filmed', async function () {
+    this.timeout(20_000)
+    const dir = mkdtempSync(join(tmpdir(), 'uneven-film-'))
+    const film = join(dir, 'uneven.mp4')
+    try {
+      // 14 frames over two seconds, some 1/60 s apart and some far: a phone
+      // films a frame when its screen changes. FFmpeg takes it for 60 a second.
+      const made = spawnSync(
+        toolPath('ffmpeg'),
+        [
+          ...['-nostdin', '-loglevel', 'error', '-f', 'lavfi'],
+          ...['-i', 'testsrc2=size=64x64:rate=60:duration=2'],
+          '-vf',
+          "select='eq(n,0)+between(n,30,36)+eq(n,50)+between(n,90,93)+eq(n,110)'",
+          ...['-fps_mode', 'passthrough', '-c:v', 'libx264'],
+          ...['-pix_fmt', 'yuv420p', film]
+        ],
+        { encoding: 'utf8' }
+      )
+      expect(made.status, made.stderr).equals(0)
+      expect(
+        await frames(film, { width: 64, height: 64, x: 0, y: 0 })
+      ).has.length(14)
+    } finally {
+      rmSync(film, { force: true })
+      rmdirSync(dir)
     }
   })
 })
