@@ -1131,9 +1131,12 @@ describe('publishing practices with a schedule', () => {
     division_id: 'minors',
     field_id: 'south'
   }
+  /** The league each division is in when the preview is published. */
+  const leagueNow = { majors: 'lea_west', minors: 'lea_east' }
   const attempt = async (
     row: Record<string, unknown>,
-    supportsPractices = true
+    supportsPractices = true,
+    moved: Partial<typeof leagueNow> = {}
   ): Promise<{
     answer: Awaited<ReturnType<typeof publishPreview>>
     row: Record<string, unknown>
@@ -1147,6 +1150,10 @@ describe('publishing practices with a schedule', () => {
         const { sql } = query
         if (sql.includes('from "venue_fields"'))
           return [{ id: 'north', deleted_at: null, name: 'Example Park' }]
+        if (sql.includes('from "divisions"'))
+          return Object.entries({ ...leagueNow, ...moved }).map(
+            ([id, league]) => ({ id, league_id: league })
+          )
         if (sql.startsWith('insert into "team_events"')) inserted++
         if (sql.startsWith('select') && sql.includes('from "team_events"'))
           return [old]
@@ -1236,6 +1243,47 @@ describe('publishing practices with a schedule', () => {
     // A division that has left its league's input.
     leagues = [east()]
     await assert.rejects(attempt(open()), { status: 409 })
+  })
+
+  it('names a division that left its league beside the practices of the others that no longer fit', async () => {
+    const own = east()
+    own.input.fields[0].availability.blackouts = ['2027-03-03']
+    const inputs = mock.method(calendars, 'practiceInputs', async () => [own])
+    const rays = practice('rays', '03', 16, 'minors')
+    const row = open({
+      practices: {
+        practiceFields: [],
+        joinedTeams: [],
+        sharedCoaches: [],
+        options: [
+          {
+            practices: [...kept, rays],
+            shortfalls: [],
+            joinedTeamIds: {},
+            bookedOver: {}
+          }
+        ]
+      }
+    })
+    await assert.rejects(attempt(row, true, { majors: 'lea_east' }), {
+      status: 409,
+      details: {
+        stale: [
+          {
+            gameKey: 'majors',
+            problem: 'A division in this preview has since left its league.'
+          },
+          {
+            gameKey: rays.key,
+            problem:
+              'A practice no longer fits its field, its team or its dates.'
+          }
+        ]
+      }
+    })
+    expect(inputs.mock.calls[0].arguments[2]).deep.equals([
+      { leagueId: 'lea_east', divisionIds: ['minors'] }
+    ])
   })
 
   it('refuses an app that shows no practices', async () => {
