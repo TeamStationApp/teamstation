@@ -14,6 +14,7 @@ import { lineupsDigest } from '../../server/events/teamLineups'
 import { eventTypeCounts, gameStatLines } from '../../server/stats/gumboStats'
 import legacyCrossingRunners from '../../test/fixtures/legacyCrossingRunners.json'
 import legacyDroppedThirdStrike from '../../test/fixtures/legacyDroppedThirdStrike.json'
+import { playTimes } from '../../test/playTimes'
 import { F, game, TEAMS } from '../../test/scoringGames'
 import { softballGame } from '../../test/softballRules'
 import { expectNamesRoundTrip } from '../../test/storedNamesRoundTrip'
@@ -29,6 +30,7 @@ import { recordOf, storedRecordOf } from './gumbo'
 import { errorCredits, lineScore } from './linescore'
 import { addPlayer } from './lineup'
 import { readLineups } from './lineupHistory'
+import { returnPriorRunner } from './priorRunner'
 import {
   baseIds,
   nextDecision,
@@ -4730,6 +4732,683 @@ describe('a scoring session', function () {
       expect(session.readOnly).equals(true)
       expect(session.problem).equals('Not yours')
       store.load = load
+    })
+  })
+
+  describe('a move between pitches another scorer’s play beat', function () {
+    const STEAL = 'The play moved on, so the steal was not recorded.'
+    const MOVE = "The play moved on, so the runner's move was not recorded."
+    const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
+    const plunk: ScoringAction = { type: 'result', eventType: 'hit_by_pitch' }
+    const awayOrder = setupOf(game()).sides.away.battingOrder
+    const [first, second] = awayOrder
+    /** The side struck out in order. */
+    const side: ScoringAction[] = [1, 2, 3].flatMap(() => [
+      strike,
+      strike,
+      strike,
+      close
+    ])
+    const move = (
+      runner: number,
+      to: '2B' | '3B' | 'home',
+      more: Partial<Extract<ScoringAction, { type: 'runnerMovement' }>> = {}
+    ): ScoringAction => ({
+      type: 'runnerMovement',
+      runner,
+      to,
+      reason: 'Steal',
+      ...more
+    })
+    const act = (
+      session: ScoringSession,
+      ...actions: ScoringAction[]
+    ): void => {
+      for (const action of actions)
+        expect(session.apply(action).problems, action.type).deep.equals([])
+    }
+    const told = (session: ScoringSession): string | undefined =>
+      (
+        session as { takeMoveNotice?: () => string | undefined }
+      ).takeMoveNotice?.()
+    /** The steals a game's log holds, as `runner to`. */
+    const steals = (session: ScoringSession): string[] =>
+      session.actions.flatMap(action =>
+        action.type === 'runnerMovement' && action.reason === 'Steal'
+          ? [`${action.runner} ${action.to}`]
+          : []
+      )
+
+    /**
+     * Scorers A and B at rest on one game, `before` played in it: a runner on
+     * first unless it says otherwise.
+     */
+    async function two(
+      before: ScoringAction[] = [plunk, close],
+      options: { store?: IdentityStore; a?: object } = {}
+    ): Promise<{
+      a: ScoringSession
+      b: ScoringSession
+      store: IdentityStore
+      /** The server's game, read afresh. */
+      server: () => Promise<ScoringSession>
+    }> {
+      const store = options.store ?? new IdentityStore()
+      let now = Date.parse('2026-09-25T12:00:00Z')
+      const open = async (more: object = {}): Promise<ScoringSession> =>
+        await ScoringSession.open(store, 'g1', context, {
+          ...new Clock().options,
+          now: () => new Date((now += 1000)),
+          ...more
+        })
+      const writer = await open()
+      act(writer, ...before)
+      await writer.flush()
+      return {
+        a: await open(options.a),
+        b: await open(),
+        store,
+        server: async () => await open()
+      }
+    }
+
+    /** Checks that a scorer's game is the server's, and answers the server's. */
+    async function agree(
+      scorer: ScoringSession,
+      server: () => Promise<ScoringSession>
+    ): Promise<ScoringSession> {
+      const held = await server()
+      expect(scorer.pending).equals(0)
+      expect(scorer.problem).equals(null)
+      expect(JSON.parse(JSON.stringify(scorer.actions))).deep.equals(
+        JSON.parse(JSON.stringify(held.actions))
+      )
+      expect(baseIds(scorer.state)).deep.equals(baseIds(held.state))
+      expect(scorer.state.liveData.linescore).deep.equals(
+        held.state.liveData.linescore
+      )
+      return held
+    }
+
+    it('puts a steal back on the pitch that won, once, on both scorers’ games (U4)', async () => {
+      const { a, b, store, server } = await two()
+      act(b, ball)
+      await b.flush()
+      const winner = store.mutation!
+      const posts = store.posts.length
+      act(a, move(first, '2B'))
+      const picked = a.actionStamps.at(-1)
+      await a.flush()
+      const held = await agree(a, server)
+      expect(held.actions).deep.equals([plunk, close, ball, move(first, '2B')])
+      expect(baseIds(held.state)).deep.equals([null, first, null])
+      expect(held.state.liveData.linescore.balls).equals(1)
+      // The time the scorer picked it, under an identity built on the winner's.
+      expect(a.actionStamps.at(-1)).equals(picked)
+      expect(held.actionStamps.at(-1)).equals(picked)
+      expect(store.posts).has.length(posts + 1)
+      expect(store.posts.at(-1)!.scoringBase).deep.equals(winner)
+      expect(store.mutation!.at).greaterThan(winner.at)
+      expect(a.rebaseFollowsPeer).equals(false)
+      expect(told(a)).equals(undefined)
+      expect(await b.reload()).equals(true)
+      await agree(b, server)
+    })
+
+    it('puts a double steal back whole, or neither runner’s (U5)', async () => {
+      const onTwo = [plunk, close, plunk, close]
+      const fits = await two(onTwo)
+      act(fits.b, ball)
+      await fits.b.flush()
+      act(fits.a, move(first, '3B'), move(second, '2B'))
+      await fits.a.flush()
+      const held = await agree(fits.a, fits.server)
+      expect(steals(held)).deep.equals([`${first} 3B`, `${second} 2B`])
+      expect(baseIds(held.state)).deep.equals([null, second, first])
+      expect(told(fits.a)).equals(undefined)
+
+      // The lead runner went on alone: the trailing one stays put too.
+      const moved = await two(onTwo)
+      act(moved.b, ball, move(first, '3B'))
+      await moved.b.flush()
+      act(moved.a, move(first, '3B'), move(second, '2B'))
+      await moved.a.flush()
+      const after = await agree(moved.a, moved.server)
+      expect(baseIds(after.state)).deep.equals([second, null, first])
+      expect(told(moved.a)).equals(STEAL)
+
+      const trailing = await two(onTwo)
+      act(
+        trailing.b,
+        move(first, '3B'),
+        move(second, '2B', { reason: 'Other' })
+      )
+      await trailing.b.flush()
+      act(trailing.a, move(first, '3B'), move(second, '2B'))
+      await trailing.a.flush()
+      expect(steals(await agree(trailing.a, trailing.server))).deep.equals([
+        `${first} 3B`
+      ])
+      expect(told(trailing.a)).equals(STEAL)
+    })
+
+    it('puts one runner’s two steals back, each from where the last left off (U5)', async () => {
+      const { a, b, server } = await two()
+      act(b, ball)
+      await b.flush()
+      act(a, move(first, '2B'), move(first, '3B'))
+      await a.flush()
+      const held = await agree(a, server)
+      expect(baseIds(held.state)).deep.equals([null, null, first])
+      expect(told(a)).equals(undefined)
+    })
+
+    it('keeps one steal, silently, when the other scorer recorded it too (U6)', async () => {
+      const { a, b, server } = await two()
+      act(b, ball, move(first, '2B'), strike)
+      await b.flush()
+      act(a, move(first, '2B'))
+      await a.flush()
+      const held = await agree(a, server)
+      expect(steals(held)).deep.equals([`${first} 2B`])
+      expect(told(a)).equals(undefined)
+      expect(a.rebaseFollowsPeer).equals(true)
+    })
+
+    /** Strikes batters out until `first` is up again, and puts him on first. */
+    const roundAgain = (session: ScoringSession): void => {
+      const up = (): number | undefined =>
+        session.state.liveData.linescore.offense.batter?.id
+      for (let batters = 0; batters < 30; batters++) {
+        if (batters > 0 && up() === first) break
+        act(session, strike, strike, strike, close)
+      }
+      expect(up()).equals(first)
+      act(session, plunk, close)
+      expect(baseIds(session.state)).deep.equals([first, null, null])
+    }
+
+    it('tells of the same steal made on a later turn (U6)', async () => {
+      const { a, b, server } = await two()
+      roundAgain(b)
+      act(b, move(first, '2B'))
+      await b.flush()
+      act(a, move(first, '2B'))
+      await a.flush()
+      expect(steals(await agree(a, server))).deep.equals([`${first} 2B`])
+      expect(told(a)).equals(STEAL)
+    })
+
+    for (const [why, ...plays] of [
+      [
+        'the runner was put out',
+        move(first, '2B', { reason: 'Caught Stealing', out: true })
+      ],
+      ['the runner had moved', move(first, '2B', { reason: 'Other' })],
+      ['the half inning ended', ...side],
+      [
+        'a batted ball is unresolved',
+        { type: 'ballInPlay', contact: 'swing', fielder: F.CF }
+      ],
+      ['a correction window is open', strike, strike, strike],
+      [
+        'the engine refuses it, the batter due being that runner',
+        {
+          type: 'lineup',
+          kind: 'battingOrder',
+          side: 'away',
+          order: [awayOrder[2], second, first, ...awayOrder.slice(3)]
+        },
+        strike,
+        strike,
+        strike,
+        close
+      ],
+      ['the game is over', ball, { type: 'gameFlow', kind: 'endGame' }]
+    ] as Array<[string, ...ScoringAction[]]>)
+      it(`tells, and records nothing, when ${why} (U7)`, async () => {
+        const { a, b, server } = await two()
+        act(b, ...plays)
+        await b.flush()
+        const won = steals(b)
+        const bases = baseIds(b.state)
+        act(a, move(first, '2B'))
+        await a.flush()
+        const held = await agree(a, server)
+        expect(steals(held)).deep.equals(won)
+        expect(baseIds(held.state)).deep.equals(bases)
+        expect(told(a)).equals(STEAL)
+        expect(told(a), 'given once').equals(undefined)
+        expect(a.rebaseFollowsPeer).equals(true)
+      })
+
+    it('tells when the other scorer undid a play the steal was made on (U7)', async () => {
+      const { a, b, server } = await two([plunk, close, ball])
+      expect(b.undo().problems).deep.equals([])
+      await b.flush()
+      act(a, move(first, '2B'))
+      await a.flush()
+      expect(steals(await agree(a, server))).deep.equals([])
+      expect(told(a)).equals(STEAL)
+    })
+
+    it('tells when the runner came round to that base again (U8)', async () => {
+      const { a, b, server } = await two()
+      const other = { reason: 'Other' } as const
+      act(b, move(first, '2B', other), move(first, '3B', other))
+      act(b, move(first, 'home', other))
+      roundAgain(b)
+      await b.flush()
+      act(a, move(first, '2B'))
+      await a.flush()
+      expect(steals(await agree(a, server))).deep.equals([])
+      expect(told(a)).equals(STEAL)
+    })
+
+    /** Lands a foul of B's ahead of each of A's next `times` saves. */
+    function beat(
+      store: IdentityStore,
+      b: ScoringSession,
+      times: number
+    ): { asked: number } {
+      const count = { asked: 0 }
+      const save = store.save.bind(store)
+      let theirs = false
+      store.save = async (gameId, change) => {
+        if (!theirs && ++count.asked <= times) {
+          theirs = true
+          await b.reload()
+          act(b, { type: 'pitch', call: 'F' })
+          await b.flush()
+          theirs = false
+        }
+        return await save(gameId, change)
+      }
+      return count
+    }
+
+    it('asks again when another play wins while the steal is saved (U9)', async () => {
+      const { a, b, store, server } = await two()
+      const count = beat(store, b, 2)
+      act(a, move(first, '2B'))
+      await a.flush()
+      const held = await agree(a, server)
+      expect(count.asked).equals(3)
+      expect(steals(held)).deep.equals([`${first} 2B`])
+      expect(held.actions).has.length(5)
+      expect(told(a)).equals(undefined)
+    })
+
+    it('stops after putting it back three times, and tells (U9)', async () => {
+      const { a, b, store, server } = await two()
+      const count = beat(store, b, Infinity)
+      act(a, move(first, '2B'))
+      await a.flush()
+      const held = await agree(a, server)
+      expect(count.asked).equals(4)
+      expect(steals(held)).deep.equals([])
+      expect(told(a)).equals(STEAL)
+      await a.flush()
+      expect(count.asked).equals(4)
+    })
+
+    for (const reason of ['Defensive Indifference', 'Other'] as const)
+      it(`tells of a move for another reason in its own words (${reason}, U10)`, async () => {
+        const { a, b, server } = await two()
+        act(b, ball)
+        await b.flush()
+        act(a, move(first, '2B', { reason }))
+        await a.flush()
+        const held = await agree(a, server)
+        expect(baseIds(held.state)).deep.equals([first, null, null])
+        expect(told(a)).equals(MOVE)
+      })
+
+    it('tells once of a steal with a pitch beside it, and records neither (U10)', async () => {
+      const { a, b, server } = await two()
+      act(b, strike)
+      await b.flush()
+      act(a, move(first, '2B'), ball)
+      await a.flush()
+      const held = await agree(a, server)
+      expect(held.actions).deep.equals([plunk, close, strike])
+      expect(told(a)).equals(STEAL)
+      expect(told(a)).equals(undefined)
+    })
+
+    it('tells of a steal made after an Undo of a saved play (U10)', async () => {
+      const { a, b, server } = await two([plunk, close, ball])
+      act(b, strike)
+      await b.flush()
+      expect(a.undo().problems).deep.equals([])
+      act(a, move(first, '2B'))
+      await a.flush()
+      expect(steals(await agree(a, server))).deep.equals([])
+      expect(told(a)).equals(STEAL)
+    })
+
+    for (const [what, back] of [
+      ['a steal taken back', true],
+      ['a pitch that loses alone', false]
+    ] as const)
+      it(`says nothing of ${what} (U10)`, async () => {
+        const { a, b, server } = await two()
+        act(b, strike)
+        await b.flush()
+        act(a, ball)
+        if (back) {
+          act(a, move(first, '2B'))
+          expect(a.undo().problems).deep.equals([])
+        }
+        await a.flush()
+        const held = await agree(a, server)
+        expect(held.actions).deep.equals([plunk, close, strike])
+        expect(told(a)).equals(undefined)
+        expect(a.rebaseFollowsPeer).equals(true)
+      })
+
+    for (const fits of [true, false])
+      it(`keeps a lineup change saved with a steal that is ${fits ? 'recorded' : 'told'} (U10)`, async () => {
+        const { a, b, server } = await two()
+        act(b, fits ? ball : move(first, '2B', { reason: 'Other' }))
+        await b.flush()
+        const order = [...awayOrder]
+        ;[order[4], order[5]] = [order[5], order[4]]
+        act(
+          a,
+          { type: 'lineup', kind: 'battingOrder', side: 'away', order },
+          move(first, '2B')
+        )
+        await a.flush()
+        const held = await agree(a, server)
+        expect(setupOf(held.state).sides.away.battingOrder).deep.equals(order)
+        // It stands now, not from the next batter on.
+        expect(held.state.deferredLineups).equals(undefined)
+        expect(steals(held)).deep.equals(fits ? [`${first} 2B`] : [])
+        expect(told(a)).equals(fits ? undefined : STEAL)
+      })
+
+    it('records a steal behind an automatic close the other scorer’s pitch made by itself (U10)', async () => {
+      const { a, b, server } = await two([plunk])
+      act(b, ball)
+      await b.flush()
+      act(a, close, move(first, '2B'))
+      await a.flush()
+      const held = await agree(a, server)
+      expect(held.actions).deep.equals([plunk, ball, move(first, '2B')])
+      expect(baseIds(held.state)).deep.equals([null, first, null])
+      expect(told(a)).equals(undefined)
+    })
+
+    it('records it over a roster its own opening added, and names read otherwise (U11)', async () => {
+      const store = new IdentityStore()
+      const reconcileSetup = (
+        setup: ReturnType<typeof setupOf>
+      ): typeof setup => {
+        if (setup.sides.home.players.includes(9001)) return setup
+        const next = copyState(setup)
+        next.players[9001] = {
+          ...next.players[next.sides.home.players[0]],
+          id: 9001,
+          fullName: 'Bench Player',
+          jersey: '99'
+        }
+        next.sides.home.players.push(9001)
+        next.tagOrder.push(9001)
+        return next
+      }
+      const { a, b, server } = await two(
+        [
+          {
+            type: 'lineup',
+            kind: 'roster',
+            setup: setupOf(game()),
+            confirmed: ['away', 'home']
+          },
+          plunk,
+          close
+        ],
+        { store, a: { reconcileSetup } }
+      )
+      expect(a.actions.at(-1)).includes({ type: 'lineup', kind: 'roster' })
+      act(b, ball)
+      await b.flush()
+      const load = store.load.bind(store)
+      const book = new Map(
+        Object.values(setupOf(game()).players).map(player => [
+          player.id,
+          `${player.fullName} Jr`
+        ])
+      )
+      store.load = async () => {
+        const read = await load()
+        return {
+          ...read,
+          plays: read.plays.map(play => withNames(play, book)),
+          currentPlay:
+            read.currentPlay == null ? null : withNames(read.currentPlay, book)
+        }
+      }
+      act(a, move(first, '2B'))
+      await a.flush()
+      expect(told(a)).equals(undefined)
+      expect(a.problem).equals(null)
+      const held = await server()
+      expect(steals(held)).deep.equals([`${first} 2B`])
+      expect(baseIds(held.state)).deep.equals(baseIds(a.state))
+    })
+
+    it('tells when the game that won cannot be read back in full (U7)', async () => {
+      const { a, b, store } = await two()
+      act(b, ball)
+      await b.flush()
+      const load = store.load.bind(store)
+      store.load = async () => {
+        const read = await load()
+        const record = read.currentPlay as unknown as {
+          teamStation: { actions: unknown[] }
+        }
+        record.teamStation.actions.push(move(second, '3B'))
+        return read
+      }
+      act(a, move(first, '2B'))
+      await a.flush()
+      expect(a.readOnly).equals(true)
+      expect(told(a)).equals(STEAL)
+    })
+
+    it('says nothing of a saved steal when the correction of the play before it loses', async () => {
+      const { a, b, server } = await two([
+        plunk,
+        close,
+        plunk,
+        close,
+        {
+          type: 'ballInPlay',
+          contact: 'swing',
+          fielder: setupOf(game()).sides.home.battingOrder[7]
+        },
+        { type: 'result', eventType: 'field_out', outBy: 'catch' },
+        { type: 'runnerMovement', runner: first, to: '3B' },
+        { type: 'runnerMovement', runner: second, to: '2B' },
+        close,
+        move(first, 'home'),
+        ball
+      ])
+      const corrected = returnPriorRunner(
+        a.opening,
+        a.actions,
+        a.state,
+        second,
+        1
+      )
+      if (corrected == null) throw new Error('The runner can go back')
+      act(b, strike)
+      await b.flush()
+      expect(a.sync(corrected.log, corrected.retainedEvents, true)).deep.equals(
+        []
+      )
+      await a.flush()
+      const held = await agree(a, server)
+      expect(steals(held)).deep.equals([`${first} home`])
+      expect(told(a)).equals(undefined)
+    })
+
+    for (const last of [ball, undefined])
+      it(`says nothing of a steal the server took, its answer lost, with ${last == null ? 'a pitch scored since' : 'a pitch saved with it'}`, async () => {
+        const { a, b, store, server } = await two()
+        const save = store.save.bind(store)
+        let lost = false
+        store.save = async (gameId, change) => {
+          const answer = await save(gameId, change)
+          if (lost) return answer
+          lost = true
+          throw new HttpError('offline', 'The answer was lost')
+        }
+        act(a, move(first, '2B'), ...(last == null ? [] : [last]))
+        await a.flush()
+        if (last == null) act(a, ball)
+        await b.reload()
+        act(b, strike)
+        await b.flush()
+        await a.flush()
+        const held = await agree(a, server)
+        expect(steals(held)).deep.equals([`${first} 2B`])
+        expect(told(a)).equals(undefined)
+      })
+
+    /** A game's play times as stored, which never run back. */
+    const forward = (stored: StoredGame): string[] => {
+      const times = playTimes(stored, context)
+      expect(times).deep.equals([...times].sort())
+      return times
+    }
+
+    for (const [what, before, ...made] of [
+      ['a steal', [plunk, close], move(first, '2B')],
+      [
+        'two steals',
+        [plunk, close, plunk, close],
+        move(first, '3B'),
+        move(second, '2B')
+      ],
+      [
+        'a steal and a batting order',
+        [plunk, close],
+        move(first, '2B'),
+        {
+          type: 'lineup',
+          kind: 'battingOrder',
+          side: 'away',
+          order: [...awayOrder.slice(0, 7), awayOrder[8], awayOrder[7]]
+        }
+      ]
+    ] as Array<[string, ScoringAction[], ...ScoringAction[]]>)
+      it(`plays ${what} put back after the pitches it follows, and keeps when it was made`, async () => {
+        const { a, b, store, server } = await two(before)
+        act(a, ...made)
+        const picked = a.actionStamps.slice(-made.length)
+        act(b, ball, strike)
+        await b.flush()
+        await a.flush()
+        const held = await agree(a, server)
+        expect(held.actions.slice(before.length)).deep.equals([
+          ball,
+          strike,
+          ...made
+        ])
+        expect(held.actionStamps.slice(-made.length)).deep.equals(picked)
+        const times = forward(await store.load())
+        expect(new Set(times.slice(-made.length - 1)).size).equals(1)
+        act(a, ball)
+        await a.flush()
+        expect(forward(await store.load())).has.length(held.actions.length + 1)
+      })
+
+    it('records once a steal put back whose answer was lost, and plays it in order when beaten twice', async () => {
+      const { a, b, store, server } = await two()
+      const save = store.save.bind(store)
+      act(a, move(first, '2B'))
+      const picked = a.actionStamps.at(-1)
+      let posts = 0
+      let theirs = false
+      const rival = async (action: ScoringAction): Promise<void> => {
+        theirs = true
+        await b.reload()
+        act(b, action)
+        await b.flush()
+        theirs = false
+      }
+      store.save = async (gameId, change) => {
+        if (theirs) return await save(gameId, change)
+        // Beaten twice, then taken with no answer, and played on.
+        const post = ++posts
+        if (post <= 2) await rival({ type: 'pitch', call: 'F' })
+        const answer = await save(gameId, change)
+        if (post !== 3) return answer
+        await rival(ball)
+        throw new HttpError('offline', 'The answer was lost')
+      }
+      await a.flush()
+      await a.flush()
+      const held = await agree(a, server)
+      expect(posts).least(4)
+      expect(held.actions.slice(2)).deep.equals([
+        { type: 'pitch', call: 'F' },
+        { type: 'pitch', call: 'F' },
+        move(first, '2B'),
+        ball
+      ])
+      expect(held.actionStamps[4]).equals(picked)
+      expect(told(a)).equals(undefined)
+      forward(await store.load())
+    })
+
+    it('opens no game for a queue that added no move', async () => {
+      const { a, b, store } = await two([plunk, close, move(first, '2B')])
+      const parent = await store.load()
+      act(b, ball, strike)
+      await b.flush()
+      const newest = await store.load()
+      a.close()
+      // With nothing to open a game by, opening one would throw.
+      const none = undefined as unknown as SessionContext
+      expect(
+        await ScoringSession.queuedMoves(
+          'g1',
+          parent,
+          newest,
+          undefined,
+          none,
+          false
+        )
+      ).deep.equals({ steals: [] })
+    })
+
+    it('marks for a queue the saves that hold a move, or a close alone (U12)', async () => {
+      const { a, store } = await two()
+      const marked = async (...actions: ScoringAction[]): Promise<unknown> => {
+        act(a, ...actions)
+        await a.flush()
+        const recovery = store.posts.at(-1)!.deviceLineupRecovery
+        return recovery == null ? undefined : (recovery.holds ?? 'lineup')
+      }
+      const order = setupOf(a.state).sides.home.battingOrder
+      const reorder = (to: number[]): ScoringAction => ({
+        type: 'lineup',
+        kind: 'battingOrder',
+        side: 'home',
+        order: to
+      })
+      expect(await marked(ball)).equals(undefined)
+      expect(await marked(move(first, '2B'))).equals('movement')
+      expect(
+        await marked(strike, move(first, '3B', { reason: 'Other' }))
+      ).equals('movement')
+      expect(await marked(plunk)).equals(undefined)
+      expect(await marked(close)).equals('movement')
+      expect(await marked(reorder([...order].reverse()))).equals('lineup')
+      expect(await marked(reorder(order), move(first, 'home'))).equals('both')
     })
   })
 

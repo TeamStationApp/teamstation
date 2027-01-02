@@ -351,6 +351,8 @@ async function scoring(
   /** Whether each of those reloads took up a game that had changed. */
   adopted: boolean[]
   digest: { value: string }
+  /** Each tag the screen saved, when it saves tags. */
+  tagged: Array<string | null>
   /** Leaves the scoring screen and opens it again, as a scorer coming back. */
   reopen: () => Promise<void>
 }> {
@@ -394,6 +396,7 @@ async function scoring(
   }
   const reloads: boolean[] = []
   const adopted: boolean[] = []
+  const tagged: Array<string | null> = []
   let opened: GameSession | undefined
   const rosters = options.rosters
   const clock = options.now == null ? {} : { now: options.now }
@@ -426,11 +429,10 @@ async function scoring(
     persistent: true,
     ...(options.tags === true
       ? {
-          saveTag: async (_game, targetId, tag) => ({
-            targetId,
-            tag,
-            revision: '1'
-          })
+          saveTag: async (_game, targetId, tag) => {
+            tagged.push(tag)
+            return { targetId, tag, revision: '1' }
+          }
         }
       : {}),
     open: async () => {
@@ -522,6 +524,7 @@ async function scoring(
     reloads,
     adopted,
     digest,
+    tagged,
     reopen: async () => {
       await unmount()
       await render()
@@ -1641,6 +1644,144 @@ describe('the scoring screen on the game socket', function () {
     await peer.flush()
     await changes.plays()
     expect(document.body.textContent).includes('1 balls 0 strikes 0 outs')
+  })
+
+  /**
+   * The runner on first dropped on Safe at second by this scorer, who has
+   * "Runner advance" open while another scorer records `theirs`, then picks
+   * Steal. The clock stands from the pick on.
+   */
+  async function stealBehind(...theirs: ScoringAction[]): Promise<
+    Awaited<ReturnType<typeof scoring>> & {
+      runner: number
+      /** The bar's words, while it stands. */
+      words: () => string | null | undefined
+      /** What the server's game holds since the runner reached first. */
+      stored: () => Promise<ScoringAction[]>
+    }
+  > {
+    const run = await scoring({ tags: true })
+    const { changes, other, session, store } = run
+    checkingIdentity(store)
+    const peer = await other()
+    const record = async (...actions: ScoringAction[]): Promise<void> => {
+      for (const action of actions)
+        expect(peer.apply(action).problems).deep.equals([])
+      await peer.flush()
+      await changes.plays()
+      await settle()
+    }
+    await record(
+      { type: 'result', eventType: 'hit_by_pitch' },
+      { type: 'gameFlow', kind: 'closePlay' }
+    )
+    await finishMoves()
+    const runner = peer.state.liveData.linescore.offense.first!.id
+    await act(async () => {
+      const view = field()
+      const player = view.players.find(each => each.playerId === runner)!
+      view.onRunnerDrop!(player.id, 2, 'safe', view.interaction!.generation)
+      view.onGestureActive?.(false)
+    })
+    await settle()
+    expect(shown('Steal')).equals(true)
+    await record(
+      ...theirs.map(action =>
+        action.type === 'runnerMovement' ? { ...action, runner } : action
+      )
+    )
+    // The sheet stays up over the game as it was.
+    expect(shown('Steal')).equals(true)
+    mock.timers.enable({ apis: ['setTimeout'] })
+    await click('Steal')
+    for (let i = 0; i < 4; i++)
+      await act(async () => {
+        await session().flush()
+      })
+    return {
+      ...run,
+      runner,
+      words: () =>
+        document.querySelector('[data-testid="scoringNotice"]')?.textContent,
+      stored: async () => (await other()).actions.slice(2)
+    }
+  }
+
+  it('records a steal picked after another scorer’s pitch arrived, once (U13)', async function () {
+    try {
+      const ball: ScoringAction = { type: 'pitch', call: 'B' }
+      const { session, stored, runner, words } = await stealBehind(ball)
+      const steal = {
+        type: 'runnerMovement',
+        runner,
+        to: '2B',
+        reason: 'Steal'
+      }
+      expect(await stored()).deep.equals([ball, steal])
+      expect(session().actions.slice(2)).deep.equals([ball, steal])
+      expect(session().state.liveData.linescore.offense.second?.id).equals(
+        runner
+      )
+      expect(session().unhanded).equals(0)
+      expect(words()).equals(undefined)
+    } finally {
+      mock.timers.reset()
+    }
+  })
+
+  it('tells for eight seconds that the play moved on from a steal, an event still tagged meanwhile (U13)', async function () {
+    try {
+      const moved: ScoringAction = {
+        type: 'runnerMovement',
+        runner: 0,
+        to: '2B',
+        reason: 'Other'
+      }
+      const run = await stealBehind(moved)
+      const { session, stored, runner, words, tagged } = run
+      const told = 'The play moved on, so the steal was not recorded.'
+      expect(await stored()).deep.equals([{ ...moved, runner }])
+      expect(session().actions.slice(2)).deep.equals([{ ...moved, runner }])
+      expect(words()).equals(told)
+      expect(session().problem).equals(null)
+      // Nothing is unsaved, so a tag is taken while the words stand, once the
+      // runner's sheet has gone.
+      await act(async () => {
+        mock.timers.tick(1000)
+      })
+      const target = session().eventTargets.at(-1)!
+      await act(async () => {
+        screen().onTagSelect!(target)
+      })
+      await act(async () => {
+        mock.timers.tick(1000)
+      })
+      expect(shown('New tag')).equals(true)
+      const input = document.querySelector<HTMLInputElement>(
+        '[aria-label="New tag"]'
+      )!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          'value'
+        )!.set!.call(input, 'great jump')
+        input.dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+      await click('Save tag')
+      for (let i = 0; i < 4; i++) await act(async () => undefined)
+      expect(tagged).deep.equals(['great jump'])
+      expect(words()).equals(told)
+      await act(async () => {
+        mock.timers.tick(5999)
+      })
+      expect(words()).equals(told)
+      await act(async () => {
+        mock.timers.tick(1)
+      })
+      expect(words()).equals(undefined)
+    } finally {
+      mock.timers.reset()
+    }
   })
 
   it('keeps following after a same-base Safe drop and its batched gesture release', async () => {

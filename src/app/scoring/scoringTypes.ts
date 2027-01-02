@@ -304,11 +304,12 @@ export interface Beat {
 /**
  * The screen without the game: the step, what is drawn, the drafts. It is
  * what an Undo restores beside the game, which is rebuilt from the log. The
- * inning last entered is not the screen's, and stays as it is.
+ * inning last entered and a finger on the field now are not the screen's, and
+ * stay as they are.
  */
 export type ScoringScreenState = Omit<
   ScoringSnapshot,
-  'session' | 'log' | 'inningStart'
+  'session' | 'log' | 'inningStart' | 'activeGesture'
 >
 
 /**

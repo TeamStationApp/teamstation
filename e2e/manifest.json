@@ -70223,6 +70223,154 @@
       "file": "e2e/tests/scoring/concurrent/two-browsers.e2e.ts"
     },
     {
+      "id": "scoring/concurrent/two-browsers#steal-offline-joins",
+      "title": "Two scorers and a coach score one game at once and agree",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/common/scoring/session.ts",
+        "src/server/scoring/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "concurrent-scoring"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/concurrent/two-browsers",
+      "file": "e2e/tests/scoring/concurrent/two-browsers.e2e.ts"
+    },
+    {
+      "id": "scoring/concurrent/two-browsers#steal-offline-late",
+      "title": "Two scorers and a coach score one game at once and agree",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/common/scoring/session.ts",
+        "src/server/scoring/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "concurrent-scoring"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/concurrent/two-browsers",
+      "file": "e2e/tests/scoring/concurrent/two-browsers.e2e.ts"
+    },
+    {
+      "id": "scoring/concurrent/two-browsers#steal-recorded",
+      "title": "Two scorers and a coach score one game at once and agree",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/common/scoring/session.ts",
+        "src/server/scoring/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "concurrent-scoring"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/concurrent/two-browsers",
+      "file": "e2e/tests/scoring/concurrent/two-browsers.e2e.ts"
+    },
+    {
+      "id": "scoring/concurrent/two-browsers#steal-told",
+      "title": "Two scorers and a coach score one game at once and agree",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/common/scoring/session.ts",
+        "src/server/scoring/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "concurrent-scoring"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 40,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/concurrent/two-browsers",
+      "file": "e2e/tests/scoring/concurrent/two-browsers.e2e.ts"
+    },
+    {
       "id": "scoring/concurrent/two-browsers#updates",
       "title": "Two scorers and a coach score one game at once and agree",
       "kind": "e2e",
@@ -70641,6 +70789,42 @@
       "sendsNoMail": true,
       "spec": "scoring/correction-window/touch-advance-restarts",
       "file": "e2e/tests/scoring/correction-window/touch-advance-restarts.e2e.ts"
+    },
+    {
+      "id": "scoring/correction-window/undo-after-back#window-closes",
+      "title": "The correction window runs on after Back is undone",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/app/field/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "concurrent-scoring"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/correction-window/undo-after-back",
+      "file": "e2e/tests/scoring/correction-window/undo-after-back.e2e.ts"
     },
     {
       "id": "scoring/current-play-runner/retire-and-finish#one-defender",
@@ -93942,6 +94126,47 @@
       "sendsNoMail": true,
       "spec": "scoring/undo-history/full-width-history",
       "file": "e2e/tests/scoring/undo-history/full-width-history.e2e.ts"
+    },
+    {
+      "id": "scoring/undo-history/stays-open#fifteen-holds",
+      "title": "The history over Undo stays open on Android until it is closed",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/ScoringHistory.tsx",
+        "src/app/field/BaseballScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "device",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/undo-history/stays-open",
+      "file": "e2e/tests/scoring/undo-history/stays-open.e2e.ts"
     },
     {
       "id": "scoring/undo-history/strip-motion#live-and-disabled",

@@ -12,7 +12,7 @@ import {
 } from '../eventTags'
 import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import { actionFingerprint, actionKey } from './actionChain'
-import type { Problem, ScoringAction } from './actions'
+import type { Problem, RunnerMovementAction, ScoringAction } from './actions'
 import { keyOf, matchTimes, REPLACED_KEEPS_TIME_MS } from './actionTimes'
 import { type Applied, applyAction, withAutomaticOutsTaken } from './apply'
 import {
@@ -42,7 +42,7 @@ import {
 } from './lineupTimes'
 import type { SwapEffect } from './playsLost'
 import { type RosterChange, setupWithWaiting } from './rosterAvailability'
-import { awaitingResult, closesFirst, nextDecision } from './rules'
+import { awaitingResult, baseIds, closesFirst, nextDecision } from './rules'
 import {
   authoredScoringMutation,
   MAX_SCORING_TIME,
@@ -312,9 +312,27 @@ export interface SessionContext {
   /** The rules the game is played under. */
   rules: GameRulesForGame
 }
+/**
+ * What a scorer reads when another scorer's play was accepted first and a
+ * steal, or another move of a runner between pitches, could not follow it.
+ */
+export const STEAL_NOT_RECORDED =
+  'The play moved on, so the steal was not recorded.'
+export const MOVE_NOT_RECORDED =
+  "The play moved on, so the runner's move was not recorded."
+
+/** What a queued save is rebuilt from when another device's write beat it. */
 export interface LineupRecovery {
+  /**
+   * What the save holds that a rebuild may put back: a lineup change (when
+   * absent), a move between pitches or the close before one, or both. Only a
+   * lineup change keeps the save from going with those queued around it.
+   */
+  holds?: 'lineup' | 'movement' | 'both'
   /** Original rejected scoring identity, retained through lineup-only retries. */
   rejectedScoring?: ScoringMutation
+  /** The scoring identities a save whose moves were put back lost under. */
+  lostAs?: ScoringMutation[]
   baseline: StoredGame
   context: SessionContext
   /** Bounds repeated conflicts without changing an ambiguously sent request. */
@@ -340,7 +358,10 @@ export interface SessionOptions {
 
 const FIRST_RETRY_MS = 1000
 const LAST_RETRY_MS = 30000
-/** How many times one save reads the game again over lineups that moved. */
+/**
+ * How many times one save reads the game again over lineups that moved, and
+ * how many times its steals go back on another scorer's play.
+ */
 const STALE_REBASES = 3
 
 /** How many of its own digests a session remembers, for late echoes. */
@@ -453,6 +474,208 @@ export function samePlayAction(a: ScoringAction, b: ScoringAction): boolean {
   )
 }
 
+/**
+ * Whether an action is a scorer's play. A lineup change is not, since a
+ * device adds some of its own when it opens a game; nor is a play's close,
+ * which one device logs when its window runs out and another leaves to the
+ * next pitch.
+ */
+function isPlay(action: ScoringAction): boolean {
+  return action.type !== 'lineup' && !isClose(action)
+}
+
+function isClose(action: ScoringAction): boolean {
+  return action.type === 'gameFlow' && action.kind === 'closePlay'
+}
+
+/**
+ * How far `log` holds the plays of `begun`: its length just after the last
+ * play they share, how many they share, and whether it holds every one.
+ */
+function playsShared(
+  begun: readonly ScoringAction[],
+  log: readonly ScoringAction[]
+): { length: number; held: number; all: boolean } {
+  const plays = begun.filter(isPlay)
+  let length = 0
+  let held = 0
+  for (const [index, action] of log.entries()) {
+    if (held === plays.length) break
+    if (!isPlay(action)) continue
+    if (!samePlayAction(plays[held], action)) break
+    held++
+    length = index + 1
+  }
+  return { length, held, all: held === plays.length }
+}
+
+/** A play is entered and not yet closed: its result, or its close, is still to come. */
+function playPending(state: GameState): boolean {
+  return state.pending != null || awaitingResult(state)
+}
+
+/** A runner's move made between pitches, on the game `state`. */
+function isMove(
+  action: ScoringAction,
+  state: GameState
+): action is RunnerMovementAction {
+  return action.type === 'runnerMovement' && !playPending(state)
+}
+
+function isSteal(action: RunnerMovementAction): boolean {
+  return (
+    action.reason === 'Steal' && action.out !== true && action.error == null
+  )
+}
+
+function halfOf(state: GameState): string {
+  const { currentInning, isTopInning } = state.liveData.linescore
+  return `${currentInning}:${String(isTopInning)}`
+}
+
+/** A log, and when each of its actions was taken. */
+interface TimedLog {
+  log: readonly ScoringAction[]
+  times: ReadonlyArray<string | undefined>
+}
+
+/**
+ * The runners' moves a stored game's log holds, each written out with when it
+ * was taken: read off the stored plays, since opening a game replays it.
+ */
+function storedMoves(game: StoredGame): string[] {
+  return storedActions(game).flatMap(({ action, time }) =>
+    action.type === 'runnerMovement' ? [JSON.stringify([action, time])] : []
+  )
+}
+
+/** Every action a stored game holds, in order, and when each was taken. */
+function storedActions(
+  game: StoredGame
+): Array<Pick<TimedAction, 'action' | 'time'>> {
+  const reopened = game.currentPlay?.about.atBatIndex
+  return [
+    ...game.plays.filter(play => play.about.atBatIndex !== reopened),
+    game.currentPlay
+  ].flatMap(play => {
+    const { actions = [], actionTimes = [] } = ((
+      play as { teamStation?: unknown } | null
+    )?.teamStation ?? {}) as Partial<
+      Record<'actions' | 'actionTimes', unknown[]>
+    >
+    return actions.map((action, index) => ({
+      action: action as ScoringAction,
+      time: actionTimes[index] as string | undefined
+    }))
+  })
+}
+
+/** An action, and when it was taken and played. */
+interface TimedAction {
+  action: ScoringAction
+  time: string | undefined
+  playback: string | undefined
+}
+
+/** A steal not yet saved, with the base (0 for first) and half it was made from. */
+interface Steal extends TimedAction {
+  action: RunnerMovementAction
+  from: number
+  half: string
+}
+
+/** What becomes of the moves between pitches in a save that lost. */
+interface MovesAnswer {
+  /** The steals to put back, each on the one before. */
+  steals?: Steal[]
+  /** What to tell the scorer. */
+  message?: string
+  /** Only the winner's game can say; `message` stands if it cannot be read. */
+  asksWinner?: true
+}
+
+/**
+ * Whether `steals`, made on the log `begun`, still fit the game another
+ * scorer's play won: `record` when each runner stayed on the base they left,
+ * in the same half inning, through every play in between; `already` when the
+ * winner recorded the same steals in that same turn on base; `moved` for
+ * anything else. A double steal has one answer.
+ */
+function stealsAfter(
+  begun: readonly ScoringAction[],
+  winner: {
+    log: readonly ScoringAction[]
+    /** The game after the log's first `length` actions, the caller's to change. */
+    gameAt: (length: number) => GameState
+  },
+  steals: readonly Steal[],
+  requireCurrentSetup: boolean
+): 'record' | 'already' | 'moved' {
+  const shared = playsShared(begun, winner.log)
+  if (!shared.all) return 'moved'
+  const runners = new Map<
+    number,
+    { base: number; half: string; left: Steal[]; stayed: boolean }
+  >()
+  for (const steal of steals) {
+    const runner = runners.get(steal.action.runner)
+    if (runner != null) runner.left.push(steal)
+    else
+      runners.set(steal.action.runner, {
+        base: steal.from,
+        half: steal.half,
+        left: [steal],
+        stayed: true
+      })
+  }
+  let game = winner.gameAt(shared.length)
+  const look = (): void => {
+    const bases = baseIds(game)
+    const half = halfOf(game)
+    for (const [id, runner] of runners)
+      if (
+        runner.left.length > 0 &&
+        (runner.half !== half || bases[runner.base] !== id)
+      )
+        runner.stayed = false
+  }
+  let taken = 0
+  const added = winner.log.slice(shared.length)
+  if (added.length === 0) look()
+  for (const action of added) {
+    const runner =
+      isMove(action, game) && isSteal(action)
+        ? runners.get(action.runner)
+        : undefined
+    const same =
+      runner?.stayed === true &&
+      runner.left[0]?.action.to === (action as RunnerMovementAction).to
+    const applied = applyAction(game, action, { inPlace: true, replay: true })
+    if (applied.problems.length > 0) return 'moved'
+    game = applied.state
+    if (runner != null && same) {
+      runner.left.shift()
+      runner.base = baseIds(game).indexOf(
+        (action as RunnerMovementAction).runner
+      )
+      taken++
+    }
+    look()
+  }
+  if ([...runners.values()].some(runner => !runner.stayed)) return 'moved'
+  if (taken === steals.length) return 'already'
+  if (taken > 0 || playPending(game)) return 'moved'
+  for (const { action } of steals) {
+    const applied = applyAction(game, action, {
+      inPlace: true,
+      requireCurrentSetup
+    })
+    if (applied.problems.length > 0) return 'moved'
+    game = applied.state
+  }
+  return 'record'
+}
+
 /** The appearance at which an action was authored, before any rebase. */
 function actionAtBats(
   base: GameState,
@@ -474,6 +697,12 @@ function actionAtBats(
         : index
     return { atBat, touched: atBat === index ? [index] : [index, atBat] }
   })
+}
+
+/** A lineup change of a game's log, and when it was made. */
+interface LineupChange {
+  action: ScoringAction
+  time: string | undefined
 }
 
 /** A timestamped roster edit after rebase merged unrelated coach sides. */
@@ -845,6 +1074,8 @@ export class ScoringSession {
   private rebasedPeer = false
   /** What a rebase could not keep of this session's own changes, and why. */
   private dropped: string | null = null
+  /** A move between pitches a rebase could not put back, not yet told. */
+  private moveNotice: string | undefined
 
   private constructor(
     private readonly store: EventStore,
@@ -878,14 +1109,164 @@ export class ScoringSession {
     return session
   }
 
-  /** Replay only a queued child's lineup edits after its scoring parent loses. */
+  /**
+   * What becomes of the moves between pitches a queue holds once a save of
+   * them has lost: `newest` is the game the queue leaves, `parent` the one
+   * the first of its lost saves was built on, and `winner` the server's, when
+   * it was read, under `winnerContext`: its rules may differ from the phone's.
+   * `tellOnly` says none of them may go back: an earlier save of the queue
+   * lost, so `parent` itself was never the server's, or scoring made without
+   * them would lose to them. No game is opened when the queue added no
+   * runner's move, as most do not.
+   */
+  static async queuedMoves(
+    gameId: string,
+    parent: StoredGame,
+    newest: StoredGame,
+    winner: StoredGame | undefined,
+    context: SessionContext,
+    tellOnly: boolean,
+    winnerContext = context
+  ): Promise<{ steals: TimedAction[]; message?: string; asksWinner?: true }> {
+    const before = new Set(storedMoves(parent))
+    if (storedMoves(newest).every(move => before.has(move)))
+      return { steals: [] }
+    const open = async (
+      game: StoredGame,
+      under = context
+    ): Promise<ScoringSession> =>
+      await ScoringSession.openQueued(gameId, game, under)
+    const begun = await open(parent)
+    const desired = await open(newest)
+    const { steals = [], ...told } = desired.movesAfter(
+      { log: begun.log, times: begun.actionTimes },
+      winner == null ? undefined : await open(winner, winnerContext),
+      tellOnly
+    )
+    return { steals, ...told }
+  }
+
+  /** Whether `newest`, the game a queue leaves, still holds `game`'s plays. */
+  static holdsPlays(newest: StoredGame, game: StoredGame): boolean {
+    const [after, held] = [newest, game].map(each =>
+      storedActions(each).filter(({ action }) => isPlay(action))
+    )
+    return held.every(
+      ({ action, time }, index) =>
+        after[index] != null &&
+        time === after[index].time &&
+        samePlayAction(action, after[index].action)
+    )
+  }
+
+  /**
+   * Whether `newest`, the game a queue leaves, holds a lineup change that
+   * `parent`, the one the first of its lost saves was built on, does not. One
+   * the queue made and then took back is none, nor is an Undo of one it held,
+   * nor one a game of `elsewhere`, the server's or that of a save which
+   * answers for itself, holds as well. With `own`, the game of the first lost
+   * save alone, only that save's changes are asked about.
+   */
+  static async queuedLineups(
+    gameId: string,
+    parent: StoredGame,
+    newest: StoredGame,
+    elsewhere: ReadonlyArray<{ game: StoredGame; context: SessionContext }>,
+    context: SessionContext,
+    own?: StoredGame
+  ): Promise<boolean> {
+    const open = async (
+      game: StoredGame,
+      under = context
+    ): Promise<ScoringSession> =>
+      await ScoringSession.openQueued(gameId, game, under)
+    let { added } = (await open(parent)).lineupsApart(await open(newest))
+    if (own != null && added.length > 0) {
+      const first = await open(own)
+      added = added.filter(change => first.holdsLineup(change))
+    }
+    for (const { game, context: under } of elsewhere) {
+      if (added.length === 0) break
+      const other = await open(game, under)
+      added = added.filter(change => !other.holdsLineup(change))
+    }
+    return added.length > 0
+  }
+
+  /**
+   * Whether this game holds `change`, or what a rebase made of it: a roster
+   * is written anew over the other scorer's, and keeps the time it was made.
+   */
+  private holdsLineup({ action, time }: LineupChange): boolean {
+    return this.log.some(
+      (each, index) =>
+        each.type === 'lineup' &&
+        action.type === 'lineup' &&
+        each.kind === action.kind &&
+        this.actionTimes[index] === time &&
+        (time != null || samePlayAction(each, action))
+    )
+  }
+
+  /** A queued game, opened only to be read. */
+  private static async openQueued(
+    gameId: string,
+    game: StoredGame,
+    context: SessionContext
+  ): Promise<ScoringSession> {
+    return await ScoringSession.open(
+      {
+        load: async () => game,
+        save: async () => {
+          throw new Error('Queued reconciliation must not send')
+        }
+      },
+      gameId,
+      context,
+      { setTimer: () => null, clearTimer: () => undefined }
+    )
+  }
+
+  /**
+   * How `desired`'s lineup changes differ from this session's: those it
+   * added, and those it took back. A read names the players of its rosters,
+   * and a queued save names none.
+   */
+  private lineupsApart(desired: ScoringSession): {
+    added: LineupChange[]
+    removed: Array<LineupChange & { sides: readonly Side[] }>
+  } {
+    const left = desired.log.flatMap((action, index): LineupChange[] =>
+      action.type === 'lineup'
+        ? [{ action, time: desired.actionTimes[index] }]
+        : []
+    )
+    const sides = this.lineupSides
+    const removed = this.log.flatMap((action, index) => {
+      if (action.type !== 'lineup') return []
+      const time = this.actionTimes[index]
+      const match = left.findIndex(
+        entry => entry.time === time && samePlayAction(entry.action, action)
+      )
+      if (match < 0) return [{ action, time, sides: sides[index] ?? [] }]
+      left.splice(match, 1)
+      return []
+    })
+    return { added: left, removed }
+  }
+
+  /**
+   * Replay only a queued child's lineup edits after its scoring parent loses,
+   * and `steals`, which still fit the winner's game (`queuedMoves`).
+   */
   static async rebaseQueuedLineups(
     gameId: string,
     parent: StoredGame,
     child: StoredGame,
     winner: StoredGame,
     context: SessionContext,
-    rejectedScoring?: ScoringMutation
+    rejectedScoring?: ScoringMutation,
+    steals: readonly TimedAction[] = []
   ): Promise<SaveChange | undefined> {
     const options = { setTimer: () => null, clearTimer: () => undefined }
     let held = parent
@@ -904,14 +1285,8 @@ export class ScoringSession {
     )
     try {
       if (session.problem != null || desired.problem != null) return undefined
-      const scoring = (actions: readonly ScoringAction[]): ScoringAction[] =>
-        actions.filter(
-          action =>
-            action.type !== 'lineup' &&
-            !(action.type === 'gameFlow' && action.kind === 'closePlay')
-        )
-      const before = scoring(session.log)
-      const after = scoring(desired.log)
+      const before = session.log.filter(isPlay)
+      const after = desired.log.filter(isPlay)
       if (rejectedScoring != null) {
         if (
           winner.scoringMutation == null ||
@@ -920,30 +1295,14 @@ export class ScoringSession {
           return undefined
       } else if (
         before.length !== after.length ||
-        before.some((action, index) => !sameAction(action, after[index]))
+        before.some((action, index) => !samePlayAction(action, after[index]))
       )
         return undefined
-      const desiredLineups = desired.log.flatMap((action, index) =>
-        action.type === 'lineup'
-          ? [{ action, time: desired.actionTimes[index] }]
-          : []
-      )
-      const originalSides = session.lineupSides
-      const removedLineups = session.log.flatMap((action, index) => {
-        if (action.type !== 'lineup') return []
-        const time = session.actionTimes[index]
-        const match = desiredLineups.findIndex(
-          entry => entry.time === time && sameAction(entry.action, action)
-        )
-        if (match >= 0) {
-          desiredLineups.splice(match, 1)
-          return []
-        }
-        return [{ action, time, sides: originalSides[index] ?? [] }]
-      })
+      const { added, removed: removedLineups } = session.lineupsApart(desired)
       if (
         rejectedScoring != null &&
-        desiredLineups.length === 0 &&
+        steals.length === 0 &&
+        added.length === 0 &&
         removedLineups.length === 0
       )
         return undefined
@@ -957,7 +1316,10 @@ export class ScoringSession {
       session.playbackTimes = [...desired.playbackTimes]
       session.revision++
       held = winner
-      await session.rebase()
+      await session.rebase(
+        steals,
+        rejectedScoring == null ? 'lineups' : 'scoring'
+      )
       if (session.refusal != null || session.failure != null) return undefined
       if (removedLineups.length > 0) {
         const winningSides = session.lineupSides
@@ -967,7 +1329,7 @@ export class ScoringSession {
           const removed = removedLineups.findIndex(
             entry =>
               entry.time === session.actionTimes[index] &&
-              (sameAction(entry.action, action) ||
+              (samePlayAction(entry.action, action) ||
                 sameRebasedRoster(
                   entry.action,
                   action,
@@ -988,11 +1350,14 @@ export class ScoringSession {
         session.playbackTimes = keptPlayback
         session.revision++
       }
+      const change = {
+        ...session.change(),
+        currentPlay: session.picture().current
+      }
       return {
-        ...storedChange({
-          ...session.change(),
-          currentPlay: session.picture().current
-        }),
+        ...storedChange(
+          steals.length > 0 ? session.scoringMetadata(change) : change
+        ),
         scoringBase: session.knownMutation ?? null,
         ...(session.lineupsBase === undefined
           ? {}
@@ -1133,9 +1498,9 @@ export class ScoringSession {
     return length
   }
 
-  /** A play is entered and not yet closed: its result, or its close, is still to come. */
+  /** A play is entered and not yet closed (`playPending`). */
   get playUnderWay(): boolean {
-    return this.game.pending != null || awaitingResult(this.game)
+    return playPending(this.game)
   }
 
   /**
@@ -1404,6 +1769,17 @@ export class ScoringSession {
       this.game.lineupWarning ??
       null
     )
+  }
+
+  /**
+   * What to tell the scorer of a steal, or another move between pitches,
+   * that another scorer's play left behind; given once. It is no `problem`:
+   * nothing is unsaved, and the game shown is the server's.
+   */
+  takeMoveNotice(): string | undefined {
+    const notice = this.moveNotice
+    this.moveNotice = undefined
+    return notice
   }
 
   /**
@@ -2107,8 +2483,23 @@ export class ScoringSession {
    * server holds it; somebody else's changes come next; then this session's
    * own, from where its log left what it saved. One the game no longer takes
    * is dropped, and `problem` says so.
+   *
+   * When somebody else's scoring stands, this session's own is dropped, but
+   * for steals that still fit it: `moves` gives those a queue already
+   * answered for (`queuedMoves`), or asks here (`movesAfter`), or, `spent`,
+   * puts none back and tells the scorer. Says whether steals were put back.
+   *
+   * `queued` says this session stands for a queued save the server refused:
+   * one of lineup changes alone (`lineups`), or one whose scoring lost. Its
+   * own copy of the log may then name the players otherwise than the read it
+   * was built on, and only the lineup changes that read did not hold are put
+   * back: a play past the point where the two part is one the server answered
+   * for already. Lineup changes alone go on the server's whole game.
    */
-  private async rebase(): Promise<void> {
+  private async rebase(
+    moves: 'ask' | 'spent' | readonly TimedAction[],
+    queued?: 'lineups' | 'scoring'
+  ): Promise<boolean> {
     // No stored action reached the server after this read began.
     let readAt: number
     let fresh: ScoringSession
@@ -2124,16 +2515,28 @@ export class ScoringSession {
         this.options
       )
     } while (rulesTaken !== this.rulesTaken)
+    // A queued lineup change taken back and made again is another change.
+    const equal = (
+      a: ScoringAction,
+      b: ScoringAction,
+      aTime: string | undefined,
+      bTime: string | undefined
+    ): boolean =>
+      queued == null
+        ? sameAction(a, b)
+        : samePlayAction(a, b) && (a.type !== 'lineup' || aTime === bTime)
     // Read after the server answers: a change applied meanwhile is in the log.
     const agree = (
       a: readonly ScoringAction[],
-      b: readonly ScoringAction[]
+      b: readonly ScoringAction[],
+      aTimes: ReadonlyArray<string | undefined>,
+      bTimes: ReadonlyArray<string | undefined>
     ): number => {
       let count = 0
       while (
         count < a.length &&
         count < b.length &&
-        sameAction(a[count], b[count])
+        equal(a[count], b[count], aTimes[count], bTimes[count])
       )
         count++
       return count
@@ -2142,15 +2545,22 @@ export class ScoringSession {
     const ordered =
       ownMutation != null &&
       (this.knownMutation != null || fresh.knownMutation != null)
+    // A queued save's steals go on the server's whole game, also where only
+    // its lineups moved.
     const oursWins =
       ordered &&
+      queued == null &&
       (sameScoringMutation(this.knownMutation, fresh.knownMutation) ||
         this.unconfirmedScoring.some(mutation =>
           sameScoringMutation(mutation, fresh.knownMutation)
         ))
-    const fork = agree(this.log, fresh.log)
-    const same = oursWins ? fork : agree(this.savedLog, this.log)
-    const kept = oursWins ? fork : agree(this.savedLog, fresh.log)
+    const fork = agree(this.log, fresh.log, this.actionTimes, fresh.actionTimes)
+    const same = oursWins
+      ? fork
+      : agree(this.savedLog, this.log, this.savedTimes, this.actionTimes)
+    const kept = oursWins
+      ? fork
+      : agree(this.savedLog, fresh.log, this.savedTimes, fresh.actionTimes)
     const ours = this.log.slice(same)
     const theirs = fresh.log.slice(kept)
     const addedByThem = playersAddedBy(theirs, this.game)
@@ -2205,16 +2615,18 @@ export class ScoringSession {
           )
         : []
     )
-    const authoredCredits = new Map(
-      [
-        ...winnerGame.liveData.plays.allPlays,
-        ...(winnerGame.liveData.plays.currentPlay == null
-          ? []
-          : [winnerGame.liveData.plays.currentPlay])
-      ]
-        .filter(play => authoredIndexes.has(play.about.atBatIndex))
-        .map(play => [play.about.atBatIndex, attributionOf(play)])
-    )
+    const creditsOf = (game: GameState): Map<number, string> =>
+      new Map(
+        [
+          ...game.liveData.plays.allPlays,
+          ...(game.liveData.plays.currentPlay == null
+            ? []
+            : [game.liveData.plays.currentPlay])
+        ]
+          .filter(play => authoredIndexes.has(play.about.atBatIndex))
+          .map(play => [play.about.atBatIndex, attributionOf(play)])
+      )
+    let authoredCredits = creditsOf(winnerGame)
     const authoredBoundary = Math.max(-1, ...authoredIndexes) + 1
     const times = new Map(this.times)
     // Home and away were swapped meanwhile: this session's own actions name
@@ -2222,6 +2634,19 @@ export class ScoringSession {
     const swapped =
       fresh.context?.teams.home.id !== this.context?.teams.home.id ||
       fresh.context?.teams.away.id !== this.context?.teams.away.id
+    const answer: MovesAnswer =
+      typeof moves === 'string' && ordered && !oursWins && !swapped
+        ? this.movesAfter(
+            { log: this.savedLog, times: this.savedTimes },
+            fresh,
+            false
+          )
+        : {}
+    const spent = moves === 'spent' && answer.steals != null
+    const steals: readonly TimedAction[] =
+      typeof moves !== 'string' ? moves : spent ? [] : (answer.steals ?? [])
+    const notice = spent ? STEAL_NOT_RECORDED : answer.message
+    if (notice != null) this.moveNotice = notice
     const lost = swapped ? ours.length : 0
     this.swapLost += lost
     if (swapped) {
@@ -2229,6 +2654,26 @@ export class ScoringSession {
       ourTimes.length = 0
       ourPlaybackTimes.length = 0
     }
+    const savedLineups =
+      queued == null
+        ? []
+        : this.savedLog
+            .slice(same)
+            .flatMap((action, index) =>
+              action.type === 'lineup'
+                ? [{ action, time: this.savedTimes[same + index] }]
+                : []
+            )
+    /** Whether the read a queued save was built on held this lineup change. */
+    const wasSaved = (action: ScoringAction, time?: string): boolean => {
+      const at = savedLineups.findIndex(
+        entry => entry.time === time && samePlayAction(entry.action, action)
+      )
+      if (at >= 0) savedLineups.splice(at, 1)
+      return at >= 0
+    }
+    // Where the logs part before the server's newer changes, both follow.
+    const parted = !ordered && queued == null && same < kept
     this.adopt(fresh)
     if (oursWins) {
       this.log = this.log.slice(0, fork)
@@ -2242,21 +2687,29 @@ export class ScoringSession {
           action.type === 'lineup' ? [index] : []
         )
       : []
-    const own = ours.map((action, index) => ({
-      action,
-      time: ourTimes[index],
-      playback: ourPlaybackTimes[index],
-      sides: ourSides[index],
-      historical: false,
-      affected: ourSides[index],
-      atBat: ourAtBats[index].atBat
-    }))
+    const own = ours
+      .map((action, index) => ({
+        action,
+        time: ourTimes[index],
+        playback: ourPlaybackTimes[index],
+        sides: ourSides[index],
+        historical: false,
+        steal: false,
+        affected: ourSides[index],
+        atBat: ourAtBats[index].atBat
+      }))
+      .filter(
+        ({ action, time }) =>
+          queued == null ||
+          (action.type === 'lineup' && !wasSaved(action, time))
+      )
     const peer = (index: number): (typeof own)[number] => ({
       action: theirs[index],
       time: theirTimes[index],
       playback: theirPlaybackTimes[index],
       sides: null,
       historical: true,
+      steal: false,
       affected: peerSides[index],
       atBat: theirAtBats[index].atBat
     })
@@ -2276,11 +2729,23 @@ export class ScoringSession {
       for (; next < independent.length; next++)
         replay.push(peer(independent[next]))
     } else {
-      if (!ordered && same < kept)
-        replay.push(...theirs.map((_action, index) => peer(index)))
+      if (parted) replay.push(...theirs.map((_action, index) => peer(index)))
+      // Straight onto the game they were weighed against, ahead of this
+      // session's lineup changes.
+      for (const { action, time, playback } of steals)
+        replay.push({
+          action,
+          time,
+          playback,
+          sides: null,
+          historical: false,
+          steal: true,
+          affected: null,
+          atBat: 0
+        })
       replay.push(...own)
     }
-    if (!ordered && same < kept) {
+    if (parted) {
       this.log = this.log.slice(0, same)
       this.rebuild()
     }
@@ -2343,7 +2808,8 @@ export class ScoringSession {
         action.kind === 'closePlay'
       )
         return null
-      if (ordered && !oursWins && action.type !== 'lineup') return null
+      if (ordered && !oursWins && action.type !== 'lineup' && !entry.steal)
+        return null
       // Our lineup change of a side another device changed later is
       // dropped: theirs stands.
       const sides = entry.sides
@@ -2491,11 +2957,21 @@ export class ScoringSession {
       const time = entry.time
       if (!entry.historical && roster.type !== 'lineup')
         replayedOwnScoring = true
+      // A change put back on the server's game keeps the time it was made, and
+      // plays no earlier than what it now follows, as `append` has it.
+      const last = this.playbackTimes.findLast(at => at != null)
+      const late =
+        !oursWins &&
+        !entry.historical &&
+        (stampTime(entry.playback) ?? Infinity) < (stampTime(last) ?? -Infinity)
       if (historical) this.retainedHistory.add(roster)
       this.log.push(roster)
       this.actionTimes.push(time)
-      this.playbackTimes.push(entry.playback)
+      this.playbackTimes.push(late ? last : entry.playback)
       this.record(roster, applied, time ?? this.now().toISOString())
+      // The steal is credited in the winner's play too, which a lineup change
+      // put back after it leaves as it is.
+      if (entry.steal) authoredCredits = creditsOf(this.game)
     }
     this.dropped =
       lost > 0
@@ -2506,11 +2982,13 @@ export class ScoringSession {
     this.authoredMutation =
       !swapped && ownMutation != null && (!ordered || oursWins)
         ? { ...ownMutation, revision: ownMutation.revision + 1 }
-        : undefined
+        : steals.length > 0
+          ? this.captureScoringAction()
+          : undefined
     this.mutationPending = this.authoredMutation != null
     this.rebasedPeer =
       swapped ||
-      (ordered && !oursWins) ||
+      (ordered && !oursWins && steals.length === 0) ||
       (ownMutation == null && !replayedOwnScoring)
     // The replay may have ended a play the read held rosters for.
     this.reconcileHeld()
@@ -2518,6 +2996,174 @@ export class ScoringSession {
     this.isOffline = false
     this.retryMs = FIRST_RETRY_MS
     this.notify()
+    return steals.length > 0
+  }
+
+  /** The game after the log's first `length` actions, a copy of its own. */
+  private gameAt(length: number): GameState {
+    const mark = this.marks.findLast(each => each.logLength <= length)
+    let game = copyGame(mark?.game ?? this.base)
+    for (const action of this.log.slice(mark?.logLength ?? 0, length))
+      game = applyAction(game, action, { inPlace: true, replay: true }).state
+    return game
+  }
+
+  /**
+   * The moves between pitches this log holds that `saved`, the log as the
+   * server had it, does not, or undefined for none; and whether they are all
+   * steals with no other scoring, an Undo of a saved play included. A saved
+   * move that follows a play corrected since is still a saved one.
+   */
+  private movesSince(
+    saved: TimedLog
+  ): { message: string; steals: Steal[]; alone: boolean } | undefined {
+    const shared = playsShared(saved.log, this.log)
+    const unsaved = this.log.slice(shared.length)
+    // Most saves are pitches: only a runner's move needs the game played.
+    if (!unsaved.some(action => action.type === 'runnerMovement'))
+      return undefined
+    const left = saved.log
+      .flatMap((action, index) =>
+        isPlay(action) ? [{ action, time: saved.times[index] }] : []
+      )
+      .slice(shared.held)
+    const wasSaved = (action: ScoringAction, time?: string): boolean => {
+      const at = left.findIndex(
+        entry => entry.time === time && samePlayAction(entry.action, action)
+      )
+      if (at >= 0) left.splice(at, 1)
+      return at >= 0
+    }
+    const steals: Steal[] = []
+    let moved = false
+    let alone = shared.all
+    let game = this.gameAt(shared.length)
+    for (const [offset, action] of unsaved.entries()) {
+      const move =
+        isMove(action, game) &&
+        !wasSaved(action, this.actionTimes[shared.length + offset])
+      if (move) moved = true
+      if (move && isSteal(action))
+        steals.push({
+          action,
+          time: this.actionTimes[shared.length + offset],
+          playback: this.playbackTimes[shared.length + offset],
+          from: baseIds(game).indexOf(action.runner),
+          half: halfOf(game)
+        })
+      else if (isPlay(action)) alone = false
+      game = applyAction(game, action, { inPlace: true, replay: true }).state
+    }
+    if (!moved) return undefined
+    return {
+      message: steals.length > 0 ? STEAL_NOT_RECORDED : MOVE_NOT_RECORDED,
+      steals,
+      alone
+    }
+  }
+
+  /**
+   * What becomes of the moves between pitches made since `saved` now that
+   * `winner`, a read of the server's game, stands. With no winner given, says
+   * whether only one could tell. With `tellOnly`, none goes back.
+   */
+  private movesAfter(
+    saved: TimedLog,
+    winner: ScoringSession | undefined,
+    tellOnly: boolean
+  ): MovesAnswer {
+    const moves = this.movesSince(saved)
+    if (moves == null) return {}
+    const { message, steals } = moves
+    if (winner != null && winner.refusal == null) {
+      // The server took the save and its answer was lost: its game holds the
+      // moves, under another scorer's play.
+      const { length } = playsShared(winner.log, this.log)
+      const held = {
+        log: this.log.slice(0, length),
+        times: this.actionTimes.slice(0, length)
+      }
+      if (this.movesSince(held) == null) return {}
+    }
+    if (!moves.alone || tellOnly) return { message }
+    if (winner == null) return { message, asksWinner: true }
+    // A game read back only in part cannot be scored on.
+    if (winner.refusal != null) return { message }
+    const answer = stealsAfter(
+      saved.log,
+      { log: winner.log, gameAt: length => winner.gameAt(length) },
+      steals,
+      this.options.requireCurrentSetup === true
+    )
+    return answer === 'record'
+      ? { steals }
+      : answer === 'already'
+        ? {}
+        : { message }
+  }
+
+  /**
+   * What a save made now keeps beside it on the device, to be rebuilt from if
+   * it loses: the game as the server has it, and what it holds to put back.
+   * Undefined when that is nothing.
+   */
+  private recovery(): LineupRecovery | undefined {
+    if (this.context == null) return undefined
+    const lineupKey = (log: readonly ScoringAction[]): string =>
+      JSON.stringify(
+        log
+          .filter(
+            action => action.type === 'lineup' && !this.readActions.has(action)
+          )
+          .map(keyOf)
+      )
+    const scores = this.mutationPending && this.authoredMutation != null
+    const holds = this.recoverable(
+      !scores || lineupKey(this.log) !== lineupKey(this.savedLog)
+    )
+    if (holds == null) return undefined
+    return {
+      ...(holds === 'lineup' ? {} : { holds }),
+      baseline: {
+        plays: [
+          ...this.importedDocuments.values(),
+          ...[...this.posted.values()].map(
+            text => JSON.parse(text) as GumboPlay
+          )
+        ],
+        currentPlay:
+          this.postedCurrent == null
+            ? null
+            : (JSON.parse(this.postedCurrent) as CurrentPlay | null),
+        scoringMutation: this.knownMutation,
+        lineupsDigest: this.lineupsBase,
+        generation: this.openedGeneration
+      },
+      context: { ...this.context, fenceDistanceFt: fenceOf(this.game) }
+    }
+  }
+
+  /**
+   * What a queued save holds that could go back on a game that beat it
+   * (`LineupRecovery.holds`), or undefined for nothing.
+   */
+  private recoverable(lineup: boolean): LineupRecovery['holds'] {
+    const plays = playsShared(this.savedLog, this.log)
+    // A close alone counts: it can lose ahead of the steal queued behind it.
+    const closed =
+      plays.all &&
+      !this.log.slice(plays.length).some(isPlay) &&
+      this.log.filter(isClose).length > this.savedLog.filter(isClose).length
+    const movement =
+      closed ||
+      this.movesSince({ log: this.savedLog, times: this.savedTimes }) != null
+    return movement
+      ? lineup
+        ? 'both'
+        : 'movement'
+      : lineup
+        ? 'lineup'
+        : undefined
   }
 
   /**
@@ -2934,15 +3580,18 @@ export class ScoringSession {
    * The whole game as this engine folds it, in its stored form: every play,
    * the at-bat in progress, and every stored index the log no longer makes.
    * What a newer build sends in place of a save an older one queued, once it
-   * has played that save's log again.
+   * has played that save's log again, with what to rebuild that from if it
+   * loses: the game the log was played on.
    */
   wholeChange(): SaveChange {
     const picture = this.picture()
     const reopened = this.atBatOpen
       ? this.game.liveData.plays.allPlays.length
       : null
+    const deviceLineupRecovery = this.recovery()
     return storedChange(
       this.scoringMetadata({
+        ...(deviceLineupRecovery == null ? {} : { deviceLineupRecovery }),
         plays: [...picture.plays.values()],
         remove: [...this.stored]
           .filter(index => !picture.plays.has(index) && index !== reopened)
@@ -3054,6 +3703,12 @@ export class ScoringSession {
 
   private async save(): Promise<void> {
     let rebased = 0
+    // How often this save's steals went back on a play that beat them.
+    let putBack = 0
+    const rebase = async (): Promise<void> => {
+      if (await this.rebase(putBack < STALE_REBASES ? 'ask' : 'spent'))
+        putBack++
+    }
     for (;;) {
       if (
         this.refusal != null ||
@@ -3076,37 +3731,8 @@ export class ScoringSession {
         )
           return
         this.scoringMetadata(change)
-        const lineupKey = (log: readonly ScoringAction[]): string =>
-          JSON.stringify(
-            log
-              .filter(
-                action =>
-                  action.type === 'lineup' && !this.readActions.has(action)
-              )
-              .map(keyOf)
-          )
-        if (
-          this.context != null &&
-          (mutation == null || lineupKey(this.log) !== lineupKey(this.savedLog))
-        )
-          change.deviceLineupRecovery = {
-            baseline: {
-              plays: [
-                ...this.importedDocuments.values(),
-                ...[...this.posted.values()].map(
-                  text => JSON.parse(text) as GumboPlay
-                )
-              ],
-              currentPlay:
-                this.postedCurrent == null
-                  ? null
-                  : (JSON.parse(this.postedCurrent) as CurrentPlay | null),
-              scoringMutation: this.knownMutation,
-              lineupsDigest: this.lineupsBase,
-              generation: this.openedGeneration
-            },
-            context: { ...this.context, fenceDistanceFt: fenceOf(this.game) }
-          }
+        const recovery = this.recovery()
+        if (recovery != null) change.deviceLineupRecovery = recovery
         // A plain browser save can commit while its reply is lost. Retain the
         // attempted identity so a later read recognizes our accepted ancestor,
         // without granting ownership of a subsequent peer's scoring identity.
@@ -3208,7 +3834,7 @@ export class ScoringSession {
             return
           }
           try {
-            await this.rebase()
+            await rebase()
           } catch (reading) {
             this.failed(reading)
             return
@@ -3240,7 +3866,7 @@ export class ScoringSession {
           return
         }
         try {
-          await this.rebase()
+          await rebase()
         } catch (reading) {
           this.failed(reading)
           return
@@ -3250,6 +3876,7 @@ export class ScoringSession {
       this.attemptedSave = undefined
       this.unconfirmedScoring = []
       this.acknowledgedSaves++
+      putBack = 0
       if (this.authoredMutation === attempt.mutation)
         this.mutationPending = false
       if (answer?.scoringMutation != null)

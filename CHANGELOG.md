@@ -552,6 +552,13 @@
 - fixed: A player, team or division card dragged and let go where it cannot land, or refused by a locked lineup, travels back to its place instead of vanishing from under the finger. Picked up again on the way it is held at once, and a card dropped on a valid place still lands at once
 - fixed: When a game opens with empty positions, the markers on the field stand in their places at once, instead of jumping there
 - fixed: Tests: the coverage check of the app's screens counts a line only when a test ran it, no longer every line of a file that was merely loaded
+- fixed: After a runner is sent Back and that is undone, the time to edit the play counts down again and Done works
+- fixed: A steal picked while another scorer records a pitch is recorded, or the scorer is told that the play moved on
+- fixed: A lineup change made offline while another scorer records pitches no longer repeats a pitch, or brings back one that was not recorded
+- fixed: A game reset offline after a lineup change no longer shows its old plays again while the two are being sent
+- fixed: Plays scored offline no longer wait for good behind a lineup change saved with a play that lost to another scorer's, when the game cannot be read again. The scorer is told what was not recorded
+- fixed: The box score beside a game's video no longer jumps ahead and back where a lineup change or a steal made offline was sent later
+- fixed: In the Android app, the history over Undo stays open until it is closed
 
 ## 1.6.2 (2026-12-18)
 

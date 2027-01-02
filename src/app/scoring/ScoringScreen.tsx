@@ -1255,6 +1255,19 @@ export function ScoringScreen(props: ScoringScreenProps): React.ReactElement {
     if (outboxNotice.reread) setRetry(value => value + 1)
     outboxNotice.dismiss(put)
   }, [outboxNotice])
+  // So does a steal, or another move between pitches, this session could not
+  // put back on another scorer's play. Told apart from `problem`: nothing is
+  // unsaved, and it must not hold back an event tag or stand until the next
+  // play.
+  useEffect(() => {
+    if (opened == null || !reopened) return
+    const take = (): void => {
+      const text = opened.takeMoveNotice()
+      if (text != null) setSwapNotice({ text })
+    }
+    take()
+    return opened.subscribe(take)
+  }, [opened, reopened])
   if (
     failed ||
     opened == null ||

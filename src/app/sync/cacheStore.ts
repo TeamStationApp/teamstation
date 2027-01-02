@@ -199,6 +199,12 @@ export interface LocalPlayer {
  */
 export interface CacheTransaction {
   read: (key: string) => Promise<StoredDocument | undefined>
+  /**
+   * The body of `key` a screen was last given while a queued write held it,
+   * since the app started: a screen may still show it, whatever `key` holds
+   * now.
+   */
+  shown: (key: string) => string | undefined
   /** Writes `key` whatever it held, pending or not. */
   write: (key: string, document: StoredDocument) => Promise<void>
   /** Drops `key`, unless a queued write holds it. */
@@ -639,9 +645,13 @@ const OUTBOX_COLUMNS: Record<string, string> = {
   log: 'log'
 }
 
-function transactionOf(tx: SqlTransaction): CacheTransaction {
+function transactionOf(
+  tx: SqlTransaction,
+  shown: ReadonlyMap<string, string>
+): CacheTransaction {
   return {
     read: async key => await readIn(tx, key),
+    shown: key => shown.get(key),
     forget: async key => {
       await tx.execute('DELETE FROM documents WHERE key = ? AND pending = 0', [
         key
@@ -936,11 +946,23 @@ export async function openCacheStore(
     await closed
   }
 
+  // Kept as each read is answered, before any later transaction begins.
+  const shown = new Map<string, string>()
+  const read = async (
+    tx: SqlTransaction,
+    key: string
+  ): Promise<StoredDocument | undefined> => {
+    const held = await readIn(tx, key)
+    if (held?.pending === true) shown.set(key, held.body)
+    else shown.delete(key)
+    return held
+  }
+
   return {
-    read: async key => await serially(async tx => await readIn(tx, key)),
+    read: async key => await serially(async tx => await read(tx, key)),
     store: async (key, document) =>
       await serially(async tx => {
-        const held = await readIn(tx, key)
+        const held = await read(tx, key)
         if (held?.pending === true) return held
         await tx.execute(
           `INSERT INTO documents
@@ -998,7 +1020,7 @@ export async function openCacheStore(
         return (await readIn(tx, key))!
       }),
     atomically: async work =>
-      await serially(async tx => await work(transactionOf(tx))),
+      await serially(async tx => await work(transactionOf(tx, shown))),
     close,
     destroy: async () => {
       await close()
