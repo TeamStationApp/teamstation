@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import {
   checkMotion,
   type MotionReport,
@@ -13,8 +12,8 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import type { HTTPRequest } from '../../../core/web'
 import { exists } from '../../../core/webReads'
+import { motionPage } from '../../../rigs/app/motionPage'
 import { stableGolden } from '../../../rigs/platform/groupPages'
 import {
   type CapturedPush,
@@ -50,6 +49,7 @@ import {
   signedIn,
   TALL
 } from '../../../rigs/push/webPush'
+import { element } from '../../../rigs/umpires/web'
 
 /** A notification's time stamp ("Dec 3, 2026, 9:23 AM"): the clock it was made at. */
 const STAMPED = [/^[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s?[AP]M$/]
@@ -224,29 +224,19 @@ async function refusingSaves(
   web: WebSession,
   act: () => Promise<void>
 ): Promise<void> {
-  const intercept = (request: HTTPRequest): void => {
-    if (request.isInterceptResolutionHandled()) return
-    const save =
-      request.method() === 'PUT' &&
-      new URL(request.url()).pathname.endsWith('/umpire-notifications')
-    const taken = save
-      ? request.respond({
-          status: 503,
-          contentType: 'application/json',
-          body: JSON.stringify({ code: 'unavailable', message: REFUSED })
-        })
-      : request.continue()
-    // A request the page gave up is nobody's to answer.
-    taken.catch(() => undefined)
-  }
-  const page = pageFor(web, REQUEST_HOLD_GAP)
-  await page.setRequestInterception(true)
-  page.on('request', intercept)
+  await web.m.mockNetwork({
+    url: '*/umpire-notifications',
+    method: 'PUT',
+    response: {
+      status: 503,
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code: 'unavailable', message: REFUSED })
+    }
+  })
   try {
     await act()
   } finally {
-    page.off('request', intercept)
-    await page.setRequestInterception(false)
+    await web.m.clearNetworkMocks()
   }
 }
 
@@ -256,7 +246,7 @@ async function alerts(
   words: string,
   there: boolean
 ): Promise<void> {
-  await web.page.waitForFunction(
+  await web.web.waitFor(
     (said: string, wanted: boolean) =>
       [...document.querySelectorAll('[role="alert"]')].some(
         node => node.textContent === said
@@ -320,10 +310,7 @@ async function refusalMotion(
   const shifted: string[] = []
   for (const { size, at } of DAYS_SIZES) {
     await ready()
-    const web = await ctx.browser(size, {
-      // Without it none of the page's requests are the spec's to answer.
-      observeNetwork: true
-    })
+    const web = await ctx.browser(size)
     await web.m.openLink({ link: ctx.stack.origin + '/' })
     await ctx.signIn('admin', web.m)
     await open(ctx, web, path)
@@ -334,7 +321,7 @@ async function refusalMotion(
       act: () => Promise<void>,
       still = false
     ): Promise<void> => {
-      const report = await checkMotion(web.page, `${name}${at}`, act, {
+      const report = await checkMotion(motionPage(web.m), `${name}${at}`, act, {
         dir: ctx.artifact('motion'),
         ignore: [
           // The shell's mark, for a notification that comes meanwhile.
@@ -360,7 +347,7 @@ async function refusalMotion(
       })
     }
     const fieldGone = async (): Promise<void> => {
-      await web.page.waitForFunction(
+      await web.web.waitFor(
         (id: string) =>
           document.querySelector(`[data-testid="${id}"]`) === null,
         { timeout: 15000 },
@@ -371,7 +358,7 @@ async function refusalMotion(
       'umpire-days-opened',
       async () => {
         await web.m.tapOn({ id: DAYS_CELL })
-        await web.page.waitForSelector(`[data-testid="${DAYS_INPUT}"]`)
+        await element(web, `[data-testid="${DAYS_INPUT}"]`)
       },
       true
     )
@@ -386,7 +373,7 @@ async function refusalMotion(
     )
     await web.m.tapOn({ id: DAYS_CELL })
     await web.m.tapOn({ id: DAYS_INPUT, timeout: 10000 })
-    await web.page.evaluate((id: string) => {
+    await web.web.evaluate((id: string) => {
       const input = document.querySelector(`[data-testid="${id}"]`)
       if (input instanceof HTMLInputElement) input.select()
     }, DAYS_INPUT)
@@ -398,7 +385,7 @@ async function refusalMotion(
     })
     // Its name keeps the least width a setting's name does.
     expect(
-      await web.page.evaluate((words: string) => {
+      await web.web.evaluate((words: string) => {
         const name = [...document.querySelectorAll('div')].find(
           node => node.childElementCount === 0 && node.textContent === words
         )
