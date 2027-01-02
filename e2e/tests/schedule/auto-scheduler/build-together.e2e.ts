@@ -15,7 +15,9 @@ import {
   type Booking,
   type GameOver,
   gameOver,
-  meetings
+  gameOverNext,
+  meetings,
+  PAIRED_EVENINGS
 } from '../../../rigs/schedule/bookings'
 import {
   api,
@@ -983,7 +985,10 @@ async function gameOverPractice(ctx: HarnessContext): Promise<void> {
   const s = await signedIn(ctx, DESKTOP)
   const page = readerOf(s.web)
   const [majors, minors] = divisionsOf(world, ['westside'])
-  await keepPractices(ctx, [majors, minors])
+  // Hours that leave a game for each cause below in every schedule.
+  const [early, late] = PAIRED_EVENINGS
+  await keepPractices(ctx, [majors], { hours: early })
+  await keepPractices(ctx, [minors], { hours: late })
   await openScheduler(s, world)
   const built = await build(s)
   const now = async (): Promise<SchedulePreview> => await preview(s, built.id)
@@ -999,13 +1004,7 @@ async function gameOverPractice(ctx: HarnessContext): Promise<void> {
     'Adding it takes the practice off this schedule.'
   )
   await s.web.m.takeScreenshot(ctx.artifact('overlap-warning.png'))
-  const second = ((): GameOver => {
-    const edited: SchedulePreview = {
-      ...built,
-      edits: { ...built.edits, displacedPracticeKeys: [over.practice.key] }
-    }
-    return gameOver(edited, 0, majors, 'overlap', [over.game])
-  })()
+  const second = gameOverNext(built, 0, majors, over)
   await filmed(s, 'displaced-motion.mp4', async () => {
     await tapText(s.web, 'Add this game')
     await pageHolds(s.web, ADDED)
