@@ -20,7 +20,7 @@ import type {
   PreviewResult
 } from '../../common/schedulePreviews'
 import { practiceDeviceFixture } from '../../test/practiceDeviceFixture'
-import { withQueryReplies } from '../../test/queryReplies'
+import { type QueryStep, withQueryReplies } from '../../test/queryReplies'
 import * as access from '../access'
 import * as locks from '../db/advisoryLocks'
 import * as rights from '../groups/rights'
@@ -1360,7 +1360,8 @@ describe('what holds the fields of an open preview of several leagues', () => {
       // No division has practice dates.
       for (const division of snap.divisions) division.practices = false
       let run: unknown
-      await withQueryReplies([], async db => {
+      const settings: QueryStep = ['from "division_schedule_settings"', []]
+      await withQueryReplies([settings], async db => {
         const { role } = await previews.currentHoldings(
           db,
           'lea_west',
