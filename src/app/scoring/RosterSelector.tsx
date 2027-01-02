@@ -11,6 +11,8 @@ import {
 } from 'react-native'
 import Animated, {
   cancelAnimation,
+  Extrapolation,
+  interpolate,
   interpolateColor,
   ReduceMotion,
   type SharedValue,
@@ -438,8 +440,14 @@ export function RosterSelector({
 }
 
 /**
- * A segment's label, in the thumb's text colour as far as the thumb is under
- * it, whether a tap, a finger or a new choice brings the thumb there.
+ * How much of its tab the thumb covers as a label begins and ends its change of
+ * colour. Narrow: an even blend leaves a label held part way grey on grey.
+ */
+const CROSSING = [0.35, 0.65]
+/**
+ * A segment's label, in the thumb's text colour while the thumb is under it,
+ * changing as the thumb's edge crosses it, whether a tap, a finger or a new
+ * choice brings the thumb there.
  */
 function SegmentLabel({
   label,
@@ -460,10 +468,9 @@ function SegmentLabel({
   const off = theme.primaryTextColor
   const on = theme.scoringMenuActiveText
   const color = useAnimatedStyle(() => {
-    const under = 1 - Math.min(1, Math.abs(place.value - index))
-    return {
-      color: interpolateColor(under * shown.value, [0, 1], [off, on])
-    }
+    const covered = 1 - Math.min(1, Math.abs(place.value - index))
+    const lit = interpolate(covered, CROSSING, [0, 1], Extrapolation.CLAMP)
+    return { color: interpolateColor(lit * shown.value, [0, 1], [off, on]) }
   })
   return (
     <Animated.Text

@@ -755,7 +755,14 @@ describe('roster selector', function () {
       expect(left()).closeTo(150, 0.01)
       expect(chosen).deep.equals([])
       expect(colors(), 'held over Home').deep.equals([off, on])
-      // Half way, each is as far from the thumb as the other.
+      // Held most of the way to either, both are in their full colours.
+      await drag(60, 190)
+      expect(left()).closeTo(105, 0.01)
+      expect(colors(), 'held 0.7 of the way').deep.equals([off, on])
+      await drag(60, 130)
+      expect(left()).closeTo(45, 0.01)
+      expect(colors(), 'held 0.3 of the way').deep.equals([on, off])
+      // Half way, the thumb's edges cross both, and each is as far changed.
       await drag(60, 160)
       expect(left()).closeTo(75, 0.01)
       const [away, home] = colors()
@@ -810,10 +817,25 @@ describe('roster selector', function () {
         await draw(two, 1)
         await settle()
         expect(labelColors(), 'chosen from none').deep.equals([off, on])
+        // As a tap's slide goes by, they change only as its edge crosses them.
         await draw(two, 0)
-        await settle(50)
-        for (const color of labelColors())
-          expect([on, off], 'on its way').not.includes(color)
+        const thumb = host.querySelector<HTMLElement>(
+          '[data-testid="Roster selector thumb"]'
+        )!
+        let partWay = 0
+        for (let at = 0; at < 20; at++) {
+          await settle(8)
+          const place = parseFloat(thumb.style.left) / 50
+          if (place > 0 && place < 1) partWay++
+          if (place >= 0.65 || place <= 0.35)
+            expect(labelColors(), `at ${place}`).deep.equals(
+              place > 0.5 ? [off, on] : [on, off]
+            )
+          else
+            for (const color of labelColors())
+              expect([on, off], `at ${place}`).not.includes(color)
+        }
+        expect(partWay).greaterThan(2)
         await settle()
         expect(labelColors(), 'chosen by a tap').deep.equals([on, off])
 
