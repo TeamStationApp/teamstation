@@ -736,6 +736,40 @@ describe('the app builds', () => {
     }
   })
 
+  it('asks for a build past a full listing of a branch the run is not requested on, saying so, and past any when the variants at the commit were listed', async () => {
+    const said = []
+    const elsewhere = listings({}, ['', 'develop'])
+    await assert.rejects(
+      findBuild({
+        ...byCommit(elsewhere),
+        branches: ['paul/x'],
+        say: line => said.push(line)
+      }),
+      error => error.name === 'Blocked' && error.missing === true
+    )
+    assert.match(
+      said.at(-1),
+      /\(ios, develop\) is at .* among the newest 500 Mason lists/
+    )
+    const bench = listings({ '': [{ id: 9, commit: AT, run: 'run-9' }] }, [
+      'paul/x'
+    ])
+    await assert.rejects(
+      findBuild({
+        ...byCommit(bench),
+        fetchFn: async url =>
+          url.includes('/api/v2/runs/')
+            ? new Response(
+                JSON.stringify({ id: 'run-9', params: { chatBench: 'true' } }),
+                { status: 200 }
+              )
+            : await bench.fetchFn(url)
+      }),
+      error => error.missing === true && /variant runs/.test(error.message)
+    )
+    assert.deepEqual(bench.asked, ['', 'paul/x', 'develop'])
+  })
+
   it("passes over master's build at the commit, which is production's, unless master is the ref", async () => {
     const mason = listings({
       '': [

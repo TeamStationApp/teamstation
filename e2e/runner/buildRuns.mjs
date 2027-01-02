@@ -457,7 +457,7 @@ export async function obtainBuild(
     sleep
   } = lookup
   try {
-    return await findBuild(lookup)
+    return await findBuild({ ...lookup, branches })
   } catch (error) {
     if (error?.missing !== true) throw error
     say(`${error.message}: a build is requested`)

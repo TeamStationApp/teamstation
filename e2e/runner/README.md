@@ -77,7 +77,8 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    Each ref's lookup lists the
    newest 500 builds, the most Mason's builds API answers (it takes no
    commit to ask by and no cursor). With none at the commit on any ref, a
-   full answer for a branch, or for a commit with no branch to ask after it,
+   full answer for a branch a request could go on (unless a variant's build at
+   the commit was listed, so the listing reached it), or for a commit with no branch to ask after it,
    is a harness error that says so, since the build may be older than that,
    and requests none. The
    run logs the server's commit, the app's and the checkout's. It is installed by the device's own node (on a leased device

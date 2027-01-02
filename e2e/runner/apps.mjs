@@ -142,10 +142,13 @@ export const MASON_LIST_LIMIT = 500
  * variant the same run published beside it. A ref that is a full commit lists
  * that commit's builds on every branch but master, whose builds are for
  * production: the TV app has the same id there. Each lookup asks for the newest
- * MASON_LIST_LIMIT, the most Mason lists. With none on any ref: a full
- * answer for a branch, or for a commit that was the only ref (no branch may be
+ * MASON_LIST_LIMIT, the most Mason lists. With none on any ref: only
+ * variants' builds at the commit is NoBuild, since a listing reached it; else
+ * a full answer for one of `branches` (those a run may be requested on; every
+ * ref by default), or for a commit that was the only ref (no branch may be
  * asked after it: the fault says how to give one), is a harness
- * fault, since the build may be older than it lists; else builds on a branch
+ * fault, since the build may be older than it lists, where one for any other
+ * branch is only said; else builds on a branch
  * but none at `commit` (the branch moved on, or its build lags) is
  * LaggingBuild naming both commits; else NoBuild naming the app, the platform
  * and the refs. A lookup that fails on the network,
@@ -168,6 +171,7 @@ export async function findBuild({
   appId,
   platform,
   refs,
+  branches = refs,
   commit,
   stateDir,
   fetchFn = fetch,
@@ -265,16 +269,23 @@ export async function findBuild({
     const goOn = reason => {
       if (index < refs.length - 1) say(reason)
     }
+    // A full answer: the build may be out of reach, not missing, and is not requested again, unless the request would go elsewhere.
+    const beyond = reason => {
+      if (byCommit || branches.includes(ref)) {
+        outOfReach ??= new HarnessFault(reason)
+        goOn(reason)
+      } else say(reason)
+    }
     if (builds.length === 0) {
       // A commit older than the newest builds Mason lists is out of reach, not without a build, unless its branches are asked too.
       if (window !== '') {
         const reason = `no Mason build of ${appId} for ${platform} at ${short(ref)}${window}`
-        if (!byCommit) outOfReach ??= new HarnessFault(reason)
+        if (!byCommit) beyond(reason)
         else if (refs.length === 1)
-          outOfReach ??= new HarnessFault(
+          beyond(
             `${reason}, and no branch to look it up or request it on: none on origin but master holds the commit, and the checkout is on none; ${GIVE_A_BRANCH}`
           )
-        goOn(reason)
+        else goOn(reason)
       } else say(`no Mason build of ${appId} for ${platform} on ${ref}`)
       continue
     }
@@ -299,13 +310,12 @@ export async function findBuild({
     }
     if (build == null) {
       const reason = `the Mason build of ${appId} (${platform}, ${ref}) is at ${short(builds[0].commit)}, the run needs ${short(commit)}`
-      // Among a full answer the build may only be out of reach, not missing: never requested again.
       if (window !== '')
-        outOfReach ??= new HarnessFault(
-          `${reason}, and none at ${short(commit)}${window}`
-        )
-      else lagging ??= new LaggingBuild(reason)
-      goOn(reason)
+        beyond(`${reason}, and none at ${short(commit)}${window}`)
+      else {
+        lagging ??= new LaggingBuild(reason)
+        goOn(reason)
+      }
       continue
     }
     say(
@@ -317,8 +327,8 @@ export async function findBuild({
     }
   }
   throw (
-    outOfReach ??
     fromVariants ??
+    outOfReach ??
     lagging ??
     new NoBuild(
       `no Mason build of ${appId} for ${platform} on ${refs.join(' or ')}`
