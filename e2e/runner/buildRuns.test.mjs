@@ -566,16 +566,17 @@ describe('obtainBuild', () => {
         branch: 'paul/x',
         status: 'running',
         commit_sha: AT,
-        params: { seat: 'production' },
-        stages: [{ name: 'build/android/compile', status: 'failed' }]
+        params: { seat: 'production' }
       }
     ]
+    // Failed once the run is followed: one that has failed already is not chosen.
+    const stages = [{ name: 'build/android/compile', status: 'failed' }]
     let reads = 0
     const mason = fakeMason([], { runs: { underWay } })
     const running = async (url, init = {}) => {
       if (/\/runs\/run-9$/.test(new URL(url).pathname)) {
         reads += 1
-        return new Response(JSON.stringify(underWay[0]), { status: 200 })
+        return Response.json({ ...underWay[0], stages })
       }
       return await mason.fetchFn(url, init)
     }
@@ -605,28 +606,31 @@ describe('obtainBuild', () => {
           branch: 'paul/x',
           status: 'running',
           commit_sha: AT,
-          params: { seat: 'production' },
-          stages: [
-            {
-              name: 'build/ios/archive',
-              status,
-              reason: 'xcodebuild exited 65'
-            },
-            { name: 'build/android/compile', status: 'queued' }
-          ]
+          params: { seat: 'production' }
         }
       ]
+      const stages = [
+        {
+          name: 'build/ios/archive',
+          status,
+          reason: 'xcodebuild exited 65'
+        },
+        { name: 'build/android/compile', status: 'queued' }
+      ]
+      let reads = 0
       const mason = fakeMason([], { runs: { underWay } })
-      await assert.rejects(obtainBuild(lookupOf(mason), follow), {
+      const fetchFn = async (url, init = {}) => {
+        if (!/\/runs\/run-9$/.test(new URL(url).pathname))
+          return await mason.fetchFn(url, init)
+        reads += 1
+        return Response.json({ ...underWay[0], stages })
+      }
+      await assert.rejects(obtainBuild(lookupOf({ fetchFn }), follow), {
         name: 'Blocked',
         message: `Mason run #9 (run-9) of teamstation on paul/x at beef000 is still running, and its ios stage build/ios/archive ${status}: xcodebuild exited 65`
       })
-      assert.ok(
-        !mason.calls.some(call =>
-          /\/runs\/run-9$/.test(new URL(call.url).pathname)
-        ),
-        status
-      )
+      assert.equal(reads, 1, status)
+      assert.deepEqual(posts(mason), [])
     }
   })
 
@@ -904,6 +908,81 @@ describe('the build of an app named by its commit', () => {
       ['paul/x']
     )
     assert.ok(!said.some(line => /^following|waits behind/.test(line)))
+  })
+
+  it("passes over a run with a phone platform's stage failed already, on any branch and whichever platform is needed, for a good one or a request", async () => {
+    const failed = (id, branch, name, status = 'failed') =>
+      runOf(id, branch, {
+        commit_sha: AT,
+        stages: [
+          { name: '@setup', status: 'succeeded' },
+          { name, status }
+        ]
+      })
+    for (const [underWay, followed, requestedOn] of [
+      ...['failed', 'cancelled', 'timed_out', 'interrupted'].map(status => [
+        [failed('run-9', 'paul/other', 'build/ios/archive', status)],
+        undefined,
+        ['paul/x']
+      ]),
+      [
+        [failed('run-9', 'paul/other', 'build/android/compile')],
+        undefined,
+        ['paul/x']
+      ],
+      // On its own branch it still holds the branch: the request goes on the idle one.
+      [
+        [failed('run-9', 'paul/x', 'build/ios/archive')],
+        undefined,
+        ['develop']
+      ],
+      // A good one queued at the commit is followed in its place.
+      [
+        [
+          failed('run-9', 'paul/other', 'build/ios/archive'),
+          runOf('run-8', 'paul/x', { status: 'queued', commit_sha: AT })
+        ],
+        'run-8',
+        []
+      ],
+      // A stage that builds no platform, or has not failed, leaves the run one to follow.
+      [[failed('run-9', 'paul/other', 'report')], 'run-9', []],
+      [
+        [failed('run-9', 'paul/other', 'build/ios/release', 'skipped')],
+        'run-9',
+        []
+      ]
+    ]) {
+      const mason = fakeMason([], { runs: { underWay, publishes: PUBLISHED } })
+      const said = []
+      assert.equal((await obtainBuild(named(mason, said), ON)).id, 50)
+      assert.deepEqual(
+        posts(mason).map(post => post.body.branch),
+        requestedOn
+      )
+      assert.deepEqual(
+        said.flatMap(
+          line => /^following .*\((run-\d+)\)/.exec(line)?.[1] ?? []
+        ),
+        followed == null ? [] : [followed]
+      )
+    }
+    // An app named by its branch passes it over too, and waits behind it.
+    const mason = fakeMason([], {
+      runs: {
+        underWay: [failed('run-9', 'paul/x', 'build/ios/archive')],
+        publishes: PUBLISHED
+      }
+    })
+    const said = []
+    assert.equal((await obtainBuild(lookupOf(mason, said), follow)).id, 50)
+    assert.equal(posts(mason).length, 1)
+    assert.ok(
+      said.includes(
+        'a run requested on paul/x waits behind Mason run #9 (run-9) of teamstation on paul/x at beef000, running'
+      ),
+      said.join('\n')
+    )
   })
 
   /** Mason with run-9 of another branch under way at the commit, answered as `later` once it is followed, and a request's run that publishes both platforms. */

@@ -457,7 +457,9 @@ MASON_BUILD_API_KEY …` without one, before anything is asked. It is
   not missed; of several, a running one, then one on the branch a request
   would go on first; one only queued on a branch no request would go on is
   followed just when a request would wait too, each of its own branches having
-  a run under way), else requests one. A run being cancelled counts as none
+  a run under way; one whose iOS, Android or TV stage has failed already is
+  passed over on any branch, whichever platform is needed, since it may go on
+  for hours with its other platform), else requests one. A run being cancelled counts as none
   under way: it is neither followed nor waited behind. When someone cancels the
   run being followed before it has the build, as a lane does once it has the
   platform it wanted, the runner looks again for a run at the commit, which

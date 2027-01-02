@@ -517,6 +517,14 @@ const stageFor = (stage, platform) =>
   typeof stage?.name === 'string' &&
   stage.name.split(/[/_-]/).includes(platform)
 
+/** The first stage of `run` that builds one of `platforms` and ended without its build, or undefined. */
+export const failedStage = (run, platforms) =>
+  (run.stages ?? []).find(
+    stage =>
+      STAGE_FAILED.has(stage?.status) &&
+      platforms.some(platform => stageFor(stage, platform))
+  )
+
 /** The reason Mason gives a run past its workflow's timeout, which it stops as a cancelled one (`cancel` set) before the run ends `timed_out`. */
 const TIMED_OUT = 'The run passed its workflow timeout'
 
@@ -613,9 +621,7 @@ export async function followForBuild(
         )
       return { run, rows }
     }
-    const stage = (run.stages ?? []).find(
-      row => STAGE_FAILED.has(row?.status) && stageFor(row, wanted.platform)
-    )
+    const stage = failedStage(run, [wanted.platform])
     if (stage != null)
       throw blocked(
         `${runName(run)} is still ${run.status}, and its ${wanted.platform} stage ${stage.name} ${stage.status}${typeof stage.reason === 'string' && stage.reason !== '' ? `: ${stage.reason}` : ''}`,

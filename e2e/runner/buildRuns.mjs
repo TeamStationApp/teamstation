@@ -14,7 +14,10 @@
 //              branch for one named by that (buildRefs.mjs); of several, a
 //              running one, then one on the branch preferred, and a queued one
 //              of a branch the app is not requested on only when none of its
-//              own is idle (toFollow). A run being cancelled is no run under
+//              own is idle (toFollow). One a platform's stage of has failed
+//              already is passed over on any branch, whichever platform is
+//              needed, since both share the run: it goes on for as long as
+//              its other platform does. A run being cancelled is no run under
 //              way: neither followed nor waited behind. One cancelled while
 //              it is followed, without the build, as another lane cancels its
 //              run once it has its own platform's build, sends the runner
@@ -66,7 +69,7 @@
 // or meets a gateway's 502, 503 or 504 is asked again (netRetry.mjs); the
 // request itself never is, so a blip cannot request two runs.
 import { appKindFor, findBuild, isOrdinaryRun } from './apps.mjs'
-import { followForBuild, isVariantKind } from './appVariants.mjs'
+import { failedStage, followForBuild, isVariantKind } from './appVariants.mjs'
 import {
   atCommit,
   FULL_COMMIT,
@@ -103,6 +106,8 @@ export const BUILD_WAIT_MS = 2 * 60 * 60_000
 const UNDER_WAY_LIMIT = 100
 /** A run's statuses before it ends. */
 export const UNDER_WAY = new Set(['queued', 'running'])
+/** The platforms whose builds the runs followed here publish. */
+const PLATFORMS = ['ios', 'android', 'tvos']
 /** The ends whose builds are published. */
 export const PUBLISHED = new Set(['succeeded', 'unstable'])
 const short = value => String(value ?? '').slice(0, 7)
@@ -353,6 +358,9 @@ export async function branchFor(base, { branches, runs, ...asked }) {
  * which may wait long behind another of its branch, then the one whose branch
  * comes first in `branches`, any other's last. A queued one of another branch
  * is followed only when a request would wait too: none of `branches` is idle.
+ * One with a platform's stage failed already is none to follow on any branch:
+ * it may go on for hours with its other platform, and both platforms' builds
+ * are taken from one run.
  */
 function toFollow(runs, { branches, commit, workflow }) {
   const idle = branches.some(branch => holding(runs, branch) == null)
@@ -366,6 +374,7 @@ function toFollow(runs, { branches, commit, workflow }) {
       run =>
         atCommit(commitOf(run), commit) &&
         ordinaryListed(run, workflow) &&
+        failedStage(run, PLATFORMS) == null &&
         !(idle && waits(run) && place(run) === branches.length)
     )
     .sort((a, b) => waits(a) - waits(b) || place(a) - place(b))[0]
