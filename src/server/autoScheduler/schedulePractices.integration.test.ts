@@ -603,6 +603,33 @@ describe('practices prepared, checked and stored with a schedule', function () {
     ])
   })
 
+  it('builds nothing for a division of no games whose practice windows have all ended, and says so on the setup', async () => {
+    const west = ids.westsideCurrentMajors
+    await playsNone(west)
+    const run = runOf([['westside', 'Majors']])
+    const scheduled = async (): Promise<boolean | undefined> => {
+      const setup = await scheduleSetup(the(), ids.westsideLeague, {}, clock)
+      return setup.divisions.find(({ id }) => id === west)?.practices?.scheduled
+    }
+    await practicesOn(west, [ids.westsideField1], {
+      from: '2027-02-15',
+      until: '2027-03-02'
+    })
+    await assert.rejects(prepare({ run, existing: 'workAround' }), {
+      status: 400,
+      message: 'Majors has no games or practices to schedule.'
+    })
+    expect(await scheduled()).equals(false)
+    await the().deleteFrom('division_practice_settings').execute()
+    // Its last day is today.
+    await practicesOn(west, [ids.westsideField1], {
+      from: '2027-02-15',
+      until: '2027-03-03'
+    })
+    expect((await prepare({ run, existing: 'workAround' })).practices).length(1)
+    expect(await scheduled()).equals(true)
+  })
+
   it('replaces the coming practices the scheduler made, edited ones too, and no other', async () => {
     const division = ids.westsideCurrentMajors
     const field = ids.westsideField1

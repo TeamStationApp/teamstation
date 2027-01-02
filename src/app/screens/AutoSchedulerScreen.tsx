@@ -28,6 +28,7 @@ import {
 } from '../../common/divisionScheduling'
 import { HttpError } from '../../common/errors'
 import { viewerTimezone } from '../../common/eventTime'
+import { gameCalendarDay } from '../../common/gameTime'
 import { isRecord } from '../../common/groupCreation'
 import { hasPracticeDates } from '../../common/practiceSettings'
 import {
@@ -675,18 +676,22 @@ export function AutoSchedulerScreen({
    * its setup may not say yet. A save that failed is thrown.
    */
   const practicesStored = async (): Promise<Map<string, boolean>> => {
-    const ids = [
+    const divisions = [
       setupNow.current,
       ...schedulerRun(client, leagueId).leagues.map(({ setup }) => setup)
-    ].flatMap(setup => setup?.divisions.map(({ id }) => id) ?? [])
+    ].flatMap(setup => setup?.divisions ?? [])
+    const ids = divisions.map(({ id }) => id)
     const saved = await Promise.all(
       ids.map(async id => await practiceSettingsSettled(client, id))
     )
     await waitForPracticeSettings(client, ids)
+    const now = new Date().toISOString()
     return new Map(
-      ids.flatMap((id, index) => {
+      divisions.flatMap(({ id, timezone }, index) => {
         const settings = saved[index]
-        return settings === undefined ? [] : [[id, hasPracticeDates(settings)]]
+        return settings === undefined
+          ? []
+          : [[id, hasPracticeDates(settings, gameCalendarDay(now, timezone))]]
       })
     )
   }

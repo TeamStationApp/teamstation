@@ -104,16 +104,19 @@ export interface RunDivision {
  */
 export async function divisionKinds(
   db: Db,
-  divisionIds: string[]
+  divisionIds: string[],
+  clock: Clock
 ): Promise<Map<string, DivisionKind>> {
   const rows = await divisionRows(db, divisionIds)
   const settings = await settingsOf(db, rows)
   const practices = await practiceSettingsOfAll(db, divisionIds)
+  const now = clock.now().toISOString()
   return new Map(
-    rows.map(({ id, name }): [string, DivisionKind] => {
+    rows.map(({ id, name, timezone }): [string, DivisionKind] => {
+      const today = gameCalendarDay(now, timezone)
       const playsGames = settings.get(id)!.settings.regularGames > 0
       const practice = practices.get(id)!
-      const practiced = hasPracticeDates(practice)
+      const practiced = hasPracticeDates(practice, today)
       if (!playsGames && !practiced)
         throw badRequest(`${name} has no games or practices to schedule.`)
       return [
@@ -124,7 +127,7 @@ export async function divisionKinds(
           ...(!playsGames && {
             startsOn: practice.blocks
               .filter(block =>
-                hasPracticeDates({ ...practice, blocks: [block] })
+                hasPracticeDates({ ...practice, blocks: [block] }, today)
               )
               .map(block => block.from)
               .sort()[0]

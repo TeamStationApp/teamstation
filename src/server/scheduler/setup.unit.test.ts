@@ -147,6 +147,42 @@ describe('a division’s field priorities', () => {
     expect(reads).deep.equals([['div_a', 'div_b']])
   })
 
+  it('say a division has practices to schedule until its last window ends, by its own date', async () => {
+    const scheduledAt = async (instant: string): Promise<unknown> => {
+      let answer: unknown
+      await withQueryReplies(
+        query =>
+          query.sql.includes('from "division_practice_settings"')
+            ? [
+                {
+                  division_id: 'div_a',
+                  field_ids: ['fld_b'],
+                  field_ranks: {},
+                  blocks: [
+                    {
+                      from: '2027-03-01',
+                      until: '2027-03-14',
+                      hours: [{ weekday: 2, start: '16:00', end: '19:00' }],
+                      weekdayPractices: 1,
+                      weekendPractices: 0
+                    }
+                  ]
+                }
+              ]
+            : replies(query),
+        async db => {
+          const clock = { now: () => new Date(instant) }
+          const { divisions } = await scheduleSetup(db, 'lg_a', {}, clock)
+          answer = divisions[0].practices?.scheduled
+        }
+      )
+      return answer
+    }
+    // Still the evening of the last day there, then the day after.
+    expect(await scheduledAt('2027-03-15T05:00:00Z')).equals(true)
+    expect(await scheduledAt('2027-03-15T08:00:00Z')).equals(false)
+  })
+
   it('are written only when the save has them', async () => {
     const sent: Array<FieldRanks | undefined> = [undefined, { fld_a: 2.5 }, {}]
     for (const fieldRanks of sent) {
