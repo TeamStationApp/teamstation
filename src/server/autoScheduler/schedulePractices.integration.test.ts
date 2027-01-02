@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { expect } from 'chai'
-import type { Kysely, Selectable, Transaction } from 'kysely'
+import type { Kysely, Selectable, Transaction, Updateable } from 'kysely'
 import { after, before, beforeEach, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
@@ -485,7 +485,10 @@ describe('practices prepared, checked and stored with a schedule', function () {
       Math.max(60_000, 30_000 + 250 * 22 * 3)
     )
     const result = await place(prepared)
+    expect(await inputOf(prepared.id)).length(2)
     const view = await complete(prepared, result)
+    // What the practices were built from has served.
+    expect(await inputOf(prepared.id)).equals(null)
     expect(view.options.length).greaterThan(0)
     const divisions = new Map(view.divisions.map(each => [each.id, each]))
     for (const [index, option] of view.options.entries()) {
@@ -1333,7 +1336,7 @@ describe('practices prepared, checked and stored with a schedule', function () {
         })
         expect(view.replacingPractices).equals(1)
         // It holds its field and its team like any other event.
-        const [{ input }] = (await inputOf(prepared.id))!
+        const [{ input }] = prepared.practices!
         const start = wallInstant(place[1], '17:00', TIMEZONE)
         expect(
           input.fieldBusy.filter(hold => hold.fieldId === place[0])
@@ -1544,21 +1547,27 @@ describe('practices prepared, checked and stored with a schedule', function () {
       const taken = games
         .filter(each => each.fieldId === game.fieldId && meet(each, game))
         .map(({ key }) => key)
-      const move = async (league: 'eastside' | 'westside'): Promise<void> => {
+      const was = await the()
+        .selectFrom('divisions')
+        .selectAll()
+        .where('id', '=', majors())
+        .executeTakeFirstOrThrow()
+      const change = async (
+        set: Updateable<Database['divisions']>
+      ): Promise<void> => {
         await the()
           .updateTable('divisions')
-          .set({
-            league_id: ids[`${league}League`],
-            season_id: ids[`${league}CurrentSeason`]
-          })
-          .where('id', '=', majors())
+          .set(set)
+          .where('id', '=', was.id)
           .execute()
       }
-      await move('eastside')
+      // It leaves one league, then joins the other.
+      await change({ league_id: null })
+      await change({ league_id: ids.eastsideLeague })
       try {
-        await stale(prepared.id, [...taken, majors()])
+        await stale(prepared.id, [...taken, was.id])
       } finally {
-        await move('westside')
+        await change(was)
       }
     })
 

@@ -1245,7 +1245,8 @@ function* plannedConflictSteps(
  * A device's practices as its preview stores them, checked before the write's
  * transaction begins, so the long check holds no lock: what they are checked
  * against never changes while the preview is being built. Undefined for a
- * preview no longer being built, which the write then answers for.
+ * preview no longer being built, also one another upload finished between the
+ * two reads here, which the write then answers for.
  */
 async function checkedPractices(
   db: Db,
@@ -1258,12 +1259,13 @@ async function checkedPractices(
   const snap = snapshotOf(row)
   if (snap.practices !== true)
     throw badRequest('This schedule was prepared without practices')
-  const { practice_input: stored } = await db
+  const stored = await db
     .selectFrom('schedule_previews')
     .select('practice_input')
     .where('id', '=', row.id)
-    .executeTakeFirstOrThrow()
-  const leagues = stored as LeaguePractices[]
+    .executeTakeFirst()
+  if (stored?.practice_input == null) return undefined
+  const leagues = stored.practice_input as LeaguePractices[]
   const kept = snap.preparation?.keep ?? []
   const options = result.practices ?? []
   for (const [index, option] of options.entries())
@@ -1352,7 +1354,12 @@ export async function completePreview(
         const blocked = result.blocking ?? ''
         await trx
           .updateTable('schedule_previews')
-          .set({ status: 'discarded', result_hash: hash, blocking: blocked })
+          .set({
+            status: 'discarded',
+            result_hash: hash,
+            blocking: blocked,
+            practice_input: null
+          })
           .where('id', '=', row.id)
           .execute()
         return { blocked }
@@ -1365,7 +1372,9 @@ export async function completePreview(
           options: JSON.stringify(options),
           blocking: result.blocking,
           proven_optimal: result.provenOptimal !== false,
-          ...(practices != null && { practices: JSON.stringify(practices) })
+          ...(practices != null && { practices: JSON.stringify(practices) }),
+          // Only the upload is checked against it: it has served.
+          practice_input: null
         })
         .where('id', '=', row.id)
         .execute()

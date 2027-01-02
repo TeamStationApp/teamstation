@@ -413,7 +413,7 @@ describe('device preview state transitions without a database', () => {
             )
             expect(String(error)).includes('Anything a device sends')
             expect(old.status).equals('open')
-            expect(row.status).equals('discarded')
+            expect(row).include({ status: 'discarded', practice_input: null })
             // The same result sent again, its answer lost, gets the same
             // reason, not that the preview no longer waits.
             const again = await completePreview(
