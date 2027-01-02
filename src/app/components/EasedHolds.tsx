@@ -16,6 +16,7 @@ import {
 } from 'react-native'
 import Animated, {
   ReduceMotion,
+  type SharedValue,
   useAnimatedStyle,
   useSharedValue,
   withTiming
@@ -34,11 +35,11 @@ const FREE = { ...HOLD, duration: 120 }
 type EasedOpacity = ReturnType<typeof useAnimatedStyle<{ opacity: number }>>
 
 /**
- * The style of what is faint while it is held: `to` is its opacity now, 1
+ * The opacity of what is faint while it is held: `to` is where it is now, 1
  * once it is free, and a new one is eased to. First drawn, it stands there,
  * or eases there `from` another.
  */
-export function useEasedOpacity(to: number, from = to): EasedOpacity {
+function useEasedValue(to: number, from: number): SharedValue<number> {
   const opacity = useSharedValue(from)
   const headed = useRef(from)
   useEffect(() => {
@@ -47,6 +48,12 @@ export function useEasedOpacity(to: number, from = to): EasedOpacity {
     headed.current = to
     opacity.value = fromFirstFrame(withTiming(to, to < 1 ? HOLD : FREE))
   }, [to, opacity])
+  return opacity
+}
+
+/** The same as a style, for one view or a few that are drawn together. */
+export function useEasedOpacity(to: number, from = to): EasedOpacity {
+  const opacity = useEasedValue(to, from)
   return useAnimatedStyle(() => ({ opacity: opacity.value }))
 }
 
@@ -109,14 +116,20 @@ function EasedPressable({
   )
 }
 
-/** Whether the buttons of a `HeldTogether` are held, and their one style. */
-const Together = createContext<{ held: boolean; faint?: EasedOpacity }>({
+/** Whether the buttons of a `HeldTogether` are held, and their one opacity. */
+const Together = createContext<{
+  held: boolean
+  opacity?: SharedValue<number>
+}>({ held: false })
+
+/** The same for the buttons of a `HeldRow`, with the one style they share. */
+const Row = createContext<{ held: boolean; faint?: EasedOpacity }>({
   held: false
 })
 
 /**
- * Holds every `HeldPressable` inside it at once, for a page that draws
- * hundreds of them: they ease to `faint` and back by one style, so there is one
+ * Holds every `HeldPressable` in its `HeldRow`s at once, for a page that draws
+ * hundreds of them: they ease to `faint` and back by one value, so there is one
  * ease to run however many there are.
  */
 export function HeldTogether({
@@ -129,13 +142,33 @@ export function HeldTogether({
   faint: number
   children: React.ReactNode
 }): React.ReactElement {
-  const faint = useEasedOpacity(held ? to : 1)
-  const together = useMemo(() => ({ held, faint }), [held, faint])
+  const at = held ? to : 1
+  const opacity = useEasedValue(at, at)
+  const together = useMemo(() => ({ held, opacity }), [held, opacity])
   return <Together.Provider value={together}>{children}</Together.Provider>
 }
 
 /**
- * A button of a `HeldTogether`, which takes no press while that is held. What
+ * A few buttons of a `HeldTogether` that are drawn together, as a row is. They
+ * share a style of their own: Reanimated writes a style to every view it has
+ * each time one more takes it, so with one style for the whole page each row a
+ * scroll draws would be written to all those drawn before it.
+ */
+export function HeldRow({
+  children
+}: {
+  children: React.ReactNode
+}): React.ReactElement {
+  const { held, opacity } = useContext(Together)
+  const faint = useAnimatedStyle(() => ({
+    opacity: opacity == null ? 1 : opacity.value
+  }))
+  const row = useMemo(() => ({ held, faint }), [held, faint])
+  return <Row.Provider value={row}>{children}</Row.Provider>
+}
+
+/**
+ * A button of a `HeldRow`, which takes no press while that is held. What
  * it draws eases to `pressedTo` and back as it is pressed, with an ease of its
  * own that it has from its first press on.
  */
@@ -153,7 +186,7 @@ export function HeldPressable({
   onPress: () => void
   children: React.ReactNode
 }): React.ReactElement {
-  const { held, faint } = useContext(Together)
+  const { held, faint } = useContext(Row)
   const [pressed, setPressed] = useState(false)
   const [ease, setEase] = useState<EasedOpacity>()
   return (

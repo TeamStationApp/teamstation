@@ -12,6 +12,7 @@ import {
   AnimatedPressable,
   EasedHolds,
   HeldPressable,
+  HeldRow,
   HeldTogether
 } from './EasedHolds'
 
@@ -44,28 +45,32 @@ function Pair({ held = false }: { held?: boolean }): React.ReactElement {
 
 let add: () => void = () => undefined
 
-/** Twenty buttons held together, and one more with each `add`. */
+/** Five rows of four buttons held together, and one more row with each `add`. */
 function Many(): React.ReactElement {
   const [held, setHeld] = React.useState(false)
-  const [count, setCount] = React.useState(20)
+  const [count, setCount] = React.useState(5)
   hold = setHeld
   add = () => {
     setCount(before => before + 1)
   }
   return (
     <HeldTogether held={held} faint={0.4}>
-      {Array.from({ length: count }).map((_, index) => (
-        <HeldPressable
-          key={index}
-          label={`Reject ${index}`}
-          pressedTo={0.6}
-          style={{ width: 44 }}
-          onPress={() => {
-            pressed.push(String(index))
-          }}
-        >
-          <Text>x</Text>
-        </HeldPressable>
+      {Array.from({ length: count }).map((_, row) => (
+        <HeldRow key={row}>
+          {[0, 1, 2, 3].map(place => (
+            <HeldPressable
+              key={place}
+              label={`Reject ${row * 4 + place}`}
+              pressedTo={0.6}
+              style={{ width: 44 }}
+              onPress={() => {
+                pressed.push(String(row * 4 + place))
+              }}
+            >
+              <Text>x</Text>
+            </HeldPressable>
+          ))}
+        </HeldRow>
       ))}
     </HeldTogether>
   )
@@ -214,7 +219,7 @@ describe('buttons held by a write', () => {
     }
   })
 
-  it('ease by one style in HeldTogether, held at once, and one that comes meanwhile is as faint', async () => {
+  it('ease together in HeldTogether by a style for each row, held at once, and a row that comes is as faint and writes to no other', async () => {
     await mount(<Many />)
     const styles = (): unknown[] =>
       propsOf<{ style: unknown[] }>(AnimatedPressable).flatMap(({ style }) =>
@@ -225,10 +230,47 @@ describe('buttons held by a write', () => {
             'viewDescriptors' in each
         )
       )
-    expect(styles()).length(20)
-    expect(new Set(styles()).size).equals(1)
+    const byRow = (count: number): void => {
+      const all = styles()
+      expect(all).length(count * 4)
+      expect(new Set(all).size).equals(count)
+      for (const [index, each] of all.entries())
+        expect(each).equals(all[index - (index % 4)])
+    }
+    /** How often Reanimated writes to the buttons there are as a row comes. */
+    const writesOfARow = async (): Promise<number> => {
+      let writes = 0
+      const drawn = buttons() as Array<HTMLElement & { previousStyle?: object }>
+      for (const button of drawn) {
+        let was = button.previousStyle
+        // It keeps what it wrote last there, each time it writes.
+        Object.defineProperty(button, 'previousStyle', {
+          configurable: true,
+          get: () => was,
+          set: (now: object) => {
+            was = now
+            writes++
+          }
+        })
+      }
+      await act(async () => {
+        add()
+      })
+      await settle(50)
+      for (const button of drawn) {
+        const was = button.previousStyle
+        Object.defineProperty(button, 'previousStyle', {
+          configurable: true,
+          writable: true,
+          value: was
+        })
+      }
+      return writes
+    }
+    expect(await writesOfARow()).equals(0)
+    byRow(6)
     await clickAll()
-    expect(pressed).length(20)
+    expect(pressed).length(24)
     const clock = installFrameClock(performance.now())
     /** How faint they are in each frame of the next 320 ms. */
     const frames = async (): Promise<number[][]> => {
@@ -252,18 +294,18 @@ describe('buttons held by a write', () => {
       expect(heldNow().every(held => held)).equals(true)
       check(await frames(), 0.4)
       await clickAll()
-      expect(pressed).length(20)
+      expect(pressed).length(24)
       await act(async () => {
         add()
       })
-      expect(opacities()).length(21)
-      expect(opacities()[20]).closeTo(0.4, 0.001)
+      expect(opacities()).length(28)
+      for (const each of opacities().slice(24)) expect(each).closeTo(0.4, 0.001)
       await setHeld(false)
       check(await frames(), 1)
     } finally {
       clock.restore()
     }
-    expect(new Set(styles()).size).equals(1)
+    byRow(7)
   })
 
   it('ease what one of a HeldTogether draws as it is pressed, and nothing of the others', async () => {

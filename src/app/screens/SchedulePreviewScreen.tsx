@@ -79,6 +79,7 @@ import { ChoiceSheet } from '../components/ChoiceSheet'
 import {
   EasedHolds,
   HeldPressable,
+  HeldRow,
   HeldTogether
 } from '../components/EasedHolds'
 import { CalendarPicker, TimePicker } from '../components/EventScheduleFields'
@@ -579,19 +580,21 @@ const WeekRow = memo(function WeekRow({
         onLaidOut(index, event.nativeEvent.layout.height)
       }}
     >
-      {row.map((words, day) =>
-        words == null ? (
-          <View key={day} style={styles.emptyCell} />
-        ) : (
-          <View key={day} style={styles.cell}>
-            {words.kind === 'game' ? (
-              <GameBox words={words} onReject={onReject} />
-            ) : (
-              <PracticeBox words={words} />
-            )}
-          </View>
-        )
-      )}
+      <HeldRow>
+        {row.map((words, day) =>
+          words == null ? (
+            <View key={day} style={styles.emptyCell} />
+          ) : (
+            <View key={day} style={styles.cell}>
+              {words.kind === 'game' ? (
+                <GameBox words={words} onReject={onReject} />
+              ) : (
+                <PracticeBox words={words} />
+              )}
+            </View>
+          )
+        )}
+      </HeldRow>
     </View>
   )
 })
