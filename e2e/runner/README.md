@@ -453,7 +453,9 @@ MASON_BUILD_API_KEY …` without one, before anything is asked. It is
   commit on any branch but `master`, whose runs publish another app, the
   queued ones read before the running ones, so one that starts in between is
   not missed; of several, a running one, then one on the branch a request
-  would go on first), else requests one,
+  would go on first; never one being cancelled, and one cancelled while it is
+  followed, without the build, is replaced by a request, since a lane cancels
+  its run once it has the platform it wanted), else requests one,
   `POST /api/v2/runs` with `{ project: 'teamstation', workflow, branch,
 commit, params: { seat: 'production' } }` (the seat a string: a branch other than master
   on `production` builds the develop app against the standing develop

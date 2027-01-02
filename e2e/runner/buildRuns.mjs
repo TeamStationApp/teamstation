@@ -12,7 +12,11 @@
 //              (`GET /api/v2/runs`), when the key may list runs: on any
 //              branch but master for an app named by its commit, on its
 //              branch for one named by that (buildRefs.mjs); of several, a
-//              running one, then one on the branch preferred (toFollow); else
+//              running one, then one on the branch preferred (toFollow).
+//              One being cancelled is passed over, and one cancelled while it
+//              is followed, without the build, is replaced by a request, as
+//              another lane cancels its run once it has its own platform's
+//              build; else
 //   2 request  one: `POST /api/v2/runs` with the project, that workflow,
 //              the commit, the branch and the seat `production`, a
 //              string (the TeamStation Masonfile's `seat`: a branch other
@@ -345,9 +349,7 @@ function toFollow(runs, branches) {
     const at = branches.indexOf(run.branch)
     return at < 0 ? branches.length : at
   }
-  return [...runs].sort(
-    (a, b) => waits(a) - waits(b) || place(a) - place(b)
-  )[0]
+  return [...runs].sort((a, b) => waits(a) - waits(b) || place(a) - place(b))[0]
 }
 
 /** Whether a listed run is `workflow`'s default (isOrdinaryRun); false for one listed with no params. */
@@ -411,7 +413,8 @@ async function requestRun(
  * resolveAppBuild): with no branch, a run that has to be requested is Blocked
  * naming `--build-ref <branch>`; `keySource` names the key's variable;
  * `requested` (a Map) holds the run followed for each commit and workflow
- * (runSlot).
+ * (runSlot), and the one requested in place of a followed one that was
+ * cancelled: both platforms' builds share it too.
  */
 export async function obtainBuild(
   lookup,
@@ -448,8 +451,32 @@ export async function obtainBuild(
   const asked = { key, fetchFn, sleep, say }
   const workflow = workflowFor(platform)
   const slot = runSlot(commit, workflow)
-  if (!requested.has(slot)) {
-    const started = (async () => {
+  // The run requested for this commit, never a branch-less one: Mason's Masonfile builds master's production app for one.
+  const requestOne = async runs => {
+    if (branches.length === 0)
+      throw new Blocked(
+        `Mason has no build of ${appId} (${platform}) at ${short(commit)}, and a build run is requested only on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; ${GIVE_A_BRANCH}`
+      )
+    if (branches[0] === RELEASE_BRANCH)
+      throw new Blocked(
+        `Mason has no build of ${appId} (${platform}) at ${short(commit)} and no ${workflow} run under way there, and a build run is never requested on ${RELEASE_BRANCH}: its release stages would upload the build to TestFlight or Google Play; request the run by hand, or run a branch`
+      )
+    const run = await requestRun(base, {
+      key,
+      keySource,
+      workflow,
+      branch: await branchFor(base, { ...asked, workflow, branches, runs }),
+      commit,
+      fetchFn
+    })
+    say(`requested ${runName(run)} (seat ${BUILD_SEAT}) with ${keySource}`)
+    say(`${runName(run)}: ${run.status}`)
+    return run
+  }
+  const { run: first, followed } = await obtainOnce(
+    requested,
+    slot,
+    async () => {
       // An app named by its commit is followed on every branch but master, whose runs publish another app; one named by a branch, or only master's, there alone.
       const anywhere =
         namedByCommit(lookup.refs) && branches[0] !== RELEASE_BRANCH
@@ -460,54 +487,53 @@ export async function obtainBuild(
             { branch: branches[0], limit: '50' },
             { ...asked, workflow }
           )) ?? [])
-      let run = toFollow(
+      const run = toFollow(
         runs.filter(
           row =>
             (!anywhere || (row.branch ?? RELEASE_BRANCH) !== RELEASE_BRANCH) &&
+            !row.cancel &&
             atCommit(row.commit_sha, commit) &&
             ordinaryListed(row, workflow)
         ),
         branches
       )
-      // Never a branch-less run: Mason's Masonfile builds master's production app for one.
-      if (run == null && branches.length === 0)
-        throw new Blocked(
-          `Mason has no build of ${appId} (${platform}) at ${short(commit)}, and a build run is requested only on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; ${GIVE_A_BRANCH}`
-        )
-      if (run == null && branches[0] === RELEASE_BRANCH) {
-        throw new Blocked(
-          `Mason has no build of ${appId} (${platform}) at ${short(commit)} and no ${workflow} run under way there, and a build run is never requested on ${RELEASE_BRANCH}: its release stages would upload the build to TestFlight or Google Play; request the run by hand, or run a branch`
-        )
-      }
-      if (run == null) {
-        run = await requestRun(base, {
-          key,
-          keySource,
-          workflow,
-          branch: await branchFor(base, {
-            ...asked,
-            workflow,
-            branches,
-            runs
-          }),
-          commit,
-          fetchFn
-        })
-        say(`requested ${runName(run)} (seat ${BUILD_SEAT}) with ${keySource}`)
-      } else say(`following ${runName(run)}, under way already`)
+      if (run == null) return { run: await requestOne(runs), followed: false }
+      say(`following ${runName(run)}, under way already`)
       say(`${runName(run)}: ${run.status}`)
-      return run
-    })()
-    started.catch(() => undefined)
-    requested.set(slot, started)
-  }
-  // Taken as soon as Mason lists it: the run's other platform's stages are never waited for (the live Mason may never start an Android builder).
-  const { run, build } = await followForBuild(
-    base,
-    await requested.get(slot),
-    { appId, platform, variant: '' },
-    { ...asked, clock, pollMs, waitMs, blocked: reason => new Blocked(reason) }
+      return { run, followed: true }
+    }
   )
+  // Taken as soon as Mason lists it: the run's other platform's stages are never waited for (the live Mason may never start an Android builder).
+  const publishedBy = async run =>
+    await followForBuild(
+      base,
+      run,
+      { appId, platform, variant: '' },
+      {
+        ...asked,
+        clock,
+        pollMs,
+        waitMs,
+        blocked: (reason, { stopped }) =>
+          Object.assign(new Blocked(reason), { stopped })
+      }
+    )
+  let ended
+  try {
+    ended = await publishedBy(first)
+  } catch (error) {
+    // A run another lane made, and cancelled: one of this runner's own takes its place, once.
+    if (!followed || error?.stopped !== true) throw error
+    say(`${error.message}: a build is requested`)
+    ended = await publishedBy(
+      await obtainOnce(
+        requested,
+        `${slot}|again`,
+        async () => await requestOne()
+      )
+    )
+  }
+  const { run, build } = ended
   if (build == null)
     throw new Blocked(
       `${runName(run)} ended ${run.status} and published no build of ${appId} for ${platform}`

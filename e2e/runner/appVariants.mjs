@@ -517,6 +517,16 @@ const stageFor = (stage, platform) =>
   typeof stage?.name === 'string' &&
   stage.name.split(/[/_-]/).includes(platform)
 
+/** Whether `run` was cancelled (ended so, or with `cancel` set) and no stage of `platform` failed by itself: another run may well build it. */
+const stoppedFor = (run, platform) =>
+  (run.status === 'cancelled' || Boolean(run.cancel)) &&
+  !(run.stages ?? []).some(
+    stage =>
+      stage?.status !== 'cancelled' &&
+      STAGE_FAILED.has(stage?.status) &&
+      stageFor(stage, platform)
+  )
+
 /** The builds Mason lists of `run` for `appId` and `platform` (`rows`), and the one of `variant` ('' the default; null any), or undefined. */
 async function listedOf(
   base,
@@ -561,9 +571,10 @@ async function listedOf(
  * time, so a run may wait behind another: one still queued past `waitMs`, or
  * without the build `waitMs` after it was first seen past queued, is a harness
  * fault naming the run, which is left as it is. `blocked(reason, { platform,
- * mason, cancelled })` makes the Blocked: gapOf for a variant's run (signing
- * only from what Mason wrote of the platform, never for a cancelled run or
- * stage), a plain Blocked for an ordinary build's (buildRuns.mjs obtainBuild).
+ * mason, cancelled, stopped })` makes the Blocked: gapOf for a variant's run
+ * (signing only from what Mason wrote of the platform, never for a cancelled
+ * run or stage), a plain Blocked for an ordinary build's (buildRuns.mjs
+ * obtainBuild), which replaces a run someone stopped (stoppedFor).
  */
 export async function followForBuild(
   base,
@@ -591,7 +602,8 @@ export async function followForBuild(
           {
             platform: wanted.platform,
             mason: masonSaid(run, wanted.platform),
-            cancelled: run.status === 'cancelled'
+            cancelled: run.status === 'cancelled',
+            stopped: stoppedFor(run, wanted.platform)
           }
         )
       return { run, rows }
@@ -605,7 +617,8 @@ export async function followForBuild(
         {
           platform: wanted.platform,
           mason: masonSaid(run, wanted.platform, [stage]),
-          cancelled: stage.status === 'cancelled'
+          cancelled: stage.status === 'cancelled',
+          stopped: stoppedFor(run, wanted.platform)
         }
       )
     if (clock() - since >= waitMs)

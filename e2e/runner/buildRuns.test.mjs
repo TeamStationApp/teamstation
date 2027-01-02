@@ -621,34 +621,21 @@ describe('obtainBuild', () => {
     }
   })
 
-  it("blocks a cancelled run with Mason's reason alone, never a signing gap, for either platform", async () => {
+  it("blocks a run it requested that was cancelled with Mason's reason alone, never a signing gap, for either platform", async () => {
     for (const platform of ['android', 'ios']) {
-      const underWay = [
-        {
-          id: 'run-9',
-          number: 9,
-          workflow: 'build',
-          branch: 'paul/x',
-          status: 'cancelled',
+      const mason = fakeMason([], {
+        runs: {
+          ends: 'cancelled',
           reason: 'cancelled by Paul',
-          commit_sha: AT,
-          params: { seat: 'production' },
           stages: [{ name: 'build/android/sign', status: 'cancelled' }]
         }
-      ]
-      const mason = fakeMason([], {
-        runs: { underWay: [{ ...underWay[0], status: 'running', stages: [] }] }
       })
-      const ended = async (url, init = {}) =>
-        /\/runs\/run-9$/.test(new URL(url).pathname)
-          ? new Response(JSON.stringify(underWay[0]), { status: 200 })
-          : await mason.fetchFn(url, init)
       await assert.rejects(
-        obtainBuild(lookupOf({ fetchFn: ended }, [], { platform }), follow),
+        obtainBuild(lookupOf(mason, [], { platform }), follow),
         {
           name: 'Blocked',
           message:
-            'Mason run #9 (run-9) of teamstation on paul/x at beef000 ended cancelled: cancelled by Paul; stage build/android/sign cancelled'
+            'Mason run #401 (run-1) of teamstation on paul/x at beef000 ended cancelled: cancelled by Paul; stage build/android/sign cancelled'
         }
       )
     }
@@ -827,10 +814,7 @@ describe('the build of an app named by its commit', () => {
         'run-3'
       ],
       [
-        [
-          at('run-1', 'paul/other', 'queued'),
-          at('run-2', 'develop', 'queued')
-        ],
+        [at('run-1', 'paul/other', 'queued'), at('run-2', 'develop', 'queued')],
         'run-2'
       ]
     ]) {
@@ -845,6 +829,100 @@ describe('the build of an app named by its commit', () => {
       )
       assert.deepEqual(posts(mason), [])
     }
+  })
+
+  it('passes over a run being cancelled, and requests one', async () => {
+    const mason = fakeMason([], {
+      runs: {
+        underWay: [runOf('run-9', 'paul/other', { commit_sha: AT, cancel: 1 })],
+        publishes: PUBLISHED
+      }
+    })
+    const said = []
+    assert.equal((await obtainBuild(named(mason, said), ON)).id, 50)
+    assert.deepEqual(
+      posts(mason).map(post => post.body.branch),
+      ['paul/x']
+    )
+    assert.ok(!said.some(line => line.startsWith('following')))
+  })
+
+  /** Mason with run-9 of another branch under way at the commit, answered as `later` once it is followed, and a request's run that publishes both platforms. */
+  const cancelledMason = later => {
+    const mason = fakeMason([], {
+      runs: {
+        underWay: [runOf('run-9', 'paul/other', { commit_sha: AT })],
+        publishes: [
+          ...PUBLISHED,
+          { ...PUBLISHED[0], id: 51, platform: 'android' }
+        ]
+      }
+    })
+    const fetchFn = async (url, init = {}) =>
+      /\/runs\/run-9$/.test(new URL(url).pathname)
+        ? new Response(
+            JSON.stringify(
+              runOf('run-9', 'paul/other', { commit_sha: AT, ...later })
+            ),
+            { status: 200 }
+          )
+        : await mason.fetchFn(url, init)
+    return { calls: mason.calls, fetchFn }
+  }
+
+  it('requests one run, for both platforms, when the run another lane made is cancelled without the build', async () => {
+    for (const later of [
+      { status: 'cancelled', reason: 'Cancelled', cancel: 1 },
+      {
+        cancel: 1,
+        stages: ['ios', 'android'].map(platform => ({
+          name: `build/${platform}/archive`,
+          status: 'cancelled'
+        }))
+      }
+    ]) {
+      const mason = cancelledMason(later)
+      const said = []
+      const options = { ...ON, requested: new Map() }
+      const [ios, android] = await Promise.all([
+        obtainBuild(named(mason, said), options),
+        obtainBuild(named(mason, [], { platform: 'android' }), options)
+      ])
+      assert.deepEqual([ios.id, android.id], [50, 51])
+      assert.deepEqual(
+        posts(mason).map(post => [post.body.branch, post.body.commit]),
+        [['paul/x', AT]]
+      )
+      assert.ok(
+        said.some(line =>
+          /^Mason run #9 .* cancelled.*: a build is requested$/.test(line)
+        ),
+        said.join('\n')
+      )
+      // One asked for later takes the same.
+      assert.equal((await obtainBuild(named(mason), options)).id, 50)
+      assert.equal(posts(mason).length, 1)
+    }
+  })
+
+  it('stays blocked when the followed run failed, or its stage did before it was cancelled, and when its own request is cancelled', async () => {
+    const stage = { name: 'build/ios/archive', status: 'failed' }
+    for (const later of [
+      { status: 'failed', stages: [stage] },
+      { cancel: 1, stages: [stage] },
+      // Another platform's failure stopped this one's stage (failFast): nobody cancelled the run.
+      { stages: [{ ...stage, status: 'cancelled' }] }
+    ]) {
+      const mason = cancelledMason(later)
+      await assert.rejects(obtainBuild(named(mason), ON), { name: 'Blocked' })
+      assert.deepEqual(posts(mason), [])
+    }
+    const own = fakeMason([], { runs: { ends: 'cancelled' } })
+    await assert.rejects(obtainBuild(named(own), ON), {
+      name: 'Blocked',
+      message: /ended cancelled/
+    })
+    assert.equal(posts(own).length, 1)
   })
 
   it('follows a run that starts between the two reads, reading the running ones only once the queued ones are in', async () => {
