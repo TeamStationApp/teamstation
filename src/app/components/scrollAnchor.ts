@@ -1,11 +1,16 @@
 /** What `holdScrollAnchor` reads of an element: where its top is drawn. */
 export interface AnchorElement {
   getBoundingClientRect: () => { top: number }
+  /** With `yields`, an anchor taken off the page holds it no more. */
+  readonly isConnected?: boolean
 }
 
 /** What `holdScrollAnchor` reads and moves of the page's scroll element. */
 export interface AnchorScroller {
   scrollTop: number
+  /** With `yields`, tells a page pulled back to its end from a scroll. */
+  readonly scrollHeight?: number
+  readonly clientHeight?: number
   /** The content, whose own and children's size changes are watched. */
   firstElementChild: (AnchorElement & { children: ArrayLike<object> }) | null
   addEventListener: (
@@ -39,12 +44,22 @@ export interface AnchorObserver {
  * down, the anchor and what is below move up, both from the first frame to
  * the last, rather than standing still until the offset reaches the top
  * and then all moving at once. A wheel, touch or pointer on the page lets
- * go at once, so it never fights the user. Returns what lets go early.
+ * go at once, so it never fights the user. With `yields` so does any scroll
+ * that moved the page since it was last left, as a key's or a flick's that
+ * was under way before: the offset is read before each write, and one that
+ * is neither where it was left nor pulled back to the page's end is the
+ * user's. A wheel, touch or pointer that moves nothing then lets go of
+ * nothing: a caller that knows of a scroll about to begin lets go itself.
+ * Returns what lets go early.
  */
 export function holdScrollAnchor(
   scroller: AnchorScroller,
   anchor: AnchorElement,
-  { ms, share = 1 }: { ms: number; share?: number },
+  {
+    ms,
+    share = 1,
+    yields = false
+  }: { ms: number; share?: number; yields?: boolean },
   observer: (onResize: () => void) => AnchorObserver,
   wait: (run: () => void, ms: number) => () => void
 ): () => void {
@@ -55,18 +70,31 @@ export function holdScrollAnchor(
     (content?.getBoundingClientRect().top ?? 0)
   const start = inContent()
   const offset = scroller.scrollTop
+  /** Where it last left the page. */
+  let left = offset
+  const scrolled = (): boolean => {
+    const at = scroller.scrollTop
+    if (Math.abs(at - left) <= 1) return false
+    const { scrollHeight = Infinity, clientHeight = 0 } = scroller
+    return at > left || at < scrollHeight - clientHeight - 1
+  }
   let done = false
   const follow = (): void => {
     if (done) return
+    if (yields && (anchor.isConnected === false || scrolled())) {
+      release()
+      return
+    }
     const next = Math.max(0, offset + share * (inContent() - start))
     if (Math.abs(next - scroller.scrollTop) >= 0.5) scroller.scrollTop = next
+    left = scroller.scrollTop
   }
   const watch = observer(follow)
   if (content != null) {
     watch.observe(content)
     for (const child of Array.from(content.children)) watch.observe(child)
   }
-  const events = ['wheel', 'touchstart', 'pointerdown']
+  const events = yields ? [] : ['wheel', 'touchstart', 'pointerdown']
   let stopTimer = (): void => {}
   const release = (): void => {
     if (done) return

@@ -170,14 +170,13 @@ function fadedOutBy(
 
 /**
  * The page put under Players as Cancel starts to leave: the season page is
- * drawn whole, and then moved to where its slide starts, while Players rests
- * over it at full strength in both frames. Players then only moves right,
- * uncovering it. What the header draws is over both and stays where it is, so
- * it is not this case.
+ * first drawn where its slide starts, left of where it stood unseen, while
+ * Players rests over it at full strength in both frames. Players then only
+ * moves right, uncovering it. What the header draws is over both and stays
+ * where it is, so it is not this case.
  */
 export const underPlayers: Allowance = (flag, all) => {
-  if (flag.kind !== 'pop-in' && !(flag.kind === 'snap' && flag.edge === 'left'))
-    return false
+  if (flag.kind !== 'pop-in') return false
   const [i, j] = flag.frames
   const covered = labelled(all, LIST).some(list => {
     const a = list[i]
@@ -194,13 +193,11 @@ export const underPlayers: Allowance = (flag, all) => {
       after.filter((c, k) => k > 0 && c[0] > after[k - 1][0]).length >= 3
     )
   })
-  // The frame that puts the page at its start: this one, or for a pop the next.
-  const from = flag.kind === 'snap' ? i : j
   return (
     covered &&
     everyTrack(flag, all, track => {
-      const a = track[from]
-      const b = track[from + 1]
+      const a = track[i]
+      const b = track[j]
       return a !== undefined && b !== undefined && a[0] - b[0] > 40
     })
   )

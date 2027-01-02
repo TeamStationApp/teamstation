@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import { Platform, View } from 'react-native'
 
 import { Expanding } from './Expanding'
@@ -29,18 +29,34 @@ export function useGrownMs(): number {
  * so it is for rows that hold no state and take no press. The one row that a
  * change takes away next may be `poised`: kept in its `Expanding`, it shuts
  * at once, together with what else the change moves.
+ *
+ * A row that comes back as another goes, in one column, moves what lies below
+ * both: with `gentle` the one opens as slowly at first as the other closes,
+ * and with `closesAsItOpens` the other closes in the time the one opens in.
  */
 export function EasingRow({
   open,
   appear,
   settles = false,
   poised = false,
+  gentle = false,
+  closesAsItOpens = false,
+  height,
   children
 }: {
   open: boolean
   appear: boolean
   settles?: boolean
   poised?: boolean
+  /** Whether it opens on an ease in and out too, as it always closes. */
+  gentle?: boolean
+  /** Whether it closes in the time a row takes to open, not the shorter exit. */
+  closesAsItOpens?: boolean
+  /**
+   * Its height at rest, where the list knows it: taken away, it shuts in the
+   * same frame as what else the change moves, and waits for no layout.
+   */
+  height?: number
   children: React.ReactNode
 }): React.ReactElement {
   const grownMs = useGrownMs()
@@ -50,6 +66,13 @@ export function EasingRow({
   const onLayout = useCallback((): void => {
     setStep(now => (now === 'open' ? 'laidOut' : now))
   }, [])
+  // Before the next frame is drawn: an open `Expanding` first, then one that
+  // shuts.
+  useLayoutEffect(() => {
+    if (open || height === undefined) return
+    if (step === 'plain') setStep('open')
+    else if (step === 'open' || step === 'laidOut') setStep('ready')
+  }, [step, open, height])
   useEffect(() => {
     if (step === 'plain') {
       if (!open || poised) setStep('open')
@@ -82,7 +105,15 @@ export function EasingRow({
   if (step === 'plain') return <>{children}</>
   const shuts = step === 'growing' || step === 'ready'
   return (
-    <Expanding open={open || !shuts} appear={step === 'growing'} gentleClose>
+    <Expanding
+      open={open || !shuts}
+      appear={step === 'growing'}
+      gentle={gentle}
+      gentleClose
+      closesAsItOpens={closesAsItOpens}
+      // One growing in learns its own, as any other does.
+      height={step === 'growing' ? undefined : height}
+    >
       <View onLayout={shuts ? undefined : onLayout}>{children}</View>
     </Expanding>
   )

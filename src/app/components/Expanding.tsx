@@ -57,6 +57,8 @@ export function Expanding({
   resizeOn,
   gentleClose = false,
   gentle = false,
+  closesAsItOpens = false,
+  height,
   solid = false,
   inert = false,
   wraps = false,
@@ -119,6 +121,19 @@ export function Expanding({
    */
   gentle?: boolean
   /**
+   * Whether it closes in the time it opens in, not the shorter exit: for a
+   * block that goes as another comes back in the same column, so the pair
+   * moves on one clock. On a phone it then also opens from its first frame,
+   * where any other waits until its layout has been reported.
+   */
+  closesAsItOpens?: boolean
+  /**
+   * Its content's height, where what draws it knows that already: it can
+   * then collapse before its own layout has been reported, which takes a
+   * browser and a phone some frames.
+   */
+  height?: number
+  /**
    * For content with Liquid Glass in it, which iOS never draws once it was
    * made under a transparent parent: there only its height eases, at full
    * opacity. Elsewhere it changes nothing.
@@ -149,13 +164,15 @@ export function Expanding({
   const fades = gentleClose || gentle
   const opaque = solid && Platform.OS === 'ios'
   const enterMs = ms ?? (motion.reducedMotion ? REDUCED_MS : ENTER_MS)
-  const exitMs = ms ?? (motion.reducedMotion ? REDUCED_MS : EXIT_MS)
+  const exitMs = closesAsItOpens
+    ? enterMs
+    : (ms ?? (motion.reducedMotion ? REDUCED_MS : EXIT_MS))
   /** Whether it has collapsed all the way, so it draws nothing. */
   const [shut, setShut] = useState(!open)
   const shown = useRef(children)
   if (open) shown.current = children
   /** The content's own height, once laid out. */
-  const natural = useSharedValue(0)
+  const natural = useSharedValue(height ?? 0)
   /**
    * With `resize`, the height it is drawn at once open, easing to `natural`;
    * below 0 until its content has laid out, and with `resizeOn` whenever it
@@ -263,12 +280,14 @@ export function Expanding({
     if (open) setShut(false)
     const which = ++moving.current
     // On a phone a settled view does not listen for its layout (see
-    // `listens`): it measures what it shows as it starts to collapse.
-    if (!web && !open)
+    // `listens`): it measures what it shows as it starts to collapse. One of a
+    // pair on one clock measures it as it opens too: its layout event comes
+    // some frames later, and the other would already have given up height.
+    if (Platform.OS !== 'web' && (!open || closesAsItOpens))
       scheduleOnUI(() => {
         'worklet'
         const box = measure(inner)
-        if (box != null) natural.value = box.height
+        if (box != null && (!open || box.height > 0)) natural.value = box.height
       })
     const duration = open ? enterMs : exitMs
     if (fades)

@@ -9,7 +9,6 @@ import {
   AppState,
   Dimensions,
   Keyboard,
-  Platform,
   ScrollView,
   Text,
   View
@@ -60,7 +59,7 @@ import { PillTabs } from '../components/PillTabs'
 import { type PagePlace, usePagePlace } from '../components/rowWindow'
 import { useSceneShown } from '../components/sceneShown'
 import { useColumnSide, useRoomBesideColumn } from '../components/Screen'
-import { anchorShare, holdScrollAnchor } from '../components/scrollAnchor'
+import { anchorShare } from '../components/scrollAnchor'
 import { SearchField } from '../components/SearchField'
 import { SettingSegmentRow } from '../components/settings/SettingSegmentRow'
 import { StateCrossFade } from '../components/StateCrossFade'
@@ -88,6 +87,8 @@ import { randomUuid } from '../stream/randomUuid'
 import { StoredFirst } from '../sync/storedFirst'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
+import { BoardPlace, holdAnchor, pageScroller } from './boardPlace'
+import { type DraftCommand, DraftCommandRow } from './DraftCommandRow'
 import { DraftDivisionPicker } from './DraftDivisionPicker'
 import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
@@ -997,9 +998,31 @@ export function LeagueDraftScreen({
           }}
         />
       ) : null
-    // With motion on, a command that comes or goes fades and the others slide
-    // beside it; under Reduce Motion none slides: the row cross-fades whole.
-    const eases = motion.reducedMotion ? undefined : motion
+    const commands: DraftCommand[] = [
+      ...(undoShown
+        ? [
+            {
+              key: 'undo',
+              slides: false,
+              button: command('Undo latest pick', 'undo')
+            }
+          ]
+        : []),
+      ...(pauseOrResume == null
+        ? []
+        : [
+            { key: 'pause:' + board.state, slides: true, button: pauseOrResume }
+          ]),
+      ...(lastCommand == null
+        ? []
+        : [
+            {
+              key: 'end:' + (board.state === 'paused' ? 'live' : board.state),
+              slides: true,
+              button: lastCommand
+            }
+          ])
+    ]
     const yourTurn = board.state === 'live' && currentTeam?.managerId === userId
     const counts = `${remaining} available · ${accepted.length} picked`
     content = (
@@ -1014,6 +1037,7 @@ export function LeagueDraftScreen({
           onScrollBeginDrag={search.handleScrollBeginDrag}
           keyboardShouldPersistTaps="handled"
         >
+          <BoardPlace page={page} board={started ? board : undefined} />
           <UmpireHeading>{board.name}</UmpireHeading>
           <StateCrossFade id={board.state}>
             <Text style={s.hint}>
@@ -1260,7 +1284,8 @@ export function LeagueDraftScreen({
               <Expanding
                 testID="draft-turn-block"
                 open={currentTeam != null}
-                gentleClose
+                gentle
+                closesAsItOpens
                 gap={columnGap}
               >
                 {currentTeam != null && (
@@ -1283,6 +1308,7 @@ export function LeagueDraftScreen({
                       testID="draft-final-pick"
                       open={followingTeam == null}
                       ms={swapMs}
+                      gentle
                       gap={columnGap}
                     >
                       <Text style={s.hint}>Final pick</Text>
@@ -1291,6 +1317,7 @@ export function LeagueDraftScreen({
                       testID="draft-next-team"
                       open={followingTeam != null}
                       ms={swapMs}
+                      gentle
                       gap={columnGap}
                     >
                       {followingTeam != null && (
@@ -1314,60 +1341,33 @@ export function LeagueDraftScreen({
                 )}
               </Expanding>
               {/* The commands wrap: a change of their line count eases what
-                  lies below. As the turn above them collapses, they grow as
-                  gently as it does, so their bottom only moves up. */}
+                  lies below, as gently as the turn above them collapses and
+                  a pick's rows below them move. */}
               <Expanding
                 testID="draft-commands"
                 open={commandsShown}
-                resize={currentTeam == null ? 'gentle' : true}
+                resize="gentle"
                 gap={columnGap}
               >
                 <StateCrossFade
                   id={
-                    eases != null ? 'commands' : board.state + ':' + undoShown
+                    motion.reducedMotion
+                      ? board.state + ':' + undoShown
+                      : 'commands'
                   }
                 >
-                  <View style={s.row}>
-                    {undoShown && (
-                      <Animated.View
-                        key="undo"
-                        entering={eases?.entering}
-                        exiting={eases?.exiting}
-                      >
-                        {command('Undo latest pick', 'undo')}
-                      </Animated.View>
-                    )}
-                    {pauseOrResume != null && (
-                      <Animated.View
-                        key={'pause:' + board.state}
-                        entering={eases?.entering}
-                        exiting={eases?.exiting}
-                        layout={eases?.layout}
-                      >
-                        {pauseOrResume}
-                      </Animated.View>
-                    )}
-                    {lastCommand != null && (
-                      <Animated.View
-                        key={
-                          'end:' +
-                          (board.state === 'paused' ? 'live' : board.state)
-                        }
-                        entering={eases?.entering}
-                        exiting={eases?.exiting}
-                        layout={eases?.layout}
-                      >
-                        {lastCommand}
-                      </Animated.View>
-                    )}
-                  </View>
+                  <DraftCommandRow commands={commands} />
                 </StateCrossFade>
               </Expanding>
             </View>
           </Expanding>
+          {/* A pick or an undo that brings or takes the turn moves the rows
+              below on this same clock. */}
           <Expanding
             open={turn?.mayPick === true}
             gap={columnGap}
+            gentle
+            closesAsItOpens
             testID="draft-your-turn-motion"
           >
             <YourTurnCard />
@@ -1433,12 +1433,16 @@ export function LeagueDraftScreen({
               }
             />
           </View>
+          {/* Undoing the only pick closes it as the player's row opens in the
+              pool above, on that row's clock. */}
           <Expanding
             ref={historyBlock}
             testID="draft-pick-history"
             open={accepted.length > 0}
             gap={columnGap}
             solid
+            gentle
+            closesAsItOpens
             onLayout={historyPlace.handleLayout}
           >
             <PickHistory
@@ -1767,18 +1771,9 @@ function useSwapAnchor(
   useLayoutEffect(() => {
     const before = was.current
     was.current = started
-    if (
-      Platform.OS !== 'web' ||
-      before === undefined ||
-      started === undefined ||
-      before === started ||
-      typeof ResizeObserver === 'undefined'
-    )
+    if (before === undefined || started === undefined || before === started)
       return
-    const view = page.scrollProps.ref.current as unknown as {
-      getScrollableNode?: () => HTMLElement | null
-    } | null
-    const scroller = view?.getScrollableNode?.() ?? null
+    const scroller = pageScroller(page)
     const node = anchor.current as unknown as HTMLElement | null
     if (scroller == null || node == null) return
     // What the swap will take from above the pool: the setup as it is drawn,
@@ -1795,28 +1790,10 @@ function useSwapAnchor(
         height('draft-counts', true)
       : 0
     release.current?.()
-    release.current = holdScrollAnchor(
-      scroller,
-      node,
-      { ms, share: anchorShare(scroller.scrollTop, loss) },
-      onResize => {
-        const observer = new ResizeObserver(onResize)
-        return {
-          observe: target => {
-            observer.observe(target as Element)
-          },
-          disconnect: () => {
-            observer.disconnect()
-          }
-        }
-      },
-      (run, after) => {
-        const timer = setTimeout(run, after)
-        return () => {
-          clearTimeout(timer)
-        }
-      }
-    )
+    release.current = holdAnchor(scroller, node, {
+      ms,
+      share: anchorShare(scroller.scrollTop, loss)
+    })
     // Only the draft starting (or going back to its setup) holds the anchor.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [started])
@@ -2092,7 +2069,6 @@ const PickHistory = React.memo(function PickHistory({
       p => p.undoneAt == null && (shown === ALL_PICKS || p.teamId === shown)
     )
     .reverse()
-  const listKey = shown + (picks.length === 0 ? ':none' : '')
   return (
     <View style={{ gap: theme.rem(0.7) }}>
       <Text style={[s.text, s.tableHeading]}>Pick history</Text>
@@ -2109,11 +2085,24 @@ const PickHistory = React.memo(function PickHistory({
       />
       {/* Another list eases the height once; a pick or an undo in the one
           shown moves its own row, and the wrapper with it. */}
-      <Expanding testID="draft-picks-shown" open resize resizeOn={listKey}>
-        <StateCrossFade id={listKey}>
-          {picks.length === 0 ? (
+      <Expanding testID="draft-picks-shown" open resize resizeOn={shown}>
+        <StateCrossFade id={shown}>
+          {/* A team's first pick swaps the words for its card, and its undo
+              back, on the clock of the player's row in the pool. */}
+          <Expanding
+            testID="draft-picks-none"
+            open={picks.length === 0}
+            gentle
+            closesAsItOpens
+          >
             <Text style={s.hint}>No picks yet.</Text>
-          ) : (
+          </Expanding>
+          <Expanding
+            testID="draft-picks-card"
+            open={picks.length > 0}
+            gentle
+            closesAsItOpens
+          >
             <MotionListCard
               testID="draft-pick-history-rows"
               rests
@@ -2137,7 +2126,7 @@ const PickHistory = React.memo(function PickHistory({
                 />
               ))}
             </MotionListCard>
-          )}
+          </Expanding>
         </StateCrossFade>
       </Expanding>
     </View>

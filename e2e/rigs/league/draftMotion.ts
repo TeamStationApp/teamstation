@@ -7,6 +7,7 @@ import type { FixtureManifest } from '../../core/fixtures'
 import { pageFor, REQUEST_HOLD_GAP } from '../../core/masonGap'
 import {
   checkMotion,
+  type MotionFlag,
   type MotionReport,
   type MotionSamples,
   seriesOf
@@ -84,6 +85,12 @@ export interface EaseOptions {
    * other distance, edge or element stands, and so does a second one.
    */
   scrollbarOf?: string
+  /**
+   * One flag that must come, by its kind, its edge and its one element: a
+   * fault older than this branch, not fixed here. The check fails without
+   * it, and on a second one.
+   */
+  known?: { kind: MotionFlag['kind']; edge: string; element: string }
 }
 
 /** How high the scrollbar under the scroller `id` is, 0 when it has none. */
@@ -184,7 +191,17 @@ export async function eased(
             (f.kind === 'pop-out' || f.kind === 'pop-in') &&
             sweptByEdge(samplesOf(report), f, clippedBy)
         )
-  const flags = report.flags.filter(f => !swept.includes(f) && f !== barred)
+  const { known } = options
+  const older = report.flags.find(
+    f =>
+      f.kind === known?.kind &&
+      f.edge === known.edge &&
+      f.elements.length === 1 &&
+      f.elements[0] === known.element
+  )
+  const flags = report.flags.filter(
+    f => !swept.includes(f) && f !== barred && f !== older
+  )
   run.log.push(
     `${label}: changed ${String(report.changed)}, frames ${report.frames}, ` +
       `frame ms median ${report.frameMs.median} max ${report.frameMs.max}, ` +
@@ -196,6 +213,7 @@ export async function eased(
       (barred === undefined
         ? ''
         : `\n  accepted, the scrollbar of ${scrollbarOf} ${barGrew > 0 ? 'coming' : 'going'} (${Math.abs(barGrew)} px): ${barred.detail}`) +
+      (older === undefined ? '' : `\n  known, older: ${older.detail}`) +
       (options.ignore === undefined
         ? ''
         : `\n  ignored, older shared components: ${options.ignore.map(String).join(', ')}`) +
@@ -203,6 +221,8 @@ export async function eased(
   )
   writeFileSync(run.file, run.log.join('\n') + '\n')
   expect(report.changed, `${label}: the change was sampled`).eq(true)
+  if (known !== undefined)
+    expect(older, `${label}: the known ${known.element} flag`).not.eq(undefined)
   expect(
     flags.map(f => `${f.kind}: ${f.detail}`),
     `${label}: flags (${report.report})`
@@ -214,10 +234,14 @@ export async function eased(
  * The shared confirm dialog and sheet (`PickerDialog`, `DragSheet`) close in
  * one frame on the web, and a busy `Button` swaps its label for a spinner:
  * both older than this branch, tracked in #686. Their elements, with the
- * dialog's confirm label.
+ * dialog's confirm label and `words`, the title and the text of the one
+ * dialog that closes in the check, which go with it in that frame.
  */
-export function dialogClosing(confirm: string): Array<string | RegExp> {
-  return ['[dialog]', '[progressbar]', confirm]
+export function dialogClosing(
+  confirm: string,
+  words: Array<string | RegExp> = []
+): Array<string | RegExp> {
+  return ['[dialog]', '[progressbar]', confirm, ...words]
 }
 
 /** A report's samples, as `checkMotion` wrote them. */
@@ -337,7 +361,8 @@ export async function sweepRuns(run: MotionRun): Promise<void> {
     }, SWEEP)
   await element(run.web, SWEEP)
   const first = await at()
-  await new Promise(resolve => setTimeout(resolve, 400))
+  // Longer than the 500 ms it rests at the end of each pass.
+  await new Promise(resolve => setTimeout(resolve, 700))
   expect(await at(), 'the sweep moves').not.eq(first)
   await holdSweep(run)
 }
@@ -378,17 +403,18 @@ async function boardOf(
   return read.body
 }
 
-/** Starts the draft through the API, as the signed-in administrator. */
+/** Starts, resumes or finishes the draft through the API, as the signed-in administrator. */
 export async function startByApi(
   web: WebSession,
-  board: string
+  board: string,
+  action: 'start' | 'resume' | 'finish' = 'start'
 ): Promise<void> {
   const { version } = await boardOf(web, board)
   const started = await api(web, 'POST', board + '/state', {
     version,
-    action: 'start'
+    action
   })
-  expect(started.status, 'start').eq(200)
+  expect(started.status, action).eq(200)
 }
 
 /**
@@ -451,21 +477,100 @@ export async function poolRows(
 }
 
 /**
+ * Keeps an answer from the page's reads of `board`, so that a change made in
+ * the meantime reaches the page when a check is ready for it. After `catch`,
+ * the first answer that brings another version waits for `release`; `caught`
+ * waits until one does.
+ */
+export async function heldBoard(
+  web: WebSession,
+  board: string
+): Promise<{
+  catch: () => void
+  caught: () => Promise<void>
+  release: () => Promise<void>
+  stop: () => Promise<void>
+}> {
+  const cdp = await pageFor(web, REQUEST_HOLD_GAP).createCDPSession()
+  let catching = false
+  let shown = 0
+  const held: string[] = []
+  const answer = async (event: {
+    requestId: string
+    responseStatusCode?: number
+  }): Promise<void> => {
+    const { requestId } = event
+    if (event.responseStatusCode === 200) {
+      const read = await cdp.send('Fetch.getResponseBody', { requestId })
+      const text = read.base64Encoded
+        ? Buffer.from(read.body, 'base64').toString('utf8')
+        : read.body
+      const { version } = JSON.parse(text) as { version?: number }
+      if (version !== undefined && version > shown) {
+        shown = version
+        if (catching) {
+          catching = false
+          held.push(requestId)
+          return
+        }
+      }
+    }
+    await cdp.send('Fetch.continueRequest', { requestId })
+  }
+  cdp.on('Fetch.requestPaused', event => {
+    // A page that closes takes its requests with it.
+    answer(event).catch(() => undefined)
+  })
+  await cdp.send('Fetch.enable', {
+    patterns: [
+      { urlPattern: '*' + board + '?since=*', requestStage: 'Response' }
+    ]
+  })
+  const release = async (): Promise<void> => {
+    for (const requestId of held.splice(0))
+      await cdp.send('Fetch.continueRequest', { requestId })
+  }
+  return {
+    catch: () => {
+      catching = true
+    },
+    caught: async () => {
+      for (let wait = 0; held.length === 0; wait++) {
+        expect(wait, 'an answer with the change').lt(200)
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+    },
+    release,
+    stop: async () => {
+      await release()
+      await cdp.send('Fetch.disable').catch(() => undefined)
+    }
+  }
+}
+
+/** Fields of a board to answer with, or what makes them of the one answered. */
+type ChangedFields =
+  | Record<string, unknown>
+  | ((answered: Record<string, unknown>) => Record<string, unknown>)
+
+/**
  * Changes what the page's reads of `board` answer: `set` merges its fields
  * into every answer from the next poll on, so a warning the board draws
  * comes and goes on its own, with nothing else on the board changing. A poll
  * asks only for what changed since its board (`since`), and an unchanged one
  * is answered with no board to merge into, so each asks for the whole board.
+ * Given a function, the fields are what it makes of the board answered, so one
+ * can come in the very answer that brings another change.
  */
 export async function changeBoard(
   web: WebSession,
   board: string
 ): Promise<{
-  set: (fields: Record<string, unknown>) => void
+  set: (fields: ChangedFields) => void
   stop: () => Promise<void>
 }> {
   const cdp = await pageFor(web, REQUEST_HOLD_GAP).createCDPSession()
-  let fields: Record<string, unknown> = {}
+  let fields: ChangedFields = {}
   const answer = async (event: {
     requestId: string
     request: { url: string; method: string }
@@ -496,13 +601,15 @@ export async function changeBoard(
     const text = read.base64Encoded
       ? Buffer.from(read.body, 'base64').toString('utf8')
       : read.body
+    const answered = JSON.parse(text) as Record<string, unknown>
+    const merged = typeof fields === 'function' ? fields(answered) : fields
     await cdp.send('Fetch.fulfillRequest', {
       requestId,
       responseCode: 200,
       responseHeaders: [{ name: 'content-type', value: 'application/json' }],
-      body: Buffer.from(
-        JSON.stringify({ ...JSON.parse(text), ...fields })
-      ).toString('base64')
+      body: Buffer.from(JSON.stringify({ ...answered, ...merged })).toString(
+        'base64'
+      )
     })
   }
   cdp.on('Fetch.requestPaused', event => {

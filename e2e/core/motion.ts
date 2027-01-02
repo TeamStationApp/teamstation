@@ -579,16 +579,15 @@ function groupFlags(flags: MotionFlag[]): MotionFlag[] {
  * that changed since the frame before, and the tracks that left. An element
  * whose text or name changes starts a new track that replaces its old one.
  *
- * With `painted` it reads each frame after
- * the page's own resize observers have run, which is where a page puts right
- * what a resize moved before the browser paints it; without, it reads in the
- * frame's callback, before them, and takes such a move for one that was drawn.
+ * Each frame is read after the page's own resize observers have run, which is
+ * where a page puts right what a resize moved before the browser paints it.
+ * `painted` asked for that, and is now always so.
  *
  * `marks` are CSS selectors by label, for what is drawn with no name or words
  * of its own: each such element is sampled too, under that label.
  */
 export function samplerOf(
-  painted = false,
+  _painted = false,
   marks: Record<string, string> = {}
 ): string {
   return `(() => {
@@ -629,7 +628,8 @@ export function samplerOf(
   }
   const observer = new MutationObserver(forget)
   observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-testid', 'aria-label', 'role'] })
-  const sample = () => {
+  // at: when the frame's callbacks ran; without it, now.
+  const sample = at => {
     forget(observer.takeRecords())
     const began = performance.now()
     const vw = innerWidth, vh = innerHeight
@@ -697,7 +697,9 @@ export function samplerOf(
     }
     if (unmatched.length) {
       // The last frame's tracks that are not on the page now, by label and
-      // text: a new node takes the nearest such track (a leaving copy, a re-render).
+      // text: a new node takes the nearest such track (a leaving copy, a
+      // re-render), the nearest pairs first, so a copy left where a text
+      // stood keeps its track from the same words drawn elsewhere.
       const leaving = new Map()
       for (const k in prev) {
         // Nothing of it showed as it left (faded out, past the viewport, or
@@ -709,16 +711,36 @@ export function samplerOf(
         if (list) list.push(k)
         else leaving.set(key, [k])
       }
-      for (const [el, named, box, was] of unmatched) {
-        const list = leaving.get(keyOf(named[0], named[2])) || []
-        let id, best = Infinity, at = -1
-        for (let i = 0; i < list.length; i++) {
-          const p = prev[list[i]]
-          const d = Math.abs(p[0] - box[0]) + Math.abs(p[1] - box[1])
-          if (d < best) { best = d; at = i }
+      const wordsOf = named => keyOf(named[0], named[2])
+      // At one place, the one drawn as strongly: the copy, not what fades in over it.
+      const far = (k, box) => Math.abs(prev[k][0] - box[0]) + Math.abs(prev[k][1] - box[1]) + Math.abs(prev[k][4] - box[4])
+      // A frame lists so many pairs at most: a slow reading would hide a pop.
+      // A text whose pairs do not fit is matched one new node after another.
+      const copies = new Map(), paired = new Set(), pairs = []
+      for (const [, named] of unmatched) copies.set(wordsOf(named), (copies.get(wordsOf(named)) || 0) + 1)
+      let room = 2500
+      for (const [key, n] of copies) {
+        const size = n * (leaving.get(key) || []).length
+        if (size <= room) { paired.add(key); room -= size }
+      }
+      unmatched.forEach(([, named, box], i) => {
+        if (paired.has(wordsOf(named))) for (const k of leaving.get(wordsOf(named)) || []) pairs.push([far(k, box), i, k])
+      })
+      pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+      const took = new Map(), taken = new Set()
+      for (const [, i, k] of pairs) {
+        if (took.has(i) || taken.has(k)) continue
+        took.set(i, k)
+        taken.add(k)
+      }
+      unmatched.forEach(([el, named, box, was], i) => {
+        let id = took.get(i)
+        if (id === undefined) {
+          let best = Infinity
+          for (const k of leaving.get(wordsOf(named)) || []) if (!taken.has(k) && far(k, box) < best) { best = far(k, box); id = k }
+          if (id !== undefined) taken.add(id)
         }
-        if (at >= 0) { id = list[at]; list[at] = list[list.length - 1]; list.pop() }
-        else {
+        if (id === undefined) {
           id = String(next++)
           tracks[id] = { label: named[0], text: named[1] }
           if (named[2]) tracks[id].content = named[2]
@@ -728,7 +750,7 @@ export function samplerOf(
         seen.add(id)
         boxes[id] = box
         judge(id, named)
-      }
+      })
     }
     // Only what changed since the last frame.
     const changed = {}, gone = []
@@ -745,7 +767,7 @@ export function samplerOf(
     fresh = false
     const now = performance.now()
     if (moved) lastChange = now
-    const frame = { t: now, cost: Math.round(now - began) }
+    const frame = { t: at === undefined ? now : at, cost: Math.round(now - began) }
     if (Object.keys(changed).length) frame.boxes = changed
     if (gone.length) frame.gone = gone
     if (Object.keys(drawn).length) frame.drawn = drawn
@@ -753,27 +775,47 @@ export function samplerOf(
     // The viewport is read last so a resize during the frame still counts.
     window.__motion.viewport = { width: vw, height: vh }
   }
-  // Resized in every frame's callback, so that its observer, the page's
-  // newest, is called in that same frame after the page's own.
-  let probe, late
-  if (${painted}) {
-    probe = document.createElement('div')
-    probe.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;visibility:hidden;pointer-events:none'
-    document.documentElement.append(probe)
-    late = new ResizeObserver(() => { if (running) sample() })
-    late.observe(probe)
+  // What a frame draws is read once the page's resize observers have run: one
+  // may put right, before the paint, what the frame's callbacks moved, and a
+  // reading before it holds a place nobody saw. The browser tells resizes in
+  // passes, each only of elements deeper than the shallowest of the pass
+  // before, and within a pass in the order the observers were made. So the
+  // reading waits for a second pass, after observers made later than this
+  // one: each frame resizes near, whose observer resizes deep, whose observer
+  // reads. Both stand deeper than the page's own elements: a shallow probe
+  // would let the browser tell, in this frame, a resize it would have left for
+  // the next, and hide the jump drawn between. They are outside the body,
+  // which the reading walks. Without ResizeObserver the callback itself reads.
+  // Either way a frame's time is its callback's, the clock animations go by:
+  // timed after a long layout, a fade would seem to run faster than it does.
+  const probe = document.createElement('i')
+  probe.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:0;visibility:hidden;pointer-events:none'
+  const under = (from, levels) => {
+    let el = from
+    for (let i = 0; i < levels; i++) el = el.appendChild(document.createElement('i'))
+    el.style.cssText = 'display:block;width:1px;height:0'
+    return el
   }
+  const near = under(probe, 200), deep = under(near, 20)
+  let wide = 1, called = 0
+  const later = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (running) sample(called) }) : undefined
+  const resizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { deep.style.width = wide + 'px' }) : undefined
   const loop = () => {
     if (!running) return
-    if (probe) probe.style.height = probe.style.height === '1px' ? '2px' : '1px'
-    else sample()
+    called = performance.now()
+    if (resizes) { wide = 3 - wide; near.style.width = wide + 'px' } else sample(called)
     requestAnimationFrame(loop)
   }
   const halt = () => {
     running = false
     observer.disconnect()
-    if (late) late.disconnect()
-    if (probe) probe.remove()
+    if (resizes) { resizes.disconnect(); later.disconnect() }
+    probe.remove()
+  }
+  if (resizes) {
+    document.documentElement.appendChild(probe)
+    resizes.observe(near)
+    later.observe(deep)
   }
   window.__motion = {
     tracks, viewport: { width: innerWidth, height: innerHeight },

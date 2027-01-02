@@ -87,8 +87,8 @@ describe('what a season’s Players accepts of the motion check', function () {
     const page: Track = [
       'Season',
       [
-        null,
-        at(16, 400),
+        at(16, 400, 0),
+        at(-101, 400),
         at(-101, 400),
         at(-60, 400),
         at(-20, 400),
@@ -100,27 +100,42 @@ describe('what a season’s Players accepts of the motion check', function () {
       [list(16), list(16), list(16), list(120), list(260), list(380)]
     ]
     const pop = flag('pop-in', 'Season', [0, 1])
-    const jump = flag('snap', 'Season', [1, 2], { edge: 'left', px: 117 })
     expect(takes(underPlayers, [page, leaves], pop)).equals(true)
-    expect(takes(underPlayers, [page, leaves], jump)).equals(true)
     // Players already on its way, half clear, or never leaving: in sight.
     for (const boxes of [
       [list(16), list(60), list(120), list(200), list(300), list(380)],
       [list(16), list(16, 0.5), list(16, 0.5), list(120), list(260), list(380)],
       [list(16), list(16), list(16), list(16), list(16), list(16)]
     ])
-      for (const one of [pop, jump])
-        expect(
-          takes(underPlayers, [page, ['pool-search-list', boxes]], one)
-        ).equals(false)
-    // What stays where it came, as the header's title does, is not the page.
-    const still: Track = ['Season', [null, ...new Array(5).fill(at(16, 12))]]
-    expect(takes(underPlayers, [still, leaves], pop)).equals(false)
+      expect(
+        takes(underPlayers, [page, ['pool-search-list', boxes]], pop)
+      ).equals(false)
+    // What comes where it stood, or was not there, as the header's title, is not the page.
+    for (const before of [at(16, 12, 0), null]) {
+      const still: Track = [
+        'Season',
+        [before, ...new Array(5).fill(at(16, 12))]
+      ]
+      expect(takes(underPlayers, [still, leaves], pop)).equals(false)
+    }
+    // Nor is a page seen whole that then jumps to its slide's start.
+    const jumps: Track = [
+      'Season',
+      [
+        at(16, 400, 0),
+        at(16, 400),
+        at(-101, 400),
+        at(-60, 400),
+        at(-20, 400),
+        at(16, 400)
+      ]
+    ]
+    expect(takes(underPlayers, [jumps, leaves], pop)).equals(false)
     expect(
       takes(
         underPlayers,
-        [page, leaves],
-        flag('snap', 'Season', [1, 2], { edge: 'top', px: 117 })
+        [jumps, leaves],
+        flag('snap', 'Season', [1, 2], { edge: 'left', px: 117 })
       )
     ).equals(false)
   })

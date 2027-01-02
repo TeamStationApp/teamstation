@@ -101,6 +101,13 @@
 - fixed: Tests: 29 of the app's test files no longer set time limits below the run's 20 seconds, so a test there that is only slow passes on a busy test machine, and one that hangs still fails
 - fixed: Tests: the check that the phone apps' Babel setup takes every app file shares the files among four processes, so it no longer runs out of time on a slow test machine
 - fixed: Tests: the tests of a table's text that changes run on a clock that moves only from one timer or frame to the next, so a stall on a busy test machine no longer has the text part of the way there at the first look
+- fixed: Tests: the check of how screens move reads what each frame drew, so it no longer reports a place nobody saw
+- fixed: Tests: the check of how screens move no longer takes a text that stays for one that vanished, when the same words stand elsewhere on the page
+- fixed: Undoing a draft pick no longer pushes the pick history down before it moves up: the pick's row and the player's row in the pool now start gently and move together
+- fixed: Making a draft pick no longer pushes the pick history down past its place and back: the player's row leaves the pool as the pick's row opens, and the last player in the pool fades out instead of vanishing
+- fixed: The pick that ends a draft no longer drops Pause draft and Finish draft down the page before they fade: on the web each fades where it stands
+- fixed: On the web, a draft pick or its undo no longer carries the rows past their place and back while the turn, the draft's commands or the your-turn card is at the top edge of the page, and what stays on the board keeps its place there: the pick history's heading and team pills, or the players below the one picked; a card that goes with only a strip of it in sight moves the players by that strip, and a press or a key typed in the search no longer lets them slide
+- fixed: On a wide window, Undo latest pick eases down as Review publication comes into its line, and back up as it goes, instead of jumping
 - fixed: In the phone apps, buttons draw their icons whole, instead of losing a sliver off the bottom of icons such as Share and the settings gear
 - changed: On the web, what fades in place of something else, such as an icon, a label or a message, slows to a stop instead of fading at a constant rate
 - changed: Test infrastructure: a test can set reduced motion and a phone's safe-area insets on a shared mesh browser through Mason's own emulation
