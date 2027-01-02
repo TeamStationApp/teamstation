@@ -402,7 +402,12 @@ describe('the app build a run installs', () => {
     // The server's own commit is the same with the flag or without.
     for (const buildRef of [newer, newer.slice(0, 10), newer.toUpperCase()])
       assert.deepEqual(
-        await resolve({ serverCommit: newer, buildRef, atBuildRef: true }),
+        await resolve({
+          serverCommit: newer,
+          buildRef,
+          atBuildRef: true,
+          acceptGoldens: ['home']
+        }),
         await resolve({ serverCommit: newer, buildRef })
       )
   })
