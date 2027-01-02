@@ -32,7 +32,12 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { FULL_COMMIT, NO_BRANCH } from './buildRefs.mjs'
+import {
+  atCommit,
+  FULL_COMMIT,
+  GIVE_A_BRANCH,
+  NO_BRANCH
+} from './buildRefs.mjs'
 import {
   branchFor,
   BUILD_POLL_MS,
@@ -172,7 +177,7 @@ export function variantRequest(
   // Master's production build run goes on to the Masonfile's release stages (TestFlight, Google Play): a variant is never built there.
   if (at.branches.includes(MASTER))
     throw new Blocked(
-      `${kind} is built by a Mason run of its own, and the run's branch is master, whose build runs release to TestFlight and Google Play; a variant run is never requested on master: name another branch with --build-ref <branch>`
+      `${kind} is built by a Mason run of its own, and the run's branch is master, whose build runs release to TestFlight and Google Play; a variant run is never requested on master: ${GIVE_A_BRANCH}`
     )
   return {
     kind,
@@ -356,8 +361,9 @@ async function requestRun(
  * ends other than succeeded or unstable with no such build, or whose
  * platform's stage failed, is Blocked by its reason (gapOf); one still
  * queued, or without the build, past `waitMs` is a harness fault
- * (followForBuild). A request on master is Blocked, and one with no branch
- * once a run has to be requested: nothing is sent.
+ * (followForBuild), and so is a run at another commit than the request's.
+ * A request on master is Blocked, and one with no branch once a run has to be
+ * requested: nothing is sent.
  */
 export async function variantRun(
   request,
@@ -380,7 +386,7 @@ export async function variantRun(
   // Master's build runs release (variantRequest's rule), and a request made by hand (run.mjs's fresh second build) meets it here too.
   if (request.branches.includes(MASTER))
     throw new Blocked(
-      `${request.kind} is built by a Mason run of its own, and the run's branch is master, whose build runs release to TestFlight and Google Play; no run is requested on master here: name another branch with --build-ref <branch>`
+      `${request.kind} is built by a Mason run of its own, and the run's branch is master, whose build runs release to TestFlight and Google Play; no run is requested on master here: ${GIVE_A_BRANCH}`
     )
   if (!FULL_COMMIT.test(String(request.commit)))
     throw new HarnessFault(
@@ -460,14 +466,23 @@ export async function variantRun(
       )
       run = await once(`${slot}|again`, requestNew)
     }
-    return (
-      await followForBuild(
-        base,
-        run,
-        { appId: request.appId, platform: request.platform, variant: null },
-        { ...asked, clock, pollMs, waitMs }
+    ;({ run } = await followForBuild(
+      base,
+      run,
+      { appId: request.appId, platform: request.platform, variant: null },
+      { ...asked, clock, pollMs, waitMs }
+    ))
+    // Mason's answer to a request has no commit_sha, and is what is handed back when the build was listed at the first look.
+    if (run.commit_sha == null)
+      run = await read(`${base}/api/v2/runs/${encodeURIComponent(run.id)}`, {
+        ...asked,
+        what: runName(run)
+      })
+    if (!atCommit(run.commit_sha, request.commit))
+      throw new HarnessFault(
+        `${runName(run)} was made for ${request.kind} at ${short(run.commit_sha)}, and the run needs ${short(request.commit)}`
       )
-    ).run
+    return run
   })
 }
 

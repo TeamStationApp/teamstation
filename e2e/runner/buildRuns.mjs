@@ -76,6 +76,7 @@ import { failedStage, followForBuild, isVariantKind } from './appVariants.mjs'
 import {
   atCommit,
   FULL_COMMIT,
+  GIVE_A_BRANCH,
   namedByCommit,
   NO_BRANCH,
   RELEASE_BRANCH
@@ -496,7 +497,7 @@ export async function obtainBuild(
       )
     if (branches[0] === RELEASE_BRANCH)
       throw new Blocked(
-        `Mason has no build of ${appId} (${platform}) at ${short(commit)} and no ${workflow} run under way there, and a build run is never requested on ${RELEASE_BRANCH}: its release stages would upload the build to TestFlight or Google Play; request the run by hand, or run a branch`
+        `Mason has no build of ${appId} (${platform}) at ${short(commit)} and no ${workflow} run under way there, and a build run is never requested on ${RELEASE_BRANCH}: its release stages would upload the build to TestFlight or Google Play; request the run by hand, or ${GIVE_A_BRANCH}`
       )
     const run = await requestRun(base, {
       key,
