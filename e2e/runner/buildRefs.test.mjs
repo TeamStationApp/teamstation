@@ -209,7 +209,7 @@ describe('the app build a run installs', () => {
     }
   })
 
-  it("shows the checkout's own branch first, then develop for its tip, then a tip, then the first by name, and develop for an older commit last", async () => {
+  it("shows the checkout's own branch first, then develop for its tip, then another's tip, then develop for an older commit, then the first by name", async () => {
     const base = commit(undefined, ['develop'])
     commit(base, ['develop'])
     const own = commit(base, ['paul/own'])
@@ -222,10 +222,18 @@ describe('the app build a run installs', () => {
       assert.equal(refs[0], serverCommit)
       return [branches, refs.slice(1)]
     }
-    // Behind develop's tip: its own, else another's, even for a checkout of develop, which finished builds alone are looked up on.
+    // Behind develop's tip: its own, else develop, never another's that only started there, until the commit is that one's tip.
     const both = ['paul/own', 'develop']
-    for (const branch of ['paul/own', 'paul/z', undefined, 'develop'])
-      assert.deepEqual(await held(base, branch), [['paul/own'], both])
+    assert.deepEqual(await held(base, 'paul/own'), [['paul/own'], both])
+    for (const branch of ['paul/z', undefined, 'develop'])
+      assert.deepEqual(await held(base, branch), [['develop'], ['develop']])
+    push(base, ['paul/tip', 'paul/tipToo'])
+    for (const branch of ['paul/z', undefined, 'develop'])
+      assert.deepEqual(await held(base, branch), [
+        ['paul/tip'],
+        ['paul/tip', 'develop']
+      ])
+    assert.deepEqual(await held(base, 'paul/own'), [['paul/own'], both])
     // develop's tip: its own and then develop, the one second choice; without its own, develop, though others hold it.
     push(own, ['develop'])
     assert.deepEqual(await held(own, 'paul/own'), [both, both])
@@ -249,13 +257,16 @@ describe('the app build a run installs', () => {
     assert.deepEqual(await held(unpushed, undefined), [[], []])
   })
 
-  it('shows a backup branch only when no other but develop holds the commit, a tip among them first', async () => {
+  it('shows a backup branch only when no other holds the commit, a tip among them first', async () => {
     const older = commit(undefined, ['develop'])
     const held = commit(older, ['paul/aBackup202701010900', 'backup/a-r1'])
-    commit(held, ['develop', 'paul/aBackup202701010800', 'paul/z'])
+    const newer = commit(held, ['develop', 'paul/aBackup202701010800'])
     const chosen = async () =>
       (await resolve({ serverCommit: held, buildRef: held })).branches
-    // The live branch, though it has moved on and the backups' tip is the commit.
+    // develop, then a live branch, though each has moved on and the backups' tip is the commit.
+    assert.deepEqual(await chosen(), ['develop'])
+    push(older, ['develop'])
+    push(newer, ['paul/z'])
     assert.deepEqual(await chosen(), ['paul/z'])
     git(checkout, 'push', '-q', 'origin', ':refs/heads/paul/z')
     assert.deepEqual(await chosen(), ['backup/a-r1'])

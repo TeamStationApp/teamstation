@@ -437,9 +437,9 @@ MASON_BUILD_API_KEY …` without one, before anything is asked. It is
   branch it is requested on, then on develop when that holds it; and it is
   requested under a branch that holds the commit on origin, so that Mason's
   run list shows a branch's name: the checkout's own, else develop when the
-  commit is its tip, else another branch (one whose tip it is first, then by
-  name; one named a backup after the rest), and develop for an older commit
-  only when no other holds it; never `master`. A checkout of develop has no
+  commit is its tip, else another branch whose tip it is, else develop when
+  it holds the commit, else any other that does (the first by name each time),
+  and one named a backup last; never `master`. A checkout of develop has no
   branch of its own here. A branch gone from
   origin, or moved there since the last fetch, does not count (develop does:
   it only moves on); when origin's branches cannot be listed, those last
@@ -468,8 +468,9 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   500 it lists), else blocked.
   Mason runs one run of a workflow per branch at a time, so when the
   checkout's own branch has a run under way, develop has none, and the commit
-  is develop's tip, the request goes on develop. A request for an older commit
-  that develop alone holds goes there too, with two effects on develop: until
+  is develop's tip, the request goes on develop. Any older commit of develop's
+  that the checkout's own branch does not hold, and that is no other branch's
+  tip, is requested on develop too, with two effects on develop: until
   that run ends Mason makes no run for a push to develop, and then builds only
   the newest commit pushed, so those between are never built; and the older
   commit's build becomes develop's newest, which whoever downloads develop's

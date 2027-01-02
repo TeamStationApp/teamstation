@@ -22,13 +22,15 @@
 //
 //   1  the checkout's own, unless that is develop
 //   2  develop, when the commit is its tip
-//   3  another, one whose tip it is first, then by name
-//   4  a backup branch (BACKUP), in the same order
-//   5  develop, when it alone holds the commit
+//   3  another whose tip it is, the first by name
+//   4  develop, when it holds the commit
+//   5  any other, the first by name
+//   6  a backup branch (BACKUP), one whose tip it is first, then by name
 //
-// A request on develop keeps Mason from making runs of its pushes until it
-// ends, and one of an older commit becomes develop's newest build, so it is
-// the last choice for any commit but its tip. master is never one: its build
+// A request keeps Mason from making runs of its branch's pushes until it
+// ends, and one of an older commit becomes the branch's newest build. So an
+// older commit of develop goes there, never on one of the many lanes'
+// branches started since, which hold it too. master is never one: its build
 // runs release to the stores. With none, the checkout's own branch.
 import { Blocked } from './secrets.mjs'
 
@@ -121,17 +123,17 @@ async function holdersOf(git, commit, { tips }) {
 
 /** The branch among `holders` a build is shown under, `own` the checkout's: see this module's head. */
 function shownBranch(holders, own) {
-  if (own !== SHARED_BRANCH && holders.has(own)) return own
-  if (holders.get(SHARED_BRANCH) === true) return SHARED_BRANCH
-  const others = [...holders.keys()]
-    .filter(name => name !== SHARED_BRANCH)
-    .sort(byName)
-  const first = names => names.find(name => holders.get(name)) ?? names[0]
-  return (
-    first(others.filter(name => !BACKUP.test(name))) ??
-    first(others) ??
-    (holders.has(SHARED_BRANCH) ? SHARED_BRANCH : own)
+  const place = name => {
+    const tip = holders.get(name)
+    if (name === SHARED_BRANCH) return tip ? 2 : 4
+    if (name === own) return 1
+    if (BACKUP.test(name)) return tip ? 6 : 7
+    return tip ? 3 : 5
+  }
+  const [first] = [...holders.keys()].sort(
+    (a, b) => place(a) - place(b) || byName(a, b)
   )
+  return first ?? own
 }
 
 /**
