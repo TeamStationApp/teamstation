@@ -242,6 +242,21 @@ export async function warningsOf(
   return (await judge(db, games, clock, new Set(), undefined, known)).warnings
 }
 
+/** What holds each field, in the order it was read, so a game reads its own's. */
+function onFields<T extends { fieldId: string | null }>(
+  holds: readonly T[]
+): Map<string, T[]> {
+  const fields = new Map<string, T[]>()
+  for (const hold of holds) {
+    const { fieldId } = hold
+    if (fieldId == null) continue
+    const own = fields.get(fieldId)
+    if (own === undefined) fields.set(fieldId, [hold])
+    else own.push(hold)
+  }
+  return fields
+}
+
 /**
  * `warningsOf`, with each game's league. `named` are the games the caller
  * placed, moved or approved: a new `bookedOver` whose other game is named,
@@ -284,8 +299,10 @@ async function judge(
         : [{ leagueId: league, fieldId: game.field_id! }]
     })
   )
-  const bookings = await occupancy(db, { fieldIds, from: now }, clock)
-  const { fieldHolds } = await teamEventHolds(db, { fieldIds, from: now })
+  const bookings = onFields(await occupancy(db, { fieldIds, from: now }, clock))
+  const practices = onFields(
+    (await teamEventHolds(db, { fieldIds, from: now })).fieldHolds
+  )
   // Warnings worded by a league's name, and overlaps worded by which game
   // came later: their reads wait for a game that meets one.
   const naming: Array<{
@@ -357,8 +374,7 @@ async function judge(
         word: name => `Outside ${name}’s times for ${where}.`
       })
     }
-    for (const practice of fieldHolds) {
-      if (practice.fieldId !== game.field_id) continue
+    for (const practice of practices.get(field.id) ?? []) {
       if (start >= practice.end || practice.start >= end) continue
       const hold = bookingHold(owners, league, practice.leagueId)
       if (hold === 'none') continue
@@ -385,8 +401,8 @@ async function judge(
           word: name => `${name}’s practice is booked on ${place} ${when}.`
         })
     }
-    for (const other of bookings) {
-      if (other.key === game.id || other.fieldId !== game.field_id) continue
+    for (const other of bookings.get(field.id) ?? []) {
+      if (other.key === game.id) continue
       const mine = { start, end, size: game.field_size }
       if (!collides(mine, other, field.switchMs)) continue
       const hold = bookingHold(owners, league, other.leagueId)
