@@ -42,6 +42,9 @@ export const RELEASE_BRANCH = 'master'
 const SHARED_BRANCH = 'develop'
 /** A branch kept as a copy of another before its history was rewritten, which is nobody's work in progress. */
 const BACKUP = /backup/i
+/** What gives a commit a branch to be requested on, when it has none. */
+export const GIVE_A_BRANCH =
+  'name one with --build-ref <branch>, push the commit to one, or check one out (never master)'
 /** Origin's branches as the checkout last fetched them. */
 const TRACKING = 'refs/remotes/origin/'
 /** How long origin is given to list its branches, which takes a second or two, before the listing counts as failed. */

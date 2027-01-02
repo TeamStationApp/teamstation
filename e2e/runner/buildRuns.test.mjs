@@ -203,6 +203,23 @@ describe('obtainBuild', () => {
         error.message.includes('--build-ref <branch>')
     )
     assert.deepEqual(posts(mason), [])
+    // Every branch's builds fill Mason's answer, as they do: the fault names it too.
+    const full = Array.from({ length: 500 }, (_, id) => ({
+      ...BUILD,
+      id,
+      commit: OTHER
+    }))
+    const crowded = fakeMason(full, { runs: { publishes: PUBLISHED } })
+    await assert.rejects(
+      obtainBuild(lookupOf(crowded, [], { refs: [AT] }), {
+        ...follow,
+        branches: []
+      }),
+      error =>
+        error.name === 'HarnessFault' &&
+        error.message.includes('--build-ref <branch>')
+    )
+    assert.deepEqual(posts(crowded), [])
     // A build Mason has at the commit is still found on a commit ref: only a request needs the branch.
     const found = fakeMason([BUILD], { runs: {} })
     assert.equal(

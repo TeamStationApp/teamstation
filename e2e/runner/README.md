@@ -458,8 +458,11 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   on `production` builds the develop app against the standing develop
   environment, and the run points the app at its stack itself). A run is
   never requested without a branch, which TeamStation's Masonfile would
-  read as master and build the production app: a commit no branch on origin
-  holds, on a detached checkout, is blocked naming `--build-ref <branch>`.
+  read as master and build the production app. A commit no branch on origin but
+  `master` holds, on a detached checkout, has none: the run ends saying so and
+  naming `--build-ref <branch>`, as a harness error when the builds of every
+  branch fill Mason's answer (the usual case: the build may be older than the
+  500 it lists), else blocked.
   Mason runs one run of a workflow per branch at a time, so when the
   checkout's own branch has a run under way, develop has none, and the commit
   is develop's tip, the request goes on develop. A request for an older commit
@@ -1114,7 +1117,8 @@ once, before anything is made, when a Mac item installs an app (see "What
 `--build-ref` names"), and every Mac run is handed the answer; each installs
 the Mason build made at the stacks' commit. A build Mason lacks is requested on a
 branch only: with no branch on origin that holds HEAD's commit, a detached
-checkout's sweep blocks its device runs naming `--build-ref <branch>`.
+checkout's sweep ends its device runs naming `--build-ref <branch>` (see
+"Requested builds").
 `--fault` and `--accept-goldens` go to every run, the Mac's and the browser
 droplets', as `run` takes them, so a lane that may not open a browser on
 the Mac can still run a fault or accept goldens. A fault's detect rows go to

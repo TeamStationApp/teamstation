@@ -63,6 +63,7 @@ import { followForBuild, isVariantKind } from './appVariants.mjs'
 import {
   atCommit,
   FULL_COMMIT,
+  GIVE_A_BRANCH,
   namedByCommit,
   RELEASE_BRANCH
 } from './buildRefs.mjs'
@@ -451,7 +452,7 @@ export async function obtainBuild(
       // Never a branch-less run: Mason's Masonfile builds master's production app for one.
       if (run == null && branches.length === 0)
         throw new Blocked(
-          `Mason has no build of ${appId} (${platform}) at ${short(commit)}, and a build run is requested only on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; name one with --build-ref <branch>`
+          `Mason has no build of ${appId} (${platform}) at ${short(commit)}, and a build run is requested only on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; ${GIVE_A_BRANCH}`
         )
       if (run == null && branches[0] === RELEASE_BRANCH) {
         throw new Blocked(

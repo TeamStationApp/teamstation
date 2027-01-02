@@ -32,7 +32,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { FULL_COMMIT } from './buildRefs.mjs'
+import { FULL_COMMIT, GIVE_A_BRANCH } from './buildRefs.mjs'
 import {
   branchFor,
   BUILD_POLL_MS,
@@ -379,7 +379,7 @@ export async function variantRun(
   const base = String(origin).replace(/\/+$/, '')
   if (request.branches.length === 0)
     throw new Blocked(
-      `${request.kind} is built by a Mason run requested on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; name one with --build-ref <branch>`
+      `${request.kind} is built by a Mason run requested on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; ${GIVE_A_BRANCH}`
     )
   // Master's build runs release (variantRequest's rule), and a request made by hand (run.mjs's fresh second build) meets it here too.
   if (request.branches.includes(MASTER))

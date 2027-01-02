@@ -21,7 +21,7 @@
 import { join } from 'node:path'
 
 import { rememberedRuns, VARIANT_RUNS_FILE } from './appVariants.mjs'
-import { atCommit, FULL_COMMIT } from './buildRefs.mjs'
+import { atCommit, FULL_COMMIT, GIVE_A_BRANCH } from './buildRefs.mjs'
 import { MasonRefused, read, workflowFor } from './buildRuns.mjs'
 import {
   BACKOFF_MS,
@@ -137,7 +137,8 @@ export const MASON_LIST_LIMIT = 500
  * variant the same run published beside it. A ref that is a full commit lists
  * that commit's builds on every branch. Each lookup asks for the newest
  * MASON_LIST_LIMIT, the most Mason lists. With none on any ref: a full
- * answer for a branch, or for a commit that was the only ref, is a harness
+ * answer for a branch, or for a commit that was the only ref (no branch may be
+ * asked after it: the fault says how to give one), is a harness
  * fault, since the build may be older than it lists; else builds on a branch
  * but none at `commit` (the branch moved on, or its build lags) is
  * LaggingBuild naming both commits; else NoBuild naming the app, the platform
@@ -261,8 +262,11 @@ export async function findBuild({
       // A commit older than the newest builds Mason lists is out of reach, not without a build, unless its branches are asked too.
       if (window !== '') {
         const reason = `no Mason build of ${appId} for ${platform} at ${short(ref)}${window}`
-        if (!byCommit || refs.length === 1)
-          outOfReach ??= new HarnessFault(reason)
+        if (!byCommit) outOfReach ??= new HarnessFault(reason)
+        else if (refs.length === 1)
+          outOfReach ??= new HarnessFault(
+            `${reason}, and no branch to look it up or request it on: none on origin but master holds the commit, and the checkout is on none; ${GIVE_A_BRANCH}`
+          )
         goOn(reason)
       } else say(`no Mason build of ${appId} for ${platform} on ${ref}`)
       continue

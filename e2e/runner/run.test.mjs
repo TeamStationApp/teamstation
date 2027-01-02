@@ -853,7 +853,7 @@ describe('the runner', () => {
       assert.equal(code, 2, said.join('\n'))
       assert.match(
         result.reason,
-        /a build run is requested only on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; name one with --build-ref <branch>$/
+        /a build run is requested only on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; name one with --build-ref <branch>, /
       )
       assert.equal(mason.calls.filter(call => call.method === 'POST').length, 0)
       assert.ok(
