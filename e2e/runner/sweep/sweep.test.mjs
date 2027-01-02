@@ -3079,6 +3079,8 @@ describe('a sweep', () => {
         branch: 'HEAD',
         options: { checkout: join(dir, 'ts') }
       })
+      // git knows the commit, and no branch on origin holds it.
+      detached.deps.exec = async () => ({ code: 0, stdout: '', stderr: '' })
       await detached.run()
       assert.deepEqual(
         detached.mason.calls.filter(call => call.method === 'POST'),
@@ -6299,6 +6301,34 @@ describe('the sweep’s variant runs', () => {
     })
     return { rows, requests, said }
   }
+
+  it('hands each build and variant run why its commit has no branch, for a commit the checkout lacks, and a baseline none', async () => {
+    const unknown = { ...appBuild, branches: [], noBranch: 'fetch it' }
+    const { requests } = started({ appBuild: unknown })
+    assert.deepEqual(
+      requests.map(({ request }) => [request.kind, request.noBranch]),
+      [
+        ['teamstation-bench-ios', 'fetch it'],
+        ['teamstation-baseline-android', undefined],
+        ['button-icons-fixture-android', 'fetch it']
+      ]
+    )
+    const reasons = []
+    const { builds } = sweepBuilds(items, {
+      apps: { 'teamstation-android': 'app.x' },
+      target: { origin: 'https://m' },
+      env: { MASON_BUILD_API_KEY: 'build-key' },
+      appBuild: unknown,
+      deps: {
+        obtainBuild: async (lookup, { noBranch }) => {
+          reasons.push(noBranch)
+          return { id: 1 }
+        }
+      }
+    })
+    await Promise.all(builds.values())
+    assert.deepEqual(reasons, ['fetch it'])
+  })
 
   it('starts the kinds made at the commit, the baseline at its pin, and no per-stack kind, without a stack', async () => {
     const { rows, requests } = started()

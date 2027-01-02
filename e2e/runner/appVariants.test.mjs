@@ -429,6 +429,11 @@ describe('the app variants', () => {
     })
     assert.equal((await variantBuild(request, options(ready))).id, 8)
     assert.equal(ready.calls.filter(call => call.method === 'POST').length, 0)
+    // With no branch to request a run on too: only a request needs one.
+    assert.equal(
+      (await variantBuild({ ...request, branches: [] }, options(ready))).id,
+      8
+    )
     assert.ok(
       said.includes(
         'reusing Mason run #9 (run-old) of teamstation at c0ffee0 for button-icons-fixture-android: succeeded'
@@ -662,8 +667,18 @@ describe('the app variants', () => {
     )
     // No branch to request on, and a commit that is not full.
     await assert.rejects(
-      variantRun({ ...request, branches: [] }, options(failed)),
-      /^Blocked: teamstation-bench-ios is built by a Mason run requested on a branch/
+      variantRun(
+        { ...request, branches: [] },
+        options(failed, { stateDir: undefined })
+      ),
+      /^Blocked: teamstation-bench-ios is built by a Mason run requested on a branch: no branch on origin it may be requested on holds the commit/
+    )
+    await assert.rejects(
+      variantRun(
+        { ...request, branches: [], noBranch: 'fetch it' },
+        options(failed, { stateDir: undefined })
+      ),
+      /^Blocked: teamstation-bench-ios is built by a Mason run requested on a branch: fetch it$/
     )
     // A request made by hand on master (run.mjs's fresh second build) is refused too, sending nothing.
     const onMaster = mason()

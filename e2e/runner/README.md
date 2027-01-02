@@ -476,6 +476,13 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   naming `--build-ref <branch>`, as a harness error when the builds of every
   branch fill Mason's answer (the usual case: the build may be older than the
   500 it lists), else blocked.
+  A commit the checkout has not fetched is on the branches whose tip it is;
+  when it is none's, which branch holds it is not known, so none is chosen, the
+  checkout's own included, and the run says so at once. A finished build at
+  exactly that commit (looked up by the commit, then on the checkout's branch
+  and develop) or a run under way at it is still used, as for a stack brought
+  up from another clone; only a run that has to be requested is blocked, saying
+  to fetch the commit and run again.
   Mason runs one run of a workflow per branch at a time, so when the
   checkout's own branch has a run under way, develop has none, and the commit
   is develop's tip, the request goes on develop. Any older commit of develop's

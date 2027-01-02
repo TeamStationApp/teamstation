@@ -910,6 +910,39 @@ describe('the build of an app named by its commit', () => {
     assert.ok(!said.some(line => /^following|waits behind/.test(line)))
   })
 
+  it('uses a finished build or a run under way at a commit the checkout lacks, and blocks only a request, saying to fetch it', async () => {
+    const noBranch =
+      'this checkout lacks commit beef000, so which branch on origin holds it is not known: fetch the commit and run again'
+    const UNKNOWN = { ...follow, branches: [], noBranch }
+    // The builds of every branch fill Mason's answer, as they do: none of these hides a build or a run.
+    const full = Array.from({ length: 500 }, (_, id) => ({
+      ...BUILD,
+      id: 1000 + id,
+      branch: 'develop',
+      commit: OTHER
+    }))
+    const built = fakeMason([...full, BUILD], { runs: {} })
+    assert.equal((await obtainBuild(named(built), UNKNOWN)).id, 41)
+    for (const status of ['running', 'queued']) {
+      const underWay = fakeMason(full, {
+        runs: {
+          underWay: [runOf('run-9', 'paul/other', { status, commit_sha: AT })],
+          publishes: PUBLISHED
+        }
+      })
+      assert.equal((await obtainBuild(named(underWay), UNKNOWN)).id, 50)
+      assert.deepEqual(posts(underWay), [])
+    }
+    for (const builds of [[], full]) {
+      const none = fakeMason(builds, { runs: { publishes: PUBLISHED } })
+      await assert.rejects(obtainBuild(named(none), UNKNOWN), {
+        name: 'Blocked',
+        message: `Mason has no build of app.x (ios) at beef000, and a build run is requested only on a branch: ${noBranch}`
+      })
+      assert.deepEqual(posts(none), [])
+    }
+  })
+
   it("passes over a run with a phone platform's stage failed already, on any branch and whichever platform is needed, for a good one or a request", async () => {
     const failed = (id, branch, name, status = 'failed') =>
       runOf(id, branch, {

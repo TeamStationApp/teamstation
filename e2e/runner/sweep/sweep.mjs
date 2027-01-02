@@ -1503,6 +1503,7 @@ export function sweepBuilds(
           },
           {
             branches: appBuild.branches,
+            noBranch: appBuild.noBranch,
             keySource: key.source,
             requested,
             clock,
@@ -1584,6 +1585,7 @@ export function sweepVariants({
       request = variantRequest(kind, {
         commit: stack?.commit ?? appBuild.commit,
         branches: appBuild.branches,
+        noBranch: appBuild.noBranch,
         stackHost,
         checkout
       })

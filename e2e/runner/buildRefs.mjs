@@ -32,6 +32,12 @@
 // older commit of develop goes there, never on one of the many lanes'
 // branches started since, which hold it too. master is never one: its build
 // runs release to the stores. With none, the checkout's own branch.
+//
+// A commit git does not know here (one not fetched) is on the branches whose
+// tip it is. When it is none's, which branch holds it is not known, so none is
+// chosen, the checkout's own included: a finished build at the commit, or a
+// run under way at it, is used, and a run that has to be requested is Blocked
+// saying to fetch the commit.
 import { Blocked } from './secrets.mjs'
 
 /** A full commit, which a run is pinned to. */
@@ -47,6 +53,8 @@ const BACKUP = /backup/i
 /** What gives a commit a branch to be requested on, when it has none. */
 export const GIVE_A_BRANCH =
   'name one with --build-ref <branch>, push the commit to one, or check one out (never master)'
+/** Why a run is requested on no branch, when the checkout knows the commit. */
+export const NO_BRANCH = `no branch on origin it may be requested on holds the commit, and the checkout is on none; ${GIVE_A_BRANCH}`
 /** Origin's branches as the checkout last fetched them. */
 const TRACKING = 'refs/remotes/origin/'
 /** How long origin is given to list its branches, which takes a second or two, before the listing counts as failed. */
@@ -81,7 +89,7 @@ async function listBranches(git) {
   return { tips }
 }
 
-/** The tracking branches that hold `commit` (one `for-each-ref`), name to tip; none when the checkout lacks the commit. origin/HEAD, a symbolic ref, is no branch. */
+/** The tracking branches that hold `commit` (one `for-each-ref`), name to tip; undefined when the checkout lacks the commit. origin/HEAD, a symbolic ref, is no branch. */
 async function trackingHolders(git, commit) {
   const ran = await git([
     'for-each-ref',
@@ -90,8 +98,8 @@ async function trackingHolders(git, commit) {
     '--format=%(refname)%09%(objectname)%09%(symref)',
     TRACKING
   ])
+  if (ran.code !== 0) return undefined
   const holders = new Map()
-  if (ran.code !== 0) return holders
   for (const line of ran.stdout.split('\n')) {
     const [ref, tip, symbolic] = line.split('\t')
     if (ref.startsWith(TRACKING) && !symbolic)
@@ -104,11 +112,13 @@ async function trackingHolders(git, commit) {
  * The branches on origin that hold `commit`, each with whether it is its tip
  * there: those `listing` has there, and the tracking branches that still are
  * where the listing has them (develop wherever it is, since it only moves on).
- * With no listing, the tracking branches alone.
+ * With no listing, the tracking branches alone. Undefined when the checkout
+ * lacks the commit and it is no branch's tip: any may hold it.
  */
 async function holdersOf(git, commit, { tips }) {
   const holders = new Map()
-  for (const [name, tip] of await trackingHolders(git, commit))
+  const tracking = await trackingHolders(git, commit)
+  for (const [name, tip] of tracking ?? [])
     if (
       tips == null ||
       tips.get(name) === tip ||
@@ -118,7 +128,7 @@ async function holdersOf(git, commit, { tips }) {
   for (const [name, tip] of tips ?? [])
     if (tip === commit) holders.set(name, true)
   holders.delete(RELEASE_BRANCH)
-  return holders
+  return tracking == null && holders.size === 0 ? undefined : holders
 }
 
 /** The branch among `holders` a build is shown under, `own` the checkout's: see this module's head. */
@@ -193,7 +203,9 @@ export async function readBuildRef({
  * a run may be requested on, preferred first: one, or the checkout's own and
  * then develop when the commit is develop's tip too, or none. `refs` are those a finished
  * build is looked up on: the branch, or the commit (every branch's builds)
- * and then the branches. At most one `ls-remote` and one `for-each-ref`, and
+ * and then the branches. For a commit the checkout lacks that is no branch's
+ * tip, `branches` is empty, `noBranch` says why, and `refs` has the checkout's
+ * own branch and develop after the commit. At most one `ls-remote` and one `for-each-ref`, and
  * neither for an app named by a branch.
  */
 export async function resolveAppBuild({
@@ -219,11 +231,27 @@ export async function resolveAppBuild({
   if (named.branch != null)
     return { commit, branches: [named.branch], refs: [named.branch] }
   const listing = named.listing ?? (await listBranches(git))
+  const holders = await holdersOf(git, commit, listing)
   if (listing.error != null)
     say(
-      `origin's branches could not be listed (${listing.error}): the branch of ${commit.slice(0, 7)} is chosen from those last fetched`
+      `origin's branches could not be listed (${listing.error})${holders == null ? '' : `: the branch of ${commit.slice(0, 7)} is chosen from those last fetched`}`
     )
-  const holders = await holdersOf(git, commit, listing)
+  if (holders == null) {
+    const unknown = `this checkout lacks commit ${commit.slice(0, 7)}, so which branch on origin holds it is not known`
+    say(
+      `${unknown}: a build or a run under way at it is used, and no run is requested`
+    )
+    // Looked up where its build may be listed, at exactly the commit, though no run is requested there.
+    const places = [own, SHARED_BRANCH].filter(
+      name => name != null && name !== RELEASE_BRANCH
+    )
+    return {
+      commit,
+      branches: [],
+      refs: [...new Set([commit, ...places])],
+      noBranch: `${unknown}: fetch the commit and run again`
+    }
+  }
   const shown = shownBranch(holders, own)
   const shared = holders.has(SHARED_BRANCH) ? [SHARED_BRANCH] : []
   const second = shown === own && holders.get(SHARED_BRANCH) ? shared : []

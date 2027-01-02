@@ -32,7 +32,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { FULL_COMMIT, GIVE_A_BRANCH } from './buildRefs.mjs'
+import { FULL_COMMIT, NO_BRANCH } from './buildRefs.mjs'
 import {
   branchFor,
   BUILD_POLL_MS,
@@ -139,15 +139,15 @@ export function baselineCommit(checkout, name) {
 
 /**
  * The Mason run `kind` needs: `{ kind, appId, platform, workflow, params,
- * commit, branches }`. `commit` and `branches` are the run's own (the commit
+ * commit, branches, noBranch? }`. `commit` and `branches` are the run's own (the commit
  * its app is built at, and the branches a run may be requested on: buildRefs.mjs
- * resolveAppBuild), a baseline's its pin and develop; `stackHost` is the run's stack's host, which a per-stack kind's
+ * resolveAppBuild, whose `noBranch` says why there is none), a baseline's its pin and develop; `stackHost` is the run's stack's host, which a per-stack kind's
  * seat is. Blocked for a kind the table lacks, a per-stack kind with no
  * stack, and a baseline the checkout does not pin.
  */
 export function variantRequest(
   kind,
-  { commit, branches, stackHost, checkout }
+  { commit, branches, noBranch, stackHost, checkout }
 ) {
   const entry = APP_VARIANTS[kind]
   if (entry == null)
@@ -164,7 +164,7 @@ export function variantRequest(
   }
   const at =
     entry.baseline == null
-      ? { commit, branches }
+      ? { commit, branches, ...(noBranch == null ? {} : { noBranch }) }
       : {
           commit: baselineCommit(checkout, entry.baseline),
           branches: [BASELINE_BRANCH]
@@ -356,8 +356,8 @@ async function requestRun(
  * ends other than succeeded or unstable with no such build, or whose
  * platform's stage failed, is Blocked by its reason (gapOf); one still
  * queued, or without the build, past `waitMs` is a harness fault
- * (followForBuild). A request on master,
- * or with no branch, is Blocked: nothing is sent.
+ * (followForBuild). A request on master is Blocked, and one with no branch
+ * once a run has to be requested: nothing is sent.
  */
 export async function variantRun(
   request,
@@ -377,10 +377,6 @@ export async function variantRun(
   }
 ) {
   const base = String(origin).replace(/\/+$/, '')
-  if (request.branches.length === 0)
-    throw new Blocked(
-      `${request.kind} is built by a Mason run requested on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; ${GIVE_A_BRANCH}`
-    )
   // Master's build runs release (variantRequest's rule), and a request made by hand (run.mjs's fresh second build) meets it here too.
   if (request.branches.includes(MASTER))
     throw new Blocked(
@@ -402,6 +398,10 @@ export async function variantRun(
     return requested.get(at)
   }
   const requestNew = async () => {
+    if (request.branches.length === 0)
+      throw new Blocked(
+        `${request.kind} is built by a Mason run requested on a branch: ${request.noBranch ?? NO_BRANCH}`
+      )
     const run = await requestRun(base, request, {
       key,
       keySource,

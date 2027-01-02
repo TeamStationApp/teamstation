@@ -35,7 +35,8 @@
 //              for its own tip) it is the first with no
 //              run of the workflow under way, else the first, and the run
 //              ahead is named (branchFor); with no branch, the run is Blocked
-//              naming `--build-ref <branch>`. Nor is one requested on master
+//              naming `--build-ref <branch>`, or saying to fetch a commit the
+//              checkout lacks. Nor is one requested on master
 //              (RELEASE_BRANCH): there the Masonfile's `release` and `play`
 //              stages, whose `when` is master on seat production, would
 //              upload the build to TestFlight or Google Play; a master
@@ -73,8 +74,8 @@ import { failedStage, followForBuild, isVariantKind } from './appVariants.mjs'
 import {
   atCommit,
   FULL_COMMIT,
-  GIVE_A_BRANCH,
   namedByCommit,
+  NO_BRANCH,
   RELEASE_BRANCH
 } from './buildRefs.mjs'
 import { needOf, platformOf } from './capabilities.mjs'
@@ -439,7 +440,7 @@ async function requestRun(
  * this module's head describes. `branches` are those a run may be requested
  * on, preferred first, and `lookup.refs` the refs beside them (buildRefs.mjs
  * resolveAppBuild): with no branch, a run that has to be requested is Blocked
- * naming `--build-ref <branch>`; `keySource` names the key's variable;
+ * saying why, `noBranch` (by default naming `--build-ref <branch>`); `keySource` names the key's variable;
  * `requested` (a Map) holds the run followed or requested for each commit and
  * workflow (runSlot), and the one that took the place of each followed one
  * that was cancelled: both platforms' builds share them.
@@ -448,6 +449,7 @@ export async function obtainBuild(
   lookup,
   {
     branches,
+    noBranch = NO_BRANCH,
     keySource,
     requested = new Map(),
     clock = () => Date.now(),
@@ -492,7 +494,7 @@ export async function obtainBuild(
   const requestOne = async runs => {
     if (branches.length === 0)
       throw new Blocked(
-        `Mason has no build of ${appId} (${platform}) at ${short(commit)}, and a build run is requested only on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; ${GIVE_A_BRANCH}`
+        `Mason has no build of ${appId} (${platform}) at ${short(commit)}, and a build run is requested only on a branch: ${noBranch}`
       )
     if (branches[0] === RELEASE_BRANCH)
       throw new Blocked(

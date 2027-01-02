@@ -372,6 +372,68 @@ describe('the app build a run installs', () => {
       branches: ['paul/new'],
       refs: [serverCommit, 'paul/new']
     })
+    assert.deepEqual(calls, ['ls-remote', 'for-each-ref'])
+  })
+
+  it("chooses no branch, its own included, for a commit the checkout lacks that is no branch's tip, and says so at once", async () => {
+    const fetched = commit(undefined, ['develop', 'paul/own'])
+    git(elsewhere, 'fetch', '-q', 'origin')
+    // An older commit of develop's, pushed from another clone since the last fetch.
+    const serverCommit = commit(fetched, ['develop'], elsewhere)
+    commit(serverCommit, ['develop'], elsewhere)
+    const lacks = `this checkout lacks commit ${serverCommit.slice(0, 7)}, so which branch on origin holds it is not known`
+    const used = `${lacks}: a build or a run under way at it is used, and no run is requested`
+    for (const [branch, buildRef, places] of [
+      ['paul/own', serverCommit, ['paul/own', 'develop']],
+      ['paul/own', serverCommit.slice(0, 10), ['paul/own', 'develop']],
+      ['develop', serverCommit, ['develop']],
+      ['HEAD', undefined, ['develop']],
+      ['master', serverCommit, ['develop']]
+    ])
+      for (const listing of buildRef?.length === 10
+        ? [undefined]
+        : [undefined, OFFLINE]) {
+        const said = []
+        assert.deepEqual(
+          await resolve(
+            { serverCommit, buildRef, branch, say: line => said.push(line) },
+            listing
+          ),
+          {
+            commit: serverCommit,
+            branches: [],
+            refs: [serverCommit, ...places],
+            noBranch: `${lacks}: fetch the commit and run again`
+          }
+        )
+        assert.deepEqual(said, [
+          ...(listing == null
+            ? []
+            : [
+                "origin's branches could not be listed (fatal: unable to access)"
+              ]),
+          used
+        ])
+        assert.deepEqual(calls, ['ls-remote', 'for-each-ref'])
+      }
+    // master's tip: any other branch may hold it too.
+    push(serverCommit, ['master'], elsewhere)
+    assert.deepEqual(
+      (await resolve({ serverCommit, buildRef: serverCommit })).branches,
+      []
+    )
+    // Fetched, it is develop's.
+    git(checkout, 'fetch', '-q', 'origin')
+    const known = await resolve({
+      serverCommit,
+      buildRef: serverCommit,
+      branch: 'paul/own'
+    })
+    assert.deepEqual(known, {
+      commit: serverCommit,
+      branches: ['develop'],
+      refs: [serverCommit, 'develop']
+    })
   })
 
   it('matches a commit in full alone, in either case, and says its refs with it shortened', () => {

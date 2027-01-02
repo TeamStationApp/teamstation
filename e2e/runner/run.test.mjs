@@ -863,6 +863,60 @@ describe('the runner', () => {
       )
     })
 
+    it("uses a build at a commit the checkout lacks, and blocks an ordinary and a bench kind's request saying to fetch it, leasing nothing", async () => {
+      for (const [apps, builds, code] of [
+        [undefined, [{ ...IOS_BUILD, commit: STACK_COMMIT }], 0],
+        [undefined, [], 2],
+        [['teamstation-bench-ios'], [], 2]
+      ]) {
+        const mason = fakeMason(builds, { runs: { publishes: PUBLISHES } })
+        const deps = withGit(
+          depsOf({
+            needs:
+              apps == null
+                ? stackNeeds()
+                : needsOf({ stack: 'isolated', apps }),
+            mason
+          }),
+          { heads: { develop: OTHER_COMMIT } }
+        )
+        const exec = deps.exec
+        deps.exec = async (file, args) =>
+          args.includes('for-each-ref')
+            ? { code: 129, stdout: '', stderr: 'error: no such commit\n' }
+            : await exec(file, args)
+        said.length = 0
+        const ran = await runOne(
+          options({
+            stackHandle: handleAt(STACK_COMMIT),
+            buildRef: STACK_COMMIT
+          }),
+          deps
+        )
+        assert.equal(ran.code, code, said.join('\n'))
+        assert.ok(
+          said.some(line =>
+            line.includes('this checkout lacks commit beef000, so which branch')
+          ),
+          said.join('\n')
+        )
+        assert.deepEqual(
+          mason.calls.filter(call => call.method === 'POST'),
+          []
+        )
+        if (code === 0) continue
+        assert.match(
+          ran.result.reason,
+          /requested (only )?on a branch: this checkout lacks commit beef000, so which branch on origin holds it is not known: fetch the commit and run again$/
+        )
+        assert.ok(
+          !deps.maestro.calls.some(call =>
+            ['lease', 'attach'].includes(call[0])
+          )
+        )
+      }
+    })
+
     it('installs the build a sweep handed it, asking Mason for none, and blocks on one the sweep could not obtain before it leases', async () => {
       const mason = fakeMason([])
       const slot = `${STACK_COMMIT}|app.teamstation.develop|ios`

@@ -1623,6 +1623,7 @@ async function runScoped(options, deps, containment) {
             },
             {
               branches: appBuild.branches,
+              noBranch: appBuild.noBranch,
               keySource: key.source,
               requested: requestedBuilds,
               clock,
@@ -1656,6 +1657,7 @@ async function runScoped(options, deps, containment) {
       variantRequest(kind, {
         commit: appBuild.commit,
         branches: appBuild.branches,
+        noBranch: appBuild.noBranch,
         stackHost,
         checkout
       })
@@ -1709,7 +1711,8 @@ async function runScoped(options, deps, containment) {
             workflow: BUILD_WORKFLOW,
             params: { seat: BUILD_SEAT },
             commit: appBuild.commit,
-            branches: appBuild.branches
+            branches: appBuild.branches,
+            noBranch: appBuild.noBranch
           }
       return {
         ...request,
