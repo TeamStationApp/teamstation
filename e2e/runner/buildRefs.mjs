@@ -53,9 +53,9 @@ export const RELEASE_BRANCH = 'master'
 const SHARED_BRANCH = 'develop'
 /** A branch kept as a copy of another before its history was rewritten, which is nobody's work in progress. */
 const BACKUP = /backup/i
-/** What gives a commit a branch to be requested on, when it has none. */
+/** What gives a commit a branch to be requested on, when it has none; with --app-at-build-ref, --build-ref names the commit, never a branch. */
 export const GIVE_A_BRANCH =
-  'name one with --build-ref <branch>, push the commit to one, or check one out (never master)'
+  'push the commit to a branch or check one out (never master), or, without --app-at-build-ref, name one with --build-ref <branch>'
 /** Why a run is requested on no branch, when the checkout knows the commit. */
 export const NO_BRANCH = `no branch on origin it may be requested on holds the commit, and the checkout is on none; ${GIVE_A_BRANCH}`
 /** Why --app-at-build-ref is refused with no commit to build the app at. */

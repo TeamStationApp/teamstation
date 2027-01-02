@@ -487,7 +487,8 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   never requested without a branch, which TeamStation's Masonfile would
   read as master and build the production app. A commit no branch on origin but
   `master` holds, on a detached checkout, has none: the run ends saying so and
-  naming `--build-ref <branch>`, as a harness error when the builds of every
+  naming `--build-ref <branch>` (with `--app-at-build-ref`, which needs a
+  commit there, push the commit to a branch or check one out), as a harness error when the builds of every
   branch fill Mason's answer (the usual case: the build may be older than the
   500 it lists), else blocked.
   A commit the checkout has not fetched is on the branches whose tip it is;
