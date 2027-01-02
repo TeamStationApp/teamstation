@@ -49,6 +49,7 @@ import {
 } from '../../test/venueDom'
 import { fakeWindowSize } from '../../test/windowSize'
 import { Expanding } from '../components/Expanding'
+import { ListRow, type ListRowProps } from '../components/ListRow'
 import {
   PickerDialog,
   type PickerDialogProps
@@ -2614,6 +2615,25 @@ describe('a schedule preview', () => {
       expect(propsOf<PickerSceneProps>(PickerScene)[0].visible).equals(true)
     })
 
+    it('draws only the lines Show more adds, and none of those there again', async () => {
+      await showShort(150)
+      await tapText('Show all 150 shortfalls')
+      const lines = (): ListRowProps[] =>
+        propsOf<ListRowProps>(ListRow).filter(({ title }) =>
+          title.includes('practices short in')
+        )
+      const stood = lines()
+      expect(stood).length(50)
+      for (const count of [100, 150]) {
+        await tapText('Show more')
+        await settle(20)
+        const now = lines()
+        expect(now).length(count)
+        // Drawn again, each would be given props of its own once more.
+        expect(stood.every((props, index) => props === now[index])).equals(true)
+      }
+    })
+
     it('on a phone, never draws Show more in a scene whose one page holds every line', async () => {
       const putBack = onPhone()
       try {
@@ -2671,12 +2691,17 @@ describe('a schedule preview', () => {
           Expanding
         )[0]
         const rows = React.Children.toArray(children).find(
-          (child): child is React.ReactElement<{ onLayout: () => void }> =>
-            React.isValidElement<{ onLayout?: () => void }>(child) &&
-            child.props.onLayout != null
+          (
+            child
+          ): child is React.ReactElement<{
+            page: number
+            onLaidOut: (page: number) => void
+          }> =>
+            React.isValidElement<{ onLaidOut?: unknown }>(child) &&
+            child.props.onLaidOut != null
         )!
         await act(async () => {
-          rows.props.onLayout()
+          rows.props.onLaidOut(rows.props.page)
         })
         expect(stays()).equals(false)
       } finally {

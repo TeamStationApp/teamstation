@@ -875,6 +875,40 @@ const PreviewCalendar = memo(function PreviewCalendar({
   )
 })
 
+/** What one `Show more` adds to the scene, drawn once: the next adds its own. */
+const ShortfallPage = memo(function ShortfallPage({
+  lines,
+  page,
+  onLaidOut
+}: {
+  /** All of them, of which it draws its own. */
+  lines: ShortfallLine[]
+  page: number
+  onLaidOut: (page: number) => void
+}): React.ReactElement {
+  return (
+    <View
+      onLayout={() => {
+        onLaidOut(page)
+      }}
+    >
+      {lines
+        .slice(page * SHORTFALLS_MORE, (page + 1) * SHORTFALLS_MORE)
+        .map(({ key, text, why }, index) => (
+          <React.Fragment key={key}>
+            {index > 0 && <CardDivider />}
+            <ListRow
+              title={text}
+              titleNumberOfLines={0}
+              subtitle={why}
+              subtitleNumberOfLines={0}
+            />
+          </React.Fragment>
+        ))}
+    </View>
+  )
+})
+
 /** All the practice shortfalls of an option, to read. */
 function ShortfallScene({
   visible,
@@ -888,14 +922,16 @@ function ShortfallScene({
 }): React.ReactElement {
   const theme = useTheme()
   const [count, setCount] = useState(SHORTFALLS_MORE)
-  const shown = lines.slice(0, count)
-  const pages = Math.ceil(shown.length / SHORTFALLS_MORE)
+  const pages = Math.ceil(Math.min(count, lines.length) / SHORTFALLS_MORE)
   // On the phones `Show more` goes only once the rows it brings have a height
   // to grow to: gone before, it would leave the list shorter for a moment, and
   // a list at its end is pulled down by as much. The first page waits for
   // nothing: the scene comes with it.
   const [laidOut, setLaidOut] = useState(1)
   const ready = Platform.OS === 'web' || laidOut >= pages
+  const handleLaidOut = useCallback((page: number): void => {
+    setLaidOut(most => Math.max(most, page + 1))
+  }, [])
   return (
     <PickerScene
       visible={visible}
@@ -907,26 +943,12 @@ function ShortfallScene({
           would stand at its foot for a frame: each `Show more` is one row. */}
       <MotionListCard>
         {Array.from({ length: pages }).map((_, page) => (
-          <View
+          <ShortfallPage
             key={page}
-            onLayout={() => {
-              setLaidOut(most => Math.max(most, page + 1))
-            }}
-          >
-            {shown
-              .slice(page * SHORTFALLS_MORE, (page + 1) * SHORTFALLS_MORE)
-              .map(({ key, text, why }, index) => (
-                <React.Fragment key={key}>
-                  {index > 0 && <CardDivider />}
-                  <ListRow
-                    title={text}
-                    titleNumberOfLines={0}
-                    subtitle={why}
-                    subtitleNumberOfLines={0}
-                  />
-                </React.Fragment>
-              ))}
-          </View>
+            lines={lines}
+            page={page}
+            onLaidOut={handleLaidOut}
+          />
         ))}
       </MotionListCard>
       <Reveal
