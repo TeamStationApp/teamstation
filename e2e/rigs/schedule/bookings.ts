@@ -96,7 +96,10 @@ export function gameOver(
       preview.divisions.map(({ id, bufferMinutes }) => [id, bufferMinutes ?? 0])
     ),
     fieldZones: Object.fromEntries(
-      preview.fields.map(({ id, timezone }) => [id, timezone])
+      // One that only practices use has its days in its own zone too.
+      [...preview.fields, ...(preview.practiceFields ?? [])].map(
+        ({ id, timezone }) => [id, timezone]
+      )
     ),
     sharedCoaches: preview.sharedCoaches ?? []
   }

@@ -7,12 +7,12 @@
 - added: Adding a game over a practice in the Auto-Scheduler's preview says which practice leaves the schedule to make room for it, and Recalculate places that practice again
 - added: When the practices of a build can't be made, its games are kept and can be published, and the preview says so
 - added: In the Auto-Scheduler's preview, a game can be added to a group of divisions: Add game lists each group under the divisions, and then the teams of all of its divisions
+- added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
 - changed: The Auto-Scheduler has one button, Build Schedule, in place of Build schedule and Build practices; its build window names the option, the league and the week whose practices it is placing
 - changed: Building over what is already scheduled counts the upcoming games and practices; Replace them takes off both when the new schedule is published and leaves practices entered by hand, and Work around them keeps everything
 - changed: Early warnings no longer ask a division with practice dates for games; one with neither has no games or practices to schedule
 - changed: Add game's lists of divisions, teams and fields open as full pages that scroll, with long names shown whole
 - changed: In the Auto-Scheduler's preview, each game shows when it starts and ends in a short form, such as 9 - 11 AM, and does the same for the time at a field in another time zone
-- added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers

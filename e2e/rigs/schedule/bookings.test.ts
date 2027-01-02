@@ -136,6 +136,36 @@ describe('schedule bookings', () => {
     expect(time).equals('18:30')
   })
 
+  it('reads the day of a practice on a field only practices use in that field’s zone', () => {
+    const [option] = preview().options
+    const [practice] = option.practices!
+    // 3 to 4 PM there, the day before the evening's games in UTC.
+    const early = {
+      ...practice,
+      fieldId: 'f2',
+      startAt: '2027-03-01T23:00:00.000Z',
+      endAt: at('00:00')
+    }
+    const { date, time } = gameOver(
+      preview({
+        options: [{ ...option, practices: [early] }],
+        practiceFields: [
+          {
+            id: 'f2',
+            name: 'Field 2',
+            venueName: 'Example Park',
+            byVenue: false,
+            timezone: 'America/Los_Angeles'
+          }
+        ]
+      }),
+      0,
+      'd1',
+      'sameDay'
+    )
+    expect({ date, time }).deep.equals({ date: '2027-03-01', time: '17:00' })
+  })
+
   it('says when there is none', () => {
     expect(() => gameOver(preview(), 0, 'd2', 'overlap')).throws(
       'The preview has no practices of this division'
