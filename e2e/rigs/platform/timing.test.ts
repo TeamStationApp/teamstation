@@ -16,6 +16,7 @@ import {
   settledIndex,
   STALL_ABSENT_MS,
   stallDeadline,
+  type StallVerdict,
   SWAP_MS,
   swapFrame,
   TAG_CLOSE_MS,
@@ -247,8 +248,8 @@ describe('timing', function () {
       {
         stopLateMs = 0,
         beganS = -3,
-        endShot = { askedAtMs: 116_300, lit: 0.9 },
-        earlyShot = { askedAtMs: 109_000, lit: 0.9 }
+        endShot = { askedAtMs: 116_300, tookMs: 100, lit: 0.9 },
+        earlyShot = { askedAtMs: 109_000, tookMs: 3000, lit: 0.9 }
       }: {
         stopLateMs?: number
         beganS?: number
@@ -261,11 +262,16 @@ describe('timing', function () {
       card: frames.map(
         ([second, , card]) => card ?? (second < 0.2 ? QUIET : PITCHED)
       ),
+      // Asked for 200 ms before the first moment the film can have.
+      startAskedAtMs: 99_800 + beganS * 1000,
       stoppedAtMs: 116_500 + stopLateMs,
       endSeconds: 16.5 - beganS,
       endShot,
       earlyShot
     })
+
+    const EARLY_DARK = { askedAtMs: 109_000, tookMs: 900, lit: 0.1 }
+    const END_DARK = { askedAtMs: 116_300, tookMs: 100, lit: 0.1 }
 
     const IN_TIME: Array<[number, number]> = [
       [-3, 0],
@@ -333,12 +339,15 @@ describe('timing', function () {
 
     it('is broken by a line shown late', function () {
       const verdict = stallDeadline(
-        film([
-          [-1, 0],
-          [0.2, 0],
-          [14.2, 0],
-          [14.25, 0.9]
-        ]),
+        film(
+          [
+            [-1, 0],
+            [0.2, 0],
+            [14.2, 0],
+            [14.25, 0.9]
+          ],
+          { earlyShot: EARLY_DARK }
+        ),
         at
       )
       expect(verdict.absentEarly).equals(true)
@@ -369,7 +378,7 @@ describe('timing', function () {
 
       it('is late when the screenshot past the limit is dark', function () {
         const verdict = stallDeadline(
-          film(dark, { endShot: { askedAtMs: 116_300, lit: 0.1 } }),
+          film(dark, { earlyShot: EARLY_DARK, endShot: END_DARK }),
           at
         )
         expect(verdict.absentEarly).equals(true)
@@ -386,7 +395,10 @@ describe('timing', function () {
 
       it('is unproven when that screenshot was asked for before the limit', function () {
         const verdict = stallDeadline(
-          film(dark, { endShot: { askedAtMs: 113_300, lit: 0.1 } }),
+          film(dark, {
+            earlyShot: EARLY_DARK,
+            endShot: { ...END_DARK, askedAtMs: 113_300 }
+          }),
           at
         )
         expect(verdict.absentEarly).equals(true)
@@ -395,14 +407,17 @@ describe('timing', function () {
 
       it('is unproven when the screenshot shows the line the frames lost', function () {
         // The recording's sound runs on past the limit, after its last frame.
-        const verdict = stallDeadline(film(dark), at)
+        const verdict = stallDeadline(film(dark, { earlyShot: EARLY_DARK }), at)
         expect(verdict.absentEarly).equals(undefined)
         expect(verdict.shownInTime).equals(undefined)
         expect(verdict.unproven).includes('the recording lost it')
       })
 
       it('is late when a frame past the limit is dark, though the recording then lost it', function () {
-        const verdict = stallDeadline(film([...dark, [14.2, 0]]), at)
+        const verdict = stallDeadline(
+          film([...dark, [14.2, 0]], { earlyShot: EARLY_DARK }),
+          at
+        )
         expect(verdict.shownInTime).equals(false)
         expect(verdict.absentEarly).equals(undefined)
         expect(verdict.firstWith).equals(undefined)
@@ -416,7 +431,10 @@ describe('timing', function () {
 
       it('proves nothing more by a lost line: a dark frame up to the limit leaves both open', function () {
         // Drawn 13,000 ms after the pitch at the earliest, and past it at the latest.
-        const verdict = stallDeadline(film([...dark, [13.5, 0]]), at)
+        const verdict = stallDeadline(
+          film([...dark, [13.5, 0]], { earlyShot: EARLY_DARK }),
+          at
+        )
         expect(verdict.lastWithout?.pitch).deep.equals({
           earliest: 13_000,
           latest: 13_200
@@ -482,7 +500,7 @@ describe('timing', function () {
             [12.95, 0],
             [13, 0.9]
           ],
-          { stopLateMs: 1000 }
+          { stopLateMs: 1000, earlyShot: EARLY_DARK }
         ),
         at
       )
@@ -502,7 +520,7 @@ describe('timing', function () {
         [10.3, 0.9],
         [10.5, 1]
       ]
-      const dark = { askedAtMs: 109_000, lit: 0.1 }
+      const dark = EARLY_DARK
 
       it('holds when the early screenshot is dark', function () {
         const verdict = stallDeadline(film(GAP, { earlyShot: dark }), at)
@@ -520,8 +538,8 @@ describe('timing', function () {
 
       it('is unproven when it was asked for too soon, or is lit', function () {
         for (const earlyShot of [
-          { askedAtMs: 108_999, lit: 0.1 },
-          { askedAtMs: 109_000, lit: 0.9 }
+          { ...dark, askedAtMs: 108_999 },
+          { ...dark, lit: 0.9 }
         ]) {
           const verdict = stallDeadline(film(GAP, { earlyShot }), at)
           expect(verdict.absentEarly).equals(undefined)
@@ -566,6 +584,29 @@ describe('timing', function () {
         expect(verdict.absentEarly).equals(undefined)
       })
 
+      it('is unproven when the line has gone by the screenshot at the end', function () {
+        const verdict = stallDeadline(
+          film(GAP, { earlyShot: dark, endShot: END_DARK }),
+          at
+        )
+        expect(verdict.absentEarly).equals(undefined)
+        expect(verdict.shownInTime).equals(true)
+        expect(verdict.lastWithout?.index).equals(2)
+      })
+
+      it('is unproven when a frame had the line before it was asked for', function () {
+        // The line is drawn 9,300 ms after the stall at the latest.
+        const verdict = stallDeadline(
+          film([...GAP.slice(0, 3), [9.3, 0.9], [10.5, 1]], {
+            earlyShot: { ...dark, askedAtMs: 109_301 }
+          }),
+          at
+        )
+        expect(verdict.firstWith?.stall.latest).equals(9300)
+        expect(verdict.absentEarly).equals(undefined)
+        expect(verdict.lastWithout?.index).equals(2)
+      })
+
       it('changes nothing where the frames prove it themselves', function () {
         expect(
           stallDeadline(film(IN_TIME, { earlyShot: dark }), at)
@@ -580,7 +621,7 @@ describe('timing', function () {
           [13.6, 0.9]
         ]
         const verdict = stallDeadline(
-          film(late, { earlyShot: { askedAtMs: 113_400, lit: 0.1 } }),
+          film(late, { earlyShot: { ...dark, askedAtMs: 113_400 } }),
           at
         )
         expect(verdict.absentEarly).equals(true)
@@ -641,6 +682,303 @@ describe('timing', function () {
         .and.includes('first with the line: frame 4, 10150 to 10350 ms')
         .and.includes('absent until 9000 ms after the stall')
         .and.includes('shown by 13000 ms after the pitch')
+    })
+
+    describe('whatever was seen of the pitch, the line and the screenshots', function () {
+      type Answer = boolean | undefined
+      interface Row {
+        what: string
+        frames: Array<[second: number, lit: number]>
+        /** What the early screenshot and the one at the end show. */
+        lit: [early: boolean, end: boolean]
+        want: [absentEarly: Answer, shownInTime: Answer]
+        /** The same without the pitch's first frame. */
+        noPitch?: [absentEarly: Answer, shownInTime: Answer]
+        why?: string
+      }
+      const open: [Answer, Answer] = [undefined, undefined]
+      const LEAD: Array<[number, number]> = [
+        [-3, 0],
+        [-1, 0],
+        [0.2, 0]
+      ]
+      const BOTH: Array<[boolean, boolean]> = [
+        [false, false],
+        [false, true],
+        [true, false],
+        [true, true]
+      ]
+      const LOST = 'the recording lost it'
+      const NO_FRAME = 'no frame shows the line and a screenshot does'
+      const rows: Row[] = [
+        // No frame has the line.
+        {
+          what: 'no line anywhere',
+          frames: LEAD,
+          lit: [false, false],
+          want: [true, false]
+        },
+        ...BOTH.slice(1).map((lit): Row => ({
+          what: 'a line only a screenshot shows',
+          frames: LEAD,
+          lit,
+          want: open,
+          why: NO_FRAME
+        })),
+        {
+          what: 'a dark frame past the late limit and a line only at the end',
+          frames: [...LEAD, [14.2, 0]],
+          lit: [false, true],
+          want: [undefined, false],
+          why: NO_FRAME
+        },
+        // The early screenshot, answered at 9.9 s, had the line before it.
+        ...[true, false].map((end): Row => ({
+          what: 'a dark frame past the late limit, after a lit screenshot',
+          frames: [...LEAD, [14.2, 0]],
+          lit: [true, end],
+          want: open,
+          why: NO_FRAME
+        })),
+        // The film was lit before the stall: nothing is proven, whatever
+        // the later frames and the screenshots show.
+        ...BOTH.flatMap((lit): Row[] =>
+          (
+            [
+              ['gone before the stall', [...LEAD, [10.3, 0], [10.35, 0.9]]],
+              ['and no line after it', LEAD],
+              ['and a line too early', [...LEAD, [3, 0.9]]],
+              ['and a line too late', [...LEAD, [14.2, 0], [14.25, 0.9]]]
+            ] as Array<[string, Array<[number, number]>]>
+          ).map(([what, frames]) => ({
+            what: `a notice up before the stall, ${what}`,
+            frames: [[-3, 0], [-2, 0.9], ...frames.slice(1)],
+            lit,
+            want: open,
+            why: 'was up before the link stalled'
+          }))
+        ),
+        // A frame after the stall has it.
+        ...BOTH.map((lit): Row => ({
+          what: 'a line too early',
+          frames: [...LEAD, [3, 0], [3.05, 0.9]],
+          lit,
+          want: [false, true],
+          noPitch: [false, undefined]
+        })),
+        ...BOTH.slice(0, 2).map((lit): Row => ({
+          what: 'a line in time',
+          frames: [...LEAD, [10.3, 0], [10.35, 0.9]],
+          lit,
+          want: [true, true]
+        })),
+        // Seen by 9.9 s and not drawn at 10.1 s: a line had come and gone.
+        ...BOTH.slice(2).map((lit): Row => ({
+          what: 'a line in time, after a lit screenshot',
+          frames: [...LEAD, [10.3, 0], [10.35, 0.9]],
+          lit,
+          want: [undefined, true],
+          why: LOST
+        })),
+        ...BOTH.slice(0, 2).map((lit): Row => ({
+          what: 'a line too late',
+          frames: [...LEAD, [14.2, 0], [14.25, 0.9]],
+          lit,
+          want: [true, false]
+        })),
+        ...BOTH.slice(2).map((lit): Row => ({
+          what: 'a line too late, after a lit screenshot',
+          frames: [...LEAD, [14.2, 0], [14.25, 0.9]],
+          lit,
+          want: open,
+          why: LOST
+        }))
+      ]
+      for (const { what, frames, lit, want, noPitch = open, why } of rows)
+        for (const pitched of [true, false])
+          it(`${what}; the early screenshot ${lit[0] ? 'lit' : 'dark'}, the last ${lit[1] ? 'lit' : 'dark'}; the pitch ${pitched ? 'found' : 'not found'}`, function () {
+            const verdict = stallDeadline(
+              film(
+                frames.map(([second, share]) => [
+                  second,
+                  share,
+                  second < 0.2 || !pitched ? QUIET : PITCHED
+                ]),
+                {
+                  earlyShot: { ...EARLY_DARK, lit: lit[0] ? 0.9 : 0 },
+                  endShot: { ...END_DARK, lit: lit[1] ? 0.9 : 0 }
+                }
+              ),
+              at
+            )
+            expect([verdict.absentEarly, verdict.shownInTime]).deep.equals(
+              pitched ? want : noPitch
+            )
+            // Which frame comes after a screenshot is known by the pitch alone.
+            if (why != null && (pitched || why !== LOST))
+              expect(verdict.unproven).includes(why)
+            if (!pitched)
+              expect(verdict.unproven).includes(
+                'the pitch never changed the undo card'
+              )
+          })
+    })
+
+    it('says when an early line came without the first frame of the pitch', function () {
+      const verdict = stallDeadline(
+        film([
+          [-1, 0, flat(30)],
+          [-0.5, 0, QUIET],
+          [3, 0],
+          [3.05, 0.9]
+        ]),
+        at
+      )
+      expect(verdict.absentEarly).equals(false)
+      expect(verdict.shownInTime).equals(undefined)
+      expect(verdict.pitchFrame.index).equals(undefined)
+      expect(verdict.unproven).includes('moved by 10.0 before the pitch')
+      expect(verdict.firstWith).deep.equals({
+        index: 3,
+        stall: { latest: 3050 },
+        pitch: { latest: 2750 }
+      })
+      expect(verdict.detail)
+        .includes('no first frame of the pitch: the undo card moved by 10.0')
+        .and.includes(
+          'first with the line: frame 3, 3050 ms at the latest after the stall'
+        )
+    })
+
+    describe('with a line that may have been up before the stall', function () {
+      const MAY = 'may have been up before the link stalled'
+
+      it('is unproven when the stop was answered late', function () {
+        // Drawn 400 ms before the stall, and up to 600 ms after it at the latest.
+        for (const pitched of [QUIET, PITCHED]) {
+          const verdict = stallDeadline(
+            film(
+              [
+                [-3, 0],
+                [-2, 0],
+                [-0.4, 0.9],
+                [0.5, 0.9, pitched]
+              ],
+              { stopLateMs: 1000 }
+            ),
+            at
+          )
+          expect(verdict.firstWith?.stall.latest).equals(600)
+          expect(verdict.absentEarly).equals(undefined)
+          expect(verdict.shownInTime).equals(undefined)
+          expect(verdict.unproven).includes(MAY)
+        }
+      })
+
+      it('is unproven when the recording begins with it', function () {
+        const verdict = stallDeadline(
+          film(
+            [
+              [1, 0.9],
+              [3, 0.9]
+            ],
+            { beganS: 1 }
+          ),
+          at
+        )
+        expect(verdict.firstWith?.stall.latest).equals(1000)
+        expect(verdict.absentEarly).equals(undefined)
+        expect(verdict.unproven).includes(LATE_START).and.includes(MAY)
+      })
+
+      it('is broken from the first moment the pitch places after the stall', function () {
+        const shown = (tappedAtMs: number): StallVerdict =>
+          stallDeadline(
+            {
+              ...film([
+                [-1, 0],
+                [0.2, 0.9]
+              ]),
+              startAskedAtMs: 0
+            },
+            { ...at, tappedAtMs }
+          )
+        expect(shown(100_000).absentEarly).equals(false)
+        expect(shown(99_999).absentEarly).equals(undefined)
+      })
+
+      it('is broken without the pitch from the first moment after the stall', function () {
+        const shown = (startAskedAtMs: number): StallVerdict =>
+          stallDeadline(
+            {
+              ...film([
+                [-3, 0],
+                [0.2, 0.9, QUIET]
+              ]),
+              startAskedAtMs
+            },
+            at
+          )
+        expect(shown(96_800).absentEarly).equals(false)
+        expect(shown(96_799).absentEarly).equals(undefined)
+        expect(shown(96_799).unproven).includes(MAY)
+      })
+    })
+
+    describe('with a lit screenshot beside a later frame without the line', function () {
+      const LATE: Array<[number, number]> = [
+        [-1, 0],
+        [0.2, 0],
+        [14.2, 0],
+        [14.25, 0.9]
+      ]
+
+      it('still fails a late line when it may have been taken after that frame', function () {
+        // Answered 14,000 ms after the stall, when the frame was drawn at the soonest.
+        const shown = (tookMs: number): StallVerdict =>
+          stallDeadline(
+            film(LATE, { earlyShot: { askedAtMs: 109_000, tookMs, lit: 0.9 } }),
+            at
+          )
+        expect(shown(5000).shownInTime).equals(false)
+        expect(shown(4999).shownInTime).equals(undefined)
+        expect(shown(4999).unproven).includes(
+          'a screenshot shows the line before a frame without it'
+        )
+      })
+
+      it('proves nothing by a dark frame after the one at the end', function () {
+        const verdict = stallDeadline(
+          film([...LATE.slice(0, 2), [16.5, 0]], {
+            earlyShot: EARLY_DARK,
+            endShot: { askedAtMs: 116_000, tookMs: 200, lit: 0.9 }
+          }),
+          at
+        )
+        expect(verdict.absentEarly).equals(undefined)
+        expect(verdict.shownInTime).equals(undefined)
+        expect(verdict.unproven).includes('the recording lost it')
+      })
+    })
+
+    it('proves nothing by frames with no sure time, an early line included', function () {
+      const early = film([
+        [-1, 0],
+        [0.2, 0],
+        [3.05, 0.9]
+      ])
+      for (const broken of [
+        { ...early, lit: early.lit.slice(1) },
+        { ...early, card: early.card.slice(1) },
+        { ...early, ptsSeconds: early.ptsSeconds.slice(1) },
+        film([])
+      ]) {
+        const verdict = stallDeadline(broken, at)
+        expect(verdict.absentEarly).equals(undefined)
+        expect(verdict.shownInTime).equals(undefined)
+        expect(verdict.unproven).match(/presentation times|no frames/)
+        expect(verdict.detail).includes('no first frame of the pitch')
+      }
     })
 
     describe('the first frame of the pitch', function () {

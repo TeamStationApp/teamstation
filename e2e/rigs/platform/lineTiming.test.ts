@@ -131,9 +131,15 @@ describe('the offline line, recorded', function () {
       clock += ms
     }
 
+    /** Screenshots that show the line from the `nth` on. */
+    const lineFromShot = (nth: number): (() => Buffer) => {
+      let taken = 0
+      return () => (++taken < nth ? DARK : LINE)
+    }
+
     /** A phone whose start takes 400 ms to answer, its stop 250, a screenshot 900. */
     const phone = (
-      png: () => Buffer = () => LINE,
+      png: () => Buffer = lineFromShot(2),
       artifact: () => Uint8Array = () => Buffer.from('film')
     ): Parameters<typeof recordedLine>[0] =>
       ({
@@ -211,7 +217,7 @@ describe('the offline line, recorded', function () {
       expect(read.earlyShot).deep.equals({
         askedAtMs: 1_012_500,
         tookMs: 900,
-        lit: 1
+        lit: 0
       })
       expect(read.endShot).deep.equals({
         askedAtMs: 1_019_800,
@@ -231,7 +237,7 @@ describe('the offline line, recorded', function () {
         )
         .and.includes('its stop 250 ms')
         .and.includes(
-          'asked for 9000 ms after the stall, took 900 ms, 1.00 lit'
+          'asked for 9000 ms after the stall, took 900 ms, 0.00 lit'
         )
         .and.includes(
           'asked for 16000 ms after the pitch, took 900 ms, 1.00 lit'
@@ -379,10 +385,11 @@ describe('the offline line, recorded', function () {
           ptsSeconds: frames.map(([second]) => second + 3),
           lit: frames.map(([, lit]) => lit),
           card: frames.map(([second]) => flat(second < 0.2 ? 20 : 45)),
+          startAskedAtMs: 96_800,
           stoppedAtMs: 116_500,
           endSeconds: 19.5,
-          endShot: { askedAtMs: 116_300, lit: 0.9 },
-          earlyShot: { askedAtMs: 109_000, lit: 0.9 }
+          endShot: { askedAtMs: 116_300, tookMs: 100, lit: 0.9 },
+          earlyShot: { askedAtMs: 109_000, tookMs: 900, lit: 0 }
         },
         { stalledAtMs: 100_000, tappedAtMs: 100_000, pitchedAtMs: 100_300 },
         limits

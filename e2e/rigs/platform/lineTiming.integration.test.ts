@@ -84,9 +84,10 @@ describe('the offline line in a real recording', function () {
     stallDeadline(
       {
         ...read,
+        startAskedAtMs: 999_800,
         stoppedAtMs: 1_020_000,
-        endShot: { askedAtMs: 1_019_500, lit: 1 },
-        earlyShot: { askedAtMs: 1_012_000, lit: 1 }
+        endShot: { askedAtMs: 1_019_500, tookMs: 400, lit: 1 },
+        earlyShot: { askedAtMs: 1_012_000, tookMs: 900, lit: 0 }
       },
       { stalledAtMs: 1_003_000, tappedAtMs: 1_003_000, pitchedAtMs: 1_003_300 }
     )

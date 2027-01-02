@@ -19,6 +19,7 @@ import {
 } from './offlineScreens'
 import { crop, inFrame, LEAD_MS } from './swapTiming'
 import {
+  type FilmShot,
   type LineFilm,
   type PitchTimes,
   STALL_ABSENT_MS,
@@ -117,13 +118,6 @@ export async function readLine(
   }
 }
 
-/** One screenshot read for the line, and how long it took to be answered. */
-export interface LineShot {
-  askedAtMs: number
-  tookMs: number
-  lit: number
-}
-
 export interface RecordedLine {
   verdict: StallVerdict
   at: PitchTimes
@@ -131,8 +125,8 @@ export interface RecordedLine {
   /** How many frames the recording has. */
   frames: number
   endSeconds?: number
-  earlyShot: LineShot
-  endShot: LineShot
+  earlyShot: FilmShot
+  endShot: FilmShot
   /** How long the recording's start, and its stop, took to be answered. */
   startTookMs: number
   stopTookMs: number
@@ -161,7 +155,7 @@ export async function recordedLine(
     // A timer may fire a millisecond before its time.
     while (Date.now() < atMs) await pause(atMs - Date.now())
   }
-  const shoot = async (which: string): Promise<LineShot> => {
+  const shoot = async (which: string): Promise<FilmShot> => {
     const askedAtMs = Date.now()
     try {
       const png = await phone.png()
@@ -174,7 +168,7 @@ export async function recordedLine(
     }
   }
   let acted:
-    { at: PitchTimes; earlyShot: LineShot; endShot: LineShot } | undefined
+    { at: PitchTimes; earlyShot: FilmShot; endShot: FilmShot } | undefined
   let stopAskedAtMs = 0
   const startAskedAtMs = Date.now()
   const recorded = await recordMeasured(
@@ -203,7 +197,10 @@ export async function recordedLine(
     )
   }
   return {
-    verdict: stallDeadline({ ...frames, stoppedAtMs, endShot, earlyShot }, at),
+    verdict: stallDeadline(
+      { ...frames, startAskedAtMs, stoppedAtMs, endShot, earlyShot },
+      at
+    ),
     at,
     file,
     frames: frames.ptsSeconds.length,
