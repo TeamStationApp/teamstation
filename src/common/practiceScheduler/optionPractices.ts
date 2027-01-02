@@ -28,6 +28,38 @@ const isCanceled = (error: unknown, signal?: AbortSignal): boolean =>
   signal?.aborted === true ||
   (error instanceof EngineFailureError && error.failure === 'canceled')
 
+/** What a browser has of these; a phone's app has no document. */
+const page = globalThis as unknown as {
+  document?: { visibilityState?: string }
+  MessageChannel?: new () => {
+    port1: { onmessage: (() => void) | null; close: () => void }
+    port2: { postMessage: (message: null) => void }
+  }
+}
+
+/**
+ * Gives the page a turn. A browser holds a hidden page's timers back, to one a
+ * second and later one a minute, so there a message to itself is the turn.
+ */
+async function pageTurn(): Promise<void> {
+  const { document, MessageChannel } = page
+  await new Promise<void>(resolve => {
+    if (
+      document?.visibilityState !== 'hidden' ||
+      MessageChannel === undefined
+    ) {
+      setTimeout(resolve, 0)
+      return
+    }
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = () => {
+      port1.close()
+      resolve()
+    }
+    port2.postMessage(null)
+  })
+}
+
 /** Runs steps in short turns, so the page stays free, until the abort. */
 async function inTurns<T>(
   steps: Generator<void, T>,
@@ -40,7 +72,7 @@ async function inTurns<T>(
       const step = steps.next()
       if (step.done === true) return step.value
     } while (performance.now() < until)
-    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    await pageTurn()
   }
 }
 

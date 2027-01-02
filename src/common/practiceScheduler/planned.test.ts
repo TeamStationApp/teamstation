@@ -1,5 +1,7 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { afterEach, describe, it } from 'mocha'
 
 import { buildPractices } from '../../test/practiceSolver'
 import type {
@@ -738,6 +740,70 @@ describe('the practices of a build’s options', () => {
     await canceled(async () => {
       throw new Error('It started')
     }, stop.signal)
+  })
+
+  describe('in short turns', () => {
+    const shown = Object.getOwnPropertyDescriptor(globalThis, 'document')
+    /** A page that shows or is hidden, or with null a phone, which has none. */
+    const stand = (visibilityState: string | null): void => {
+      Object.defineProperty(globalThis, 'document', {
+        configurable: true,
+        value: visibilityState === null ? undefined : { visibilityState }
+      })
+      // Every step is a turn of its own.
+      let now = 0
+      mock.method(performance, 'now', () => (now += 100))
+    }
+    afterEach(() => {
+      mock.restoreAll()
+      if (shown === undefined) Reflect.deleteProperty(globalThis, 'document')
+      else Object.defineProperty(globalThis, 'document', shown)
+    })
+    const prepared = { input: engine, practices: [east] }
+    const played = [
+      { games: [game(['hawks', 'owls'], 'far', '09:00', '10:00')] }
+    ]
+
+    it('waits for no timer while the page is hidden, and for one on a page that shows and on a phone', async () => {
+      const timersOn = async (page: string | null): Promise<number> => {
+        stand(page)
+        const timers = mock.method(globalThis, 'setTimeout')
+        const [option] = await buildOptionPractices(
+          prepared,
+          played,
+          async () => none
+        )
+        expect(option).deep.equals(none)
+        const set = timers.mock.callCount()
+        mock.restoreAll()
+        return set
+      }
+      const visible = await timersOn('visible')
+      expect(visible).greaterThan(0)
+      expect(await timersOn(null)).equals(visible)
+      expect(await timersOn('hidden')).equals(0)
+    })
+
+    it('still gives others a turn while it is hidden, and stops at the abort in one', async () => {
+      stand('hidden')
+      const stop = new AbortController()
+      // Another task of the page's, which only runs between turns.
+      setImmediate(() => {
+        stop.abort()
+      })
+      const many = Array.from({ length: 4000 }, (_, index) =>
+        game([`home${index}`, `away${index}`], 'far', '09:00', '10:00')
+      )
+      const error = await buildOptionPractices(
+        prepared,
+        [{ games: many }],
+        async () => {
+          throw new Error('It started')
+        },
+        { signal: stop.signal }
+      ).catch((failure: unknown) => failure)
+      expect(error).include({ failure: 'canceled' })
+    })
   })
 
   describe('in a recalculation', () => {
