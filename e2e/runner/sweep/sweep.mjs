@@ -641,6 +641,7 @@ export async function runSweep(options, deps = {}) {
       ? await resolveAppBuild({
           buildRef: options.buildRef,
           atBuildRef: options.appAtBuildRef,
+          acceptGoldens,
           branch,
           checkoutCommit: commit,
           serverCommit: commit,

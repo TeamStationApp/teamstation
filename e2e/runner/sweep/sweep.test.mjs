@@ -3236,6 +3236,28 @@ describe('a sweep', () => {
         assert.deepEqual(refs, [AT], said.join('\n'))
       })
 
+      it('refuses --accept-goldens with it before a build is asked for or a stack is up', async () => {
+        const sweep = sweepOf({
+          options: {
+            buildRef: AT,
+            appAtBuildRef: true,
+            acceptGoldens: ['home']
+          }
+        })
+        gitAt(sweep)
+        said.length = 0
+        assert.equal((await sweep.run()).code, 2)
+        assert.ok(
+          said.some(line =>
+            line.startsWith(
+              'blocked: --accept-goldens pins the screens of the app run, and --app-at-build-ref runs the app of d00d000 where the server runs c0ffee0'
+            )
+          ),
+          said.join('\n')
+        )
+        assert.deepEqual([sweep.order, sweep.deps.ups], [[], []])
+      })
+
       it("with --app-at-build-ref obtains exactly that commit's build once, passing over HEAD's, and hands it to every Mac run", async () => {
         const sweep = sweepOf({
           items: ['a/x/one#s', 'a/x/two#s', 'a/x/three#s'],

@@ -1391,6 +1391,7 @@ async function runScoped(options, deps, containment) {
       appBuild ??= await resolveAppBuild({
         buildRef: options.buildRef,
         atBuildRef: options.appAtBuildRef,
+        acceptGoldens: options.acceptGoldens,
         branch,
         checkoutCommit: commit,
         serverCommit,
