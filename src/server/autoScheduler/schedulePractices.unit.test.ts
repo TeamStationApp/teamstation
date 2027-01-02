@@ -835,10 +835,35 @@ describe('taking a device’s practices with its games', () => {
     ])
     expect(row.status).equals('open')
     // What they were built from is read once, alone.
-    const reads = seen.filter(sql => sql.includes('"practice_input"'))
+    const reads = seen.filter(
+      sql => sql.startsWith('select') && sql.includes('"practice_input"')
+    )
     expect(reads).deep.equals([
       'select "practice_input" from "schedule_previews" where "id" = $1'
     ])
+    // It has served, and goes.
+    expect(row.practice_input).equals(null)
+  })
+
+  it('answers as a retry when the same upload opened the preview between its reads', async () => {
+    const { view, row } = await upload(building(), result)
+    const store = storage(row)
+    let reads = 0
+    await withQueryReplies(
+      query => {
+        const rows = store.replies(query)
+        // Still being built at the first read, and its input gone by the next.
+        return query.sql.startsWith('select "id", "league_id"') && ++reads === 1
+          ? [{ ...(rows[0] as object), status: 'building' }]
+          : rows
+      },
+      async db => {
+        expect(
+          await completePreview(db, actor, 'spv_one', result, clock)
+        ).deep.equals(view)
+      }
+    )
+    expect(store.seen.some(sql => sql.startsWith('update'))).equals(false)
   })
 
   it('reads a preview without what its practices were built from', async () => {
