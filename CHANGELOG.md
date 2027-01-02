@@ -34,6 +34,7 @@
 - changed: Coach Game no longer warns that someone else edited the roster when only the other team's lineup changed
 - fixed: On the phones, a play, a half-inning or a half's closing figures scored while a live game's Plays tab is open is shown, without opening the page again
 - fixed: Test infrastructure: the tests of two iPhones scoring one game run on the shared mesh browsers again, and a test that signs in on an iPhone puts away both of iOS's offers of a saved password
+- fixed: Tests: the test of the Create Placeholder Player sheet waits until the sheet has closed, instead of for a fixed time
 - fixed: While scoring, Save Rosters changes only the team you edited, so a lineup someone else has just saved for the other team is kept
 - fixed: On Android, tapping back into Add People's Search users with a name still in it shows the accounts found again, under the field, without typing another letter
 - fixed: On an iPhone, the accounts Add People has found stay as they are once you stop typing, so a tap on one is not lost
