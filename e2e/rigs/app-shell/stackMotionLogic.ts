@@ -142,13 +142,30 @@ export function stripDifference(a: Strip, b: Strip): number {
 }
 
 /**
- * The longest run of frames each different from the one before by more
- * than `threshold`: a move drawn over frames, where a cut is one.
+ * How far apart, in seconds, two frames of one move can be: six display
+ * frames at 60 a second. A phone films a frame only when its screen changes,
+ * so a longer gap is a screen that stood still, and what changes after it is
+ * another change. An Android phone films a page's slide about every 67 ms.
  */
-export function longestMotion(frames: Strip[], threshold = 1): number {
+const MOVE_GAP_SEC = 0.1
+
+/**
+ * The longest run of frames each different from the one before by more than
+ * `threshold`, none further than `MOVE_GAP_SEC` from the last: a move drawn
+ * over frames, where a cut is one. `times` are the frames' own, in seconds
+ * (`frameTimes`).
+ */
+export function longestMotion(
+  frames: Strip[],
+  times: number[],
+  threshold = 1
+): number {
+  if (frames.length !== times.length)
+    throw new Error(`${frames.length} frames read at ${times.length} times`)
   let longest = 0
   let run = 0
   for (let index = 1; index < frames.length; index++) {
+    if (times[index] - times[index - 1] > MOVE_GAP_SEC) run = 0
     if (stripDifference(frames[index - 1], frames[index]) > threshold) {
       run++
       longest = Math.max(longest, run)

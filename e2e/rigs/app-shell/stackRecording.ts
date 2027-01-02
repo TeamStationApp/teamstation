@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 
 import type { HarnessContext } from '../../core/spec'
-import { frames, recordScreen, videoSize } from '../../core/video'
+import { frames, frameTimes, recordScreen, videoSize } from '../../core/video'
 import { longestMotion } from './stackMotionLogic'
 import { type NavigationPhone, navigationPhone } from './stackPhone'
 
@@ -32,7 +32,7 @@ export async function recorded(
   )
   const size = videoSize(file)
   const strips = await frames(file, { ...size, x: 0, y: 0 })
-  const moving = longestMotion(strips)
+  const moving = longestMotion(strips, frameTimes(file))
   phone.note(`${name}: passed; ${strips.length} frames, longest move ${moving}`)
   expect(moving, `${name}: a move drawn over frames`).greaterThanOrEqual(3)
 }
