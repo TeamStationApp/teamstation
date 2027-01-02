@@ -726,6 +726,12 @@ describe('timing', function () {
           why: NO_FRAME
         })),
         {
+          what: 'no line anywhere, a dark frame past the late limit',
+          frames: [...LEAD, [14.2, 0]],
+          lit: [false, false],
+          want: [true, false]
+        },
+        {
           what: 'a dark frame past the late limit and a line only at the end',
           frames: [...LEAD, [14.2, 0]],
           lit: [false, true],
