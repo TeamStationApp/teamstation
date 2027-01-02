@@ -4,6 +4,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
 import { buildPractices } from '../../test/practiceSolver'
+import * as gameTime from '../gameTime'
 import type {
   BuildEvent,
   BuildSession,
@@ -11,7 +12,6 @@ import type {
   PracticeLimit,
   SharedCoaches
 } from '../schedulePreviews'
-import * as gameTime from '../gameTime'
 import { EngineFailureError } from '../scheduler/wire'
 import { wallInstant } from '../weeklyHours'
 import { practiceConflicts } from './buildPractices'
@@ -932,7 +932,7 @@ describe('the practices of a build’s options', () => {
 
     it('places a later league’s kept practice anew, or not at all, where an earlier one without its coach rule has taken its time', async () => {
       const spring = single(east, 'spring', 'hawks')
-      const summer = (weekdays?: number[]): typeof east => {
+      const summer = (weekdays: number[]): typeof east => {
         const league = single(west, 'summer', 'rays', 'west', weekdays)
         const headCoaches = { hawks: 'coach:1', rays: 'coach:1' }
         return { ...league, input: { ...league.input, headCoaches } }
@@ -943,13 +943,13 @@ describe('the practices of a build’s options', () => {
       const where = ({ practices }: PracticeResult): string[][] =>
         practices.map(({ teamId, startAt }) => [teamId, startAt])
 
-      const moved = await recalculated([spring, summer()], over, [
+      const moved = await recalculated([spring, summer([2, 3])], over, [
         practice('hawks'),
         rays
       ])
       expect(where(moved)).to.have.deep.members([
         ['hawks', at(tuesday, '16:00')],
-        ['rays', at(monday, '16:00')]
+        ['rays', at('2027-03-03', '16:00')]
       ])
       expect(moved.shortfalls).deep.equals([])
 
@@ -964,7 +964,7 @@ describe('the practices of a build’s options', () => {
       const options = await buildOptionPractices(
         {
           input: engine,
-          practices: [spring, summer()],
+          practices: [spring, summer([2, 3])],
           keep: { games: [], practices: [practice('hawks'), rays] }
         },
         [{ games: over }, { games: [] }],
