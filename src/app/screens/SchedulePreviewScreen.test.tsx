@@ -3095,7 +3095,7 @@ describe('a schedule preview', () => {
             ).__reactLayoutHandler?.({
               nativeEvent: { layout: { x: 0, y: 0, width: 300, height: 120 } }
             })
-          await Promise.resolve()
+          await new Promise(resolve => setTimeout(resolve, 0))
         })
         expect(blank()).not.equals(was)
         unmoved('laid out')
@@ -3148,6 +3148,11 @@ describe('the rows of a calendar near the screen', () => {
     }
   }
 
+  /** Waits until a browser's calendar has heard of the rows laid out. */
+  const heard = async (): Promise<void> => {
+    await new Promise(resolve => setTimeout(resolve, 0))
+  }
+
   it('draws those within two screens, and blanks as high as the rest', () => {
     const { rows, scrollTo, parts } = calendar()
     expect(parts()).deep.equals(['0: 0-29'])
@@ -3195,16 +3200,43 @@ describe('the rows of a calendar near the screen', () => {
     for (let row = 0; row < 3; row++)
       rows.rowLaidOut('week 2', 'as built', row, 120)
     rows.headLaidOut('week 2', 50)
-    await Promise.resolve()
+    await heard()
     expect(told).equals(2)
     // At the height it was taken to have, or gone, a row changes nothing.
     rows.rowLaidOut('week 2', 'as built', 0, 120)
     rows.rowLaidOut('week 2', 'gone', 5, 300)
-    await Promise.resolve()
+    await heard()
     expect(told).equals(2)
     stop()
     scrollTo(20_000)
     expect(told).equals(2)
+  })
+
+  it('looks again once for all the rows laid out, each told of in a browser by a timer of its own, and on a phone at once', async () => {
+    const { rows } = calendar()
+    let told = 0
+    rows.subscribe(() => {
+      told++
+    })
+    for (const row of [0, 1, 2, 3])
+      setTimeout(() => {
+        // Far from the screen, where each makes its week's blank another.
+        rows.rowLaidOut('week 5', 'as built', row, 200 + row)
+      }, 0)
+    await heard()
+    await heard()
+    expect(told).equals(1)
+    told = 0
+    const putBack = onPhone()
+    try {
+      rows.rowLaidOut('week 5', 'as built', 0, 400)
+      rows.rowLaidOut('week 5', 'as built', 1, 400)
+      expect(told).equals(0)
+      await Promise.resolve()
+      expect(told).equals(1)
+    } finally {
+      putBack()
+    }
   })
 
   it('starts with one screen of rows as a phone turns to it, and fills in after', () => {
@@ -3261,7 +3293,7 @@ describe('the rows of a calendar near the screen', () => {
     expect(whole[0]).equals('4: 5-30')
     expect(parts()).deep.equals(['4: 25-30', ...whole.slice(1)])
     rows.rowLaidOut('week 4', 'as built', 25, 120)
-    await Promise.resolve()
+    await heard()
     expect(parts()[0]).equals('4: 25-30')
     scrollTo(15_600)
     expect(parts()[0]).equals('4: 25-30')
@@ -3300,13 +3332,13 @@ describe('the rows of a calendar near the screen', () => {
     const was = calendar()
     for (let row = 0; row < 10; row++)
       was.rows.rowLaidOut('week 0', 'as built', row, 190)
-    await Promise.resolve()
+    await heard()
     const { rows } = calendar('sight', was.rows)
     const { below } = was.rows.partOf('week 9', 'as built')!
     expect(below).equals(30 * 200 - 10)
     expect(rows.partOf('week 9', 'as built')!.below).equals(below)
     rows.rowLaidOut('week 0', 'as built', 0, 390)
-    await Promise.resolve()
+    await heard()
     was.scrollTo(20_000)
     expect(was.rows.partOf('week 0', 'as built')!.above).equals(below)
   })

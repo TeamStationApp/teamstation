@@ -174,10 +174,14 @@ export class CalendarRows {
   private refreshSoon(): void {
     if (this.waiting || this.heights.changes === this.changes) return
     this.waiting = true
-    queueMicrotask(() => {
+    const refresh = (): void => {
       this.waiting = false
       this.refresh()
-    })
+    }
+    // A browser tells of each row in a timer of its own, all set at once: one
+    // set by the first of them comes after the last.
+    if (Platform.OS === 'web') setTimeout(refresh, 0)
+    else queueMicrotask(refresh)
   }
 
   private measure(): void {
