@@ -451,6 +451,16 @@ export async function obtainBuild(
   const asked = { key, fetchFn, sleep, say }
   const workflow = workflowFor(platform)
   const slot = runSlot(commit, workflow)
+  // An app named by its commit is followed on every branch but master, whose runs publish another app; one named by a branch, or only master's, there alone.
+  const anywhere = namedByCommit(lookup.refs) && branches[0] !== RELEASE_BRANCH
+  const runsUnderWay = async () =>
+    anywhere
+      ? await everyRunUnderWay(base, { ...asked, workflow })
+      : ((await listUnderWay(
+          base,
+          { branch: branches[0], limit: '50' },
+          { ...asked, workflow }
+        )) ?? [])
   // The run requested for this commit, never a branch-less one: Mason's Masonfile builds master's production app for one.
   const requestOne = async runs => {
     if (branches.length === 0)
@@ -477,16 +487,7 @@ export async function obtainBuild(
     requested,
     slot,
     async () => {
-      // An app named by its commit is followed on every branch but master, whose runs publish another app; one named by a branch, or only master's, there alone.
-      const anywhere =
-        namedByCommit(lookup.refs) && branches[0] !== RELEASE_BRANCH
-      const runs = anywhere
-        ? await everyRunUnderWay(base, { ...asked, workflow })
-        : ((await listUnderWay(
-            base,
-            { branch: branches[0], limit: '50' },
-            { ...asked, workflow }
-          )) ?? [])
+      const runs = await runsUnderWay()
       const run = toFollow(
         runs.filter(
           row =>
@@ -529,7 +530,7 @@ export async function obtainBuild(
       await obtainOnce(
         requested,
         `${slot}|again`,
-        async () => await requestOne()
+        async () => await requestOne(await runsUnderWay())
       )
     )
   }

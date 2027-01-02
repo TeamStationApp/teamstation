@@ -475,8 +475,10 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   commit's build becomes develop's newest, which whoever downloads develop's
   latest build then gets. Push the commit to a branch of your own to avoid
   both. A request for develop's tip has the first effect alone; a baseline
-  (below) is always requested on develop, and has both. A request that waits
-  behind another run says which. Nor is one ever
+  (below) is always requested on develop, and has both. An
+  ordinary build's request that waits behind another run says which, and so
+  does a variant's that has both branches to choose from; one with a single
+  branch to go on (a baseline always) does not look. Nor is a run ever
   requested on `master`: there the Masonfile's `release` and `play`
   stages (seat `production` on master) would upload the build to
   TestFlight or Google Play, so a master build with no run under way is
