@@ -25,6 +25,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnUI } from 'react-native-worklets'
 
+import { SIZE_EASE } from '../components/presenceMotion'
 import { Reveal } from '../components/Reveal'
 import { REDUCED_MS } from '../components/stateMotion'
 import { useEased } from '../components/useEased'
@@ -35,6 +36,21 @@ import { RosterSelectorDrag } from './RosterSelectorDrag'
 import { SettledItem } from './SettledList'
 /** The thumb's slide to a tab, or to a finger that takes it up. */
 const SLIDE = { duration: 150, reduceMotion: ReduceMotion.Never }
+/**
+ * The thumb's way back under a finger that holds it when the pill moved under
+ * both. Fastest first: a pill that eases to its place begins it anew in every
+ * frame, and a slow start would leave the thumb behind until the pill stops.
+ */
+const CATCH_UP = { ...SLIDE, easing: SIZE_EASE }
+/** One finger on the pill of a phone, from when it comes down. */
+interface PillTouch {
+  /** Where the pill stands in the window, once the first read has answered. */
+  left?: number
+  /** Where the finger is, once it slides. */
+  x?: number
+  /** Whether the finger has the thumb. */
+  held: boolean
+}
 export const rosterSegmentAt = (
   x: number,
   left: number,
@@ -145,7 +161,6 @@ export function RosterSelector({
   const fitted = useAnimatedStyle(() => ({ flexGrow: taken.value }))
   const shell = useAnimatedStyle(() => ({ minHeight: height.value }))
   const root = useRef<React.ComponentRef<typeof View>>(null)
-  const left = useRef(0)
   // Where the thumb stands, in tabs from the first: a pill whose width changes
   // as the thumb slides leaves the slide alone.
   const thumb = useSharedValue(Math.max(0, value))
@@ -176,57 +191,82 @@ export function RosterSelector({
   const among = useRef(tabs)
   const latest = useRef({ value, width, onChange, count })
   latest.current = { value, width, onChange, count }
-  /** Whether the finger has the thumb: its first move eases the thumb to it. */
-  const held = useRef(false)
+  /**
+   * The finger sliding the thumb, or that may begin to. Where the pill stands
+   * is known for this finger alone and forgotten with it: on iOS a covered
+   * screen waits beside the window, and nothing lays out again as it comes back.
+   */
+  const finger = useRef<PillTouch>(undefined)
+  /** Has the thumb under the finger: at once if it is there, else easing. */
+  const follow = (touch: PillTouch, pillMoved = false): void => {
+    const { width, count } = latest.current
+    const tab = width / count
+    if (tab === 0 || touch.left == null || touch.x == null) return
+    const to = Math.max(
+      0,
+      Math.min(count - 1, (touch.x - touch.left) / tab - 0.5)
+    )
+    if (touch.held && !pillMoved) {
+      thumb.value = to
+      return
+    }
+    const ease = touch.held ? CATCH_UP : SLIDE
+    touch.held = true
+    // On the thread that moves it, where it stands now is known.
+    scheduleOnUI(() => {
+      'worklet'
+      behind.value = thumb.value + behind.value - to
+      behind.value = withTiming(0, ease)
+      thumb.value = to
+    })
+  }
+  /**
+   * Reads where the pill stands for the finger on it, if there is one: as it
+   * comes down, and at each layout until it lifts, as the pill may be easing
+   * to a new place. An answer that comes after the finger has gone, or for
+   * the one before, is dropped.
+   */
+  const readPlace = (): void => {
+    const touch = finger.current
+    if (touch == null) return
+    root.current?.measureInWindow(x => {
+      if (finger.current !== touch) return
+      touch.left = x
+      follow(touch, true)
+    })
+  }
   const responder = useRef(
     PanResponder.create({
-      // Where the pill stands is read as a finger comes down, which may begin
-      // a slide, and never kept from a layout: on iOS a covered screen waits
-      // beside the window, and nothing lays out again as it comes back.
+      // A tap is its tab's, and its end is not told here: what is read after
+      // it is forgotten as the next finger comes down.
       onStartShouldSetPanResponderCapture: () => {
-        root.current?.measureInWindow(x => {
-          left.current = x
-        })
+        finger.current = { held: false }
+        readPlace()
         return false
       },
       onMoveShouldSetPanResponderCapture: (_, gesture) =>
         Math.abs(gesture.dx) > 6 && Math.abs(gesture.dx) > Math.abs(gesture.dy),
       onPanResponderMove: (_, gesture) => {
-        const tab = latest.current.width / latest.current.count
-        if (tab === 0) return
-        const to = Math.max(
-          0,
-          Math.min(
-            latest.current.count - 1,
-            (gesture.moveX - left.current) / tab - 0.5
-          )
-        )
-        if (held.current) {
-          thumb.value = to
-          return
-        }
-        held.current = true
-        // On the thread that moves it, where it stands now is known.
-        scheduleOnUI(() => {
-          'worklet'
-          behind.value = thumb.value + behind.value - to
-          behind.value = withTiming(0, SLIDE)
-          thumb.value = to
-        })
+        const touch = finger.current
+        if (touch == null) return
+        touch.x = gesture.moveX
+        follow(touch)
       },
       onPanResponderRelease: (_, gesture) => {
-        held.current = false
-        const chosenTab = rosterSegmentAt(
-          gesture.moveX,
-          left.current,
-          latest.current.width,
-          latest.current.count
-        )
-        latest.current.onChange(chosenTab)
+        const left = finger.current?.left
+        finger.current = undefined
+        const { value, width, count, onChange } = latest.current
+        // Let go before the pill's place was known, it chooses nothing.
+        if (left == null) {
+          thumb.value = withTiming(Math.max(0, value), SLIDE)
+          return
+        }
+        const chosenTab = rosterSegmentAt(gesture.moveX, left, width, count)
+        onChange(chosenTab)
         thumb.value = withTiming(chosenTab, SLIDE)
       },
       onPanResponderTerminate: () => {
-        held.current = false
+        finger.current = undefined
         thumb.value = withTiming(Math.max(0, latest.current.value), SLIDE)
       },
       onPanResponderTerminationRequest: () => false
@@ -275,7 +315,11 @@ export function RosterSelector({
       ref={root}
       {...(Platform.OS === 'web' ? {} : responder.panHandlers)}
       onLayout={event => {
-        setWidth(event.nativeEvent.layout.width)
+        const { width: measured } = event.nativeEvent.layout
+        setWidth(measured)
+        // The read may answer before the next draw, and goes by this width.
+        latest.current.width = measured
+        readPlace()
       }}
       style={[
         {

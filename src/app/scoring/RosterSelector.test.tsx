@@ -84,8 +84,8 @@ interface PhonePill {
   colors: () => string[]
   /** Puts the pill, 300 wide, at a window x, laying nothing out. */
   standsAt: (x: number) => void
-  /** A finger comes down, and the pill has measured itself. */
-  press: (x: number) => Promise<void>
+  /** A finger comes down and, unless `wait` is 0, the pill is measured. */
+  press: (x: number, wait?: number) => Promise<void>
   /** Whether the pill takes the finger from its tabs. */
   takes: (from: number, x: number) => boolean
   drag: (from: number, x: number, wait?: number) => Promise<void>
@@ -154,11 +154,11 @@ async function phonePill(labels: string[]): Promise<PhonePill> {
         toJSON: () => ({})
       })
     },
-    press: async x => {
+    press: async (x, wait = 20) => {
       await act(async () => {
         responder().onStartShouldSetResponderCapture!(finger(x, x, ++time))
       })
-      await settle(20)
+      if (wait > 0) await settle(wait)
     },
     takes: (from, x) =>
       responder().onMoveShouldSetResponderCapture!(finger(from, x, ++time)),
@@ -166,7 +166,7 @@ async function phonePill(labels: string[]): Promise<PhonePill> {
       await act(async () => {
         responder().onResponderMove!(finger(from, x, ++time))
       })
-      await settle(wait)
+      if (wait > 0) await settle(wait)
     },
     lift: async (from, x) => {
       await act(async () => {
@@ -692,6 +692,136 @@ describe('roster selector', function () {
       await settle()
       expect(pill.chosen).deep.equals([1])
       expect(pill.left()).closeTo(150, 0.01)
+    })
+  )
+
+  it(
+    'follows a pill that moves under the finger, easing the thumb and choosing by the new place',
+    onAPhone(async () => {
+      const pill = await phonePill(['Away', 'Home'])
+      const { chosen, left, colors, press, drag, lift } = pill
+      const on = labelColor(true)
+      const off = labelColor(false)
+      pill.standsAt(10)
+      await layOutAll(36, 300)
+      await settle()
+
+      // It moves between the touch and the first move.
+      await press(200)
+      pill.standsAt(40)
+      await layOutAll(36, 300)
+      await settle(20)
+      await drag(200, 215, 200)
+      expect(left(), 'taken up where the pill is now').closeTo(100, 0.01)
+      expect(colors()).deep.equals([off, on])
+
+      // It eases on, a little a frame, under a finger that holds still: the
+      // thumb never jumps in it, and stays close to the finger throughout.
+      let last = left()
+      for (let x = 45; x <= 90; x += 5) {
+        pill.standsAt(x)
+        await layOutAll(36, 300)
+        await settle(16)
+        expect(last - left(), `a frame's way at ${x}`).within(0, 6)
+        last = left()
+        expect(last - (215 - x - 75), `off the finger at ${x}`).within(0, 25)
+      }
+      await settle(200)
+      expect(left(), 'under the finger').closeTo(50, 0.01)
+      expect(colors(), 'by the thumb').deep.equals([on, off])
+      expect(chosen).deep.equals([])
+
+      // It moves far at once, and the finger with it: still no jump.
+      pill.standsAt(10)
+      await layOutAll(36, 300)
+      await settle(20)
+      await drag(200, 216, 0)
+      expect(left(), 'on its way').within(50, 105)
+      await settle(200)
+      expect(left(), 'under the finger again').closeTo(131, 0.01)
+      pill.standsAt(90)
+      await layOutAll(36, 300)
+      await settle(20)
+      await lift(200, 216)
+      await settle()
+      // Over Away where the pill stands now, and over Home where it stood.
+      expect(chosen).deep.equals([0])
+      expect(left()).closeTo(0, 0.01)
+      expect(colors()).deep.equals([on, off])
+    })
+  )
+
+  it(
+    'keeps the thumb under a still finger as the pill widens',
+    onAPhone(async () => {
+      const pill = await phonePill(['Away', 'Home'])
+      pill.standsAt(10)
+      await layOutAll(36, 200)
+      await settle()
+      await pill.press(60)
+      await pill.drag(60, 150, 200)
+      expect(pill.left()).closeTo(90, 0.01)
+      await layOutAll(36, 300)
+      await settle(200)
+      expect(pill.left()).closeTo(65, 0.01)
+      // Past the middle of the narrow pill, and not of the wide one.
+      await pill.lift(60, 150)
+      await settle()
+      expect(pill.chosen).deep.equals([0])
+    })
+  )
+
+  it(
+    'goes by no place read for another finger, or before its own is known',
+    onAPhone(async () => {
+      const pill = await phonePill(['Away', 'Home'])
+      const { chosen, left, press, drag, lift } = pill
+      pill.standsAt(10)
+      await layOutAll(36, 300)
+      await settle()
+
+      // The finger slides before the pill has answered: it waits, and the
+      // thumb comes to the finger with the answer, without another move.
+      await press(60, 0)
+      await drag(60, 210, 0)
+      expect(left(), 'not known yet').equals(0)
+      await settle(40)
+      expect(left(), 'on its way to the finger').within(1, 124)
+      await settle(200)
+      expect(left(), 'under the finger').closeTo(125, 0.01)
+
+      // Let go with a read still to answer: it chooses by the last answer,
+      // and the late one moves nothing.
+      pill.standsAt(814)
+      await layOutAll(36, 300)
+      await lift(60, 210)
+      await settle()
+      expect(chosen).deep.equals([1])
+      expect(left()).closeTo(150, 0.01)
+
+      // Laid out beside the window with no finger down, it is not asked where
+      // it stands, and the next finger does not go by the last one's place.
+      await layOutAll(36, 300)
+      await settle(20)
+      await press(250, 0)
+      await drag(250, 60, 0)
+      expect(left(), 'not known yet').closeTo(150, 0.01)
+      // Gone before the answer, it chooses nothing.
+      await lift(250, 60)
+      await settle()
+      expect(chosen).deep.equals([1])
+      expect(left()).closeTo(150, 0.01)
+
+      // A read of one finger's answers after the next is down.
+      await press(250, 0)
+      pill.standsAt(10)
+      await press(250, 0)
+      await drag(250, 60, 0)
+      await settle(200)
+      expect(left()).closeTo(0, 0.01)
+      await lift(250, 60)
+      await settle()
+      expect(chosen).deep.equals([1, 0])
     })
   )
 
