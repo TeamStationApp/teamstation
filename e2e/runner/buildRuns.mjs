@@ -247,9 +247,12 @@ export async function read(url, { key, fetchFn, sleep, say, what }) {
   }
 }
 
+/** The commit `run` is made at; the one it was requested at until Mason prepares it, which alone fills in `commit_sha`: its answer to the request has none. */
+const commitOf = run => run.commit_sha ?? run.requested_commit
+
 /** How a run is named in what is said: its number, its id and its commit. */
 export const runName = run =>
-  `Mason run ${run.number == null ? '' : `#${run.number} `}(${run.id}) of ${BUILD_PROJECT}${run.workflow == null || run.workflow === BUILD_WORKFLOW ? '' : ` ${run.workflow}`}${run.branch == null ? '' : ` on ${run.branch}`} at ${short(run.commit_sha)}`
+  `Mason run ${run.number == null ? '' : `#${run.number} `}(${run.id}) of ${BUILD_PROJECT}${run.workflow == null || run.workflow === BUILD_WORKFLOW ? '' : ` ${run.workflow}`}${run.branch == null ? '' : ` on ${run.branch}`} at ${short(commitOf(run))}`
 
 /** Why a run ended as it did: its reason and description, then each stage that did not succeed, with its own reason. */
 export function endReason(run) {
@@ -493,7 +496,7 @@ export async function obtainBuild(
           row =>
             (!anywhere || (row.branch ?? RELEASE_BRANCH) !== RELEASE_BRANCH) &&
             !row.cancel &&
-            atCommit(row.commit_sha, commit) &&
+            atCommit(commitOf(row), commit) &&
             ordinaryListed(row, workflow)
         ),
         branches

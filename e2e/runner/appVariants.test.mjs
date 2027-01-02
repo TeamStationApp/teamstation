@@ -38,7 +38,8 @@ const ORIGIN = 'https://mason.test'
  * Mason's runs and builds, as a fetch: `runs` by id (each `{ status, ends,
  * reason, stages, publishes }`: `status` answered until the second read,
  * then `ends`, when its `publishes` are listed), a POST makes `run-<n>`
- * with `made`'s settings, or answers `request` and `error`.
+ * with `made`'s settings, answered with no `commit_sha`, as Mason fills it in
+ * later, or answers `request` and `error`.
  */
 function mason({
   runs = {},
@@ -82,11 +83,12 @@ function mason({
         workflow: body.workflow,
         params: body.params,
         commit_sha: body.commit,
+        requested_commit: body.commit,
         status: 'queued',
         ends: 'succeeded',
         ...made
       }
-      return json(publicRun(runs[id]), 202)
+      return json({ ...publicRun(runs[id]), commit_sha: undefined }, 202)
     }
     const runId = /^\/api\/v2\/runs\/([^/]+)$/.exec(parsed.pathname)?.[1]
     if (runId != null) {

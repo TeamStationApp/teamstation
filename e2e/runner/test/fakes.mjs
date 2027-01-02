@@ -456,7 +456,8 @@ export const meshBrowser = (
  * Mason's builds and runs routes (docs/api.md §4, §14). `GET /api/v2/builds`
  * answers `builds` for the app, platform, branch and run asked.
  * `runs` fakes the build runs: `POST /api/v2/runs` answers `request` (default
- * 202, with run `run-1` queued at the body's commit; any other status with
+ * 202, with run `run-1` queued, the body's commit its `requested_commit` and
+ * no `commit_sha`, which Mason fills in later; any other status with
  * `{ error }`); `GET /api/v2/runs/:id` answers it running, then ended as
  * `ends` (default succeeded, with `reason`, `stages`), when it publishes
  * `publishes` (with the run's id, branch and commit) among the builds;
@@ -500,11 +501,12 @@ export function fakeMason(builds = [], { secrets, runs } = {}) {
           branch: body.branch ?? 'master',
           status: 'queued',
           commit_sha: body.commit,
+          requested_commit: body.commit,
           params: body.params,
           polls: 0
         }
         made.set(run.id, run)
-        return json(run, 202)
+        return json({ ...run, commit_sha: undefined, polls: undefined }, 202)
       }
       const id = parsed.pathname.split('/')[4]
       if (id == null) {

@@ -831,6 +831,30 @@ describe('the build of an app named by its commit', () => {
     }
   })
 
+  it('follows a queued run Mason has not prepared yet, which lists only the commit it was requested at', async () => {
+    const mason = fakeMason([], {
+      runs: {
+        underWay: [
+          runOf('run-9', 'paul/other', {
+            status: 'queued',
+            commit_sha: undefined,
+            requested_commit: AT
+          })
+        ],
+        publishes: [{ ...PUBLISHED[0], commit: AT }]
+      }
+    })
+    const said = []
+    assert.equal((await obtainBuild(named(mason, said), ON)).id, 50)
+    assert.deepEqual(posts(mason), [])
+    assert.ok(
+      said.includes(
+        'following Mason run #9 (run-9) of teamstation on paul/other at beef000, under way already'
+      ),
+      said.join('\n')
+    )
+  })
+
   it('passes over a run being cancelled, and requests one', async () => {
     const mason = fakeMason([], {
       runs: {
