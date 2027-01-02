@@ -209,6 +209,7 @@ async function main(): Promise<void> {
             p.k,
             p.hbp ?? '—',
             p.pc ?? '—',
+            p.lbfp ?? '—',
             p.strikes ?? '—'
           ]
         }))
@@ -390,6 +391,7 @@ async function main(): Promise<void> {
                 p.k,
                 p.hbp ?? '—',
                 p.pc ?? '—',
+                p.lbfp ?? '—',
                 p.strikes ?? '—'
               ])
             )

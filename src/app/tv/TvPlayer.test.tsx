@@ -1,13 +1,16 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import {
   AccessibilityInfo,
+  Animated,
   BackHandler,
   LayoutAnimation,
   Platform
 } from 'react-native'
+// @ts-expect-error -- react-native-web's own files have no types.
+import AnimatedImplementation from 'react-native-web/dist/vendor/react-native/Animated/AnimatedImplementation'
 
 import {
   asVideoGame,
@@ -15,12 +18,16 @@ import {
   type LineScoreStep,
   type TeamStationClient
 } from '../../common/api'
+import type { GameStatistics } from '../../common/gameStatistics'
 import {
   defaultSponsorSettings,
   type LogoPlacement,
   type ScoreboardOverlay
 } from '../../common/nodeSettings'
-import { teamPitchingLine } from '../../common/replay/replayBoxScore'
+import {
+  type ReplayBoxScore,
+  teamPitchingLine
+} from '../../common/replay/replayBoxScore'
 import { exitWipes, SCOREBOARD_BOARD_SIZE } from '../../common/scoreboard'
 import type { GameSponsors } from '../../common/sponsors/types'
 import type { WallTimeline } from '../../common/wallTimeline'
@@ -30,6 +37,7 @@ import {
   fakeSockets
 } from '../../test/fakeScoreboardSocket'
 import { nativeStatistics } from '../../test/gameStatisticsFixture'
+import { rememberMotion, restoreMotion } from '../../test/motionPreference'
 import {
   boardStep,
   layOutBoards,
@@ -49,6 +57,7 @@ import {
 } from '../player/scoreboardOverlay/useBoardTimeline'
 import { logoRect } from '../player/sponsors/overlayRects'
 import { ALIVE } from '../scoreboard/scoreboardSocket'
+import { textWidth } from '../screens/statColumns'
 import { timelineFor } from './playbackTimeline'
 import { TvPlayer } from './TvPlayer'
 
@@ -879,7 +888,7 @@ describe('TV game playback entry', () => {
       await press('Box score')
       await press('Team and player statistics')
       const panel = document.querySelector('[data-testid="tv-stats-scroll"]')!
-      expect(panel.textContent).includes('SOHBP#PS')
+      expect(panel.textContent).includes('SOHBP#PLBFPS')
       expect(panel.textContent).includes('Totals')
       for (const [index, side] of (['away', 'home'] as const).entries()) {
         const team = panel.querySelector(`[data-testid="tv-stats-${side}"]`)!
@@ -894,13 +903,15 @@ describe('TV game playback entry', () => {
         expect(getComputedStyle(spacer).height).equals('44px')
         expect(spacer.nextElementSibling!.textContent).matches(/^Pitching/)
         expect(team.textContent!.match(/Totals/g)).has.length(2)
-        // IP H R ER BB SO HBP #P S: the team has its runs alone.
+        // IP H R ER BB SO HBP #P LBFP S: the team has its runs alone.
         if (side === 'home')
-          expect(team.textContent).matches(/Team——21—————Totals——21—————$/)
+          expect(team.textContent).matches(/Team——21——————Totals——21——————$/)
       }
       expect(
         panel.querySelector('[data-testid="box-stats-key"]')!.textContent
-      ).includes('#P - Number of pitchesS - Strikes')
+      ).includes(
+        '#P - Number of pitchesLBFP - Pitch count at the first pitch to the last batter facedS - Strikes'
+      )
       expect(
         panel.querySelectorAll('[data-testid="box-stats-key"]')
       ).has.length(1)
@@ -1616,6 +1627,286 @@ describe('TV game playback entry', () => {
     await press('Retry video')
     expect(document.querySelectorAll('video')).length(1)
     expect(document.body.textContent).not.contains('Retry video')
+  })
+})
+
+describe('TV statistics as the game moves on', () => {
+  const START = Date.parse('2026-10-01T00:00:00Z')
+  const statistics = client.gameStatistics.bind(client)
+  // A test build's `Animated` ends every animation as it starts: these need
+  // the one the app has.
+  const animated = Animated as { timing: typeof Animated.timing }
+  const { timing } = animated
+  beforeEach(() => {
+    animated.timing = AnimatedImplementation.timing
+  })
+  afterEach(async () => {
+    animated.timing = timing
+    client.gameStatistics = statistics
+    await restoreMotion()
+  })
+  const el = (id: string): HTMLElement =>
+    document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!
+  const wait = async (milliseconds: number): Promise<void> => {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, milliseconds))
+    })
+  }
+  /** Lets a fade out end, which draws what comes, and that fade in. */
+  async function faded(): Promise<void> {
+    await wait(250)
+    await wait(300)
+  }
+  /** Plays on to `seconds` into the recording. */
+  async function seek(seconds: number): Promise<void> {
+    await act(async () => {
+      const video = document.querySelector('video')!
+      video.currentTime = seconds
+      video.dispatchEvent(new window.Event('timeupdate', { bubbles: true }))
+      await pause()
+    })
+  }
+  /** Opens the panel, and with it both sides' tables. */
+  async function openStatistics(): Promise<void> {
+    await press('Close panel')
+    await press('Box score')
+    await press('Team and player statistics')
+    await wait(400)
+  }
+
+  const arm = (
+    id: number,
+    name: string,
+    lbfp: number | null
+  ): ReplayBoxScore['home']['pitching'][number] => ({
+    id,
+    name,
+    outs: 3,
+    ip: '1.0',
+    h: 1,
+    r: 0,
+    er: 0,
+    bb: 0,
+    k: 2,
+    hbp: 0,
+    strikes: 9,
+    pc: 15,
+    lbfp,
+    current: false
+  })
+  /** The game's box with these innings, and these on the home mound. */
+  function boxOf(
+    data: GameStatistics,
+    pitching: ReplayBoxScore['home']['pitching'],
+    innings = 1
+  ): ReplayBoxScore {
+    const box = structuredClone(data.initial!)
+    box.home.pitching = pitching
+    box.home.innings = Array.from({ length: innings }, () => 0)
+    box.away.innings = Array.from({ length: innings }, () => 0)
+    return box
+  }
+  /** Answers one box from the start, and another from five seconds in. */
+  function answer(boxes: (data: GameStatistics) => ReplayBoxScore[]): void {
+    // A game with plays, which has a box to change.
+    wide = true
+    client.gameStatistics = async (id: string) => {
+      const data = await statistics(id)
+      const [first, second] = boxes(data)
+      data.initial = first
+      data.boxes = [
+        {
+          at: START + 5000,
+          position: null,
+          box: second ?? first,
+          message: null
+        }
+      ]
+      return data
+    }
+  }
+  const starter = arm(301, 'Vida Blue', 12)
+  const reliever = arm(302, 'Rollie Fingers', null)
+
+  /** A pitching row's cells after its name, by the name it starts with. */
+  const pitcherRow = (side: string, name: string): HTMLElement =>
+    [...el(`tv-stats-${side}`).querySelectorAll<HTMLElement>('div')].find(
+      node =>
+        node.children.length === 11 &&
+        node.firstElementChild?.textContent === name
+    )!
+
+  it('draws LBFP after the pitch count, wide enough for its head, which takes one line', async function () {
+    this.timeout(20000)
+    viewport = await windowSize(1920, 1080)
+    answer(data => [boxOf(data, [starter, reliever])])
+    await render()
+    await seek(1)
+    await openStatistics()
+    const heads = [...pitcherRow('home', 'Pitching').children] as HTMLElement[]
+    expect(heads.slice(-3).map(cell => cell.textContent)).deep.equals([
+      '#P',
+      'LBFP',
+      'S'
+    ])
+    expect(pitcherRow('home', 'Vida Blue').children[9].textContent).equals('12')
+    expect(pitcherRow('home', 'Rollie Fingers').children[9].textContent).equals(
+      '—'
+    )
+    expect(pitcherRow('home', 'Totals').children[9].textContent).equals('—')
+    // Half the panel, less the names, shared out as the cells grow.
+    const px = (value: string): number => Number.parseFloat(value)
+    const panel = getComputedStyle(el('tv-box-panel'))
+    const columns = getComputedStyle(el('tv-stats-home').parentElement!)
+    const row =
+      (1920 -
+        px(panel.paddingLeft) -
+        px(panel.paddingRight) -
+        px(columns.gap)) /
+      2
+    const [name, ...cells] = heads
+    const shares = cells.map(cell => px(getComputedStyle(cell).flexGrow))
+    const room =
+      ((row - px(getComputedStyle(name).width)) * shares[8]) /
+      shares.reduce((sum, share) => sum + share, 0)
+    const head = getComputedStyle(cells[8])
+    expect(room).least(textWidth('LBFP', px(head.fontSize)))
+    // His figure stands under it.
+    expect(
+      getComputedStyle(pitcherRow('home', 'Vida Blue').children[9]).flexGrow
+    ).equals(head.flexGrow)
+    for (const cell of cells)
+      expect(getComputedStyle(cell).whiteSpace, cell.textContent!).equals(
+        'nowrap'
+      )
+  })
+
+  it('eases a side to its new height as a reliever joins, his row there from the first', async function () {
+    this.timeout(20000)
+    await rememberMotion(false)
+    answer(data => [boxOf(data, [starter]), boxOf(data, [starter, reliever])])
+    await render()
+    await seek(1)
+    await openStatistics()
+    const home = el('tv-stats-home')
+    const row = pitcherRow('home', 'Vida Blue')
+    const layOut = async (height: number): Promise<void> => {
+      await act(async () => {
+        ;(
+          home.firstElementChild as unknown as {
+            __reactLayoutHandler: (event: unknown) => void
+          }
+        ).__reactLayoutHandler({
+          nativeEvent: { layout: { x: 0, y: 0, width: 896, height } }
+        })
+      })
+    }
+    await layOut(400)
+    expect(home.style.height).equals('400px')
+    await seek(6)
+    // His row is drawn, inside the height the side had.
+    expect(pitcherRow('home', 'Rollie Fingers')).not.equals(undefined)
+    expect(home.style.height).equals('400px')
+    expect(getComputedStyle(home).overflowY).equals('hidden')
+    await layOut(452)
+    await wait(40)
+    const midway = Number.parseFloat(home.style.height)
+    expect(midway).greaterThan(400)
+    expect(midway).lessThan(452)
+    await wait(400)
+    expect(home.style.height).equals('452px')
+    // Nothing was drawn anew, or faded.
+    expect(el('tv-stats-home')).equals(home)
+    expect(pitcherRow('home', 'Vida Blue')).equals(row)
+  })
+
+  it('fades the old innings out before a seventh’s come, and back as it is stepped back', async function () {
+    this.timeout(20000)
+    await rememberMotion(false)
+    answer(data => [boxOf(data, [starter], 6), boxOf(data, [starter], 7)])
+    await render()
+    await seek(1)
+    await openStatistics()
+    const seventh = (): HTMLElement | null =>
+      document.querySelector('[data-testid="tv-score-column-7"]')
+    const sides = el('tv-stats-home')
+    expect(seventh()).equals(null)
+    await seek(6)
+    // Still the six, going.
+    expect(seventh()).equals(null)
+    await wait(60)
+    expect(Number(el('tv-line-score-fade').style.opacity)).lessThan(1)
+    await faded()
+    expect(seventh()).not.equals(null)
+    expect(Number(el('tv-line-score-fade').style.opacity)).equals(1)
+    await seek(1)
+    expect(seventh()).not.equals(null)
+    await faded()
+    expect(seventh()).equals(null)
+    expect(Number(el('tv-line-score-fade').style.opacity)).equals(1)
+    // The tables below stood through it all.
+    expect(el('tv-stats-home')).equals(sides)
+  })
+
+  it('fades “Loading statistics…” out before a failed read’s message and Retry, and them out before the figures', async function () {
+    this.timeout(20000)
+    await rememberMotion(false)
+    answer(data => [boxOf(data, [starter])])
+    const answered = client.gameStatistics.bind(client)
+    let fail: () => void = () => undefined
+    client.gameStatistics = async () =>
+      await new Promise<never>((_resolve, reject) => {
+        fail = () => {
+          reject(new Error('Unreachable'))
+        }
+      })
+    await render()
+    await seek(1)
+    await openStatistics()
+    const content = (): string => el('tv-stats-content').textContent ?? ''
+    const figures = (): HTMLElement | null =>
+      document.querySelector('[data-testid="tv-stats-home"]')
+    const retry = (): HTMLElement | null =>
+      document.querySelector('[aria-label="Retry statistics"]')
+    expect(content()).includes('Loading statistics…')
+    await act(async () => {
+      fail()
+      await pause()
+    })
+    // Still the words, in the render that brings the message.
+    expect(content()).includes('Loading statistics…')
+    expect(retry()).equals(null)
+    await faded()
+    expect(content())
+      .includes('Statistics could not load.')
+      .and.not.includes('Loading statistics…')
+    expect(retry()).not.equals(null)
+    expect(Number(el('tv-stats-content').style.opacity)).equals(1)
+    // Read again, the message and its button go the same way.
+    client.gameStatistics = answered
+    await press('Retry statistics')
+    expect(retry()).not.equals(null)
+    expect(figures()).equals(null)
+    await faded()
+    expect(retry()).equals(null)
+    expect(figures()).not.equals(null)
+    expect(Number(el('tv-stats-content').style.opacity)).equals(1)
+  })
+
+  it('changes at once what the closed panel holds', async function () {
+    this.timeout(20000)
+    await rememberMotion(false)
+    answer(data => [
+      boxOf(data, [starter], 6),
+      boxOf(data, [starter, reliever], 7)
+    ])
+    await render()
+    await seek(1)
+    await seek(6)
+    expect(
+      document.querySelector('[data-testid="tv-score-column-7"]')
+    ).not.equals(null)
+    expect(Number(el('tv-line-score-fade').style.opacity)).equals(1)
   })
 })
 

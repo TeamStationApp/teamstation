@@ -1,3 +1,4 @@
+import { lastBatterFirstPitch } from '../advancedStats'
 import { emptySpotIsOut } from '../gameRules/play'
 import { statLines } from '../scoring/credits'
 import { rulesOf } from '../scoring/gameRules'
@@ -55,6 +56,8 @@ export interface ReplayPitchingLine {
   hbp: number | null
   strikes: number | null
   pc: number | null
+  /** His pitch count at the last batter's first pitch: LBFP. */
+  lbfp: number | null
   /** On the mound now. */
   current: boolean
 }
@@ -266,6 +269,7 @@ export function teamPitchingLine(charged: {
     hbp: null,
     strikes: null,
     pc: null,
+    lbfp: null,
     current: false
   }
 }
@@ -340,6 +344,9 @@ export function replayBoxScore(
         strikes:
           pc > (line?.pitches ?? 0) ? null : line == null ? 0 : line.strikes,
         pc,
+        // From the whole count, so pitches seeded before the record began
+        // are before its last batter's too.
+        lbfp: lastBatterFirstPitch(pc, line?.toLastBatter ?? 0),
         current: !atBat && !state.final && id === mound
       }
     })

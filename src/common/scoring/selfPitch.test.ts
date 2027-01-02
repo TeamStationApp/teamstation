@@ -6,10 +6,12 @@ import {
   projectScoringGame,
   scoringIdsIn
 } from '../../server/scoring/projection'
+import { expandedGameStatLines } from '../../server/stats/expandedStats'
 import { gameStatLines } from '../../server/stats/gumboStats'
 import { MemoryStore } from '../../test/replayGameFixture'
 import { after, F, game, TEAMS } from '../../test/scoringGames'
 import { softballGame } from '../../test/softballRules'
+import { emptyAdvancedStats } from '../advancedStats'
 import { gumboViolations } from '../gumbo/validate'
 import type { GumboPlay } from '../gumboPlay'
 import { replayBoxScore } from '../replay/replayBoxScore'
@@ -158,6 +160,23 @@ describe('a team pitching to itself', function () {
     })
   })
 
+  it('gives nobody on its side an LBFP or a pitching count, and its batters theirs', function () {
+    const result = expandedGameStatLines(
+      stored(selfPitched().state),
+      { homeTeamId: TEAMS.home.id, awayTeamId: TEAMS.away.id },
+      new Set(Array.from({ length: 18 }, (_, i) => i + 1)),
+      undefined,
+      { fenceDistanceFt: 300, hardHitMph: 50, startStrikes: 0 }
+    )
+    if (result.kind !== 'lines') throw new Error(result.detail)
+    for (const { extra, advanced } of result.lines) {
+      expect(extra).includes({ appeared: false, pitches: 0, lbfp: null })
+      expect(advanced?.pitching).deep.equals(emptyAdvancedStats().pitching)
+    }
+    const walk = result.lines.find(line => line.gumboId === 1)
+    expect(walk?.advanced?.batting).deep.include({ pitchedPa: 1, ps: 4 })
+  })
+
   it("puts its run on the replay box score's Team line, which the pitching totals count", function () {
     const box = replayBoxScore(selfPitched().state)
     const team = box.home.pitching.at(-1)!
@@ -166,7 +185,8 @@ describe('a team pitching to itself', function () {
       name: SELF_PITCH.fullName,
       r: 1,
       outs: 0,
-      pc: null
+      pc: null,
+      lbfp: null
     })
     // Nobody else on the home side is charged the run.
     expect(box.home.pitching.slice(0, -1).map(line => line.r)).deep.equals(

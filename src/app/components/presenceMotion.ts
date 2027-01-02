@@ -403,11 +403,13 @@ export const ENDS_EARLY = (progress: number): number => {
   return FADE_EASE(Math.min(1, progress * 1.5))
 }
 
-const FADE_AWAY = FadeOut.duration(FADE_OUT_MS).reduceMotion(ReduceMotion.Never)
+const fadeOut = (): FadeOut => {
+  const fade = FadeOut.duration(FADE_OUT_MS).reduceMotion(ReduceMotion.Never)
+  return Platform.OS === 'web' ? eased(fade) : fade.easing(ENDS_EARLY)
+}
 
 /** What goes in place fades out, a little faster than it came: an `exiting`. */
-export const FADE_OUT =
-  Platform.OS === 'web' ? eased(FADE_AWAY) : FADE_AWAY.easing(ENDS_EARLY)
+export const FADE_OUT = fadeOut()
 
 /**
  * A `Reveal`'s `onGone` for a row of a virtualized list, called with the
@@ -853,5 +855,45 @@ export function useReorderedRows<T extends { key: string; shown: boolean }>(
   return {
     rows: holds ? inOrder(rows, last.current) : rows,
     layout: !moves ? undefined : reduced ? fade : slide
+  }
+}
+
+/** What a row is drawn with, on an `Animated.View`, for it to move. */
+export interface RowMotion {
+  layout?: BaseAnimationBuilder
+  entering?: BaseAnimationBuilder
+  exiting?: BaseAnimationBuilder
+}
+
+/**
+ * The motion of the rows of a box that eases its own height as one joins or
+ * leaves (`Reveal` with `resizes`), all of which `order` names: one that
+ * joins fades in, one that leaves fades out where it stood, and those below
+ * slide to their new places inside the box.
+ *
+ * Call it in what goes with the rows. On the web Reanimated also fades out
+ * the rows of a list that is itself taken away, as copies over whatever came
+ * in its place (its `LayoutAnimationConfig` does nothing there), so there
+ * the list's own fade is turned off as it goes, before its rows do.
+ */
+export function useRowMotion(order: string): RowMotion {
+  const layout = useSlidAcross(order)
+  // The rows of the first draw stand there at once.
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
+  const [exiting] = useState(fadeOut)
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web') return
+    exiting.reduceMotion(ReduceMotion.Never)
+    return () => {
+      exiting.reduceMotion(ReduceMotion.Always)
+    }
+  }, [exiting])
+  return {
+    layout,
+    entering: drawn.current ? FADE_IN : undefined,
+    exiting
   }
 }

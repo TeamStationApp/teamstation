@@ -472,6 +472,7 @@ export const storedPlayingTimeRules = (
 type RulesFields =
   | 'playingTimeRules'
   | 'divisionPlayingTimeRules'
+  | 'hardHitMph'
   | 'gameRules'
   | 'leagueGameRules'
 
@@ -505,24 +506,33 @@ export async function managingDivisionRules(
 }
 
 /**
- * A division's or team's own Playing Time Rules, and for a team the rules of
- * the managing division it follows (`managingDivisionRules`). Only its
- * administrators read these.
+ * A division's or team's own Playing Time Rules, with a division's hard-hit
+ * speed, and for a team the rules of the managing division it follows
+ * (`managingDivisionRules`). Only its administrators read these.
  */
 async function playingTimeRulesOf(
   db: Kysely<Database>,
   ref: GroupRef
 ): Promise<Partial<Pick<GroupDetail, RulesFields>>> {
   if (ref.kind === 'league') return {}
+  if (ref.kind === 'division') {
+    const own = await db
+      .selectFrom('divisions')
+      .select(['playing_time_rules', 'hard_hit_mph'])
+      .where('id', '=', ref.id)
+      .executeTakeFirstOrThrow()
+    return {
+      playingTimeRules: storedPlayingTimeRules(own.playing_time_rules),
+      hardHitMph: own.hard_hit_mph
+    }
+  }
   const own = await db
-    .selectFrom(ref.kind === 'division' ? 'divisions' : 'teams')
+    .selectFrom('teams')
     .select('playing_time_rules')
     .where('id', '=', ref.id)
     .executeTakeFirstOrThrow()
-  const playingTimeRules = storedPlayingTimeRules(own.playing_time_rules)
-  if (ref.kind === 'division') return { playingTimeRules }
   return {
-    playingTimeRules,
+    playingTimeRules: storedPlayingTimeRules(own.playing_time_rules),
     divisionPlayingTimeRules: await managingDivisionRules(db, ref.id)
   }
 }

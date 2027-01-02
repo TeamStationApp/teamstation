@@ -6,7 +6,9 @@ import { BackHandler, Platform } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import {
+  asPitchingRow,
   asRosterEntry,
+  type BoxScore,
   type GameDetail,
   type GameLineupsResponse,
   type GamePlansResponse,
@@ -30,6 +32,7 @@ import { ScoringSession } from '../../common/scoring/session'
 import {
   copyState,
   EMPTY_SPOT,
+  type GameSetup,
   type GameState,
   isPosition,
   POSITIONS,
@@ -48,6 +51,7 @@ import { candidate } from '../../test/fakeCandidateClient'
 import { preferMotion } from '../../test/gameFormDom'
 import { endModalAnimations } from '../../test/heldSheets'
 import { measureBoxes } from '../../test/measureBoxes'
+import { rememberMotion, restoreMotion } from '../../test/motionPreference'
 import { completeMotions } from '../../test/scoringHelpers'
 import { softballGame } from '../../test/softballRules'
 import { onSteadyClock, steadily } from '../../test/steadyClock'
@@ -87,6 +91,8 @@ import { GameScreen } from './GameScreen'
 let root: Root | undefined
 let host: HTMLElement | undefined
 const originalFetch = globalThis.fetch
+
+afterEach(restoreMotion)
 
 afterEach(async function () {
   await act(async () => {
@@ -1931,6 +1937,184 @@ describe('Coach Game (U25)', function () {
       after.indexOf('Batting — Owls')
     )
     inOrder(after.slice(after.indexOf('Batting — Hawks')), [...hawks, ...owls])
+  })
+
+  it('draws his box where it stands as plays arrive: LBFP, a new inning’s line score, a reliever’s row', async function () {
+    await rememberMotion(false)
+    const held = server({
+      linescore: {
+        away: { runs: [1], r: 1, h: 1, e: 0, bb: 0, k: 0, hr: 0, hbp: 0 },
+        home: { runs: [0], r: 0, h: 0, e: 0, bb: 0, k: 1, hr: 0, hbp: 0 }
+      }
+    })
+    const pitcher = (
+      gumboId: number,
+      shortName: string,
+      lbfp: number | null
+    ): BoxScore['pitching'][number] =>
+      asPitchingRow({
+        userId: userIdOfGumbo(gumboId),
+        gumboId,
+        shortName,
+        teamId: gameFixture.homeTeamId,
+        ip: '1.0',
+        outs: 3,
+        bf: 4,
+        h: 1,
+        hr: 0,
+        hbp: 0,
+        r: 1,
+        er: 1,
+        bb: 0,
+        k: 1,
+        lbfp,
+        rates: {}
+      })
+    let pitching = [pitcher(71, 'Blair', 14)]
+    held.client.boxScore = async () => ({
+      batting: [],
+      pitching,
+      stats: undefined
+    })
+    const socket = new FakeChanges()
+    await coach(held, { socket, boxScoreEveryMs: 20 })
+    const box = document.querySelector<HTMLElement>(
+      '[data-testid="Coach box score"]'
+    )!
+    const at = (id: string): Element =>
+      box.querySelector(`[data-testid="${id}"]`)!
+    await waitFor(() => (box.textContent ?? '').includes('Blair'), 'his box')
+    expect(at('box-side-home').textContent).includes('#PLBFPS')
+    expect(at('box-side-home').textContent).includes('14')
+    const stands = (): Element[] =>
+      [
+        'box-score',
+        'box-line-score',
+        'box-side-home',
+        'box-side-away',
+        'box-stats-key'
+      ].map(at)
+    const before = stands()
+    const innings = (): Element =>
+      at('box-line-score').querySelector('[data-testid="frozen-names"]')!
+    const first = innings()
+    pitching = [...pitching, pitcher(72, 'Remy', null)]
+    held.game = {
+      ...held.game,
+      linescore: {
+        ...held.game.linescore!,
+        away: { ...held.game.linescore!.away, runs: [1, 0] }
+      }
+    }
+    await socket.change('playEdits')
+    await waitFor(
+      () => (box.textContent ?? '').includes('Remy'),
+      'the reliever'
+    )
+    expect(box.querySelector('[role="progressbar"]')).equals(null)
+    // A new copy of the line score, for its new column; the rest is as it was.
+    expect(innings()).not.equals(first)
+    expect(stands()).deep.equals(before)
+    expect(at('box-side-home').textContent).includes('Remy')
+  })
+
+  /**
+   * Opens his page on a scored game whose order `first` sets, on a box with
+   * one inning. `change` saves another order and has a play say so: the box
+   * read after it has a second inning, and the editor's own read waits for
+   * `letGo`.
+   */
+  async function scored(first: (setup: GameSetup) => void): Promise<{
+    change: (order: (setup: GameSetup) => void) => Promise<void>
+    lineScore: () => Element
+    columns: () => string
+    letGo: () => (() => void) | undefined
+    close: () => void
+  }> {
+    await rememberMotion(false)
+    const innings = (runs: number[]): GameDetail['linescore'] => ({
+      away: { runs, r: 1, h: 1, e: 0, bb: 0, k: 0, hr: 0, hbp: 0 },
+      home: { runs: [0], r: 0, h: 0, e: 0, bb: 0, k: 1, hr: 0, hbp: 0 }
+    })
+    const held = server({ linescore: innings([1]) })
+    const socket = new FakeChanges()
+    const store = memoryStore()
+    const setup = startingSetup(held.game, roster('away'), roster('home'))
+    const context = {
+      gamePk: 'g1',
+      teams: teamsOf(held.game),
+      setup,
+      rules: BASEBALL_GAME_RULES
+    }
+    const writer = await ScoringSession.open(store, 'g1', context)
+    const saveOrder = async (
+      order: (setup: GameSetup) => void
+    ): Promise<void> => {
+      const next = structuredClone(setup)
+      order(next)
+      expect(
+        writer.apply({ type: 'lineup', kind: 'roster', setup: next }).problems
+      ).deep.equals([])
+      await writer.flush()
+    }
+    await saveOrder(first)
+    let letGo: (() => void) | undefined
+    await coach(held, {
+      socket,
+      boxScoreEveryMs: 20,
+      source: {
+        open: async () => {
+          const session = await ScoringSession.open(store, 'g1', context)
+          const reload = session.reload.bind(session)
+          session.reload = async canAdopt => {
+            await new Promise<void>(resolve => {
+              letGo = resolve
+            })
+            return await reload(canAdopt)
+          }
+          return session
+        }
+      }
+    })
+    const lineScore = (): Element =>
+      document.querySelector('[data-testid="box-line-score"]')!
+    await waitFor(() => lineScore() != null, 'his box')
+    expect(letGo).equals(undefined)
+    return {
+      change: async order => {
+        await saveOrder(order)
+        held.game = { ...held.game, linescore: innings([1, 0]) }
+        await socket.change('playEdits')
+      },
+      lineScore,
+      columns: () =>
+        lineScore().querySelector('[data-testid="frozen-figures"]')!
+          .textContent!,
+      letGo: () => letGo,
+      close: () => {
+        writer.close()
+      }
+    }
+  }
+
+  it('brings a batter new to his order into the box where it stands', async function () {
+    const NEW = 'Hawk 9'
+    const { change, lineScore, columns, letGo, close } = await scored(setup => {
+      setup.sides.home.battingOrder.pop()
+    })
+    const side = (): Element =>
+      document.querySelector('[data-testid="box-side-home"]')!
+    const [box, home, before] = [lineScore(), side(), columns()]
+    expect(home.textContent).includes('Hawk 8').and.not.includes(NEW)
+    await change(() => undefined)
+    await waitFor(() => letGo() != null && columns() !== before, 'the inning')
+    await act(async () => {
+      letGo()!()
+    })
+    await waitFor(() => side().textContent!.includes(NEW), 'the batter')
+    expect(lineScore()).equals(box)
+    expect(side()).equals(home)
+    close()
   })
 
   it('reads the box score again as plays arrive, at most once a period', async function () {

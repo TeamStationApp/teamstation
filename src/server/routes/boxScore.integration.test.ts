@@ -396,6 +396,46 @@ describe('GET /games/:gameId/box-score stats', function () {
     })
   })
 
+  it('has each pitcher’s LBFP, and none for one line made of two pitching rows', async function () {
+    const setLbfp = async (id: number, lbfp: number): Promise<void> => {
+      await db!
+        .updateTable('game_player_stats')
+        .set({
+          extra: JSON.stringify({ ...emptyStatExtras(), pitches: 40, lbfp })
+        })
+        .where('game_id', '=', gameId)
+        .where('gumbo_id', '=', id)
+        .execute()
+    }
+    const pitchers = async (): Promise<unknown> =>
+      (await ask()).pitching.map(line => [line.userId, line.pitches, line.lbfp])
+    const merge = async (into: string | null): Promise<void> => {
+      await db!
+        .updateTable('users')
+        .set({ merged_into: into })
+        .where('id', '=', userIdOfGumbo(reliever))
+        .execute()
+    }
+    const starter = userIdOfGumbo(pitcher)
+    try {
+      await setLbfp(pitcher, 38)
+      expect(await pitchers()).deep.equals([
+        [starter, 40, 38],
+        [userIdOfGumbo(reliever), null, null]
+      ])
+      await setLbfp(reliever, 31)
+      await merge(starter)
+      expect(await pitchers()).deep.equals([[starter, 80, null]])
+    } finally {
+      await merge(null)
+      await db!
+        .updateTable('game_player_stats')
+        .set({ extra: null })
+        .where('game_id', '=', gameId)
+        .execute()
+    }
+  })
+
   /** The order each function gives reading the plays for itself. */
   async function ownOrder(): Promise<{
     batting: string[]

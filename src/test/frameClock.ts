@@ -107,6 +107,22 @@ export async function runFrames(clock: FrameClock, ms: number): Promise<void> {
   })
 }
 
+/**
+ * Turns the clock a frame at a time until `met`, or for two seconds of it.
+ * What each frame draws is seen before the next: a machine that
+ * stalls takes longer over a fade, and never draws less of it.
+ */
+export async function framesUntil(
+  clock: FrameClock,
+  met: () => boolean
+): Promise<void> {
+  for (let ran = 0; ran < 2000 && !met(); ran += FRAME_MS)
+    await act(async () => {
+      clock.advance(FRAME_MS)
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+}
+
 /** The x and y offsets of an element's inline `transform`, in px. */
 export function translationOf(element: HTMLElement): { x: number; y: number } {
   const transform = element.style.transform

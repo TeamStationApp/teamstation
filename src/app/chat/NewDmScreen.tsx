@@ -236,19 +236,21 @@ export function NewDmScreen(props: NewDmScreenProps): React.ReactElement {
           ))}
         </Card>
       )}
-      {adultsFor != null && (
-        <IncludeAdultSheet
-          client={client}
-          playerIds={adultsFor}
-          busy={busy}
-          onSubmit={adults => {
-            start(adults)
-          }}
-          onClose={() => {
-            setAdultsFor(undefined)
-          }}
-        />
-      )}
+      {/* Kept while hidden, so it leaves along the path it came by. */}
+      <IncludeAdultSheet
+        visible={adultsFor != null}
+        client={client}
+        playerIds={adultsFor ?? NO_PLAYERS}
+        busy={busy}
+        onSubmit={adults => {
+          start(adults)
+        }}
+        onClose={() => {
+          setAdultsFor(undefined)
+        }}
+      />
     </Screen>
   )
 }
+
+const NO_PLAYERS: string[] = []

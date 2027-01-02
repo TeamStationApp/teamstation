@@ -4,6 +4,7 @@ import { Text, View } from 'react-native'
 import type { ManagePage, TeamStationClient } from '../../common/api'
 import { Button, DangerText, Emblem, SectionHeader } from '../components'
 import { ActionList, ActionRow } from '../components/ActionRow'
+import { Reveal, useLeaving } from '../components/Reveal'
 import { useSceneReveals } from '../components/sceneShown'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -11,6 +12,16 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { calendarDate } from './format'
 import { ManagePlayers } from './ManagePlayers'
 
+type Invitation = ManagePage['pending'][number]
+const NO_INVITATIONS: Invitation[] = []
+const invitationKey = (invite: Invitation): string => invite.inviteId
+
+/**
+ * A group's invitations not answered yet, a team's players, and why a read
+ * of them failed, each a direct child of its page, whose `gap` (`page`'s)
+ * they come and go with: the invitations and the error grow in and shrink
+ * out, moving what is below them.
+ */
 export function InvitationsWaiting({
   client,
   scopeKind,
@@ -21,7 +32,7 @@ export function InvitationsWaiting({
   scopeKind: 'team' | 'division' | 'league'
   scopeId: string
   onChanged?: () => void
-}): React.ReactElement | null {
+}): React.ReactElement {
   const styles = getStyles(useTheme())
   const [page, setPage] = useState<ManagePage>()
   const [revision, setRevision] = useState(0)
@@ -64,9 +75,7 @@ export function InvitationsWaiting({
     setRevision(value => value + 1)
     onChanged?.()
   }
-  const resend = async (
-    invite: ManagePage['pending'][number]
-  ): Promise<void> => {
+  const resend = async (invite: Invitation): Promise<void> => {
     if (working.current || confirmation.busy || invite.requestId == null) return
     working.current = true
     const current = beginWrite()
@@ -97,95 +106,100 @@ export function InvitationsWaiting({
       }
     }
   }
-  if (
-    scopeKind !== 'team' &&
-    (page?.pending.length ?? 0) === 0 &&
-    error === '' &&
-    confirmation.sheet == null
-  )
-    return null
+  const pending = page?.pending ?? NO_INVITATIONS
+  const rows = useLeaving(pending, invitationKey)
+  const some = pending.length > 0
+  // One that joins a section already on show grows in by itself; the first
+  // ones come with the section.
+  const stood = useRef(some)
+  useEffect(() => {
+    stood.current = some
+  })
+  const gap = styles.page.gap
   return (
-    <View style={styles.page}>
-      {page != null && (
-        <>
-          {page.pending.length > 0 && (
-            <View style={styles.section}>
-              <SectionHeader
-                title="Invitations waiting"
-                note={String(page.pending.length)}
-              />
-              <ActionList>
-                {page.pending.map(invite => (
-                  <ActionRow
-                    key={invite.inviteId}
-                    title={invite.email}
-                    detail={`Invited ${calendarDate(invite.invitedAt)}, not joined yet${resent === invite.email ? ' · Sent again' : ''}`}
-                    leading={<Emblem fallback="" icon="mail" />}
-                    end={
-                      <View>
-                        {invite.requestId != null && (
-                          <Button
-                            label="Resend"
-                            style={{ paddingHorizontal: 0, minWidth: 48 }}
-                            accessibilityLabel={`Resend invitation to ${invite.email}`}
-                            kind="text"
-                            disabled={busy || confirmation.busy}
-                            onPress={() => {
-                              resend(invite).catch(() => undefined)
-                            }}
-                          />
-                        )}
-                        <DangerText
-                          label="Withdraw"
-                          accessibilityLabel={`Withdraw invitation to ${invite.email}`}
+    <>
+      <Reveal shown={some} gapBefore={gap}>
+        <View style={styles.section}>
+          <SectionHeader
+            title="Invitations waiting"
+            note={String(pending.length)}
+          />
+          <ActionList>
+            {rows.entries.map(({ key, item: invite, shown, fresh }) => (
+              <Reveal
+                key={key}
+                shown={shown}
+                appear={fresh && stood.current}
+                onGone={() => {
+                  rows.gone(key)
+                }}
+              >
+                <ActionRow
+                  title={invite.email}
+                  detail={`Invited ${calendarDate(invite.invitedAt)}, not joined yet${resent === invite.email ? ' · Sent again' : ''}`}
+                  leading={<Emblem fallback="" icon="mail" />}
+                  end={
+                    <View>
+                      {invite.requestId != null && (
+                        <Button
+                          label="Resend"
+                          style={{ paddingHorizontal: 0, minWidth: 48 }}
+                          accessibilityLabel={`Resend invitation to ${invite.email}`}
+                          kind="text"
                           disabled={busy || confirmation.busy}
-                          style={{ minWidth: 48, alignItems: 'center' }}
                           onPress={() => {
-                            confirmation.open({
-                              title: `Withdraw invitation to ${invite.email}?`,
-                              detail: `They will no longer be able to join ${page.scope.name} using this invitation. Existing memberships stay unchanged.`,
-                              label: 'Withdraw',
-                              accessibilityLabel: 'Confirm withdrawal',
-                              run: async current => {
-                                await client.revokeInvite(invite.inviteId)
-                                if (current()) refresh()
-                              }
-                            })
+                            resend(invite).catch(() => undefined)
                           }}
                         />
-                      </View>
-                    }
-                  />
-                ))}
-              </ActionList>
-            </View>
-          )}
-          {scopeKind === 'team' && (
-            <ManagePlayers
-              client={client}
-              teamId={scopeId}
-              teamName={page.scope.name}
-              people={page.people}
-              onChanged={refresh}
-            />
-          )}
-        </>
+                      )}
+                      <DangerText
+                        label="Withdraw"
+                        accessibilityLabel={`Withdraw invitation to ${invite.email}`}
+                        disabled={busy || confirmation.busy}
+                        style={{ minWidth: 48, alignItems: 'center' }}
+                        onPress={() => {
+                          confirmation.open({
+                            title: `Withdraw invitation to ${invite.email}?`,
+                            detail: `They will no longer be able to join ${page?.scope.name ?? ''} using this invitation. Existing memberships stay unchanged.`,
+                            label: 'Withdraw',
+                            accessibilityLabel: 'Confirm withdrawal',
+                            run: async current => {
+                              await client.revokeInvite(invite.inviteId)
+                              if (current()) refresh()
+                            }
+                          })
+                        }}
+                      />
+                    </View>
+                  }
+                />
+              </Reveal>
+            ))}
+          </ActionList>
+        </View>
+      </Reveal>
+      {scopeKind === 'team' && page != null && (
+        <ManagePlayers
+          client={client}
+          teamId={scopeId}
+          teamName={page.scope.name}
+          people={page.people}
+          onChanged={refresh}
+        />
       )}
       {confirmation.sheet}
-      {error !== '' && (
-        <>
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-          <Button
-            label="Retry people"
-            onPress={() => {
-              setRevision(value => value + 1)
-            }}
-          />
-        </>
-      )}
-    </View>
+      <Reveal shown={error !== ''} gapBefore={gap} style={styles.page}>
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+        <Button
+          label="Retry people"
+          onPress={() => {
+            setRevision(value => value + 1)
+          }}
+        />
+      </Reveal>
+    </>
   )
 }
 const getStyles = cacheStyles((theme: Theme) => ({

@@ -349,7 +349,8 @@ describe('stat lines', function () {
       h: 1,
       r: 0,
       bb: 1,
-      k: 1
+      k: 1,
+      toLastBatter: 1
     })
   })
 

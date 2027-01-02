@@ -507,6 +507,14 @@ export const enUs = {
   setting_stepper_decrease: 'Decrease %s',
   setting_stepper_increase: 'Increase %s',
   setting_stepper_value: '%s: %s',
+  // The exit velocity a division counts as hard hit, on its settings
+  hard_hit_speed: 'Hard hit speed (mph)',
+  hard_hit_hint:
+    'With a radar, a ball hit this fast or faster counts as hard hit. Line drives and ground balls to the outfield always do.',
+  hard_hit_not_saved_admin:
+    'Only an administrator of this division can change it. Ask one of them to.',
+  hard_hit_not_saved_later: 'Choose the speed again in a minute.',
+  hard_hit_not_saved_why: 'The hard hit speed was not saved. %s',
   // Playing Time Rules: a division's or a team's, from a row on its settings
   playing_time_title: 'Playing Time Rules',
   playing_time_subtitle_division:
@@ -1939,7 +1947,15 @@ export const enUs = {
   node_models_failed: 'The AI models could not be saved. Retry.',
   /** After a save whose slugs, listed here, Anthropic could not be asked about. */
   node_models_unchecked:
-    'Could not be checked with Anthropic, so check the spelling: %s.'
+    'Could not be checked with Anthropic, so check the spelling: %s.',
+  stats_advanced: 'Advanced',
+  stats_simple: 'Simple',
+  stats_advanced_batting: 'Show advanced batting stats',
+  stats_advanced_pitching: 'Show advanced pitching stats',
+  stats_simple_batting: 'Show simple batting stats',
+  stats_simple_pitching: 'Show simple pitching stats',
+  stats_scoring_position: 'Scoring position',
+  team_stats_empty: 'No plays have been ingested for this team yet.'
 }
 
 export type StringKey = keyof typeof enUs

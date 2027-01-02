@@ -285,15 +285,15 @@ export function PersonProfileScreen(
             </View>
           </View>
           {props.onOpenChat != null && (
-            <View style={styles.heroAction}>
-              <PersonMessageButton
-                key={person.userId}
-                client={client}
-                userId={person.userId}
-                name={name}
-                onOpenChat={props.onOpenChat}
-              />
-            </View>
+            <PersonMessageButton
+              key={person.userId}
+              client={client}
+              userId={person.userId}
+              name={name}
+              onOpenChat={props.onOpenChat}
+              // The card leaves no gap of its own: the row's look has it.
+              row={{ gapBefore: 0, style: styles.heroAction }}
+            />
           )}
         </Card>
 
@@ -416,7 +416,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   heroText: { flex: 1, gap: theme.rem(theme.spaceXsRem) },
   // The Message pill, on a line of its own at the card's bottom right.
   heroAction: {
-    alignSelf: 'flex-end',
     marginTop: theme.rem(theme.spaceSmRem)
   },
   name: {

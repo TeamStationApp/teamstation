@@ -898,20 +898,21 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   releaseRef.current = release
 
   /**
-   * A box in the content starts to ease its height by `change` over `ms`.
-   * A shrink gets its room now, so the page is not pulled up under the
-   * viewer as the content goes, and boxes that shrink in one commit each add
-   * theirs; once the last ease ends, the room is sized once for where
-   * everything came to rest. One that `holds` ends as it says, `ms` at the
-   * least: on a slow phone it is still going when its time is up.
+   * A box in the content, or in the card above it, starts to ease its height
+   * by `change` over `ms`. A shrink gets its room now, so the page is not
+   * pulled up under the viewer as the content goes, and boxes that shrink in
+   * one commit each add theirs; once the last ease ends, the room is sized
+   * once for where everything came to rest. One that `holds` ends as it says,
+   * `ms` at the least: on a slow phone it is still going when its time is up.
+   * A tab waiting to be anchored has room enough, and is anchored without
+   * waiting for it.
    */
   const easeContent = useCallback<EaseContent>(
     (change, ms, holds = false) => {
-      if (pending.current != null || lastAnchor.current == null)
-        return undefined
       easingUntil.current = Math.max(easingUntil.current, Date.now() + ms)
-      const following = followingEnd()
-      if (change < 0 && !following) {
+      const waiting = pending.current != null || lastAnchor.current == null
+      const following = !waiting && followingEnd()
+      if (change < 0 && !following && !waiting) {
         // Counted here as well: the next box may tell before a render does.
         spaceNow.current -= change
         setSpace(spaceNow.current)
@@ -1011,25 +1012,46 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   /**
    * During an ease the page's end is kept up to date, frame by frame, on the
-   * UI thread alone, and a page that follows its end is kept at it: no room
-   * is sized and nothing is told.
+   * UI thread alone, and a page that follows its end is kept at it, as one
+   * held on its row is kept on that: no room is sized and nothing is told.
    */
   const followGrowth = useCallback((): void => {
     const anchor = lastAnchor.current
-    const { viewport, pinAt: pin, content } = measured.current
+    const { viewport, pinAt: pin, content, rowY, sectionY } = measured.current
     if (anchor == null || viewport == null || pin == null || content == null)
       return
     const { headerHeight, tail } = latest.current
     const contentBottom = headerHeight + content.y + content.height + tail
-    const end = Math.max(anchor.offset + pin, contentBottom - viewport)
+    const held =
+      holdRow.value && rowFrom.current != null && rowY != null
+        ? rowAnchored(
+            rowFrom.current,
+            (sectionY ?? 0) + rowY,
+            pin,
+            contentBottom,
+            viewport
+          )
+        : undefined
+    const end = Math.max(
+      held?.y ?? anchor.offset + pin,
+      contentBottom - viewport
+    )
     lastAnchor.current = { ...anchor, contentBottom }
     // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
-    runOnUI((to: number, follow: boolean) => {
+    runOnUI((to: number, follow: boolean, row: number, up: number) => {
       'worklet'
       contentEnd.value = to
-      if (follow && !dragging.value) scrollTo(scrollRef, 0, to, false)
-    })(end, followingEnd())
-  }, [contentEnd, dragging, scrollRef])
+      if (dragging.value) return
+      if (follow) scrollTo(scrollRef, 0, to, false)
+      else if (row >= 0 && Math.abs(row - y.value) >= 1) {
+        y.value = row
+        collapse.value = up
+        // The anchor's own re-sends go where the row is now.
+        if (jumpTo.value >= 0) jumpTo.value = row
+        scrollTo(scrollRef, 0, row, false)
+      }
+    })(end, followingEnd(), held?.y ?? -1, held?.collapse ?? 0)
+  }, [collapse, contentEnd, dragging, holdRow, jumpTo, scrollRef, y])
 
   const scrollToEnd = useCallback((animated: boolean): void => {
     if (pending.current != null) {
@@ -1103,7 +1125,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           tryAnchor()
         }
       },
-      cardBand: { ref: cardRef, style: cardStyle },
+      cardBand: { ref: cardRef, style: cardStyle, ease: easeContent },
       pillBand: {
         ref: pinnedBandRef,
         style: pillStyle,
@@ -1116,6 +1138,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           const at = event.nativeEvent.layout.y
           measured.current.pinAt = at
           pinAt.value = at
+          // A card easing its height moves the pills on every frame. The
+          // content moves with them, and keeps the page up (below).
+          if (easingNow()) return
           tryAnchor()
           // Sized once the ease is over, a card's or that of what is pinned
           // below the pills: until then the room it was given for a shrink
@@ -1139,9 +1164,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           const { y: top, height } = event.nativeEvent.layout
           measured.current.content = { y: top, height }
           measured.current.contentTab = latest.current.tab
-          // A box easing its height lays the content out on every frame:
-          // the page only keeps up with its end, and is sized once the
-          // ease is over.
+          // A box easing its height, in it or above it, lays the content
+          // out on every frame: the page only keeps up, and is sized once
+          // the ease is over.
           if (easingNow()) {
             followGrowth()
             return
@@ -1155,13 +1180,15 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       nextRow: {
         handleLayout: (event: LayoutChangeEvent) => {
           measured.current.rowY = event.nativeEvent.layout.y
-          if (!reanchor()) tryAnchor()
+          if (easingNow()) followGrowth()
+          else if (!reanchor()) tryAnchor()
         }
       },
       rowSection: {
         handleLayout: (event: LayoutChangeEvent) => {
           measured.current.sectionY = event.nativeEvent.layout.y
-          if (!reanchor()) tryAnchor()
+          if (easingNow()) followGrowth()
+          else if (!reanchor()) tryAnchor()
         }
       },
       pillsShift,

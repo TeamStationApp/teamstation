@@ -1,11 +1,14 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { crossed, reads } from '../../test/crossFadeDom'
-import { seenDuring } from '../../test/fadingCopy'
+import { layOutAll as layOutEvery, pass } from '../../test/easedIn'
+import { leaves, seenDuring } from '../../test/fadingCopy'
 import { layOutAll } from '../../test/gameFormDom'
+import { rememberMotion, restoreMotion } from '../../test/motionPreference'
+import { steadily } from '../../test/steadyClock'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameHeroCard } from './GameHeroCard'
 import { teamTint } from './teamTile'
@@ -410,12 +413,15 @@ describe('GameHeroCard', function () {
         const card = container.querySelector<HTMLElement>(
           '[data-testid="event-hero"]'
         )!
-        const children = Array.from(card.children)
-        const row = children[children.length - 1] as HTMLElement
-        expect(row.getAttribute('data-testid')).equals('game-hero-replay-row')
+        // Each in the box that eases it in.
+        const [before, last] = Array.from(card.children).slice(-2)
+        const row = last.querySelector<HTMLElement>(
+          '[data-testid="game-hero-replay-row"]'
+        )!
+        expect(last.textContent).equals(row.textContent)
         expect(
-          children[children.length - 2].getAttribute('data-testid')
-        ).equals('game-hero-actions')
+          before.querySelector('[data-testid="game-hero-actions"]')
+        ).not.equals(null)
         expect(getComputedStyle(row).alignItems).equals('center')
         // The actions row holds it off what is above.
         expect(getComputedStyle(row).paddingTop).equals('0px')
@@ -491,4 +497,95 @@ describe('GameHeroCard', function () {
       expect(leaf(container, 'FINAL')).not.equals(undefined)
     })
   })
+})
+
+describe('GameHeroCard on a page that stays on show', function () {
+  beforeEach(async () => {
+    await rememberMotion(false)
+  })
+  afterEach(restoreMotion)
+
+  const none = { h: 0, bb: 0, k: 0, hr: 0, e: 0, kDef: 0 }
+  const card = (live: boolean, ended = false): React.ReactElement => (
+    <GameHeroCard
+      {...oct4}
+      status={live ? '' : 'SUN 10:00 AM'}
+      live={live}
+      liveLabel={false}
+      teamStats={live ? { away: none, home: none } : null}
+      actions={live ? <span>Score</span> : undefined}
+      replay={
+        live
+          ? ended
+            ? { kind: 'replay', label: 'Replay', onPress: () => undefined }
+            : { kind: 'live', label: 'Live', onPress: () => undefined }
+          : undefined
+      }
+    />
+  )
+  const draw = async (element: React.ReactElement): Promise<void> => {
+    await act(async () => {
+      root!.render(<ThemeProvider>{element}</ThemeProvider>)
+    })
+  }
+  /** The stats line, the actions and the Live button, as they are drawn. */
+  const rows = (): Array<HTMLElement | undefined> =>
+    ['Def:', 'Score', 'Live'].map(words => leaf(host!, words))
+  /** The `Reveal` a line is in: the view around it that clips as it eases. */
+  const boxOf = (row: HTMLElement): HTMLElement => {
+    let box = row
+    while (box.style.height === '' || box.style.opacity === '')
+      box = box.parentElement!
+    return box
+  }
+  /** How strongly words are drawn: a button has an opacity of its own too. */
+  const seenAt = (node: HTMLElement): number => {
+    let faintest = 1
+    for (let at: HTMLElement | null = node; at != null; at = at.parentElement)
+      if (at.style.opacity !== '')
+        faintest = Math.min(faintest, Number(at.style.opacity))
+    return faintest
+  }
+  const moving = (run: () => Promise<void>): (() => Promise<void>) =>
+    steadily(async () => {
+      const putBack = layOutEvery()
+      try {
+        await run()
+      } finally {
+        putBack()
+      }
+    })
+
+  it(
+    'eases its lines in as the game goes live and out again',
+    moving(async () => {
+      await render(card(false))
+      expect(rows()).deep.equals([undefined, undefined, undefined])
+      await draw(card(true))
+      const coming = rows().map(row => boxOf(row!))
+      for (const box of coming)
+        expect(parseFloat(box.style.height)).lessThan(40)
+      await pass(400)
+      for (const box of coming) expect(box.style.height).equals('auto')
+      await draw(card(false))
+      for (const row of rows())
+        expect(row!.closest('[aria-hidden="true"]')).not.equals(null)
+      await pass(400)
+      expect(rows()).deep.equals([undefined, undefined, undefined])
+    })
+  )
+
+  it(
+    'cross-fades Live to Replay in its place as the game ends',
+    moving(async () => {
+      await render(card(true))
+      const live = leaf(host!, 'Live')!
+      await draw(card(true, true))
+      expect(leaves(live)).equals(true)
+      expect(seenAt(leaf(host!, 'Replay')!)).lessThan(1)
+      await pass(400)
+      expect(leaf(host!, 'Live')).equals(undefined)
+      expect(seenAt(leaf(host!, 'Replay')!)).equals(1)
+    })
+  )
 })

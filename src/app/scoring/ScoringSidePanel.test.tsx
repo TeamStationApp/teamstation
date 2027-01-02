@@ -70,6 +70,21 @@ describe('the scoring side column', function () {
       await f.update('peer', 'other', [{ type: 'pitch', call: 'B' }])
       await show(1133, 744)
       expect(pc()).equals(pitches + 1)
+      // His count as this batter first stood in, before the pitch.
+      const [mound] = replayBoxScore(f.game.state).home.pitching
+      const column = el('replay-box-score-column')!
+      // The home side is drawn last, and both have a pitcher of this name.
+      const line = [...column.querySelectorAll('div')]
+        .filter(
+          row =>
+            row.children.length === 11 &&
+            row.firstElementChild?.textContent === mound.name
+        )
+        .at(-1)!
+      expect(
+        [...line.children].slice(8, 10).map(each => each.textContent)
+      ).deep.equals([String(mound.pc), String(mound.lbfp ?? '—')])
+      expect(column.textContent).includes('#PLBFPS')
       expect(f.game.state.liveData.plays.allPlays.length).equals(plays)
       expect(el('replay-box-score')!.textContent).not.equals(before)
       expect(el('scoring-side')!.firstElementChild).equals(
@@ -156,7 +171,7 @@ describe('the scoring side column', function () {
     expect(corrected[pitch]).includes({ type: 'pitch', call: 'C' })
     corrected[pitch] = { type: 'pitch', call: 'B' }
     const pitches = (rows: HTMLElement[]): string | null =>
-      rows.find(row => row.children.length === 10)!.lastElementChild!
+      rows.find(row => row.children.length === 11)!.lastElementChild!
         .textContent
     const originalStrikes = pitches(await show(original))
     const correctedStrikes = pitches(await show(corrected))

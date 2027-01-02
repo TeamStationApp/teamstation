@@ -1,3 +1,8 @@
+import {
+  type AdvancedStats,
+  emptyAdvancedStats,
+  lastBatterFirstPitch
+} from '../../common/advancedStats'
 import { normalizeEventType } from '../../common/gumboEventTypes'
 import type { GumboPlay } from '../../common/gumboPlay'
 import {
@@ -12,6 +17,11 @@ import {
 } from '../../common/statExtras'
 import { battingTeamForHalf, type GameTeams } from '../events/eventWrite'
 import {
+  advancedCounts,
+  type CountingRules,
+  type PlayPitches
+} from './advancedStats'
+import {
   type ChargedPlay,
   emptyLine,
   eventTypeCounts,
@@ -20,6 +30,7 @@ import {
   type PlayerGameLine,
   type TeamGameLine
 } from './gumboStats'
+import { rowsOf } from './plateAppearances'
 
 type Doc = Record<string, unknown>
 const doc = (value: unknown): Doc =>
@@ -39,14 +50,21 @@ const personKey = (value: unknown): string => {
 
 export interface ExpandedGameLine extends PlayerGameLine {
   extra: StatExtras
+  /** The counts behind the advanced stats, or null where not counted. */
+  advanced: AdvancedStats | null
 }
 
-/** Add source detail while retaining the base scorer's validation and scoring. */
+/**
+ * Add source detail while retaining the base scorer's validation and scoring.
+ * With `counting`, what the game's plays are judged by, each line has its
+ * advanced counts too, which cost a second pass; without it they are null.
+ */
 export function expandedGameStatLines(
   plays: GumboPlay[],
   teams: GameTeams,
   knownGumboIds: ReadonlySet<number>,
-  charged?: (play: ChargedPlay) => void
+  charged?: (play: ChargedPlay) => void,
+  counting?: CountingRules
 ):
   | { kind: 'lines'; lines: ExpandedGameLine[]; teamLines?: TeamGameLine[] }
   | { kind: 'incomplete'; detail: string } {
@@ -59,7 +77,7 @@ export function expandedGameStatLines(
   const lines = new Map<number, ExpandedGameLine>(
     base.lines.map(line => [
       line.gumboId,
-      { ...line, sb: 0, cs: 0, extra: emptyStatExtras() }
+      { ...line, sb: 0, cs: 0, extra: emptyStatExtras(), advanced: null }
     ])
   )
   const idOf = (value: unknown): number | null => {
@@ -73,11 +91,27 @@ export function expandedGameStatLines(
     if (id == null) return undefined
     let line = lines.get(id)
     if (line == null) {
-      line = { ...emptyLine(id, team), extra: emptyStatExtras() }
+      line = {
+        ...emptyLine(id, team),
+        extra: emptyStatExtras(),
+        advanced: null
+      }
       lines.set(id, line)
     }
     return line
   }
+  /** Each pitcher's pitches to the last batter he threw one to. */
+  const toLastBatter = new Map<
+    StatExtras,
+    { play: GumboPlay; pitches: number }
+  >()
+  /** What was read of each play's pitches, once, for every figure of them. */
+  const pitchesOf = new Map<GumboPlay, PlayPitches>()
+  /**
+   * The pitchers with pitches that are not recorded. What needs all of a
+   * pitcher's pitches is unknown for them.
+   */
+  const unrecorded = new Set<number | null>()
   const previous = new Map<string, number | null>()
   const starters = new Map<string, number | null>()
   const seenHalf = new Set<string>()
@@ -211,25 +245,46 @@ export function expandedGameStatLines(
         replaced.extra.firstPa ??= atBatIndex
     }
     if (counts?.ab === true && pitcher?.pitchAb != null) pitcher.pitchAb++
+    const charge = charges.get(play)
+    const thrown: PlayPitches['thrown'] = []
     for (const event of pitches) {
-      const extra = appear(idOf(event.player) ?? moundAt(event.index))
-      if (!isRecordedPitch(doc(event.details))) continue
+      const by = idOf(event.player) ?? moundAt(event.index)
+      const extra = appear(by)
+      const details = doc(event.details)
+      if (!isRecordedPitch(details)) continue
+      const index =
+        typeof event.index === 'number' ? event.index : events.indexOf(event)
+      thrown.push({ index, details, by })
       if (extra?.pitches != null) extra.pitches++
-      if (extra != null)
-        extra.strikes = addStatCount(
-          extra.strikes,
-          pitchStrike(doc(event.details))
-        )
+      if (extra != null) {
+        const last = toLastBatter.get(extra)
+        toLastBatter.set(extra, {
+          play,
+          pitches: last?.play === play ? last.pitches + 1 : 1
+        })
+        extra.strikes = addStatCount(extra.strikes, pitchStrike(details))
+      }
     }
-    if (!Array.isArray(play.playEvents) && pitcher != null) {
+    // A charged play with no list of events hides whatever was thrown in it.
+    // So does a plate appearance with none in its list, but for a declared
+    // intentional walk, which throws none.
+    const listed = Array.isArray(play.playEvents)
+    const missingFor =
+      charge?.isPa === true && outcome !== 'intent_walk' && thrown.length === 0
+        ? // The one it is charged to, and the one who ended it.
+          [charge.pitcherId, finalPitcher]
+        : charge != null && !listed
+          ? [finalPitcher]
+          : []
+    for (const id of missingFor) unrecorded.add(id)
+    if (!listed && pitcher != null) {
       pitcher.pitches = null
       pitcher.strikes = null
     }
+    const last = doc(pitches[pitches.length - 1]?.details)
+    pitchesOf.set(play, { thrown, last, missingFor })
     if (charges.get(play)?.isK === true) {
-      const looking = strikeoutLooking(
-        doc(pitches[pitches.length - 1]?.details),
-        play.result.description
-      )
+      const looking = strikeoutLooking(last, play.result.description)
       const owner = lines.get(charges.get(play)?.batterId ?? -1)?.extra
       if (owner != null)
         owner.battingKl = addStatCount(owner.battingKl, looking)
@@ -410,6 +465,29 @@ export function expandedGameStatLines(
     if (play.count?.outs != null) complete = play.count.outs === 3
   }
   if (halfKey !== '') finishHalf()
+  for (const { extra, gumboId } of lines.values())
+    extra.lbfp = lastBatterFirstPitch(
+      extra.pitches,
+      unrecorded.has(gumboId) ? null : (toLastBatter.get(extra)?.pitches ?? 0)
+    )
+  if (counting != null) {
+    const charged = [...charges.values()]
+    const counts = advancedCounts(
+      plays,
+      pitchesOf,
+      charged,
+      rowsOf(plays, charged),
+      counting
+    )
+    for (const line of lines.values()) {
+      const advanced = counts.get(line.gumboId) ?? emptyAdvancedStats()
+      if (line.extra.pitches != null && !unrecorded.has(line.gumboId)) {
+        advanced.pitching.ipPitches = line.extra.pitches
+        advanced.pitching.ipOuts = line.pitch_outs
+      }
+      line.advanced = advanced
+    }
+  }
   return {
     kind: 'lines',
     lines: [...lines.values()].sort((a, b) => a.gumboId - b.gumboId),

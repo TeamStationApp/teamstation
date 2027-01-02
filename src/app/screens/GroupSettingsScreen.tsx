@@ -43,6 +43,7 @@ import {
 import { DivisionParticipations } from './DivisionParticipations'
 import { gameRulesRowLabel } from './gameRulesDraft'
 import { GroupGameSchedule } from './GroupGameSchedule'
+import { HardHitSpeedRow } from './HardHitSpeedRow'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { ManagementCard, type ManagementCardProps } from './ManagementCard'
 import { ParentOrganizations } from './ParentOrganizations'
@@ -91,8 +92,11 @@ export function GroupSettingsScreen({
   onPromote?: ManagementCardProps['onPromote']
   onAddPlayer?: ManagementCardProps['onAddPlayer']
   onCreatePlayer?: ManagementCardProps['onCreatePlayer']
-  /** Says a save went through, over the page: `Name saved`. */
-  onNotice?: (message: string) => void
+  /**
+   * Says a save went through, over the page (`Name saved`), or in the error
+   * tone that a hard-hit speed did not, after the page has closed too.
+   */
+  onNotice?: (message: string, tone?: 'error') => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -156,6 +160,10 @@ export function GroupSettingsScreen({
   const lastName = useRef<string | undefined>(undefined)
   const lastGroup = useRef<string | undefined>(undefined)
   const working = useRef(false)
+  // Names saved, for a read begun before one not to put the old one back.
+  const names = useRef(0)
+  // Hard-hit speeds saved, for a read begun before one not to undo it.
+  const speeds = useRef(0)
   const begin = useLatestRequest()
   const beginSave = useLatestRequest()
   const doubtName = (doubt: boolean): void => {
@@ -184,10 +192,18 @@ export function GroupSettingsScreen({
     // Release its UI lock; the stale completion cannot update this visit.
     working.current = false
     setBusy(false)
+    const speedsRead = speeds.current
+    const namesRead = names.current
     client.group({ kind, id }).then(
       value => {
         if (!current()) return
-        setDetail(value)
+        setDetail(shown =>
+          shown == null || speeds.current === speedsRead
+            ? value
+            : { ...value, hardHitMph: shown.hardHitMph }
+        )
+        setError('')
+        if (names.current !== namesRead) return
         const previousName = lastName.current
         if (!doubted.current)
           setName(current =>
@@ -196,7 +212,6 @@ export function GroupSettingsScreen({
               : current
           )
         lastName.current = value.group.name
-        setError('')
         // The name was stored after all: only the save's answer was lost. The
         // name read last time, read again, does not say so.
         if (value.group.name !== previousName)
@@ -240,6 +255,15 @@ export function GroupSettingsScreen({
         { kind: detail.group.kind, id: detail.group.id },
         fields
       )
+      // The name typed from here on is measured against the one saved: the
+      // old one typed back is an edit, which the read to come keeps.
+      if (
+        fields.name != null &&
+        lastGroup.current === `${detail.group.kind}:${detail.group.id}`
+      ) {
+        names.current++
+        lastName.current = asStored(fields.name)
+      }
       if (current()) saved()
     } catch (error) {
       if (current()) {
@@ -329,10 +353,11 @@ export function GroupSettingsScreen({
             {title}
           </Text>
         </View>
-        {detail == null ? (
+        <Reveal still shown={detail == null} gapBefore={pageGap}>
           <Text style={styles.hint}>Loading…</Text>
-        ) : !detail.canManage ? (
-          <>
+        </Reveal>
+        {detail == null ? null : !detail.canManage ? (
+          <Reveal still appear style={styles.page}>
             {/* A roster manager who is not an administrator adds and
                 creates the team's players, and nothing else here. */}
             <ManagementCard
@@ -344,9 +369,9 @@ export function GroupSettingsScreen({
             <Text style={styles.hint}>
               Only a current administrator can change these settings.
             </Text>
-          </>
+          </Reveal>
         ) : (
-          <>
+          <Reveal still appear style={styles.page}>
             <HeroCard
               group={{
                 kind: detail.group.kind,
@@ -577,6 +602,25 @@ export function GroupSettingsScreen({
                       </HeldThroughSwap>
                     </Reveal>
                   ))}
+                  {detail.group.kind === 'division' && (
+                    <HardHitSpeedRow
+                      key={detail.group.id}
+                      client={client}
+                      divisionId={detail.group.id}
+                      stored={detail.hardHitMph}
+                      onSaved={mph => {
+                        speeds.current++
+                        setDetail(shown =>
+                          shown?.group.id === detail.group.id
+                            ? { ...shown, hardHitMph: mph }
+                            : shown
+                        )
+                      }}
+                      onRefused={message => {
+                        onNotice?.(message, 'error')
+                      }}
+                    />
+                  )}
                 </ListCard>
               </View>
               <ManagementCard
@@ -682,7 +726,7 @@ export function GroupSettingsScreen({
                 />
               )}
             </Animated.View>
-          </>
+          </Reveal>
         )}
         <Reveal shown={error !== ''} gapBefore={pageGap} style={styles.page}>
           <Text accessibilityRole="alert" style={styles.error}>

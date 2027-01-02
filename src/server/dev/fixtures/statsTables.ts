@@ -23,6 +23,7 @@ import {
   type WorldContext
 } from './accounts'
 import { runReplayGames } from './replayGames'
+import { seedScoringPosition } from './scoringPosition'
 
 /**
  * The stats tables' world: `replay-games`' two teams, division and games,
@@ -49,6 +50,9 @@ import { runReplayGames } from './replayGames'
  * a 2025 division in which the hitter has a stored row and no line, so 2025 is
  * offered in his filter and answers with nothing. `viewer` is a plain member
  * of the Guardians, who reads names short (`Steven K`).
+ *
+ * And the scoring-position tables' game, the Comets' against the Otters
+ * (`seedScoringPosition`), with a player who bats and pitches.
  */
 
 /** One of Mookie's stored games: who it was for, against whom, and his line. */
@@ -376,6 +380,7 @@ export async function runStatsTables(
     .execute()
 
   const expanded = await seedExpanded(context, world, nonce)
+  const scoringPosition = await seedScoringPosition(context)
   return {
     world,
     nonce,
@@ -396,7 +401,8 @@ export async function runStatsTables(
       ...Object.fromEntries(
         Object.entries(lineGames).map(([key, id]) => [`${key}Game`, id])
       ),
-      ...expanded.ids
+      ...expanded.ids,
+      ...scoringPosition
     }
   }
 }

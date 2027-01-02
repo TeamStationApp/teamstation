@@ -920,6 +920,7 @@ describe('a league’s seasons', function () {
       playing_time_rules: JSON.stringify(rules),
       game_rules: JSON.stringify(gameRules),
       fence_distance_ft: 200,
+      hard_hit_mph: 65,
       era_innings: 6,
       spectator_access: 'division',
       player_name_privacy: 'initials'
@@ -1005,6 +1006,7 @@ describe('a league’s seasons', function () {
       picture_catalog_id: 'demo-majors',
       term: 'Spring',
       fence_distance_ft: 200,
+      hard_hit_mph: 65,
       era_innings: 6,
       spectator_access: 'division',
       player_name_privacy: 'initials',
