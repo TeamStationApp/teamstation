@@ -2869,8 +2869,16 @@ describe('a schedule preview', () => {
         await tapLabel(
           standing('[aria-label^="Reject "]')[0].getAttribute('aria-label')!
         )
+        const moves =
+          'the other games stay, and a practice in the way may move.'
+        expect(text()).includes(
+          `, Example Park/Field 1. Recalculate places it again; ${moves}`
+        )
         await tapText('Reject')
         await settle(400)
+        expect(text()).includes(
+          `1 game rejected. Recalculate to place them again; ${moves}`
+        )
         expect(boxes('game')).length(1)
         // The game left is written again, and neither practice.
         expect(counted.written).not.deep.equals([])

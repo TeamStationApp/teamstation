@@ -101,6 +101,7 @@ import {
   displacementLines,
   failedPracticesLine,
   leftOverLine,
+  restStays,
   type ShortfallLine,
   shortfallLines
 } from '../scheduling/practiceWords'
@@ -1336,9 +1337,16 @@ export function SchedulePreviewScreen({
   // The viewed option's rejected games and the practices an added one took the
   // place of, still to be placed again.
   const editsHere = preview.edits.option === option
+  const hasPractices = preview.options.some(
+    each => each.practices != null && each.practices.length > 0
+  )
   const leftOver =
     open && editsHere
-      ? leftOverLine(rejectedGameKeys.length, displacedPracticeKeys.length)
+      ? leftOverLine(
+          rejectedGameKeys.length,
+          displacedPracticeKeys.length,
+          hasPractices
+        )
       : ''
   const edits =
     rejectedGameKeys.length + addedGames.length + displacedPracticeKeys.length
@@ -1389,7 +1397,7 @@ export function SchedulePreviewScreen({
     const matchup = `${teamName(game.awayTeamId)} at ${teamName(game.homeTeamId)}`
     confirmation.open({
       title: 'Reject this game?',
-      detail: `${matchup}, ${gameTimeLabel(game, field?.timezone)}${field == null ? '' : `, ${placeLabel(field)}`}. ${published ? 'It is listed for rescheduling.' : 'Recalculate places it again; everything else stays.'}`,
+      detail: `${matchup}, ${gameTimeLabel(game, field?.timezone)}${field == null ? '' : `, ${placeLabel(field)}`}. ${published ? 'It is listed for rescheduling.' : `Recalculate places it again; ${restStays(hasPractices)}`}`,
       label: 'Reject',
       sheetLabel: 'Reject this game',
       dismissLabel: 'Keep this game',

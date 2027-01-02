@@ -60,12 +60,26 @@ export function failedPracticesLine(open: boolean, replacing: number): string {
   ].join(' ')
 }
 
+/**
+ * What Recalculate leaves alone as it places a rejected game again. Where the
+ * preview has practices, one in that game's way gives its time up to it.
+ */
+export function restStays(hasPractices: boolean): string {
+  return hasPractices
+    ? 'the other games stay, and a practice in the way may move.'
+    : 'everything else stays.'
+}
+
 /** What the edits of an option leave for Recalculate; empty for nothing. */
-export function leftOverLine(rejected: number, displaced: number): string {
+export function leftOverLine(
+  rejected: number,
+  displaced: number,
+  hasPractices: boolean
+): string {
   return [
     ...(rejected > 0
       ? [
-          `${plural(rejected, 'game')} rejected. Recalculate to place them again; everything else stays.`
+          `${plural(rejected, 'game')} rejected. Recalculate to place them again; ${restStays(hasPractices)}`
         ]
       : []),
     ...(displaced > 0

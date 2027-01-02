@@ -1036,13 +1036,17 @@ describe('what the schedule preview says of practices', () => {
       '2 games rejected. Recalculate to place them again; everything else stays.'
     const practices =
       '2 practices left the schedule for a changed game. Recalculate places them again.'
-    expect(leftOverLine(2, 0)).equals(games)
-    expect(leftOverLine(0, 2)).equals(practices)
-    expect(leftOverLine(2, 2)).equals(`${games} ${practices}`)
-    expect(leftOverLine(0, 1)).equals(
+    expect(leftOverLine(2, 0, false)).equals(games)
+    expect(leftOverLine(0, 2, true)).equals(practices)
+    // With practices in the preview, one may make room for a game.
+    expect(leftOverLine(1, 0, true)).equals(
+      '1 game rejected. Recalculate to place them again; the other games stay, and a practice in the way may move.'
+    )
+    expect(leftOverLine(2, 2, false)).equals(`${games} ${practices}`)
+    expect(leftOverLine(0, 1, true)).equals(
       '1 practice left the schedule for a changed game. Recalculate places it again.'
     )
-    expect(leftOverLine(0, 0)).equals('')
+    expect(leftOverLine(0, 0, true)).equals('')
   })
 
   it('warns of each practice a game takes off, by its cause, and of none at a clear time', () => {
