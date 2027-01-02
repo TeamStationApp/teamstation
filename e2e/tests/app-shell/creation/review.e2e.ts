@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 
-import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { HELD_REQUESTS, holdRequests } from '../../../rigs/heldRequests'
 import {
   answer,
   apiAs,
@@ -276,52 +276,30 @@ async function lateLeagueRead(ctx: HarnessContext): Promise<void> {
     201,
     'Creating the navigation division'
   )
-  const navigation = await openPage(ctx, 'leagueAdmin', CLOCK)
+  const navigation = await openPage(ctx, 'leagueAdmin', {
+    ...CLOCK,
+    beforeLoad: HELD_REQUESTS
+  })
   const leaguePath = `/api/v1/leagues/${navigationLeague.id}`
-  const cdp = await pageFor(navigation.web, REQUEST_HOLD_GAP).createCDPSession()
   try {
     await navigation.go(`/groups/league/${navigationLeague.id}`)
     // A league page opens on its first tab; its divisions have a tab of their own.
     await navigation.press('Divisions', 'tab')
     await navigation.text(divisionName)
     // Only the league's own read is held, once; everything else goes on.
-    let held: { requestId: string; networkId?: string } | undefined
-    let holding = true
-    let landed = false
-    await cdp.send('Network.enable')
-    cdp.on('Network.loadingFinished', event => {
-      if (held?.networkId === event.requestId) landed = true
-    })
-    cdp.on('Network.loadingFailed', event => {
-      if (held?.networkId === event.requestId) landed = true
-    })
-    cdp.on('Fetch.requestPaused', event => {
-      if (holding && new URL(event.request.url).pathname === leaguePath) {
-        holding = false
-        held = { requestId: event.requestId, networkId: event.networkId }
-        return
-      }
-      cdp
-        .send('Fetch.continueRequest', { requestId: event.requestId })
-        .catch(() => undefined)
-    })
-    await cdp.send('Fetch.enable', {
-      patterns: [{ urlPattern: `*${leaguePath}*` }]
-    })
+    const late = await holdRequests(
+      navigation.web,
+      { url: `*${leaguePath}`, times: 1 },
+      'nextPage'
+    )
     // The page read again, by its address, while the league's read is held.
     await navigation.reload()
-    const paused = await until('the league read to be held', async () => held)
+    await late.caught()
     await navigation.press(`Open ${divisionName}`)
     await navigation.present('[aria-label="Division settings"]')
-    await cdp
-      .send('Fetch.continueRequest', { requestId: paused.requestId })
-      .catch(() => {
-        // The screen that asked has gone, and its read with it.
-        landed = true
-      })
-    await until('the late league read to land or be abandoned', async () =>
-      landed ? true : undefined
-    )
+    // Answered now, unless the screen that asked has gone, and its read with it.
+    await late.stop()
+    await late.ended()
     // A moment for the late read to take effect, if it would.
     await sleep(1000)
     expect(new URL(await navigation.web.web.url()).pathname).equals(
@@ -360,7 +338,6 @@ async function lateLeagueRead(ctx: HarnessContext): Promise<void> {
     expect(params.get('parentKind')).equals('division')
     expect(params.get('parentId')).equals(navigationDivision.id)
   } finally {
-    await cdp.send('Fetch.disable').catch(() => undefined)
     await navigation.close()
   }
 }

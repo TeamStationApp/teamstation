@@ -1,10 +1,9 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
-import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import type { HTTPRequest } from '../../../core/web'
+import { HELD_REQUESTS, holdRequests } from '../../../rigs/heldRequests'
 import {
   answer,
   type Api,
@@ -389,27 +388,17 @@ async function resendReplaces(ctx: HarnessContext): Promise<void> {
   )
   const team = await openPage(ctx, 'leagueAdmin', {
     clock: CREATION_CLOCK,
-    observeNetwork: true
+    beforeLoad: HELD_REQUESTS
   })
-  const held: HTTPRequest[] = []
-  let holding = true
-  const intercept = (request: HTTPRequest): void => {
-    if (request.isInterceptResolutionHandled()) return
-    if (
-      holding &&
-      request.method() === 'GET' &&
-      request.url().includes('/me/notifications/inv_') &&
-      !request.url().endsWith(stale)
-    )
-      held.push(request)
-    else request.continue().catch(() => undefined)
-  }
   try {
     await team.go(`/notifications/${stale}`)
     await team.text('Declined')
-    const hold = pageFor(team.web, REQUEST_HOLD_GAP)
-    await hold.setRequestInterception(true)
-    hold.on('request', intercept)
+    // The replacement's own read, and not the old request's.
+    const reads = await holdRequests(team.web, {
+      url: '*/me/notifications/inv_*',
+      method: 'GET',
+      except: `*${stale}`
+    })
     try {
       await team.press('Submit again')
       await team.waitPath(
@@ -429,11 +418,7 @@ async function resendReplaces(ctx: HarnessContext): Promise<void> {
         team.m
       )
     } finally {
-      holding = false
-      for (const request of held)
-        await request.continue().catch(() => undefined)
-      hold.off('request', intercept)
-      await hold.setRequestInterception(false)
+      await reads.stop()
     }
     await team.text('Pending')
     const replacement = await team.pathId()

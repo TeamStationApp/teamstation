@@ -3,7 +3,6 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
-import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import { frameJson } from '../../../core/networkLog'
 import { readJson } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
@@ -18,6 +17,7 @@ import {
   PHONE_WINDOW,
   stackSql
 } from '../../../rigs/coach/coachApp'
+import { holdRequests } from '../../../rigs/scoring/scorerSheets'
 
 /**
  * The web app reads again only when its WebSocket says something it shows
@@ -87,21 +87,6 @@ function record({ network }: WebSession): Recorder {
     },
     mark: network.mark
   }
-}
-
-/** Holds the bell's summary read for `ms` before it leaves the browser. */
-async function slowBell(session: WebSession, ms: number): Promise<void> {
-  const cdp = await pageFor(session, REQUEST_HOLD_GAP).createCDPSession()
-  await cdp.send('Fetch.enable', {
-    patterns: [{ urlPattern: '*/api/v1/me/notifications/summary*' }]
-  })
-  cdp.on('Fetch.requestPaused', event => {
-    setTimeout(() => {
-      cdp
-        .send('Fetch.continueRequest', { requestId: event.requestId })
-        .catch(() => undefined)
-    }, ms)
-  })
 }
 
 /** Hides or shows the tab, as switching browser tabs does. */
@@ -318,8 +303,8 @@ export default defineHarness({
           ).to.deep.equal([])
         })
 
-        // A slow bell is the bell's alone.
-        await slowBell(session, 11_000)
+        // A slow bell is the bell's alone: its summary's answer is 11 s late.
+        await holdRequests(ctx, SUMMARY, 11_000)
         const rung = await reads.mark()
         await sql(
           ctx,
@@ -362,6 +347,7 @@ export default defineHarness({
         })
       } finally {
         log(ctx, 'idle-and-outage-after.spectator-idle.log', lines)
+        await holdRequests(ctx, null)
         await session.close()
       }
       for (const check of checks) check()
@@ -496,7 +482,7 @@ export default defineHarness({
         await go(ctx, session, '/')
         const opened = (await reads.reads()).length
         lines.push(`$ opened Home and Schedule: ${opened} reads`)
-        await slowBell(session, 11_000)
+        await holdRequests(ctx, SUMMARY, 11_000)
         const rung = await reads.mark()
         await sql(
           ctx,
@@ -536,6 +522,7 @@ export default defineHarness({
         expect(n, 'nothing left running for them').to.equal(0)
       } finally {
         log(ctx, 'incident-320.log', lines)
+        await holdRequests(ctx, null)
         if (!closed) await session.close()
       }
     },
