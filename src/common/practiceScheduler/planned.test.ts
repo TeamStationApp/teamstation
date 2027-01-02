@@ -11,6 +11,7 @@ import type {
   PracticeLimit,
   SharedCoaches
 } from '../schedulePreviews'
+import * as gameTime from '../gameTime'
 import { EngineFailureError } from '../scheduler/wire'
 import { wallInstant } from '../weeklyHours'
 import { practiceConflicts } from './buildPractices'
@@ -425,6 +426,32 @@ describe('the practices a game takes the place of', () => {
         sharedCoaches: []
       }).map(({ cause }) => cause)
     ).deep.equals(['sameDay'])
+  })
+})
+
+describe('the days of what is planned', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+
+  it('are read once for each start and zone, however many practices share it', () => {
+    const reads = mock.method(gameTime, 'gameCalendarDay')
+    const teams = Array.from({ length: 50 }, (_, index) => `team${index}`)
+    const planned = (teamIds: string[]): PracticeInput =>
+      withPlanned(input({ divisions: [division('spring', { teamIds })] }), {
+        ...nothing,
+        practices: teamIds.flatMap(team => [
+          practice(team),
+          // Another league's, whose zone is another.
+          practice(`${team}b`, '16:00', 'far', monday, 'summer')
+        ]),
+        zones: { summer: 'America/Los_Angeles' }
+      })
+    const { practiceDates } = planned(teams).divisions[0]
+    expect(practiceDates).deep.equals(
+      Object.fromEntries(teams.map(team => [team, [monday]]))
+    )
+    expect(reads.mock.callCount()).equals(2)
   })
 })
 
