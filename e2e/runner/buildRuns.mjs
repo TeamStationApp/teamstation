@@ -7,9 +7,21 @@
 //   1 follow   a run of the platform's workflow (workflowFor: `tvos` for a
 //              tvOS build, the Masonfile's request-only workflow that alone
 //              publishes the TV app; `build` for iOS and Android) of project
-//              teamstation already queued or running at that commit with the
-//              workflow's default params, never a variant's
-//              (`GET /api/v2/runs`), when the key may list runs; else
+//              teamstation already queued or running at exactly that commit
+//              with the workflow's default params, never a variant's
+//              (`GET /api/v2/runs`), when the key may list runs: on any
+//              branch but master for an app named by its commit, on its
+//              branch for one named by that (buildRefs.mjs); of several, a
+//              running one, then one on the branch preferred, and a queued one
+//              of a branch the app is not requested on only when none of its
+//              own is idle (toFollow). One whose stage of the platform
+//              needed has failed already is passed over on any branch: it
+//              may go on for hours with its other platform, which still
+//              takes its build from it. A run being cancelled is no run under
+//              way: neither followed nor waited behind. One cancelled while
+//              it is followed, without the build, as another lane cancels its
+//              run once it has its own platform's build, sends the runner
+//              back to this step; else
 //   2 request  one: `POST /api/v2/runs` with the project, that workflow,
 //              the commit, the branch and the seat `production`, a
 //              string (the TeamStation Masonfile's `seat`: a branch other
@@ -17,10 +29,14 @@
 //              against the standing develop environment; the run points the
 //              app at its stack itself). A run is never requested without a
 //              branch: the Masonfile reads a missing branch as master and
-//              builds the production app. The branch is the first of the
-//              refs given (--build-ref, then the checkout's) that is not a
-//              commit; with none, the run is Blocked naming
-//              `--build-ref <branch>`. Nor is one requested on master
+//              builds the production app. Mason runs one run of a workflow
+//              per branch at a time, so of the branches the app may be built
+//              on (buildRefs.mjs resolveAppBuild: develop a second one only
+//              for its own tip) it is the first with no
+//              run of the workflow under way, else the first, and the run
+//              ahead is named (branchFor); with no branch, the run is Blocked
+//              naming `--build-ref <branch>`, or saying to fetch a commit the
+//              checkout lacks. Nor is one requested on master
 //              (RELEASE_BRANCH): there the Masonfile's `release` and `play`
 //              stages, whose `when` is master on seat production, would
 //              upload the build to TestFlight or Google Play; a master
@@ -35,8 +51,9 @@
 //              for the run's other platform's stages, which may never start.
 //              A stage of the platform that fails, is cancelled or times out
 //              while the run goes on is Blocked at once naming it; past
-//              BUILD_WAIT_MS with no build it is a harness fault naming the
-//              run, which is left running. A run that ends other than
+//              BUILD_WAIT_MS queued, or as long again once it has started,
+//              with no build it is a harness fault naming the run, which is
+//              left as it is. A run that ends other than
 //              succeeded or unstable with no such build is Blocked with
 //              Mason's reason and its failed stages;
 //   4 build    that build, at that commit, handed back with its download URL
@@ -46,14 +63,23 @@
 // Each (commit, app, platform) build is obtained once (`builds`, by
 // buildSlot), before any device is leased: a sweep obtains every build its
 // Mac items install before its Mac pass and hands them to its runs (sweep.mjs
-// sweepBuilds); a lone run obtains its own before its first lease. One run is
-// requested per commit and workflow (`requested`, by runSlot, a sweep's
-// shared by all its runs): an iOS and an Android build follow the same
-// `build` run, a tvOS build its own `tvos` run. A read that fails on the network
+// sweepBuilds); a lone run obtains its own before its first lease. At most one
+// run is requested per commit and workflow (`requested`, by runSlot, a sweep's
+// shared by all its runs): an iOS and an Android build share the same `build`
+// run, a tvOS build has its own `tvos` run. Each looks for a run to follow by
+// itself, so the two phone platforms end on different runs when the one under
+// way can serve only one of them. A read that fails on the network
 // or meets a gateway's 502, 503 or 504 is asked again (netRetry.mjs); the
 // request itself never is, so a blip cannot request two runs.
 import { appKindFor, findBuild, isOrdinaryRun } from './apps.mjs'
-import { followForBuild, isVariantKind } from './appVariants.mjs'
+import { failedStage, followForBuild, isVariantKind } from './appVariants.mjs'
+import {
+  atCommit,
+  FULL_COMMIT,
+  namedByCommit,
+  NO_BRANCH,
+  RELEASE_BRANCH
+} from './buildRefs.mjs'
 import { needOf, platformOf } from './capabilities.mjs'
 import {
   BACKOFF_MS,
@@ -72,33 +98,20 @@ export const BUILD_WORKFLOW = 'build'
 export const TV_WORKFLOW = 'tvos'
 /** The seat a requested build is made for: a string, as the Masonfile's parameter is. */
 export const BUILD_SEAT = 'production'
-/** The branch the runner never requests a run on: the Masonfile releases a production build of it to TestFlight and Google Play. */
-export const RELEASE_BRANCH = 'master'
 /** The gap a build key that may not request runs is Blocked by. */
 export const TRIGGER_GAP = 'mason-gap:build-trigger-key'
 /** How often a requested run is asked after. */
 export const BUILD_POLL_MS = 30_000
-/** How long a requested run is followed before the run gives up on it. */
+/** How long a run is followed while it is queued, and again once it has started, before the run gives up on it. */
 export const BUILD_WAIT_MS = 2 * 60 * 60_000
 
+/** The most runs queued and running Mason holds in all, and lists in one answer. */
+const UNDER_WAY_LIMIT = 100
 /** A run's statuses before it ends. */
 export const UNDER_WAY = new Set(['queued', 'running'])
 /** The ends whose builds are published. */
 export const PUBLISHED = new Set(['succeeded', 'unstable'])
-/** A full commit, which a run is pinned to. */
-const FULL_COMMIT = /^[0-9a-f]{40}$/i
-
 const short = value => String(value ?? '').slice(0, 7)
-
-/** The branch a build run is requested on: the first of `refs` that names one (not a commit, not HEAD), else undefined. */
-export const buildBranchOf = (...refs) =>
-  refs.find(
-    ref =>
-      typeof ref === 'string' &&
-      ref !== '' &&
-      ref !== 'HEAD' &&
-      !FULL_COMMIT.test(ref)
-  )
 
 /** The workflow whose run publishes a build for the Mason platform `platform`. */
 export const workflowFor = platform =>
@@ -184,13 +197,6 @@ export function buildsOf(items, apps) {
   return [...found.values()]
 }
 
-/** Whether a build's commit is `commit`, either side possibly abbreviated (7 or more). */
-const atCommit = (built, commit) => {
-  const a = String(built ?? '').toLowerCase()
-  const b = String(commit ?? '').toLowerCase()
-  return a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a))
-}
-
 /** Mason's error answer to a call: its status and `{ error }` message. */
 export class MasonRefused extends Error {
   constructor(status, error, what) {
@@ -249,9 +255,12 @@ export async function read(url, { key, fetchFn, sleep, say, what }) {
   }
 }
 
+/** The commit `run` is made at; the one it was requested at until Mason prepares it, which alone fills in `commit_sha`: its answer to the request has none. */
+const commitOf = run => run.commit_sha ?? run.requested_commit
+
 /** How a run is named in what is said: its number, its id and its commit. */
 export const runName = run =>
-  `Mason run ${run.number == null ? '' : `#${run.number} `}(${run.id}) of ${BUILD_PROJECT}${run.workflow == null || run.workflow === BUILD_WORKFLOW ? '' : ` ${run.workflow}`}${run.branch == null ? '' : ` on ${run.branch}`} at ${short(run.commit_sha)}`
+  `Mason run ${run.number == null ? '' : `#${run.number} `}(${run.id}) of ${BUILD_PROJECT}${run.workflow == null || run.workflow === BUILD_WORKFLOW ? '' : ` ${run.workflow}`}${run.branch == null ? '' : ` on ${run.branch}`} at ${short(commitOf(run))}`
 
 /** Why a run ended as it did: its reason and description, then each stage that did not succeed, with its own reason. */
 export function endReason(run) {
@@ -267,22 +276,16 @@ export function endReason(run) {
   return parts.length === 0 ? 'Mason gave no reason' : parts.join('; ')
 }
 
-/**
- * A run of the project's `workflow` already queued or running at `commit`
- * with that workflow's default params (apps.mjs isOrdinaryRun), or
- * undefined; undefined too when the key may not list runs. A variant's run at
- * the commit (chatBench, a stack's seat) is passed over, and so is one listed
- * with no params, which cannot be told from a variant's.
- */
-async function runUnderWay(
+/** The project's runs of `workflow` queued or running that Mason lists for `filter`, less those being cancelled, which Mason lets others of their branch pass; undefined, said, when the key may not list runs. */
+async function listUnderWay(
   base,
-  { key, workflow, branch, commit, fetchFn, sleep, say }
+  filter,
+  { key, workflow, fetchFn, sleep, say }
 ) {
   const query = new URLSearchParams({
     project: BUILD_PROJECT,
     workflow,
-    ...(branch == null ? {} : { branch }),
-    limit: '50'
+    ...filter
   })
   let runs
   try {
@@ -299,13 +302,82 @@ async function runUnderWay(
     return undefined
   }
   const listed = Array.isArray(runs) ? runs : (runs?.runs ?? [])
-  return listed.find(
+  return listed.filter(
     run =>
       UNDER_WAY.has(run?.status) &&
-      (run.workflow ?? BUILD_WORKFLOW) === workflow &&
-      atCommit(run.commit_sha, commit) &&
-      ordinaryListed(run, workflow)
+      !run.cancel &&
+      (run.workflow ?? BUILD_WORKFLOW) === workflow
   )
+}
+
+/**
+ * Every run of `workflow` queued or running, on any branch, each once as last
+ * read. Mason holds at most UNDER_WAY_LIMIT of them in all. The queued ones
+ * are read first and the running ones after that answer: a run only goes from
+ * queued to running, so one that starts between the two is in the second.
+ */
+async function everyRunUnderWay(base, asked) {
+  const limit = String(UNDER_WAY_LIMIT)
+  const queued = await listUnderWay(base, { status: 'queued', limit }, asked)
+  if (queued == null) return []
+  const running = await listUnderWay(base, { status: 'running', limit }, asked)
+  return [
+    ...new Map(
+      [...queued, ...(running ?? [])].map(run => [run.id, run])
+    ).values()
+  ]
+}
+
+/** The run of `runs` that holds `branch`, a running one first; undefined when it is idle. */
+const holding = (runs, branch) =>
+  runs.find(run => run.branch === branch && run.status === 'running') ??
+  runs.find(run => run.branch === branch)
+
+/**
+ * The branch of `branches` (at least one, preferred first) a run of
+ * `workflow` is requested on. Mason runs one run of a workflow per branch at
+ * a time, so it is the first with none under way, else the first, the run it
+ * waits behind said. `runs` are those under way, when already read; else
+ * they are read only when there are two branches to choose from.
+ */
+export async function branchFor(base, { branches, runs, ...asked }) {
+  const underWay =
+    runs ?? (branches.length > 1 ? await everyRunUnderWay(base, asked) : [])
+  const chosen =
+    branches.find(branch => holding(underWay, branch) == null) ?? branches[0]
+  const before = holding(underWay, chosen)
+  if (before != null)
+    asked.say(
+      `a run requested on ${chosen} waits behind ${runName(before)}, ${before.status}`
+    )
+  return chosen
+}
+
+/**
+ * The run to follow for `platform` among `runs`, every one under way, or undefined: an
+ * ordinary one of `workflow` at `commit`, a running one before a queued one,
+ * which may wait long behind another of its branch, then the one whose branch
+ * comes first in `branches`, any other's last. A queued one of another branch
+ * is followed only when a request would wait too: none of `branches` is idle.
+ * One with a stage of `platform` failed already is none to follow on any
+ * branch; another platform's failure leaves it one.
+ */
+function toFollow(runs, { branches, commit, workflow, platform }) {
+  const idle = branches.some(branch => holding(runs, branch) == null)
+  const waits = run => (run.status === 'running' ? 0 : 1)
+  const place = run => {
+    const at = branches.indexOf(run.branch)
+    return at < 0 ? branches.length : at
+  }
+  return runs
+    .filter(
+      run =>
+        atCommit(commitOf(run), commit) &&
+        ordinaryListed(run, workflow) &&
+        failedStage(run, [platform]) == null &&
+        !(idle && waits(run) && place(run) === branches.length)
+    )
+    .sort((a, b) => waits(a) - waits(b) || place(a) - place(b))[0]
 }
 
 /** Whether a listed run is `workflow`'s default (isOrdinaryRun); false for one listed with no params. */
@@ -326,7 +398,7 @@ async function requestRun(
   const body = {
     project: BUILD_PROJECT,
     workflow,
-    ...(branch == null ? {} : { branch }),
+    branch,
     commit,
     params: { seat: BUILD_SEAT }
   }
@@ -355,7 +427,7 @@ async function requestRun(
   if (!reply.ok) {
     const error = await errorOf(reply)
     throw new Blocked(
-      `Mason refused the request of a ${BUILD_PROJECT} build${branch == null ? '' : ` of ${branch}`} at ${short(commit)}: ${reply.status}${error == null ? '' : ` ${error}`}`
+      `Mason refused the request of a ${BUILD_PROJECT} build of ${branch} at ${short(commit)}: ${reply.status}${error == null ? '' : ` ${error}`}`
     )
   }
   return await reply.json()
@@ -364,16 +436,18 @@ async function requestRun(
 /**
  * The build findBuild finds; else, when Mason has none at `lookup.commit`
  * (findBuild's NoBuild or LaggingBuild), the build of a run made for it, as
- * this module's head describes. `branch` is the branch a run is requested
- * on (buildBranchOf): undefined, or a commit, is Blocked naming
- * `--build-ref <branch>` once a run is needed; `keySource` names the key's variable;
- * `requested` (a Map) holds the run followed for each commit and workflow
- * (runSlot).
+ * this module's head describes. `branches` are those a run may be requested
+ * on, preferred first, and `lookup.refs` the refs beside them (buildRefs.mjs
+ * resolveAppBuild): with no branch, a run that has to be requested is Blocked
+ * saying why, `noBranch` (by default naming `--build-ref <branch>`); `keySource` names the key's variable;
+ * `requested` (a Map) holds the one run requested for each commit and
+ * workflow (runSlot), which both platforms' builds share.
  */
 export async function obtainBuild(
   lookup,
   {
-    branch,
+    branches,
+    noBranch = NO_BRANCH,
     keySource,
     requested = new Map(),
     clock = () => Date.now(),
@@ -392,7 +466,7 @@ export async function obtainBuild(
     sleep
   } = lookup
   try {
-    return await findBuild(lookup)
+    return await findBuild({ ...lookup, branches })
   } catch (error) {
     if (error?.missing !== true) throw error
     say(`${error.message}: a build is requested`)
@@ -402,52 +476,85 @@ export async function obtainBuild(
       `a build is requested at a full commit, and the run needs ${commit}`
     )
   const base = String(origin).replace(/\/+$/, '')
-  // Never a branch-less run: Mason's Masonfile builds master's production app for one.
-  const on = buildBranchOf(branch)
-  if (on == null)
-    throw new Blocked(
-      `Mason has no build of ${appId} (${platform}) at ${short(commit)}, and a build run is requested only on a branch: the checkout is at a commit with no branch${branch == null ? '' : ` (${short(branch)})`}; name its branch with --build-ref <branch>`
-    )
   const asked = { key, fetchFn, sleep, say }
   const workflow = workflowFor(platform)
+  // An app named by its commit is followed on every branch but master, whose runs publish another app; one named by a branch, or only master's, there alone.
+  const anywhere = namedByCommit(lookup.refs) && branches[0] !== RELEASE_BRANCH
+  const runsUnderWay = async () =>
+    anywhere
+      ? await everyRunUnderWay(base, { ...asked, workflow })
+      : ((await listUnderWay(
+          base,
+          { branch: branches[0], limit: '50' },
+          { ...asked, workflow }
+        )) ?? [])
+  // The run requested for this commit, never a branch-less one: Mason's Masonfile builds master's production app for one.
+  const requestOne = async runs => {
+    if (branches.length === 0)
+      throw new Blocked(
+        `Mason has no build of ${appId} (${platform}) at ${short(commit)}, and a build run is requested only on a branch: ${noBranch}`
+      )
+    if (branches[0] === RELEASE_BRANCH)
+      throw new Blocked(
+        `Mason has no build of ${appId} (${platform}) at ${short(commit)} and no ${workflow} run under way there, and a build run is never requested on ${RELEASE_BRANCH}: its release stages would upload the build to TestFlight or Google Play; request the run by hand, or run a branch`
+      )
+    const run = await requestRun(base, {
+      key,
+      keySource,
+      workflow,
+      branch: await branchFor(base, { ...asked, workflow, branches, runs }),
+      commit,
+      fetchFn
+    })
+    say(`requested ${runName(run)} (seat ${BUILD_SEAT}) with ${keySource}`)
+    say(`${runName(run)}: ${run.status}`)
+    return run
+  }
   const slot = runSlot(commit, workflow)
-  if (!requested.has(slot)) {
-    const started = (async () => {
-      let run = await runUnderWay(base, {
-        ...asked,
-        workflow,
-        branch: on,
-        commit
-      })
-      if (run == null && on === RELEASE_BRANCH) {
-        throw new Blocked(
-          `Mason has no build of ${appId} (${platform}) at ${short(commit)} and no ${workflow} run under way there, and a build run is never requested on ${RELEASE_BRANCH}: its release stages would upload the build to TestFlight or Google Play; request the run by hand, or run a branch`
-        )
-      }
-      if (run == null) {
-        run = await requestRun(base, {
-          key,
-          keySource,
-          workflow,
-          branch: on,
-          commit,
-          fetchFn
-        })
-        say(`requested ${runName(run)} (seat ${BUILD_SEAT}) with ${keySource}`)
-      } else say(`following ${runName(run)}, under way already`)
-      say(`${runName(run)}: ${run.status}`)
-      return run
-    })()
-    started.catch(() => undefined)
-    requested.set(slot, started)
+  // A run under way to follow, else the one requested.
+  const followOrRequest = async () => {
+    const runs = (await runsUnderWay()).filter(
+      run => !anywhere || (run.branch ?? RELEASE_BRANCH) !== RELEASE_BRANCH
+    )
+    const run = toFollow(runs, { branches, commit, workflow, platform })
+    if (run == null)
+      return await obtainOnce(
+        requested,
+        slot,
+        async () => await requestOne(runs)
+      )
+    say(`following ${runName(run)}, under way already`)
+    say(`${runName(run)}: ${run.status}`)
+    return run
   }
   // Taken as soon as Mason lists it: the run's other platform's stages are never waited for (the live Mason may never start an Android builder).
-  const { run, build } = await followForBuild(
-    base,
-    await requested.get(slot),
-    { appId, platform, variant: '' },
-    { ...asked, clock, pollMs, waitMs, blocked: reason => new Blocked(reason) }
-  )
+  const publishedBy = async run =>
+    await followForBuild(
+      base,
+      run,
+      { appId, platform, variant: '' },
+      {
+        ...asked,
+        clock,
+        pollMs,
+        waitMs,
+        blocked: (reason, { stopped }) =>
+          Object.assign(new Blocked(reason), { stopped })
+      }
+    )
+  let ended
+  while (ended == null) {
+    const run = await followOrRequest()
+    try {
+      ended = await publishedBy(run)
+    } catch (error) {
+      // Another lane's run, cancelled: Mason is looked over again, since another runner that followed it may have requested one already. Never for the run requested here, which the other platform may have found under way.
+      const own = await requested.get(slot)?.catch(() => undefined)
+      if (error?.stopped !== true || run.id === own?.id) throw error
+      say(`${error.message}: another run is looked for, else requested`)
+    }
+  }
+  const { run, build } = ended
   if (build == null)
     throw new Blocked(
       `${runName(run)} ended ${run.status} and published no build of ${appId} for ${platform}`

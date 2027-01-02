@@ -38,7 +38,8 @@ const ORIGIN = 'https://mason.test'
  * Mason's runs and builds, as a fetch: `runs` by id (each `{ status, ends,
  * reason, stages, publishes }`: `status` answered until the second read,
  * then `ends`, when its `publishes` are listed), a POST makes `run-<n>`
- * with `made`'s settings, or answers `request` and `error`.
+ * with `made`'s settings, answered with no `commit_sha`, as Mason fills it in
+ * later, or answers `request` and `error`.
  */
 function mason({
   runs = {},
@@ -65,6 +66,12 @@ function mason({
       ...(init.body == null ? {} : { body: JSON.parse(init.body) }),
       authorization: init.headers?.authorization
     })
+    if (parsed.pathname === '/api/v2/runs' && method === 'GET')
+      return json(
+        Object.values(runs)
+          .filter(run => run.status === parsed.searchParams.get('status'))
+          .map(publicRun)
+      )
     if (parsed.pathname === '/api/v2/runs' && method === 'POST') {
       if (request !== 202) return json(error == null ? {} : { error }, request)
       const body = JSON.parse(init.body)
@@ -76,11 +83,12 @@ function mason({
         workflow: body.workflow,
         params: body.params,
         commit_sha: body.commit,
+        requested_commit: body.commit,
         status: 'queued',
         ends: 'succeeded',
         ...made
       }
-      return json(publicRun(runs[id]), 202)
+      return json({ ...publicRun(runs[id]), commit_sha: undefined }, 202)
     }
     const runId = /^\/api\/v2\/runs\/([^/]+)$/.exec(parsed.pathname)?.[1]
     if (runId != null) {
@@ -192,16 +200,17 @@ describe('the app variants', () => {
     ])
       assert.equal(isVariantKind(kind), false, String(kind))
     assert.throws(
-      () => variantRequest('teamstation-ios', { commit: COMMIT, branch: 'b' }),
+      () =>
+        variantRequest('teamstation-ios', { commit: COMMIT, branches: ['b'] }),
       /^Blocked: teamstation-ios is not an app variant the runner knows/
     )
   })
 
-  it("resolves a request: the run's commit and branch, a stack kind's seat, a baseline's pin on develop", () => {
+  it("resolves a request: the run's commit and branches, a stack kind's seat, a baseline's pin on develop", () => {
     assert.deepEqual(
       variantRequest('teamstation-bench-android', {
         commit: COMMIT,
-        branch: 'paul/x'
+        branches: ['paul/x']
       }),
       {
         kind: 'teamstation-bench-android',
@@ -210,14 +219,14 @@ describe('the app variants', () => {
         workflow: 'build',
         params: { chatBench: 'true' },
         commit: COMMIT,
-        branch: 'paul/x'
+        branches: ['paul/x']
       }
     )
     // A pool stack's host, as pool.mjs makes it: `<name>.stacks.example.test`.
     assert.deepEqual(
       variantRequest('teamstation-stack-ios', {
         commit: COMMIT,
-        branch: 'paul/x',
+        branches: ['paul/x'],
         stackHost: 'pool-28.stacks.example.test'
       }).params,
       { seat: 'pool-28.stacks.example.test' }
@@ -226,7 +235,7 @@ describe('the app variants', () => {
       () =>
         variantRequest('teamstation-stack-ios', {
           commit: COMMIT,
-          branch: 'paul/x'
+          branches: ['paul/x']
         }),
       /^Blocked: teamstation-stack-ios is built for the run's stack .* and the run has no stack$/
     )
@@ -240,7 +249,7 @@ describe('the app variants', () => {
         () =>
           variantRequest(kind, {
             commit: COMMIT,
-            branch: 'master',
+            branches: ['master'],
             stackHost: 'pool-28.stacks.example.test'
           }),
         new RegExp(
@@ -248,22 +257,22 @@ describe('the app variants', () => {
         )
       )
     }
-    assert.equal(
+    assert.deepEqual(
       variantRequest('teamstation-baseline-android', {
         commit: COMMIT,
-        branch: 'master',
+        branches: ['master'],
         checkout: checkout()
-      }).branch,
-      'develop'
+      }).branches,
+      ['develop']
     )
     const baseline = variantRequest('teamstation-baseline-ios', {
       commit: COMMIT,
-      branch: 'paul/x',
+      branches: ['paul/x'],
       checkout: checkout()
     })
     assert.deepEqual(
-      [baseline.commit, baseline.branch, baseline.params],
-      [BASELINE, 'develop', { seat: 'production' }]
+      [baseline.commit, baseline.branches, baseline.params],
+      [BASELINE, ['develop'], { seat: 'production' }]
     )
     assert.equal(baselineCommit(join(dir, 'ts'), NATIVE_BASELINE), BASELINE)
     assert.throws(
@@ -316,7 +325,7 @@ describe('the app variants', () => {
     })
     const request = variantRequest('teamstation-bench-android', {
       commit: COMMIT,
-      branch: 'paul/x'
+      branches: ['paul/x']
     })
     const build = await variantBuild(request, options(fake))
     assert.deepEqual(
@@ -389,7 +398,7 @@ describe('the app variants', () => {
   it('reuses a remembered run that published, follows one under way, and requests another for one that failed or Mason no longer has', async () => {
     const request = variantRequest('button-icons-fixture-android', {
       commit: COMMIT,
-      branch: 'paul/x'
+      branches: ['paul/x']
     })
     mkdirSync(join(dir, 'state'), { recursive: true })
     const remembered = id =>
@@ -420,6 +429,11 @@ describe('the app variants', () => {
     })
     assert.equal((await variantBuild(request, options(ready))).id, 8)
     assert.equal(ready.calls.filter(call => call.method === 'POST').length, 0)
+    // With no branch to request a run on too: only a request needs one.
+    assert.equal(
+      (await variantBuild({ ...request, branches: [] }, options(ready))).id,
+      8
+    )
     assert.ok(
       said.includes(
         'reusing Mason run #9 (run-old) of teamstation at c0ffee0 for button-icons-fixture-android: succeeded'
@@ -575,7 +589,7 @@ describe('the app variants', () => {
   it('blocks a failed run with build-variant and its reason, a signing failure with ios-signing, and a refused request by its status', async () => {
     const request = variantRequest('teamstation-bench-ios', {
       commit: COMMIT,
-      branch: 'paul/x'
+      branches: ['paul/x']
     })
     const failed = mason({
       made: {
@@ -653,12 +667,18 @@ describe('the app variants', () => {
     )
     // No branch to request on, and a commit that is not full.
     await assert.rejects(
-      variantRun({ ...request, branch: undefined }, options(failed)),
-      /^Blocked: teamstation-bench-ios is built by a Mason run requested on a branch/
+      variantRun(
+        { ...request, branches: [] },
+        options(failed, { stateDir: undefined })
+      ),
+      /^Blocked: teamstation-bench-ios is built by a Mason run requested on a branch: no branch on origin it may be requested on holds the commit/
     )
     await assert.rejects(
-      variantRun({ ...request, branch: COMMIT }, options(failed)),
-      /requested on a branch/
+      variantRun(
+        { ...request, branches: [], noBranch: 'fetch it' },
+        options(failed, { stateDir: undefined })
+      ),
+      /^Blocked: teamstation-bench-ios is built by a Mason run requested on a branch: fetch it$/
     )
     // A request made by hand on master (run.mjs's fresh second build) is refused too, sending nothing.
     const onMaster = mason()
@@ -668,7 +688,7 @@ describe('the app variants', () => {
           ...request,
           workflow: 'build',
           params: { seat: 'production' },
-          branch: 'master'
+          branches: ['master']
         },
         options(onMaster)
       ),
@@ -679,7 +699,7 @@ describe('the app variants', () => {
       variantRun({ ...request, commit: 'c0ffee0' }, options(failed)),
       /^HarnessFault: a variant run is requested at a full commit/
     )
-    // Past its wait: a harness fault, the run left running.
+    // Past its wait: a harness fault, the run left queued.
     const slow = mason({ made: { ends: undefined } })
     let now = 0
     await assert.rejects(
@@ -688,14 +708,67 @@ describe('the app variants', () => {
         options(slow, { clock: () => (now += 60_000), waitMs: 120_000 })
       ),
       error =>
-        error.name === 'HarnessFault' && /left running/.test(error.message)
+        error.name === 'HarnessFault' &&
+        /never started: .* left queued/.test(error.message)
+    )
+  })
+
+  it("requests on develop when the checkout's own branch has a run of the workflow under way, and reads no runs for one branch", async () => {
+    const request = variantRequest('teamstation-bench-ios', {
+      commit: COMMIT,
+      branches: ['paul/x', 'develop']
+    })
+    const made = {
+      publishes: [{ id: 21, app: DEVELOP_APP, platform: 'ios', variant: '' }]
+    }
+    const other = (branch, workflow = 'build') => ({
+      id: `run-${branch}`,
+      number: 4,
+      branch,
+      workflow,
+      status: 'running',
+      commit_sha: BASELINE
+    })
+    const chosen = async (runs, asked = request) => {
+      const fake = mason({ runs, made })
+      await variantBuild(asked, options(fake, { stateDir: undefined }))
+      return [
+        fake.calls.find(call => call.method === 'POST').body.branch,
+        fake.calls.filter(
+          call => call.method === 'GET' && call.path === '/api/v2/runs'
+        ).length
+      ]
+    }
+    assert.deepEqual(await chosen({}), ['paul/x', 2])
+    assert.deepEqual(await chosen({ a: other('paul/x') }), ['develop', 2])
+    // Another workflow's run holds no build run up.
+    assert.deepEqual(await chosen({ a: other('paul/x', 'tvos') }), [
+      'paul/x',
+      2
+    ])
+    assert.deepEqual(
+      await chosen({ a: other('paul/x'), b: other('develop') }),
+      ['paul/x', 2]
+    )
+    assert.ok(
+      said.some(line =>
+        /^a run requested on paul\/x waits behind Mason run #4 /.test(line)
+      ),
+      said.join('\n')
+    )
+    assert.deepEqual(
+      await chosen(
+        { a: other('paul/x') },
+        { ...request, branches: ['paul/x'] }
+      ),
+      ['paul/x', 0]
     )
   })
 
   it("takes an iOS run's build once Mason lists it, without waiting for the run's Android stage", async () => {
     const request = variantRequest('teamstation-bench-ios', {
       commit: COMMIT,
-      branch: 'paul/x'
+      branches: ['paul/x']
     })
     const stages = [
       { name: 'build/ios/archive', status: 'succeeded' },
@@ -763,7 +836,7 @@ describe('the app variants', () => {
   it('keeps following a running run that has not listed the build, past a failed stage of the other platform', async () => {
     const request = variantRequest('teamstation-bench-ios', {
       commit: COMMIT,
-      branch: 'paul/x'
+      branches: ['paul/x']
     })
     const fake = mason({
       made: {
@@ -813,7 +886,7 @@ describe('the app variants', () => {
   it("blocks at once when the needed platform's stage failed while the run goes on, naming the stage", async () => {
     const request = variantRequest('teamstation-bench-ios', {
       commit: COMMIT,
-      branch: 'paul/x'
+      branches: ['paul/x']
     })
     const fake = mason({
       made: {
@@ -974,7 +1047,7 @@ describe('the app variants', () => {
       })
       await assert.rejects(
         variantBuild(
-          variantRequest(kind, { commit: COMMIT, branch: 'paul/x' }),
+          variantRequest(kind, { commit: COMMIT, branches: ['paul/x'] }),
           options(fake)
         ),
         error =>
@@ -1008,7 +1081,7 @@ describe('the app variants', () => {
       variantBuild(
         variantRequest('teamstation-bench-ios', {
           commit: COMMIT,
-          branch: 'paul/x'
+          branches: ['paul/x']
         }),
         options(failed)
       ),
@@ -1032,7 +1105,7 @@ describe('the app variants', () => {
       variantBuild(
         variantRequest('teamstation-bench-android', {
           commit: COMMIT,
-          branch: 'paul/x'
+          branches: ['paul/x']
         }),
         options(android)
       ),
@@ -1058,7 +1131,7 @@ describe('the app variants', () => {
       variantBuild(
         variantRequest('teamstation-bench-ios', {
           commit: COMMIT,
-          branch: 'paul/x'
+          branches: ['paul/x']
         }),
         options(ios)
       ),
@@ -1085,7 +1158,7 @@ describe('the app variants', () => {
       variantBuild(
         variantRequest('teamstation-bench-ios', {
           commit: COMMIT,
-          branch: 'paul/x'
+          branches: ['paul/x']
         }),
         options(iosEnded)
       ),
@@ -1096,11 +1169,11 @@ describe('the app variants', () => {
   it("gives a variant's -ios and -android kinds each its own platform's build from one run, neither waiting for the other's", async () => {
     const ios = variantRequest('teamstation-bench-ios', {
       commit: COMMIT,
-      branch: 'paul/x'
+      branches: ['paul/x']
     })
     const android = variantRequest('teamstation-bench-android', {
       commit: COMMIT,
-      branch: 'paul/x'
+      branches: ['paul/x']
     })
     // The run never ends; its iOS build is listed, its Android build never is.
     const fake = mason({
@@ -1167,11 +1240,11 @@ describe('the app variants', () => {
   it('reuses a remembered run that ended cancelled or failed while Mason lists its build, and replaces it only for a platform it has none of', async () => {
     const ios = variantRequest('teamstation-bench-ios', {
       commit: COMMIT,
-      branch: 'paul/x'
+      branches: ['paul/x']
     })
     const android = variantRequest('teamstation-bench-android', {
       commit: COMMIT,
-      branch: 'paul/x'
+      branches: ['paul/x']
     })
     mkdirSync(join(dir, 'state'), { recursive: true })
     const remembered = id =>

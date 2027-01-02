@@ -456,11 +456,13 @@ export const meshBrowser = (
  * Mason's builds and runs routes (docs/api.md §4, §14). `GET /api/v2/builds`
  * answers `builds` for the app, platform, branch and run asked.
  * `runs` fakes the build runs: `POST /api/v2/runs` answers `request` (default
- * 202, with run `run-1` queued at the body's commit; any other status with
+ * 202, with run `run-1` queued, the body's commit its `requested_commit` and
+ * no `commit_sha`, which Mason fills in later; any other status with
  * `{ error }`); `GET /api/v2/runs/:id` answers it running, then ended as
  * `ends` (default succeeded, with `reason`, `stages`), when it publishes
- * `publishes` (with the run's id and commit) among the builds;
- * `GET /api/v2/runs` answers `underWay` (or `listStatus`). Without `runs`
+ * `publishes` (with the run's id, branch and commit) among the builds;
+ * `GET /api/v2/runs` answers those of `underWay` at the status and on the
+ * branch asked (or `listStatus`). Without `runs`
  * every runs route answers 403. Each call is recorded with its method and body.
  */
 export function fakeMason(builds = [], { secrets, runs } = {}) {
@@ -499,17 +501,26 @@ export function fakeMason(builds = [], { secrets, runs } = {}) {
           branch: body.branch ?? 'master',
           status: 'queued',
           commit_sha: body.commit,
+          requested_commit: body.commit,
           params: body.params,
           polls: 0
         }
         made.set(run.id, run)
-        return json(run, 202)
+        return json({ ...run, commit_sha: undefined, polls: undefined }, 202)
       }
       const id = parsed.pathname.split('/')[4]
-      if (id == null)
-        return runs.listStatus == null
-          ? json(runs.underWay ?? [])
-          : json({ error: 'no' }, runs.listStatus)
+      if (id == null) {
+        if (runs.listStatus != null)
+          return json({ error: 'no' }, runs.listStatus)
+        const only = name => parsed.searchParams.get(name)
+        return json(
+          [...(runs.underWay ?? []), ...made.values()].filter(
+            run =>
+              (only('status') == null || run.status === only('status')) &&
+              (only('branch') == null || run.branch === only('branch'))
+          )
+        )
+      }
       const run =
         made.get(id) ?? (runs.underWay ?? []).find(row => row.id === id)
       if (run == null) return json({ error: 'No such run' }, 404)
@@ -525,6 +536,7 @@ export function fakeMason(builds = [], { secrets, runs } = {}) {
           : runs.publishes) ?? [])
           listed.push({
             ...build,
+            branch: run.branch,
             commit: build.commit ?? run.commit_sha,
             run: run.id
           })

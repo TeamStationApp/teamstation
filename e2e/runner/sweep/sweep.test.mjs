@@ -2951,6 +2951,7 @@ describe('a sweep', () => {
     /** Two iPhone items installing the iOS app, at a commit Mason has no build of; `order` the Mason calls and the runs, as they happen. */
     const sweepOf = ({
       branch = 'paul/x',
+      items = ['a/x/one#s', 'a/x/two#s'],
       options = {},
       runs = { listStatus: 403, publishes: [BUILT] }
     } = {}) => {
@@ -2958,7 +2959,7 @@ describe('a sweep', () => {
       const mason = fakeMason([], { runs })
       const macRuns = []
       const deps = depsOf({
-        scenarios: ['a/x/one#s', 'a/x/two#s'].map(id => ({
+        scenarios: items.map(id => ({
           ...scenario(id, { surfaces: deviceSurface(ios()) }),
           apps: ['teamstation-ios']
         })),
@@ -2966,6 +2967,7 @@ describe('a sweep', () => {
           order.push(`run ${run.runId}`)
           macRuns.push({
             run,
+            appBuild: runDeps.appBuild,
             builds: runDeps.builds,
             requested: runDeps.requestedBuilds
           })
@@ -3077,6 +3079,8 @@ describe('a sweep', () => {
         branch: 'HEAD',
         options: { checkout: join(dir, 'ts') }
       })
+      // git knows the commit, and no branch on origin holds it.
+      detached.deps.exec = async () => ({ code: 0, stdout: '', stderr: '' })
       await detached.run()
       assert.deepEqual(
         detached.mason.calls.filter(call => call.method === 'POST'),
@@ -3096,6 +3100,39 @@ describe('a sweep', () => {
             line.endsWith('; the runs that install it block on it')
         ),
         said.join('\n')
+      )
+    })
+
+    it('resolves a shortened --build-ref once for the whole sweep, requests it under its branch, and hands every Mac run the answer and the commit in full', async () => {
+      const gitCalls = []
+      const sweep = sweepOf({
+        items: ['a/x/one#s', 'a/x/two#s', 'a/x/three#s'],
+        options: { buildRef: COMMIT.slice(0, 10) }
+      })
+      sweep.deps.exec = async (file, args) => {
+        gitCalls.push(args.find(arg => /^(ls-remote|for-each-ref)$/.test(arg)))
+        return {
+          code: 0,
+          stdout: args.includes('ls-remote')
+            ? `${COMMIT}\trefs/heads/paul/x\n`
+            : `refs/remotes/origin/paul/x\t${COMMIT}\t\n`,
+          stderr: ''
+        }
+      }
+      assert.equal((await sweep.run()).code, 0, said.join('\n'))
+      assert.deepEqual(gitCalls, ['ls-remote', 'for-each-ref'])
+      assert.deepEqual(
+        sweep.mason.calls
+          .filter(call => call.method === 'POST')
+          .map(call => [call.body.branch, call.body.commit]),
+        [['paul/x', COMMIT]]
+      )
+      assert.deepEqual(
+        sweep.macRuns.map(({ run, appBuild }) => [run.buildRef, appBuild]),
+        Array(3).fill([
+          COMMIT,
+          { commit: COMMIT, branches: ['paul/x'], refs: [COMMIT, 'paul/x'] }
+        ])
       )
     })
 
@@ -3142,7 +3179,7 @@ describe('a sweep', () => {
       // Both runs asking at once, as two items of a sweep do, send one request.
       const request = variantRequest('teamstation-bench-ios', {
         commit: COMMIT,
-        branch: 'paul/x'
+        branches: ['paul/x']
       })
       const options = requested => ({
         origin: 'https://m',
@@ -3224,7 +3261,7 @@ describe('a sweep', () => {
       assert.equal(maps[0].size, 2)
       const request = variantRequest('teamstation-bench-ios', {
         commit: COMMIT,
-        branch: 'paul/x'
+        branches: ['paul/x']
       })
       await variantRun(request, {
         origin: 'https://m',
@@ -6186,9 +6223,11 @@ describe('the sweep’s builds', () => {
       apps: { 'teamstation-android': 'app.teamstation.develop' },
       target: { origin: 'https://m' },
       env: { MASON_BUILD_API_KEY: 'build-key' },
-      commit: 'a'.repeat(40),
-      buildRef: 'paul/x',
-      branch: 'paul/x',
+      appBuild: {
+        commit: 'a'.repeat(40),
+        branches: ['paul/x'],
+        refs: ['paul/x']
+      },
       stateDir: '/state',
       deps: { obtainBuild }
     })
@@ -6202,6 +6241,7 @@ describe('the sweep’s builds', () => {
 describe('the sweep’s variant runs', () => {
   const C = 'c'.repeat(40)
   const B = 'b'.repeat(40)
+  const appBuild = { commit: C, branches: ['paul/x'], refs: ['paul/x'] }
   let checkout
   beforeEach(() => {
     checkout = mkdtempSync(join(tmpdir(), 'e2e-sweep-variants-'))
@@ -6240,8 +6280,7 @@ describe('the sweep’s variant runs', () => {
     const said = []
     const rows = sweepVariants({
       items,
-      commit: C,
-      branch: 'paul/x',
+      appBuild,
       checkout,
       target: { origin: 'https://m' },
       env: { MASON_BUILD_API_KEY: 'build-key' },
@@ -6263,6 +6302,34 @@ describe('the sweep’s variant runs', () => {
     return { rows, requests, said }
   }
 
+  it('hands each build and variant run why its commit has no branch, for a commit the checkout lacks, and a baseline none', async () => {
+    const unknown = { ...appBuild, branches: [], noBranch: 'fetch it' }
+    const { requests } = started({ appBuild: unknown })
+    assert.deepEqual(
+      requests.map(({ request }) => [request.kind, request.noBranch]),
+      [
+        ['teamstation-bench-ios', 'fetch it'],
+        ['teamstation-baseline-android', undefined],
+        ['button-icons-fixture-android', 'fetch it']
+      ]
+    )
+    const reasons = []
+    const { builds } = sweepBuilds(items, {
+      apps: { 'teamstation-android': 'app.x' },
+      target: { origin: 'https://m' },
+      env: { MASON_BUILD_API_KEY: 'build-key' },
+      appBuild: unknown,
+      deps: {
+        obtainBuild: async (lookup, { noBranch }) => {
+          reasons.push(noBranch)
+          return { id: 1 }
+        }
+      }
+    })
+    await Promise.all(builds.values())
+    assert.deepEqual(reasons, ['fetch it'])
+  })
+
   it('starts the kinds made at the commit, the baseline at its pin, and no per-stack kind, without a stack', async () => {
     const { rows, requests } = started()
     assert.deepEqual(
@@ -6278,19 +6345,25 @@ describe('the sweep’s variant runs', () => {
         request.kind,
         request.workflow,
         request.commit,
-        request.branch,
+        request.branches,
         request.params
       ]),
       [
-        ['teamstation-bench-ios', 'build', C, 'paul/x', { chatBench: 'true' }],
+        [
+          'teamstation-bench-ios',
+          'build',
+          C,
+          ['paul/x'],
+          { chatBench: 'true' }
+        ],
         [
           'teamstation-baseline-android',
           'build',
           B,
-          'develop',
+          ['develop'],
           { seat: 'production' }
         ],
-        ['button-icons-fixture-android', 'icon-fixture', C, 'paul/x', {}]
+        ['button-icons-fixture-android', 'icon-fixture', C, ['paul/x'], {}]
       ]
     )
     assert.equal(requests[0].key, 'build-key')
@@ -6346,8 +6419,7 @@ describe('the sweep’s variant runs', () => {
       sweepVariants({
         items: [crashes],
         stack,
-        commit: C,
-        branch: 'paul/x',
+        appBuild,
         checkout,
         target: { origin: 'https://m' },
         env: { MASON_BUILD_API_KEY: 'build-key' },

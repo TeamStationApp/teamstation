@@ -44,8 +44,9 @@
 //                allows them and the spec needs nothing a cloud phone lacks
 //                (cloud.mjs, --allow-cloud; first, with allowCloud "only"),
 //                else wait and block; the Mason build
-//                made at the stack's commit (else the checkout's), on
-//                --build-ref, else the checkout's branch, else that commit,
+//                made at the stack's commit (else the checkout's), looked up
+//                on the refs --build-ref and the checkout's branch give
+//                (buildRefs.mjs, asked once the stack's handle is read),
 //                found with the build key (MASON_BUILD_API_KEY) alone; with
 //                none at that commit, a build run requested, followed to its
 //                end and its build taken (buildRuns.mjs),
@@ -127,10 +128,10 @@ import {
   variantRequest,
   variantRun
 } from './appVariants.mjs'
+import { refsSaid, resolveAppBuild } from './buildRefs.mjs'
 import {
   BUILD_SEAT,
   BUILD_WORKFLOW,
-  buildBranchOf,
   buildSlot,
   obtainBuild,
   obtainOnce
@@ -1379,6 +1380,23 @@ async function runScoped(options, deps, containment) {
         )
       say(`stack ${handle.id} (${handle.name}) at ${handle.origin}`)
     }
+    // The app build a device role installs (buildRefs.mjs): the sweep's answer, else asked once, before a stack, a build or a device is. The run's own stack deploys the checkout's commit.
+    let appBuild = deps.appBuild
+    if (buildKey != null) {
+      const serverCommit = handle?.commit ?? commit
+      appBuild ??= await resolveAppBuild({
+        buildRef: options.buildRef,
+        branch,
+        checkoutCommit: commit,
+        serverCommit,
+        checkout,
+        exec,
+        say
+      })
+      say(
+        `builds: the server at ${serverCommit.slice(0, 7)}, the app at ${appBuild.commit.slice(0, 7)}, the checkout at ${commit.slice(0, 7)}, looked up on ${refsSaid(appBuild)}`
+      )
+    }
     // The releases of the devices the run holds, which a stack made after them goes behind (bringUp).
     const deviceReleases = []
     // Whether one of them is a physical device this run leased, which other runs wait for: not its caller's, nor a simulator made for it.
@@ -1582,40 +1600,39 @@ async function runScoped(options, deps, containment) {
       await readyStack()
     }
 
-    // 7 devices, each with its app: the Mason build made at the commit the stack runs (else the checkout's), on --build-ref, else the checkout's branch, else that commit; never develop's.
-    const builtAt = handle?.commit ?? commit
-    const buildRef = options.buildRef ?? branch ?? builtAt
-    if (surfaceNeeds.devices.length > 0)
-      say(
-        `builds: the stack at ${builtAt.slice(0, 7)}, the checkout at ${commit.slice(0, 7)}, looked up on ${buildRef}`
-      )
-    // Found, else requested on a branch (--build-ref's, else the checkout's; never none) and followed, then downloaded, with the build key alone (MASON_BUILD_API_KEY); a run the key may not read is judged by the state directory's record of this runner's variant runs.
+    // 7 devices, each with its app: the Mason build made at exactly the app's commit (appBuild).
+    // Found, else requested on a branch (never none) and followed, then downloaded, with the build key alone (MASON_BUILD_API_KEY); a run the key may not read is judged by the state directory's record of this runner's variant runs.
     const obtainFor = (appId, masonPlatform) =>
-      obtainOnce(builds, buildSlot(builtAt, appId, masonPlatform), async () => {
-        const key = buildKey ?? requireBuildKey(env)
-        return await obtainBuild(
-          {
-            origin: target.origin,
-            key: key.key,
-            appId,
-            platform: masonPlatform,
-            refs: [buildRef],
-            commit: builtAt,
-            stateDir: config.stateDir,
-            fetchFn: deps.fetchFn ?? fetch,
-            say,
-            sleep
-          },
-          {
-            branch: buildBranchOf(options.buildRef, branch),
-            keySource: key.source,
-            requested: requestedBuilds,
-            clock,
-            ...(deps.buildPollMs == null ? {} : { pollMs: deps.buildPollMs }),
-            ...(deps.buildWaitMs == null ? {} : { waitMs: deps.buildWaitMs })
-          }
-        )
-      })
+      obtainOnce(
+        builds,
+        buildSlot(appBuild.commit, appId, masonPlatform),
+        async () => {
+          const key = buildKey ?? requireBuildKey(env)
+          return await obtainBuild(
+            {
+              origin: target.origin,
+              key: key.key,
+              appId,
+              platform: masonPlatform,
+              refs: appBuild.refs,
+              commit: appBuild.commit,
+              stateDir: config.stateDir,
+              fetchFn: deps.fetchFn ?? fetch,
+              say,
+              sleep
+            },
+            {
+              branches: appBuild.branches,
+              noBranch: appBuild.noBranch,
+              keySource: key.source,
+              requested: requestedBuilds,
+              clock,
+              ...(deps.buildPollMs == null ? {} : { pollMs: deps.buildPollMs }),
+              ...(deps.buildWaitMs == null ? {} : { waitMs: deps.buildWaitMs })
+            }
+          )
+        }
+      )
     // A variant kind's build (appVariants.mjs): its own run, found in the state directory or requested, followed, then its build by run and variant.
     const variantRuns = deps.variantRuns ?? new Map()
     const stackHost =
@@ -1638,8 +1655,9 @@ async function runScoped(options, deps, containment) {
     }
     const requestOf = kind =>
       variantRequest(kind, {
-        commit: builtAt,
-        branch: buildBranchOf(options.buildRef, branch),
+        commit: appBuild.commit,
+        branches: appBuild.branches,
+        noBranch: appBuild.noBranch,
         stackHost,
         checkout
       })
@@ -1683,20 +1701,28 @@ async function runScoped(options, deps, containment) {
             }
           )
         : await obtainFor(apps[kind], masonPlatform)
-    // The fresh run's request: a variant's own, else the build workflow's default at the stack's commit (variantRun refuses master and no branch).
-    const freshRequestOf = (kind, masonPlatform) => ({
-      ...(isVariantKind(kind)
+    // The fresh run's request: a variant's own, else the build workflow's default at the app's commit (variantRun refuses master and no branch).
+    // Of its branches, the one `first` (the first install's build) was made on: Mason counts the develop app's numbers for each branch, so a run there is numbered above it, and one on another may not be.
+    const freshRequestOf = (kind, masonPlatform, first) => {
+      const request = isVariantKind(kind)
         ? requestOf(kind)
         : {
             kind,
             workflow: BUILD_WORKFLOW,
             params: { seat: BUILD_SEAT },
-            commit: builtAt,
-            branch: buildBranchOf(options.buildRef, branch)
-          }),
-      appId: apps[kind],
-      platform: masonPlatform
-    })
+            commit: appBuild.commit,
+            branches: appBuild.branches,
+            noBranch: appBuild.noBranch
+          }
+      return {
+        ...request,
+        branches: request.branches.includes(first.branch)
+          ? [first.branch]
+          : request.branches,
+        appId: apps[kind],
+        platform: masonPlatform
+      }
+    }
     // Whether the second kind's build is a fresh run's: the one found is not newer than the first's (Android refuses an older one over it, INSTALL_FAILED_VERSION_DOWNGRADE).
     const secondPrepared = new Map()
     const prepareSecond = (kind, firstKind, masonPlatform) => {
@@ -1710,7 +1736,7 @@ async function runScoped(options, deps, containment) {
           say(
             `${kind}: build ${found.id} (${found.buildNumber}) is not newer than the first install's ${first.id} (${first.buildNumber}); requesting a fresh run`
           )
-          await variantRun(freshRequestOf(kind, masonPlatform), {
+          await variantRun(freshRequestOf(kind, masonPlatform, first), {
             ...variantOptions(),
             fresh: true
           })
@@ -1753,7 +1779,7 @@ async function runScoped(options, deps, containment) {
     }) => {
       const { fresh } = await prepareSecond(kind, firstKind, masonPlatform)
       const build = fresh
-        ? await variantBuild(freshRequestOf(kind, masonPlatform), {
+        ? await variantBuild(freshRequestOf(kind, masonPlatform, first), {
             ...variantOptions(),
             fresh: true,
             variant

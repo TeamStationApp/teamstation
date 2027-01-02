@@ -452,7 +452,7 @@ describe('the app builds', () => {
     )
     assert.equal(
       said[1],
-      'Mason build 41 of app.teamstation.develop (ios, paul/x): 1.2 (7) at abcdef0, the stack at abcdef0'
+      'Mason build 41 of app.teamstation.develop (ios, paul/x): 1.2 (7) at abcdef0, the run needs abcdef0'
     )
     await assert.rejects(
       findBuild({
@@ -479,11 +479,14 @@ describe('the app builds', () => {
       }),
       /Mason answered 401/
     )
-    // Mason's wrapped answer, and a build that names its commit abbreviated.
+    // Mason's wrapped answer, and a build that names its commit shortened, which is never taken for the full one.
     const wrapped = async () =>
       new Response(
         JSON.stringify({
-          builds: [{ id: 2, app: 'a', platform: 'android', commit: 'abcdef0' }]
+          builds: [
+            { id: 3, app: 'a', platform: 'android', commit: 'abcdef0' },
+            { id: 2, app: 'a', platform: 'android', commit: AT.toUpperCase() }
+          ]
         }),
         { status: 200 }
       )
@@ -537,7 +540,7 @@ describe('the app builds', () => {
     })
     assert.equal(build.id, 42)
     assert.deepEqual(said, [
-      'Mason build 42 of app.x (ios, paul/x): 1.2 (8) at abcdef0, the stack at abcdef0'
+      'Mason build 42 of app.x (ios, paul/x): 1.2 (8) at abcdef0, the run needs abcdef0'
     ])
   })
 
@@ -604,7 +607,7 @@ describe('the app builds', () => {
     )
   })
 
-  it("is a harness fault naming both commits when the ref's builds are all at other commits, and never goes on to a later ref", async () => {
+  it("is a harness fault naming both commits when the only ref's builds are all at other commits, and goes on to a later ref when there is one", async () => {
     const mason = fakeMason([
       {
         id: 43,
@@ -631,13 +634,172 @@ describe('the app builds', () => {
         key: 'k',
         appId: 'app.x',
         platform: 'ios',
-        refs: ['paul/x', 'develop'],
+        refs: ['paul/x'],
         commit: AT,
         fetchFn: mason.fetchFn
       }),
-      /^HarnessFault: the Mason build of app.x \(ios, paul\/x\) is at 1234567, the stack at abcdef0$/
+      /^HarnessFault: the Mason build of app.x \(ios, paul\/x\) is at 1234567, the run needs abcdef0$/
     )
     assert.equal(mason.calls.length, 1)
+    const said = []
+    const lookup = {
+      origin: 'https://m',
+      key: 'k',
+      appId: 'app.x',
+      platform: 'ios',
+      refs: ['paul/x', 'develop'],
+      commit: AT,
+      fetchFn: mason.fetchFn,
+      say: line => said.push(line)
+    }
+    assert.equal((await findBuild(lookup)).id, 44)
+    assert.deepEqual(said, [
+      'the Mason build of app.x (ios, paul/x) is at 1234567, the run needs abcdef0',
+      'Mason build 44 of app.x (ios, develop): 1.3 (9) at abcdef0, the run needs abcdef0'
+    ])
+    // At neither: the first ref with builds is the one named, and a build is asked for.
+    await assert.rejects(
+      findBuild({ ...lookup, commit: 'f'.repeat(40) }),
+      error =>
+        error.name === 'HarnessFault' &&
+        error.missing === true &&
+        error.message ===
+          'the Mason build of app.x (ios, paul/x) is at 1234567, the run needs fffffff'
+    )
+  })
+
+  /** Mason's builds listing by branch ('' for every branch), 500 at LATER where `full` names it, and the refs asked in `asked`. */
+  const listings = (rows, full = []) => {
+    const asked = []
+    const fetchFn = async url => {
+      const branch = new URL(url).searchParams.get('branch') ?? ''
+      asked.push(branch)
+      const filler = full.includes(branch)
+        ? Array.from({ length: 500 }, (_, i) => ({
+            id: 1000 + i,
+            commit: LATER
+          }))
+        : []
+      return new Response(
+        JSON.stringify(
+          [...filler, ...(rows[branch] ?? [])]
+            .slice(0, 500)
+            .map(row => ({ app: 'app.x', platform: 'ios', ...row }))
+        ),
+        { status: 200 }
+      )
+    }
+    return { asked, fetchFn }
+  }
+  const byCommit = mason => ({
+    origin: 'https://m',
+    key: 'k',
+    appId: 'app.x',
+    platform: 'ios',
+    refs: [AT, 'paul/x', 'develop'],
+    commit: AT,
+    fetchFn: mason.fetchFn
+  })
+
+  it('finds the exact build filed under develop alone, past a full listing of every branch and an own branch that lists others, in three listings', async () => {
+    const mason = listings(
+      {
+        'paul/x': [{ id: 5, commit: LATER }],
+        develop: [{ id: 6, commit: AT }]
+      },
+      ['']
+    )
+    assert.equal((await findBuild(byCommit(mason))).id, 6)
+    assert.deepEqual(mason.asked, ['', 'paul/x', 'develop'])
+    // On none of them: missing, so one is asked for, since each branch's listing was whole.
+    const none = listings({ 'paul/x': [{ id: 5, commit: LATER }] }, [''])
+    await assert.rejects(
+      findBuild(byCommit(none)),
+      error => error.missing === true
+    )
+    assert.equal(none.asked.length, 3)
+  })
+
+  it('is a harness fault, asking for no build, when a branch listing was full, wherever it stands among the refs', async () => {
+    for (const full of ['paul/x', 'develop']) {
+      const mason = listings({}, [full])
+      await assert.rejects(
+        findBuild(byCommit(mason)),
+        error =>
+          error.name === 'HarnessFault' &&
+          error.missing !== true &&
+          error.message.includes(`(ios, ${full})`) &&
+          error.message.includes('among the newest 500 Mason lists'),
+        full
+      )
+      assert.equal(mason.asked.length, 3)
+    }
+  })
+
+  it('asks for a build past a full listing of a branch the run is not requested on, saying so, and past any when the variants at the commit were listed', async () => {
+    const said = []
+    const elsewhere = listings({}, ['', 'develop'])
+    await assert.rejects(
+      findBuild({
+        ...byCommit(elsewhere),
+        branches: ['paul/x'],
+        say: line => said.push(line)
+      }),
+      error => error.name === 'Blocked' && error.missing === true
+    )
+    assert.match(
+      said.at(-1),
+      /\(ios, develop\) is at .* among the newest 500 Mason lists/
+    )
+    const bench = listings({ '': [{ id: 9, commit: AT, run: 'run-9' }] }, [
+      'paul/x'
+    ])
+    await assert.rejects(
+      findBuild({
+        ...byCommit(bench),
+        fetchFn: async url =>
+          url.includes('/api/v2/runs/')
+            ? new Response(
+                JSON.stringify({ id: 'run-9', params: { chatBench: 'true' } }),
+                { status: 200 }
+              )
+            : await bench.fetchFn(url)
+      }),
+      error => error.missing === true && /variant runs/.test(error.message)
+    )
+    assert.deepEqual(bench.asked, ['', 'paul/x', 'develop'])
+  })
+
+  it("passes over master's build at the commit, which is production's, unless master is the ref", async () => {
+    const mason = listings({
+      '': [
+        { id: 9, commit: AT, branch: 'master' },
+        { id: 8, commit: AT, branch: 'paul/other' }
+      ],
+      master: [{ id: 9, commit: AT, branch: 'master' }]
+    })
+    assert.equal((await findBuild(byCommit(mason))).id, 8)
+    assert.equal(
+      (await findBuild({ ...byCommit(mason), refs: ['master'] })).id,
+      9
+    )
+  })
+
+  it('never takes a build at a commit that shares its first characters, and finds the exact one filed under a shortened commit', async () => {
+    const NEAR = `${AT.slice(0, 10)}${'0'.repeat(30)}`
+    const near = listings({ 'paul/x': [{ id: 7, commit: NEAR }] })
+    await assert.rejects(
+      findBuild({ ...byCommit(near), refs: ['paul/x'] }),
+      error => error.missing === true
+    )
+    const filed = listings({
+      '': [
+        { id: 7, commit: NEAR, branch: AT.slice(0, 10) },
+        { id: 8, commit: AT, branch: AT.slice(0, 10) }
+      ]
+    })
+    assert.equal((await findBuild(byCommit(filed))).id, 8)
+    assert.deepEqual(filed.asked, [''])
   })
 
   it("lists a commit ref's builds without a branch, on every branch, and keeps only that commit's", async () => {
@@ -726,7 +888,7 @@ describe('the app builds', () => {
         commit: OLD,
         fetchFn: full
       }),
-      /^HarnessFault: the Mason build of app.x \(ios, paul\/x\) is at 1234567, the stack at fedcba9, and none at fedcba9 among the newest 500 Mason lists \(it takes no commit to ask by\)$/
+      /^HarnessFault: the Mason build of app.x \(ios, paul\/x\) is at 1234567, the run needs fedcba9, and none at fedcba9 among the newest 500 Mason lists \(it takes no commit to ask by\)$/
     )
     await assert.rejects(
       findBuild({
@@ -738,7 +900,7 @@ describe('the app builds', () => {
         commit: OLD,
         fetchFn: full
       }),
-      /^HarnessFault: no Mason build of app.x for ios at fedcba9 among the newest 500 Mason lists \(it takes no commit to ask by\)$/
+      /^HarnessFault: no Mason build of app.x for ios at fedcba9 among the newest 500 Mason lists \(it takes no commit to ask by\), and no branch to look it up or request it on: none on origin but master holds the commit, and the checkout is detached or on master; name one with --build-ref <branch>, push the commit to one, or check one out \(never master\)$/
     )
     // Within the window, the build at the commit is found as ever.
     assert.equal(
@@ -1594,7 +1756,7 @@ describe('the app builds', () => {
     for (const params of [
       {},
       { seat: '' },
-      { seat: 'production', chatBench: 'false' }
+      { seat: 'production', chatBench: 'false', holdInputStrip: false }
     ])
       assert.equal(
         isOrdinaryRun({ id: 'r', params }),
