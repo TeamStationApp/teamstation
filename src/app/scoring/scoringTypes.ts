@@ -205,9 +205,11 @@ export interface ScoringSnapshot {
 
   motions: MotionCommand[]
   /**
-   * The fielders a double play moved run to their places in this state from
-   * where they are drawn: it has just closed, or an Undo reopened it or took
-   * its relay back. The next accepted step drops it.
+   * The fielders a play moved run to their places in this state from where
+   * they are drawn: a double play has just closed, or an Undo reopened it or
+   * took its relay back; an out between pitches was just answered; or the last
+   * throw of such outs in a dictated sentence was just shown. The next accepted
+   * step drops it, and so does the end of a dictated picture.
    */
   fieldersReturn?: boolean
   runnerAction: RunnerAction | null

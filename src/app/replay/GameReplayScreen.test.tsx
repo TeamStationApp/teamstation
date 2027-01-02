@@ -429,7 +429,10 @@ describe('the replay screen', function () {
     })
   })
 
+  // eslint-disable-next-line @typescript-eslint/unbound-method
+  const getContext = HTMLCanvasElement.prototype.getContext
   afterEach(async function () {
+    HTMLCanvasElement.prototype.getContext = getContext
     unstubSafeArea()
     scoringAudio.setEnabled = setCues
     scoringAudio.unlock = unlockCues
@@ -2290,6 +2293,118 @@ describe('the replay screen', function () {
       const done = game.reads()
       await wait(1500)
       expect(game.reads()).equals(done)
+    })
+
+    it('holds a fielder on his base until the last out between pitches was shown, then sends him home', async function () {
+      resize(402, 874)
+      const socket = new FakeSocket()
+      const game = await following(socket)
+      // With a canvas that could draw, a picture shows until the test ends it.
+      HTMLCanvasElement.prototype.getContext = (() => ({
+        getExtension: () => null
+      })) as unknown as typeof getContext
+      await act(async () => {
+        const again = [
+          ...document.querySelectorAll<HTMLElement>('[role="button"]')
+        ].find(node => node.textContent === 'Try again')
+        again!.click()
+      })
+      const setup = replaySetup()
+      const [soto, , rizzo] = setup.sides.away.players
+      const { C, '2B': second, '3B': third } = setup.sides.home.defense
+      const fielder = (id: number): FieldProps['players'][number] =>
+        field().players.find(
+          player => player.playerId === id && player.team === 'defense'
+        )!
+      const homes = new Map(
+        [second!, third!].map(id => [id, { ...fielder(id).position }])
+      )
+      // Soto is on first, the half's one out taken back. Rizzo walks, and
+      // then, with Torres up, each is caught stealing after the same pitch.
+      const ball = { type: 'pitch', call: 'B' } as const
+      const steal = (
+        runner: number,
+        to: '2B' | '3B',
+        receiver: number
+      ): ScoringAction => ({
+        type: 'baseRunning',
+        kind: 'caught_stealing',
+        runner,
+        to,
+        fielders: [C!, receiver]
+      })
+      await socket.emit(
+        change(
+          'playEdits',
+          await game.setStored([
+            ...actions.slice(0, 10),
+            { type: 'gameFlow', kind: 'override', outs: 0, keepBases: true },
+            ball,
+            ball,
+            ball,
+            ball,
+            { type: 'gameFlow', kind: 'closePlay' },
+            ball,
+            steal(soto, '3B', third!),
+            steal(rizzo, '2B', second!)
+          ])
+        )
+      )
+      const end = async (): Promise<void> => {
+        const shown = field().presentation
+        if (shown != null) {
+          await act(async () => {
+            if (shown.kind === 'hit' && shown.stage === 'swing')
+              field().onPresentationContact?.(shown.id, shown.generation)
+            field().onPresentationDone?.(
+              shown.id,
+              shown.generation,
+              shown.stage
+            )
+          })
+          return
+        }
+        const running = field().players.find(
+          player => player.motion != null && !player.motion.reported
+        )
+        if (running?.motion == null) return
+        const { id, generation } = running.motion
+        await act(async () => {
+          field().onMovementComplete?.(id, generation)
+        })
+      }
+      /** Plays on to the throw to `receiver`, and leaves him where it ends. */
+      const finishThrow = async (receiver: number): Promise<object> => {
+        for (let count = 0; count < 200; count++) {
+          const shown = field().presentation
+          if (shown?.kind === 'throw' && shown.receiver === receiver) {
+            const { x, z } = shown.to
+            const player = fielder(receiver)
+            player.position = { x, z }
+            player.target = { x, z }
+            await end()
+            return { x, z }
+          }
+          await end()
+          now += 1000
+          await wait(20)
+        }
+        throw new Error(`No throw to ${receiver} was shown`)
+      }
+      const corner = await finishThrow(third!)
+      // The next throw waits for the runner just put out to walk off.
+      expect(field().presentation ?? null).equals(null)
+      expect(fielder(third!).position).deep.equals(corner)
+      expect(fielder(third!).target).deep.equals(corner)
+      expect(fielder(second!).position).deep.equals(homes.get(second!))
+      const bag = await finishThrow(second!)
+      for (const [id, left] of [
+        [third!, corner],
+        [second!, bag]
+      ] as const) {
+        expect(fielder(id).position).deep.equals(left)
+        expect(fielder(id).target).deep.equals(homes.get(id))
+      }
     })
   })
 })

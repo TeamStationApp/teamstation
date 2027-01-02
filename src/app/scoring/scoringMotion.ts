@@ -198,23 +198,55 @@ export function sequencesFor(
     }
   }
 }
-/** Saved catches in the same chronological order used by the renderer. */
+/**
+ * Saved catches in the same chronological order used by the renderer, without
+ * those of the records before `from`.
+ */
 export function scoringDefensiveRoute(
-  session: ScoringState['session']
+  session: ScoringState['session'],
+  from = 0
 ): NonNullable<GamePlay['source']['teamstation']['fieldingRoute']> {
   const detail = session.liveData.plays.currentPlay?.source.teamstation
   const records = detail?.runnerActions ?? []
   const routeThrough = detail?.fieldingRouteRecordCount ?? records.length
-  const defensiveRoute = records.flatMap((record, index) => [
-    ...(index === routeThrough ? (detail?.fieldingRoute ?? []) : []),
+  const routes = records.map(record =>
     // A failed pickoff returns to the positions before its presentation.
-    ...(record.reason === 'Safe from Pickoff'
-      ? []
-      : (record.defensiveRoute ?? []))
+    record.reason === 'Safe from Pickoff' ? [] : (record.defensiveRoute ?? [])
+  )
+  // A fielder's choice said over two sentences stores the hops of the outs
+  // before it at the front of its own route.
+  const earlier = routes.slice(0, from).flat()
+  const saved = detail?.fieldingRoute ?? []
+  const repeated = earlier.every(
+    (hop, index) =>
+      saved[index] != null &&
+      hopFielder(saved[index]) === hopFielder(hop) &&
+      samePoint(saved[index].location, hop.location)
+  )
+  const fieldingRoute = repeated ? saved.slice(earlier.length) : saved
+  const defensiveRoute = routes.flatMap((route, index) => [
+    ...(index === routeThrough ? fieldingRoute : []),
+    ...(index < from ? [] : route)
   ])
-  if (routeThrough >= records.length)
-    defensiveRoute.push(...(detail?.fieldingRoute ?? []))
+  if (routeThrough >= records.length) defensiveRoute.push(...fieldingRoute)
   return defensiveRoute
+}
+/** The next picture of a reel: what the screen shows once nothing holds it. */
+export function nextPicture(
+  reel: ScoringSnapshot['reel']
+): PresentationSequence | undefined {
+  return reel?.find(beat => beat.presentation != null)?.presentation
+}
+/**
+ * Whether `player`, last drawn as `old`, runs to his place from there. After
+ * a change of sides the other team's fielder is at his place at once.
+ */
+function runsHome(
+  state: Pick<ScoringState, 'fieldersReturn'>,
+  player: FieldPlayer,
+  old: FieldPlayer
+): boolean {
+  return state.fieldersReturn === true && old.uniformSide === player.uniformSide
 }
 /** `state` with every runner an answer or an Undo is moving already there. */
 export function answersDone<T extends Pick<ScoringSnapshot, 'motions'>>(
@@ -306,8 +338,8 @@ function onMotion(
 
 /**
  * The players of a pitch, a throw, or a hit until contact. A fielder still
- * running back after a double play goes on to his place in the picture from
- * where he was drawn; before a pitch or a swing, so does a runner an Undo is
+ * running back after a double play, or after an out between pitches, goes on to
+ * his place in the picture from where he was drawn; before a pitch or a swing, so does a runner an Undo is
  * bringing back (`PlayAnimation` waits for them). Through any of them a runner
  * goes on with his answer's motion, off the field too, and one still walking
  * off from the throw before it goes on from where he was drawn. A dictated
@@ -359,7 +391,7 @@ function picturePlayers(
       (picture.thrower === key || picture.receiver === key)
     )
       return drawn
-    return onHisWay(old) || (dictated && state.fieldersReturn === true)
+    return onHisWay(old) || (dictated && runsHome(state, player, old))
       ? drawnAs(drawn, old)
       : drawn
   })
@@ -388,6 +420,14 @@ function picturePlayers(
  * The field as `state` has it. `previous` is what was drawn last: whoever is
  * on the way goes on from there. With `fieldersReturn`, or while one is still
  * on that run, a fielder is drawn where he was and runs to his place.
+ *
+ * The stored route of the fielders is drawn only while a play is open, and
+ * only the open play's own: an out made on the bases before it, or with no
+ * play open, leaves every fielder at his place. Between the pictures of a
+ * dictated sentence the game is ahead of what was shown: before a pitch, a
+ * ball in play or the throw of an out between pitches a fielder is at his place
+ * too, or, when the throw of another such out was just shown, where that one
+ * left him.
  */
 export function scoringFieldPlayers(
   state: Pick<
@@ -400,6 +440,7 @@ export function scoringFieldPlayers(
     | 'fieldersReturn'
     | 'runnerAction'
     | 'runnerChain'
+    | 'reel'
   >,
   previous: FieldPlayer[] = []
 ): FieldPlayer[] {
@@ -419,10 +460,21 @@ export function scoringFieldPlayers(
   ].includes(state.phase)
   const pending = state.pendingPlay
   const movements = session.pending?.movements ?? []
-  const defensiveRoute = scoringDefensiveRoute(session)
+  const open = pending != null || session.pending != null
+  const records =
+    session.liveData.plays.currentPlay?.source.teamstation.runnerActions ?? []
+  // An open play draws its own outs, not the ones recorded before it began.
+  const openedAt = session.pending?.originalRunnerRecordCount ?? records.length
+  const defensiveRoute = open ? scoringDefensiveRoute(session, openedAt) : []
+  // Between a sentence's pictures the game is ahead of what has been shown.
+  const next = state.presentation == null ? nextPicture(state.reel) : undefined
+  const between = next?.kind === 'throw' ? next.betweenPlays : undefined
+  const holds = between === 'later'
+  const unshown =
+    between != null ||
+    (next != null && (next.kind !== 'throw' || state.fieldersReturn === true))
   // A play that named an empty position draws its nameless stand-in there
   // until the play is over.
-  const open = pending != null || session.pending != null
   const players = withStandIns(
     fieldPlayersFor(session),
     session,
@@ -433,10 +485,7 @@ export function scoringFieldPlayers(
           session.pending?.fielder,
           session.pending?.ballHolder,
           ...defensiveRoute.map(hopFielder),
-          ...(
-            session.liveData.plays.currentPlay?.source.teamstation
-              .runnerActions ?? []
-          ).flatMap(action =>
+          ...records.flatMap(action =>
             action.credits.map(credit => credit.player?.id ?? credit.position)
           ),
           ...(pending?.fieldersChoice?.route ?? []).map(hop => hop.id),
@@ -578,6 +627,7 @@ export function scoringFieldPlayers(
     batter.batting = false
   }
   for (const player of players) {
+    const place = player.position
     if (
       pending != null &&
       fielderKey(player) === pending.fielder &&
@@ -592,8 +642,7 @@ export function scoringFieldPlayers(
       player.target = { ...player.position }
     }
     if (pending != null && player.team === 'defense') {
-      for (const action of session.liveData.plays.currentPlay?.source
-        .teamstation.runnerActions ?? []) {
+      for (const action of records.slice(openedAt)) {
         const credit = action.credits.find(credit =>
           credit.player == null
             ? player.standIn === credit.position
@@ -652,10 +701,14 @@ export function scoringFieldPlayers(
       player.team === 'defense'
         ? previous.find(item => item.id === player.id)
         : undefined
+    if (unshown && player.team === 'defense') {
+      player.position = { ...(holds && old != null ? old.target : place) }
+      player.target = { ...player.position }
+    }
     if (
       old != null &&
       old.dragging !== true &&
-      (state.fieldersReturn === true ||
+      (runsHome(state, player, old) ||
         (onHisWay(old) && samePoint(old.target, player.position)))
     )
       Object.assign(player, drawnAs(player, old))

@@ -163,6 +163,12 @@ export interface ThrowSequence {
   dictated?: boolean
   /** A failed pickoff already recorded; completion must not retire the runner. */
   safe?: boolean
+  /**
+   * The throw of an out made with no play open. `later` is one shown right
+   * after another of them: until the last, the fielders hold the bases these
+   * throws took them to. Before a `first` one they are at their places.
+   */
+  betweenPlays?: 'first' | 'later'
   /** A throw charged as an error: it goes past its receiver, uncaught. */
   wild?: boolean
   id: string

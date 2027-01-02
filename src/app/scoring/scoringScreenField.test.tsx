@@ -56,6 +56,7 @@ import { gameFixture } from './isUnscoredGame.test'
 import type { RemoteScoringUpdatesProps } from './RemoteScoringUpdates'
 import { scoringClock } from './scoringClock'
 import { ScoringScreen } from './ScoringScreen'
+import { playerRef } from './scoringSelectors'
 import {
   DevelopmentScoringSource,
   memoryStore,
@@ -4809,5 +4810,101 @@ describe('a home run under a home-run limit on the scoring screen', function () 
     const live = ScoringSession.start(memoryStore(), 'g1', session)
     await mount({ open: async () => live })
     expect(text()).not.includes('Over the home-run limit')
+  })
+})
+
+describe('the fielders of an out between pitches on the scoring screen', function () {
+  afterEach(async function () {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    container?.remove()
+    HTMLCanvasElement.prototype.getContext = getContext
+  })
+  const fielder = (id: number): FieldProps['players'][number] =>
+    field().players.find(
+      player => player.playerId === id && player.team === 'defense'
+    )!
+
+  /** Ends the throw shown, its catcher left where the throw took him. */
+  const finishThrow = async (receiver: number): Promise<object> => {
+    const shown = field().presentation
+    if (shown?.kind !== 'throw') throw new Error('No throw is shown')
+    expect(shown.receiver).equals(receiver)
+    const { x, z } = shown.to
+    const player = fielder(receiver)
+    player.position = { x, z }
+    player.target = { x, z }
+    await step(() => {
+      field().onPresentationDone?.(shown.id, shown.generation, shown.stage)
+    })
+    return { x, z }
+  }
+
+  it('holds the third baseman on his base while another such out is still to be shown, then sends him home (U9)', async function () {
+    const session = scoringSession(gameFixture)
+    const { linescore } = session.liveData
+    linescore.offense.first = playerRef(session, 5)
+    linescore.offense.third = playerRef(session, 7)
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    await mount({ open: async () => live })
+    // With a canvas that could draw, a picture shows until the test ends it.
+    HTMLCanvasElement.prototype.getContext = (() => ({
+      getExtension: () => null
+    })) as unknown as typeof getContext
+    await step(() => {
+      const again = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"]')
+      ].find(node => node.textContent === 'Try again')
+      again!.click()
+    })
+    const [second, third] = [F['2B'], F['3B']].map(id => ({
+      ...fielder(id).position
+    }))
+    await step(() => {
+      dictate('said', [
+        {
+          type: 'baseRunning',
+          kind: 'caught_stealing',
+          runner: 5,
+          to: '2B',
+          fielders: [F.C, F['2B']]
+        },
+        {
+          type: 'baseRunning',
+          kind: 'pickoff',
+          runner: 7,
+          to: '3B',
+          fielders: [F.P, F['3B']]
+        }
+      ])
+    })
+    // The lead runner's out is shown first.
+    const corner = await finishThrow(F['3B'])
+    // The next throw waits for the runner just put out to walk off.
+    expect(field().presentation ?? null).equals(null)
+    expect(fielder(F['3B']).position).deep.equals(corner)
+    expect(fielder(F['3B']).target).deep.equals(corner)
+    expect(fielder(F['2B']).position).deep.equals(second)
+    for (let count = 0; field().presentation == null; count++) {
+      expect(count, 'the second throw').lessThan(10)
+      const { id, generation } = field().players.find(
+        player => player.motion != null && !player.motion.reported
+      )!.motion!
+      await step(() => {
+        field().onMovementComplete?.(id, generation)
+      })
+    }
+    const bag = await finishThrow(F['2B'])
+    await settle()
+    expect(live.state.liveData.linescore.outs).equals(2)
+    for (const [id, left, home] of [
+      [F['3B'], corner, third],
+      [F['2B'], bag, second]
+    ] as const) {
+      expect(fielder(id).position).deep.equals(left)
+      expect(fielder(id).target).deep.equals(home)
+    }
   })
 })

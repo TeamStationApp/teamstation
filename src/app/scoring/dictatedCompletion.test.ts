@@ -8,8 +8,10 @@ import type {
 } from '../../common/scoring/actions'
 import { nextDecision } from '../../common/scoring/rules'
 import { SELF_PITCH, SELF_PITCH_ID } from '../../common/scoring/state'
+import { DrawnField } from '../../test/drawnField'
 import { scoringSession } from '../../test/scoringSession'
 import { softballGame } from '../../test/softballRules'
+import { BASES } from '../field/fieldModel'
 import {
   answerOf,
   baseOutsSaid,
@@ -7822,5 +7824,60 @@ describe('a sentence while a softball team pitches to itself', function () {
       )
     )
     expect(credits(state)).deep.equals([`${pitcher} f_putout`])
+  })
+})
+
+describe('a choice’s relay said after an out between pitches', function () {
+  it('throws from where the second baseman stands, not from the earlier out’s bag (U6)', function () {
+    const field = new DrawnField(game({ first: 5, third: 7 }))
+    field.send({ type: 'PITCH', kind: 'ball' }).play()
+    field.tapOut(5, 2, 'Caught Stealing', [
+      { id: 11, point: field.places.get(11)! },
+      { id: SECOND_BASEMAN, point: BASES[2] }
+    ])
+    const earlier = JSON.parse(
+      JSON.stringify(
+        field.play().state.session.liveData.plays.currentPlay!.source
+          .teamstation.runnerActions![0]
+      )
+    )
+    const open = settle(
+      say(field.state, grounder, choice, {
+        type: 'runnerMovement',
+        runner: 7,
+        to: 'home',
+        out: true,
+        fielders: [SS, 11]
+      })
+    )
+    expect(open.session.pending?.outcome).equals("Fielder's Choice")
+    const done = completeSentence(open.session, [
+      {
+        type: 'runnerMovement',
+        runner: BATTER,
+        to: '1B',
+        fielders: [SECOND_BASEMAN, FIRST_BASEMAN]
+      }
+    ])
+    if (!('actions' in done)) throw new Error('asked a question')
+    // The sentence says no place for the throw: the field gives it one.
+    expect(
+      done.actions.some(
+        action => action.type === 'runnerMovement' && action.locations != null
+      )
+    ).equals(false)
+    const home = field.places.get(SECOND_BASEMAN)
+    const said = settle(say(open, ...(done.actions as ScoringAction[])))
+    expect(said.dictation?.problem).equals(undefined)
+    const plays = said.session.liveData.plays
+    const { runnerActions, fieldingRoute } = (
+      plays.currentPlay ?? plays.allPlays.at(-1)!
+    ).source.teamstation
+    expect(runnerActions![0]).deep.equals(earlier)
+    expect(
+      fieldingRoute!
+        .filter(hop => hop.player?.id === SECOND_BASEMAN)
+        .map(hop => hop.location)
+    ).deep.equals([BASES[2], home])
   })
 })

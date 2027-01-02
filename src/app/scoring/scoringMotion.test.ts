@@ -3,6 +3,8 @@ import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 import React from 'react'
 
+import { POSITIONS } from '../../common/scoring/state'
+import { apart, DrawnField } from '../../test/drawnField'
 import { completeMotions, singleCorrection } from '../../test/scoringHelpers'
 import { PLAN_SWAPPED } from '../../test/scoringPlans'
 import { scoringSession } from '../../test/scoringSession'
@@ -15,10 +17,26 @@ import {
 } from '../field/fieldModel'
 import { FieldScene } from '../field/FieldScene'
 import { Player } from '../field/Player'
+import {
+  PLACEHOLDER_AWAY,
+  PLACEHOLDER_HOME
+} from '../practice/placeholderTeams'
+import { PracticeClient } from '../practice/practiceClient'
+import { PRACTICE_GAME_ID } from '../practice/practiceGame'
+import { PracticeScoringSource } from '../practice/practiceSource'
 import { gameFixture } from './isUnscoredGame.test'
 import { overrideDraftOf } from './overrideModel'
-import { initialScoringState, scoringReducer } from './scoringMachine'
-import { returnPlayers, scoringFieldPlayers } from './scoringMotion'
+import {
+  copyState,
+  initialScoringState,
+  resumedScoringState,
+  scoringReducer
+} from './scoringMachine'
+import {
+  returnPlayers,
+  scoringDefensiveRoute,
+  scoringFieldPlayers
+} from './scoringMotion'
 import { playerRef } from './scoringSelectors'
 import type { ScoringEvent, ScoringState } from './scoringTypes'
 /** The field asks the browser for a frame once it is warm; Node has none. */
@@ -1194,5 +1212,695 @@ describe('running back after a double play', function () {
         'correctionWindow'
       )
     }
+  })
+})
+
+// The home team fields 10 P, 11 C, 12 1B, 13 2B, 14 SS, 15 3B, 16 LF; the
+// visitors bat, and runners 5, 6 and 7 are put straight on the bases.
+describe('the fielders after an out between pitches', function () {
+  const [C, B1, B2, SS, B3, LF] = [11, 12, 13, 14, 15, 16]
+  interface Bases {
+    first?: number
+    second?: number
+    third?: number
+  }
+  function onField(bases: Bases, animate = true, outs = 0): DrawnField {
+    const state = initialScoringState(scoringSession(gameFixture), animate)
+    const { linescore } = state.session.liveData
+    for (const key of ['first', 'second', 'third'] as const)
+      if (bases[key] != null)
+        linescore.offense[key] = playerRef(state.session, bases[key])
+    linescore.outs = outs
+    const field = new DrawnField(state)
+    return field.send({ type: 'PITCH', kind: 'ball' }).play()
+  }
+  const place = (field: DrawnField, id: number): { x: number; z: number } => ({
+    ...field.places.get(id)!
+  })
+  /** Runner 5 caught stealing second, catcher to the second baseman. */
+  const stealingSecond = (field: DrawnField, each?: () => void): DrawnField =>
+    field.tapOut(
+      5,
+      2,
+      'Caught Stealing',
+      [
+        { id: C, point: place(field, C) },
+        { id: B2, point: BASES[2] }
+      ],
+      each
+    )
+  const outsOf = (field: DrawnField): number =>
+    field.state.session.liveData.linescore.outs
+  const records = (
+    field: DrawnField
+  ): NonNullable<
+    NonNullable<
+      ScoringState['session']['liveData']['plays']['currentPlay']
+    >['source']['teamstation']['runnerActions']
+  > =>
+    field.state.session.liveData.plays.currentPlay!.source.teamstation
+      .runnerActions!
+
+  it('brings everyone home after a runner is caught stealing, and keeps them there through the next pitches (U1)', function () {
+    const field = stealingSecond(onField({ first: 5 }, false))
+    expect(outsOf(field)).equals(1)
+    expect(field.play().arrive().away()).deep.equals([])
+    for (const kind of ['ball', 'called'] as const) {
+      field.send({ type: 'PITCH', kind }).play().arrive()
+      expect(field.away(), kind).deep.equals([])
+      // Drawn afresh too, with nothing to go on from.
+      expect(
+        scoringFieldPlayers(field.state)
+          .filter(player => player.team === 'defense')
+          .filter(
+            player =>
+              apart(player.position, field.places.get(player.playerId!)!) > 0.05
+          )
+      ).deep.equals([])
+    }
+  })
+
+  it('runs the second baseman home from the bag once the last throw was shown, easing to a stop (U2)', function () {
+    const field = onField({ first: 5 })
+    let pictures = 0
+    stealingSecond(field, () => {
+      const shown = field.state.presentation
+      if (shown == null) return
+      pictures++
+      for (const player of shown.players)
+        if (player.team === 'defense' && player.playerId != null)
+          expect(field.fielder(player.playerId).position).deep.equals(
+            player.position
+          )
+    })
+    expect(pictures).equals(2)
+    expect(field.state.fieldersReturn).equals(true)
+    const runner = field.fielder(B2)
+    expect(apart(runner.position, BASES[2])).lessThan(0.01)
+    expect(runner.target).deep.equals(field.places.get(B2))
+    const home = place(field, B2)
+    const way = apart(runner.position, home)
+    const steps: number[] = []
+    for (let count = 0; count < 400 && onHisWay(runner); count++) {
+      const left = apart(runner.position, home)
+      const from = { ...runner.position }
+      advancePlayer(runner, 0.016)
+      const now = apart(runner.position, home)
+      expect(now).lessThan(left)
+      // Straight home, and never past it.
+      expect(apart(runner.position, BASES[2]) + now).closeTo(way, 0.01)
+      steps.push(apart(from, runner.position))
+    }
+    expect(onHisWay(runner)).equals(false)
+    expect(runner.position).deep.equals(home)
+    expect(steps.length).greaterThan(20)
+    expect(steps.at(-2)!).lessThan(Math.max(...steps) / 2)
+  })
+
+  const outs: Array<{ reason: string; to: number; receiver: number }> = [
+    { reason: 'Picked Off', to: 1, receiver: B1 },
+    { reason: 'Out on Appeal', to: 2, receiver: B2 },
+    { reason: 'Offensive Interference', to: 2, receiver: B2 },
+    { reason: 'Other', to: 2, receiver: B2 }
+  ]
+  for (const { reason, to, receiver } of outs)
+    for (const alone of [false, true])
+      it(`brings everyone home after ${reason}, ${alone ? 'one fielder alone' : 'with a throw'} (U3)`, function () {
+        for (const animate of [false, true]) {
+          const field = onField({ first: 5 }, animate)
+          field.tapOut(5, to, reason, [
+            ...(alone ? [] : [{ id: C, point: place(field, C) }]),
+            { id: receiver, point: BASES[to] }
+          ])
+          expect(outsOf(field)).equals(1)
+          expect(field.runsHome(receiver)).equals(true)
+          expect(field.play().arrive().away()).deep.equals([])
+        }
+      })
+
+  it('goes on home through a pitch thrown mid-run (U4)', function () {
+    const field = stealingSecond(onField({ first: 5 }))
+    // The runner has walked off; the second baseman is still on his way.
+    while (field.next());
+    field.walk(2)
+    const midway = { ...field.fielder(B2).position }
+    expect(field.runsHome(B2)).equals(true)
+    field.send({ type: 'PITCH', kind: 'ball' })
+    expect(field.state.presentation?.kind).equals('pitch')
+    expect(field.fielder(B2).position).deep.equals(midway)
+    expect(onHisWay(field.fielder(B2))).equals(true)
+    expect(field.runsHome(B2)).equals(true)
+    expect(field.play().arrive().away()).deep.equals([])
+  })
+
+  it('keeps everyone going home, or at home, through Undo and a reopened game (U5)', function () {
+    const field = stealingSecond(onField({ first: 5 })).walk(2)
+    field.send({ type: 'UNDO' })
+    expect(outsOf(field)).equals(0)
+    expect(field.jumped).deep.equals([])
+    expect(field.runsHome(B2)).equals(true)
+    expect(field.arrive().away()).deep.equals([])
+
+    const later = stealingSecond(onField({ first: 5 }))
+      .play()
+      .arrive()
+    later.send({ type: 'PITCH', kind: 'ball' }).play().arrive()
+    later.send({ type: 'UNDO' })
+    expect(outsOf(later)).equals(1)
+    expect(later.jumped).deep.equals([])
+    expect(later.away()).deep.equals([])
+
+    const reopened = new DrawnField(
+      resumedScoringState(
+        JSON.parse(JSON.stringify(later.state.session)),
+        later.state.log,
+        true
+      )
+    )
+    expect(records(reopened)[0].defensiveRoute).length(2)
+    expect(reopened.away()).deep.equals([])
+  })
+
+  it('leaves the first out’s fielders home while a second is made, which starts from where its thrower stands (U6)', function () {
+    const field = stealingSecond(onField({ first: 5, third: 7 }))
+    field.play().arrive()
+    const first = copyState(records(field)[0])
+    const home = place(field, B2)
+    field.send({ type: 'RUNNER_DROP', id: 7, to: 3, decision: 'out' })
+    expect(field.away()).deep.equals([])
+    field.send({ type: 'RUNNER_REASON', reason: 'Picked Off' })
+    expect(field.away()).deep.equals([])
+    // Placed away from home, he is drawn where he was put.
+    const placed = field.state
+    field.send({ type: 'THROWER', id: B2, point: { x: 3, z: -30 } })
+    expect(field.fielder(B2).position).deep.equals({ x: 3, z: -30 })
+    expect(field.away()).deep.equals([B2])
+    // Tapped where he stands, he throws from there.
+    field.redraw(placed)
+    field.send({
+      type: 'THROWER',
+      id: B2,
+      point: { ...field.fielder(B2).position }
+    })
+    expect(field.away()).deep.equals([])
+    field.send({ type: 'DEFENDER', id: B3, point: BASES[3] })
+    const shown = field.state.presentation
+    if (shown?.kind !== 'throw') throw new Error('no throw')
+    expect(shown.holderOrigin).deep.equals(home)
+    field.picture()
+    expect(field.state.phase).equals('chooseDefender')
+    expect(field.fielder(B3).position).deep.equals(BASES[3])
+    expect(field.away()).deep.equals([B3])
+    field.send({ type: 'DEFENDER' }).play().arrive()
+    expect(outsOf(field)).equals(2)
+    expect(field.away()).deep.equals([])
+    const [kept, second] = records(field)
+    expect(kept).deep.equals(first)
+    expect(second.throwerLocation).deep.equals(home)
+    expect(second.defensiveRoute!.map(hop => hop.location)).deep.equals([
+      home,
+      BASES[3]
+    ])
+  })
+
+  /** A ball in play from the prompt for its fielder to the play's close. */
+  const batted = (
+    field: DrawnField,
+    outcome: 'Single' | 'Ground Out',
+    fielder: number,
+    point: { x: number; z: number },
+    relay: Array<{ id: number; point: { x: number; z: number } }>,
+    each: () => void
+  ): DrawnField => {
+    field.send({ type: 'OUTCOME', outcome })
+    each()
+    field.send({ type: 'FIELDER', id: fielder, point })
+    each()
+    field.send({ type: 'TRAJECTORY', angle: 5 })
+    each()
+    field.play(each)
+    for (const receiver of relay) {
+      field.send({ type: 'DEFENDER', ...receiver })
+      each()
+      field.play(each)
+    }
+    if (relay.length > 0 && field.state.phase === 'chooseDefender') {
+      field.send({ type: 'DEFENDER' })
+      each()
+      field.play(each)
+    }
+    if (field.state.phase === 'correctionWindow') {
+      field.send({
+        type: 'CLOSE_PLAY',
+        revision: field.state.correctionWindow!.revision
+      })
+      each()
+      field.play(each)
+    }
+    return field
+  }
+
+  it('never draws the earlier out’s fielders back on the base once a ball is in play (U7)', function () {
+    const plays = [
+      {
+        outcome: 'Single',
+        fielder: LF,
+        point: { x: -40, z: -70 },
+        relay: [],
+        still: [C, B2]
+      },
+      {
+        outcome: 'Ground Out',
+        fielder: SS,
+        point: { x: -12, z: -32 },
+        relay: [{ id: B1, point: BASES[1] }],
+        still: [C, B2]
+      },
+      {
+        outcome: 'Ground Out',
+        fielder: SS,
+        point: { x: -12, z: -32 },
+        relay: [
+          { id: B3, point: { x: -14, z: -20 } },
+          { id: B1, point: BASES[1] }
+        ],
+        still: [C, B2]
+      }
+    ] as const
+    for (const { outcome, fielder, point, relay, still } of plays) {
+      const field = stealingSecond(onField({ first: 5 }))
+        .play()
+        .arrive()
+      const before = field.state.log.length
+      batted(field, outcome, fielder, point, [...relay], () => {
+        for (const id of still) {
+          expect(field.away(), field.state.phase).not.includes(id)
+          expect(field.jumped, field.state.phase).not.includes(id)
+        }
+      })
+      expect(field.state.log.length).greaterThan(before)
+      while (field.state.log.length > before) {
+        field.send({ type: 'UNDO' })
+        for (const id of still) expect(field.jumped).not.includes(id)
+        field.play()
+      }
+      expect(outsOf(field)).equals(1)
+      expect(field.arrive().away()).deep.equals([])
+    }
+  })
+
+  it('draws an open play’s own throws the same with and without an earlier out (U7)', function () {
+    const drawings = (
+      earlier: boolean,
+      score: (field: DrawnField, each: () => void) => void,
+      strikes = false
+    ): unknown[] => {
+      const field = earlier
+        ? stealingSecond(onField({ first: 5, third: 7 }))
+        : onField({ third: 7 }, true, 1)
+      field.play().arrive()
+      if (strikes)
+        for (let count = 0; count < 2; count++)
+          field.send({ type: 'PITCH', kind: 'called' }).play().arrive()
+      const seen: unknown[] = []
+      score(field, () => {
+        // In words: a place reached from either side may differ in the sign of 0.
+        seen.push(
+          JSON.stringify(
+            field.defenders.map(player => [player.id, player.position])
+          )
+        )
+      })
+      return seen
+    }
+    const relay = (field: DrawnField, each: () => void): void => {
+      batted(
+        field,
+        'Ground Out',
+        SS,
+        { x: -12, z: -32 },
+        [
+          { id: B3, point: { x: -14, z: -20 } },
+          { id: B1, point: BASES[1] }
+        ],
+        each
+      )
+    }
+    const choice = (field: DrawnField, each: () => void): void => {
+      field.send({ type: 'OUTCOME', outcome: "Fielder's Choice" })
+      each()
+      field.send({ type: 'FIELDER', id: SS, point: { x: -12, z: -32 } })
+      each()
+      field.send({ type: 'TRAJECTORY', angle: -5 })
+      each()
+      field.play(each)
+      field.send({ type: 'DEFENDER', id: C, point: BASES[0] })
+      each()
+      field.play(each)
+    }
+    const dropped = (field: DrawnField, each: () => void): void => {
+      field.send({ type: 'MORE', input: { action: 'Dropped Third Strike' } })
+      each()
+      field.play(each)
+      field.send({ type: 'RUNNER_DECIDE', decision: 'out' })
+      each()
+      field.send({ type: 'THROWER', id: C, point: place(field, C) })
+      each()
+      field.send({ type: 'DEFENDER', id: B1, point: BASES[1] })
+      each()
+      field.play(each)
+      field.send({ type: 'DEFENDER' })
+      each()
+      field.play(each)
+    }
+    for (const [name, play, strikes] of [
+      ['relay', relay, false],
+      ['choice', choice, false],
+      ['dropped third strike', dropped, true]
+    ] as const) {
+      const after = drawings(true, play, strikes)
+      expect(after.length, name).greaterThan(3)
+      expect(new Set(after).size, name).greaterThan(1)
+      expect(after, name).deep.equals(drawings(false, play, strikes))
+    }
+  })
+
+  it('keeps the third baseman home through a choice said over two sentences, whose route starts with his hop (U7)', function () {
+    const field = onField({ first: 5, second: 6 })
+    field.tapOut(6, 3, 'Caught Stealing', [
+      { id: C, point: place(field, C) },
+      { id: B3, point: BASES[3] }
+    ])
+    field.play().arrive()
+    const home = (): void => {
+      expect(field.away()).not.includes(B3)
+      expect(field.jumped).not.includes(B3)
+    }
+    field.send({
+      type: 'DICTATED',
+      transcript: 'said',
+      actions: [
+        {
+          type: 'ballInPlay',
+          contact: 'swing',
+          trajectory: 'ground_ball',
+          fielder: SS
+        },
+        { type: 'result', eventType: 'fielders_choice' },
+        {
+          type: 'runnerMovement',
+          runner: 5,
+          to: '2B',
+          out: true,
+          fielders: [SS, B2]
+        }
+      ]
+    })
+    field.play(home)
+    field.send({
+      type: 'DICTATED',
+      transcript: 'said',
+      actions: [
+        { type: 'runnerMovement', runner: 1, to: '1B', fielders: [SS, B1] }
+      ]
+    })
+    expect(field.state.dictation?.problem).equals(undefined)
+    field.play(home)
+    const detail =
+      field.state.session.liveData.plays.currentPlay!.source.teamstation
+    expect(
+      detail.fieldingRoute!.slice(0, 2).map(hop => hop.player?.id)
+    ).deep.equals([C, B3])
+    // What dictation reads is every stored hop, in order.
+    const through =
+      detail.fieldingRouteRecordCount ?? detail.runnerActions!.length
+    const hops = detail.runnerActions!.map(
+      record => record.defensiveRoute ?? []
+    )
+    expect(scoringDefensiveRoute(field.state.session)).deep.equals([
+      ...hops.slice(0, through).flat(),
+      ...detail.fieldingRoute!,
+      ...hops.slice(through).flat()
+    ])
+  })
+
+  it('slides a fielder any later change moves, as in an at-bat with no out (U12)', function () {
+    const after = (): DrawnField =>
+      stealingSecond(onField({ first: 5, third: 7 }))
+        .play()
+        .arrive()
+
+    const pickoff = after()
+    pickoff.send({ type: 'RUNNER_DROP', id: 7, to: 3, decision: 'safe' })
+    expect(pickoff.state.presentation?.kind).equals('throw')
+    expect(pickoff.away()).includes(B3)
+    pickoff.picture()
+    expect(pickoff.jumped).includes(B3)
+    expect(pickoff.away()).deep.equals([])
+    expect(pickoff.defenders.filter(onHisWay)).deep.equals([])
+
+    const cancelled = after()
+    cancelled.send({ type: 'RUNNER_DROP', id: 7, to: 3, decision: 'out' })
+    cancelled.send({ type: 'RUNNER_REASON', reason: 'Picked Off' })
+    cancelled.send({ type: 'THROWER', id: B2, point: { x: 0, z: -20 } })
+    expect(cancelled.away()).deep.equals([B2])
+    cancelled.send({ type: 'CANCEL_RUNNER' })
+    expect(cancelled.away()).deep.equals([])
+    expect(cancelled.defenders.filter(onHisWay)).deep.equals([])
+
+    const traded = after()
+    const draft = copyState(traded.state.session)
+    const defense = draft.liveData.boxscore.teams.home.defense
+    ;[defense['2B'], defense.LF] = [defense.LF, defense['2B']]
+    traded.send({ type: 'ROSTER', draft })
+    expect(traded.fielder(B2).position).deep.equals(traded.places.get(LF))
+    expect(traded.fielder(LF).position).deep.equals(traded.places.get(B2))
+    expect(traded.defenders.filter(onHisWay)).deep.equals([])
+  })
+
+  /** A ball and a called strike, with everyone home after each. */
+  const pitches = (field: DrawnField, name: string): void => {
+    for (const kind of ['ball', 'called'] as const) {
+      const before = field.state.log.length
+      field.send({ type: 'PITCH', kind }).play().arrive()
+      expect(field.state.log.length, `${name}, ${kind}`).greaterThan(before)
+      expect(field.away(), `${name}, ${kind}`).deep.equals([])
+    }
+  }
+
+  it('leaves the receiver on the base while his play can still be edited, and home once it closes', function () {
+    for (const reopened of [false, true]) {
+      const field = onField({ first: 5 })
+      field.send({ type: 'OUTCOME', outcome: "Fielder's Choice" })
+      field.send({ type: 'FIELDER', id: SS, point: { x: -12, z: -32 } })
+      field.send({ type: 'TRAJECTORY', angle: -5 }).play()
+      field.send({ type: 'DEFENDER', id: B2, point: BASES[2] }).play()
+      field.send({ type: 'DEFENDER' }).play()
+      field.send({ type: 'CHOICE_DECIDE', id: 5, decision: 'out', putout: 1 })
+      field.play().arrive()
+      expect(field.state.phase).equals('correctionWindow')
+      expect(outsOf(field)).equals(1)
+      if (reopened)
+        field.send({
+          type: 'RESET',
+          session: copyState(field.state.session),
+          log: field.state.log
+        })
+      expect(field.state.session.pending).not.equals(null)
+      expect(field.fielder(B2).position).deep.equals(BASES[2])
+      // No pitch can be thrown past him: the play is still open.
+      const open = field.state
+      field.send({ type: 'PITCH', kind: 'ball' })
+      expect(field.state).equals(open)
+      field.send({ type: 'CLOSE_PLAY' }).play().arrive()
+      expect(field.state.phase).equals('ready')
+      const name = reopened ? 'reopened' : 'left open'
+      expect(field.away(), name).deep.equals([])
+      pitches(field, name)
+    }
+  })
+
+  it('leaves everyone home after a runner who was not put out', function () {
+    const advance = (field: DrawnField, reason: string): DrawnField =>
+      field
+        .send({ type: 'RUNNER_DROP', id: 5, to: 2, decision: 'safe' })
+        .send({ type: 'RUNNER_REASON', reason })
+    const moves: Array<[string, (field: DrawnField) => void, Bases?]> = [
+      ['a steal', field => advance(field, 'Steal')],
+      [
+        'a safe pickoff',
+        field => {
+          field.send({ type: 'RUNNER_DROP', id: 5, to: 2, decision: 'safe' })
+          expect(field.state.presentation?.kind).equals('throw')
+          expect(field.away()).includes(B2)
+        },
+        { second: 5 }
+      ],
+      [
+        'a wild pitch',
+        field =>
+          advance(field, 'Wild Pitch').send({
+            type: 'RUNNER_PITCH',
+            addBall: false
+          })
+      ],
+      [
+        'a passed ball',
+        field =>
+          advance(field, 'Passed Ball').send({
+            type: 'RUNNER_PITCH',
+            addBall: false
+          })
+      ],
+      [
+        'a balk',
+        field => field.send({ type: 'MORE', input: { action: 'Balk' } })
+      ],
+      [
+        'a throwing error',
+        field =>
+          advance(field, 'Throwing Error').send({
+            type: 'RUNNER_ERROR',
+            id: B2
+          })
+      ]
+    ]
+    for (const [name, move, bases = { first: 5 }] of moves) {
+      const field = onField(bases)
+      const before = field.state.log.length
+      move(field)
+      field.play().arrive()
+      expect(field.state.log.length, name).greaterThan(before)
+      expect(field.state.phase, name).equals('ready')
+      expect(outsOf(field), name).equals(0)
+      expect(field.away(), name).deep.equals([])
+      pitches(field, name)
+    }
+  })
+
+  const changes: Array<[string, (field: DrawnField) => ScoringEvent]> = [
+    [
+      'an override',
+      ({ state }) => {
+        const draft = overrideDraftOf(state.session)
+        return {
+          type: 'OVERRIDE',
+          draft: { ...draft, batter: 3, batterIndex: 2 }
+        }
+      }
+    ],
+    [
+      'a pinch hitter',
+      ({ state }) => {
+        const draft = copyState(state.session)
+        const { away } = draft.liveData.boxscore.teams
+        away.battingOrder = [3, 2, 1, ...away.battingOrder.slice(3)]
+        return { type: 'ROSTER', draft }
+      }
+    ]
+  ]
+  for (const [name, change] of changes)
+    it(`leaves everyone home when ${name} puts another batter up with the out on his record`, function () {
+      const field = stealingSecond(onField({ first: 5 }))
+        .play()
+        .arrive()
+      const out = copyState(records(field))
+      field.send(change(field))
+      const play = field.state.session.liveData.plays.currentPlay!
+      expect(play.matchup.batter.id).equals(3)
+      expect(records(field)).deep.equals(out)
+      expect(field.away()).deep.equals([])
+      pitches(field, name)
+    })
+
+  it('leaves everyone home when the game is taken up again during the run', function () {
+    const field = stealingSecond(onField({ first: 5 }))
+    while (field.next());
+    field.walk(2)
+    expect(field.runsHome(B2)).equals(true)
+    field.send({
+      type: 'RESET',
+      session: copyState(field.state.session),
+      log: field.state.log
+    })
+    expect(records(field)[0].defensiveRoute).length(2)
+    field.arrive()
+    expect(field.away()).deep.equals([])
+    pitches(field, 'taken up again')
+  })
+
+  it('fields the other team at its places when the half is ended after an out', function () {
+    const field = stealingSecond(onField({ first: 5 }))
+    while (field.next());
+    field.walk(2).send({ type: 'END_HALF' })
+    expect(field.state.session.liveData.linescore.isTopInning).equals(false)
+    const own = new DrawnField(field.state)
+    expect(field.defenders.map(player => player.position)).deep.equals(
+      own.defenders.map(player => player.position)
+    )
+    expect(field.defenders.filter(onHisWay)).deep.equals([])
+  })
+
+  it('takes the stand-in at an empty position off the base once his out is made', function () {
+    const state = initialScoringState(scoringSession(gameFixture), true)
+    const { linescore, boxscore } = state.session.liveData
+    linescore.offense.first = playerRef(state.session, 5)
+    linescore.defense['2B'] = null
+    boxscore.teams.home.defense['2B'] = null
+    const field = new DrawnField(state)
+    const standIns = (): FieldPlayer[] =>
+      field.defenders.filter(player => player.standIn != null)
+    field.send({ type: 'PITCH', kind: 'ball' }).play()
+    field.tapOut(5, 2, 'Caught Stealing', [
+      { id: C, point: place(field, C) },
+      { id: '2B', point: BASES[2] }
+    ])
+    expect(records(field)[0].defensiveRoute![1].location).deep.equals(BASES[2])
+    field.play().arrive()
+    expect(outsOf(field)).equals(1)
+    expect(standIns()).deep.equals([])
+    pitches(field, 'a stand-in')
+    expect(standIns()).deep.equals([])
+  })
+
+  it('brings everyone home in a practice game', async function () {
+    const client = new PracticeClient(
+      { baseUrl: 'https://api.example.test/api/v1', token: 'session' },
+      PLACEHOLDER_AWAY,
+      PLACEHOLDER_HOME
+    )
+    const { state } = await new PracticeScoringSource().open(
+      await client.game(PRACTICE_GAME_ID),
+      await client.roster(PLACEHOLDER_AWAY.id),
+      await client.roster(PLACEHOLDER_HOME.id)
+    )
+    const draft = copyState(state)
+    for (const side of ['away', 'home'] as const) {
+      const team = draft.liveData.boxscore.teams[side]
+      team.battingOrder = team.players.slice(0, 9)
+      POSITIONS.forEach((position, index) => {
+        team.defense[position] = team.players[index]
+      })
+    }
+    const field = new DrawnField(
+      scoringReducer(initialScoringState(state, true), {
+        type: 'ROSTER',
+        draft
+      })
+    )
+    for (let count = 0; count < 4; count++)
+      field.send({ type: 'PITCH', kind: 'ball' }).play()
+    if (field.state.phase === 'correctionWindow')
+      field.send({ type: 'CLOSE_PLAY' }).play()
+    const { offense, defense } = field.state.session.liveData.linescore
+    const [catcher, second] = [defense.C!.id, defense['2B']!.id]
+    field.tapOut(offense.first!.id, 2, 'Caught Stealing', [
+      { id: catcher, point: place(field, catcher) },
+      { id: second, point: BASES[2] }
+    ])
+    expect(outsOf(field)).equals(1)
+    expect(field.runsHome(second)).equals(true)
+    expect(field.play().arrive().away()).deep.equals([])
+    pitches(field, 'practice')
   })
 })

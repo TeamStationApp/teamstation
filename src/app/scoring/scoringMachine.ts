@@ -72,6 +72,7 @@ import {
   chainPlace,
   enqueue,
   keepAnswers,
+  nextPicture,
   resumeAnswers,
   returnPlayers
 } from './scoringMotion'
@@ -779,6 +780,12 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
     if (sequence.dictated === true) {
       // The fielders its first picture started back go on by themselves.
       delete next.fieldersReturn
+      // The last throw of the outs made between pitches sends them home.
+      if (sequence.kind === 'throw' && sequence.betweenPlays != null) {
+        const following = nextPicture(next.reel)
+        if (following?.kind !== 'throw' || following.betweenPlays !== 'later')
+          next.fieldersReturn = true
+      }
       advanceReel(next)
       settleRunners(next)
       return next
