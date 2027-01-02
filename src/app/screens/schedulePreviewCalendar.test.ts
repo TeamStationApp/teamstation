@@ -12,6 +12,7 @@ import {
   type SchedulePreview
 } from '../../common/schedulePreviews'
 import { MAIN_FIELD } from '../../common/venues'
+import { countFormats } from '../../test/countFormats'
 import {
   bookedOverWords,
   bothKinds,
@@ -468,6 +469,36 @@ describe('the schedule preview calendar', () => {
       { firstDay: anchor, ...UTC }
     )
     expect(foxes.map(week => week.number)).deep.equals([2])
+  })
+
+  it('reads one day to count the weeks from, and each start’s day once', () => {
+    const shared = ['2031-05-06T18:00:00.000Z', '2031-05-08T18:00:00.000Z']
+    const played = [
+      // Two hundred games at two starts, the earliest of all last.
+      ...Array.from({ length: 200 }, (_, index) => game(shared[index % 2])),
+      game('2031-05-05T18:00:00.000Z')
+    ]
+    const counted = countFormats()
+    try {
+      expect(weekAnchor({ divisions: [] }, events(played), null, 'UTC')).equals(
+        '2031-05-05'
+      )
+      expect(counted.written).length(1)
+      const weeks = weeksOf(played, { firstDay: undefined, ...UTC })
+      expect(weeks).length(1)
+      expect(weeks[0].rows).length(100)
+      expect(counted.written).length(3)
+      weeksOf(played, { firstDay: undefined, ...UTC })
+      expect(counted.written).length(3)
+      // Another zone's day of the same instant is its own.
+      const [first] = weeksOf([game('2031-05-05T02:00:00.000Z')], {
+        firstDay: undefined,
+        zone: 'America/Los_Angeles'
+      })
+      expect(first.days[0]).equals('2031-04-28')
+    } finally {
+      counted.restore()
+    }
   })
 
   it('finds the Monday on or before a day', () => {

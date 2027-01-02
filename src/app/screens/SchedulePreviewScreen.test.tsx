@@ -22,6 +22,7 @@ import type {
 } from '../../common/schedulePreviews'
 import { EngineFailureError } from '../../common/scheduler/wire'
 import { MAIN_FIELD } from '../../common/venues'
+import { countFormats } from '../../test/countFormats'
 import {
   copyOf,
   firstStanding,
@@ -2942,6 +2943,23 @@ describe('a schedule preview', () => {
           expect(standing('[data-testid="preview-rows-below"]'), tab).length(9)
           for (const head of standing('[data-testid="preview-week-days"]'))
             expect(head.children, tab).length(7)
+        }
+      })
+
+      it('reads no event’s day or time again as a tab or a pill is pressed', async () => {
+        await show(fakeClient(long()).client)
+        const counted = countFormats()
+        try {
+          for (const pressed of ['Games', 'Demo Hawks', 'Fairness']) {
+            await turnTo(pressed)
+            // A week's title writes two days of its own, at other hours.
+            expect(
+              counted.written.filter(at => at === day(0) || at === day(62)),
+              pressed
+            ).length(0)
+          }
+        } finally {
+          counted.restore()
         }
       })
 

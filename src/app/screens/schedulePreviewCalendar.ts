@@ -2,6 +2,7 @@ import type { PlannedGame } from '../../common/autoScheduler/types'
 import { addDays, daysBetween, monthDay } from '../../common/calendarDates'
 import { weekdayOf } from '../../common/fieldAvailability'
 import { fieldLabels } from '../../common/fieldLabels'
+import { gameCalendarDay } from '../../common/gameTime'
 import { compareIds, compareText } from '../../common/nameOrder'
 import type { PracticeBookedOver } from '../../common/practicePreviews'
 import type { PlannedPractice } from '../../common/practiceScheduler/types'
@@ -524,24 +525,30 @@ export function firstDayOf(
 }
 
 /**
- * The calendar day of each instant in a zone, `YYYY-MM-DD`, with the one
- * formatter a list of events shares.
+ * The days of each zone's instants, once read: a schedule's thousands of events
+ * share a few hundred starts, and each turn of its tabs and pills asks for them
+ * again. Cleared when they grow many.
  */
+const dayReaders = new Map<string, (startAt: string) => string>()
+const DAYS_KEPT = 20_000
+
+/** The calendar day of each instant in a zone, `YYYY-MM-DD`. */
 function dayReader(zone: string): (startAt: string) => string {
-  const format = new Intl.DateTimeFormat('en', {
-    timeZone: zone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  })
-  return startAt => {
-    const parts = Object.fromEntries(
-      format
-        .formatToParts(new Date(startAt))
-        .map(part => [part.type, part.value])
-    )
-    return `${parts.year}-${parts.month}-${parts.day}`
+  let reader = dayReaders.get(zone)
+  if (reader == null) {
+    const days = new Map<string, string>()
+    reader = startAt => {
+      let day = days.get(startAt)
+      if (day == null) {
+        day = gameCalendarDay(startAt, zone)
+        if (days.size >= DAYS_KEPT) days.clear()
+        days.set(startAt, day)
+      }
+      return day
+    }
+    dayReaders.set(zone, reader)
   }
+  return reader
 }
 
 /**
@@ -558,14 +565,19 @@ export function weekAnchor(
   zone: string,
   away: ReadonlyMap<string, string> = NO_CROSSOVERS
 ): string | undefined {
-  const dayOf = dayReader(zone)
   const first = firstDayOf(preview, divisionId)
-  return [
-    ...(first == null ? [] : [first]),
-    ...events
-      .filter(event => divisionId == null || isIn(event, divisionId, away))
-      .map(event => dayOf(placed(event).startAt))
-  ].sort()[0]
+  let earliest: string | undefined
+  for (const event of events) {
+    const { startAt } = placed(event)
+    if (
+      (earliest == null || compareIds(startAt, earliest) < 0) &&
+      (divisionId == null || isIn(event, divisionId, away))
+    )
+      earliest = startAt
+  }
+  if (earliest == null) return first
+  const day = dayReader(zone)(earliest)
+  return first != null && first < day ? first : day
 }
 
 /** The Monday on or before a calendar date. */

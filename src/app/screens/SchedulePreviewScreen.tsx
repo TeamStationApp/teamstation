@@ -1149,17 +1149,22 @@ export function SchedulePreviewScreen({
     return {
       filter,
       choices,
-      weeks: calendarWeeks(shown, {
-        // From the first event of any kind: a week has one number on each tab.
-        firstDay: weekAnchor(
-          preview,
-          events.all,
-          filter.divisionId,
-          zone,
-          away
-        ),
-        zone
-      }).map(week => weekWords(week, wordsOf, settled)),
+      // Fairness draws none, and reads no event's day.
+      weeks:
+        tab === 'fairness'
+          ? []
+          : calendarWeeks(shown, {
+              // From the first event of any kind: a week has one number on
+              // each tab.
+              firstDay: weekAnchor(
+                preview,
+                events.all,
+                filter.divisionId,
+                zone,
+                away
+              ),
+              zone
+            }).map(week => weekWords(week, wordsOf, settled)),
       fields,
       names,
       // What the boxes say of where their games stand.
