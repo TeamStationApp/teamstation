@@ -1756,7 +1756,7 @@ describe('practices prepared, checked and stored with a schedule', function () {
         })
         expect(later).deep.equals(await stored())
       } finally {
-        await starts(was as unknown as string)
+        await starts(was as string)
       }
     })
 
