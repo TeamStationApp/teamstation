@@ -786,6 +786,34 @@ describe('a schedule preview', () => {
         for (const head of heads) expect(head.told).deep.equals([120, 40])
       })
 
+      it('waits anew each time a gliding week tells of a place', async () => {
+        await first.touched()
+        await first.at(120)
+        await second.touched()
+        await second.at(40, 0)
+        // Holds the waits that start from here on, apart from the first.
+        const later = holdTimers(GLIDE_QUIET_MS)
+        try {
+          for (const x of [200, 230]) await first.at(x)
+          await timers.end(GLIDE_QUIET_MS)
+          expect(first.told).deep.equals([])
+          await later.end(GLIDE_QUIET_MS)
+          expect(first.told).deep.equals([40])
+        } finally {
+          later.restore()
+        }
+      })
+
+      it('sends a gliding week nowhere once it has gone', async () => {
+        await first.touched()
+        await first.at(120)
+        await second.touched()
+        await second.at(40, 0)
+        await unmount()
+        await timers.end(GLIDE_QUIET_MS)
+        expect(first.told).deep.equals([])
+      })
+
       it('leaves a gliding week be that a finger stops and swipes again', async () => {
         await first.touched()
         await first.at(120)
