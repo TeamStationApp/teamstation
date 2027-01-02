@@ -4,8 +4,7 @@ import {
   asNumber,
   asObject,
   asOptional,
-  asString,
-  asUnknown
+  asString
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
@@ -53,6 +52,47 @@ const readResult = asObject({
   shortfalls: asArray(asShortfall)
 })
 
+const readStored = asObject({
+  practices: asArray(
+    asObject({
+      key: asString,
+      divisionId: asString,
+      teamId: asString,
+      fieldId: asString,
+      startAt: asString,
+      endAt: asString
+    })
+  ),
+  shortfalls: asArray(
+    asObject({
+      divisionId: asString,
+      teamId: asString,
+      weekOf: asString,
+      part: asLiteral('weekdays', 'weekend'),
+      wanted: asNumber,
+      placed: asNumber,
+      cause: asLiteral('blackout', 'noFieldTime', 'teamBusy'),
+      timeLimit: asOptional(asBoolean)
+    })
+  )
+})
+
+/**
+ * A result as the server answers it, read as plain fields, as its games are:
+ * the server checked it with `asPracticeResult` before it stored it, and there
+ * may be thousands of practices.
+ */
+export function asStoredPracticeResult(raw: unknown): PracticeResult {
+  const { practices, shortfalls } = readStored(raw)
+  return {
+    practices,
+    shortfalls: shortfalls.map(({ timeLimit, ...line }) =>
+      timeLimit === true ? { ...line, timeLimit } : line
+    )
+  }
+}
+
+/** A result from a device, which nothing has checked. */
 export function asPracticeResult(raw: unknown): PracticeResult {
   const result = readResult(raw)
   const keys = new Set<string>()
@@ -106,11 +146,6 @@ export interface PracticeBookedOver {
   kind: 'game' | 'practice'
 }
 
-/** The input comes from this league's authorized calendar, as for a game preparation. */
-export const asPracticePreparation = asObject({
-  id: asString,
-  input: (raw: unknown): PracticeInput => asUnknown(raw) as PracticeInput
-})
 const previewInfo = asObject({
   id: asString,
   leagueId: asString,

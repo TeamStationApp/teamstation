@@ -529,6 +529,16 @@
 - changed: Tests: nothing checks what the app does with Reduce Motion on any more; the tests that only use the setting to hold a page still are kept
 - changed: Tests: large text is tested up to a phone's largest ordinary size, 1.35 times on an iPhone and 1.3 on Android; the unit tests' cases for the accessibility sizes, which the apps do not support, are gone
 - added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
+- added: In the Auto-Scheduler's preview, a game can be added to a group of divisions: Add game lists each group under the divisions, and then the teams of all of its divisions
+- added: Build Schedule in the Auto-Scheduler builds the games and then the practices of every division that has practice dates, in one preview that is published whole; a division with practice dates and no games gets practices alone
+- added: The Auto-Scheduler's preview shows games and practices together under All Events, and each alone under Games and Practices, with a line for each team that is short of practices and why
+- added: Adding a game over a practice in the Auto-Scheduler's preview says which practice leaves the schedule to make room for it, and Recalculate places that practice again
+- added: When the practices of a build can't be made, its games are kept and can be published, and the preview says so
+- changed: In the Auto-Scheduler's preview, each game shows when it starts and ends in a short form, such as 9 - 11 AM, and does the same for the time at a field in another time zone
+- changed: Add game's lists of divisions, teams and fields open as full pages that scroll, with long names shown whole
+- changed: The Auto-Scheduler has one button, Build Schedule, in place of Build schedule and Build practices; its build window names the option, the league and the week whose practices it is placing
+- changed: Building over what is already scheduled counts the upcoming games and practices; Replace them takes off both when the new schedule is published and leaves practices entered by hand or for another league's team, and Work around them keeps everything
+- changed: Early warnings no longer ask a division with practice dates for games; one with neither has no games or practices to schedule
 - fixed: On the web, switching tabs on Set Team Rosters in a short window no longer shifts the team and tab pills sideways as the header's scroll bar comes and goes; the header shows no scroll bar
 - fixed: On the web, in a browser whose scroll bar takes room, a player's settings opened from a game's rosters no longer narrow as "Saved." makes them long enough to scroll; the sheet keeps the bar's room from the start
 - fixed: The scoring screen no longer offers Undo Last play, or names a roster change as the last play, when the only thing new is a roster changed elsewhere, even after the pitch scored on top of it is undone; Undo names the last thing somebody scored
@@ -559,6 +569,8 @@
 - fixed: Plays scored offline no longer wait for good behind a lineup change saved with a play that lost to another scorer's, when the game cannot be read again. The scorer is told what was not recorded
 - fixed: The box score beside a game's video no longer jumps ahead and back where a lineup change or a steal made offline was sent later
 - fixed: In the Android app, the history over Undo stays open until it is closed
+- fixed: On an iPhone held sideways, a dialog no longer flashes in the corner of the screen for a moment before it opens in the middle
+- fixed: On an iPhone, the Auto-Scheduler's preview no longer stops answering taps after a week is swiped sideways
 
 ## 1.6.2 (2026-12-18)
 

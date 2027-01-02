@@ -3390,14 +3390,6 @@ function Shell(props: AppProps): React.ReactElement {
             })
             .catch(() => undefined)
         }}
-        onOpenPracticePreview={(previewId, seasonId) => {
-          push({
-            name: 'practicePreview',
-            leagueId: top.leagueId,
-            previewId,
-            ...runSeason(seasonId)
-          })
-        }}
         onOpenPreview={(previewId, seasonId) => {
           push({
             name: 'schedulePreview',
@@ -3517,6 +3509,7 @@ function Shell(props: AppProps): React.ReactElement {
               ...runSeason(top.runSeasonId)
             })
           }}
+          onNotice={notify}
         />
       </SeasonGate>
     ) : top.name === 'divisionPractices' ? (
@@ -3530,7 +3523,6 @@ function Shell(props: AppProps): React.ReactElement {
           key={top.divisionId}
           client={client}
           leagueId={top.leagueId}
-          runLeagueId={top.runLeagueId}
           divisionId={top.divisionId}
           onNotice={notify}
         />

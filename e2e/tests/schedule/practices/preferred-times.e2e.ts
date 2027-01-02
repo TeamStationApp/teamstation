@@ -1,7 +1,6 @@
 import { expect } from 'chai'
 
 import type { ScheduleSetup } from '../../../../src/common/divisionScheduling'
-import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type {
   PracticeSettings,
   TeamPreference
@@ -28,6 +27,12 @@ import {
   PHONE,
   stagePaths
 } from '../../../rigs/schedule/divisionStages'
+import {
+  buildFromPage,
+  playNoGames,
+  type PracticeRun,
+  readPracticeRun
+} from '../../../rigs/schedule/practiceRuns'
 import {
   DESKTOP,
   scrollTo,
@@ -386,11 +391,7 @@ async function onPhone(ctx: HarnessContext): Promise<void> {
 }
 
 /** Each practice of a team, as `Tue 17:00 <field>`, in its league's zone. */
-function times(
-  preview: PracticePreview,
-  division: string,
-  team: string
-): string[] {
+function times(preview: PracticeRun, division: string, team: string): string[] {
   const local = new Intl.DateTimeFormat('en-GB', {
     timeZone: preview.timezones[division],
     weekday: 'short',
@@ -424,22 +425,14 @@ async function buildHonours(ctx: HarnessContext): Promise<void> {
     const saved = await api<PracticeSettings>(web, 'GET', path)
     await api(web, 'PUT', path, { ...saved, ...change(saved) })
   }
-  const build = async (): Promise<PracticePreview> => {
+  await playNoGames(web, ids.league)
+  const build = async (): Promise<PracticeRun> => {
     await web.m.openLink({
       link: `${ctx.stack.origin}/groups/league/${encodeURIComponent(ids.league)}/scheduler`
     })
-    await web.m.tapOn({ text: 'Build practices', timeout: 30_000 })
-    await web.web.waitFor(
-      () => location.pathname.includes('/practice-previews/'),
-      { timeout: 240_000 }
-    )
-    const id = await web.web.evaluate(() =>
-      location.pathname.slice(location.pathname.lastIndexOf('/') + 1)
-    )
-    const preview = await api<PracticePreview>(
+    const preview = await readPracticeRun(
       web,
-      'GET',
-      '/practice-previews/' + id
+      await buildFromPage(web, 240_000)
     )
     expect(preview.practices).length(960)
     expect(preview.shortfalls).deep.equals([])
@@ -452,7 +445,7 @@ async function buildHonours(ctx: HarnessContext): Promise<void> {
   }))
   const free = await build()
   await ctx.checkpoint('preferred-when-free', {
-    expect: [{ text: '960 practices', timeout: 30_000 }],
+    expect: [{ text: 'Publish this option', timeout: 30_000 }],
     readBack: async () => {
       const placed = times(free, ids.Juniors, team.id)
       expect(placed).length(24)
@@ -475,7 +468,7 @@ async function buildHonours(ctx: HarnessContext): Promise<void> {
   }))
   const taken = await build()
   await ctx.checkpoint('elsewhere-when-taken', {
-    expect: [{ text: '960 practices', timeout: 30_000 }],
+    expect: [{ text: 'Publish this option', timeout: 30_000 }],
     readBack: async () => {
       const majors = taken.practices.filter(
         p => p.divisionId === ids.Majors && p.fieldId === ids.lent1

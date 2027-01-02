@@ -500,6 +500,19 @@ describe('the scheduler’s hard rules', () => {
       expect(ruleProblem(checked, context([other('lea_y')]))).equals(busy)
     })
 
+    it('holds the field for a league of the run of a build with practices, whoever owns the venue', () => {
+      const inRun = (leagueId: string, holding: Holding): string | null =>
+        ruleProblem(checked, {
+          ...context([holding]),
+          leagueId,
+          owners: new Map([['fld_one', ['lea_own']]]),
+          runLeagues: new Set(['lea_own', 'lea_x'])
+        })
+      expect(inRun('lea_own', other('lea_x'))).equals(busy)
+      expect(inRun('lea_x', other('lea_own'))).equals(busy)
+      expect(inRun('lea_own', other('lea_y'))).equals(null)
+    })
+
     it('keeps a team or head coach in both leagues held either way', () => {
       const team = 'A team already plays at this time.'
       expect(asRun('lea_own', ['lea_own'], other('lea_x', ['home']))).equals(

@@ -23,11 +23,19 @@ import type {
 import {
   asCrossSchedule,
   type CrossGroup,
+  keepGroupDivisions,
   MAX_RUN_LEAGUES,
   MAX_SETUP_DIVISIONS
 } from './divisionScheduling'
 import { isRecord } from './groupCreation'
 import { compareIds } from './nameOrder'
+import {
+  asPracticeResult,
+  asStoredPracticeResult,
+  type PracticeBookedOver,
+  type PracticeResult
+} from './practicePreviews'
+import type { PlannedPractice, PracticeInput } from './practiceScheduler/types'
 import type { EngineDecision, EngineEvent, EngineLimit } from './scheduler/wire'
 import { isSeasonId } from './seasons'
 import { asFieldSize, type FieldSize } from './venues'
@@ -53,6 +61,20 @@ export interface PreviewRun {
   countInBoth: boolean
 }
 
+/**
+ * A run's division groups as its games are built: without the divisions that
+ * play none, and without a group they leave with fewer than two. A division
+ * with neither games nor practices blocks the build, so a caller that still
+ * has one answers that it plays, and it keeps its place.
+ */
+export function playingGroups<
+  T extends Pick<CrossGroup, 'divisionIds' | 'interleagueGames'>
+>(groups: readonly T[], playsGames: (divisionId: string) => boolean): T[] {
+  return groups
+    .map(group => keepGroupDivisions(group, playsGames))
+    .filter(group => group.divisionIds.length > 1)
+}
+
 /** What a build asks for. */
 export interface PreviewRequest {
   mode: 'full' | 'partial'
@@ -67,6 +89,13 @@ export interface PreviewRequest {
    * season, or a recalculated preview's own run.
    */
   run?: PreviewRun
+  /**
+   * Practices are built too, for each division that has them. In a
+   * recalculation it says only that this app can place practices: the
+   * preview it recalculates says whether any are. An app from before it
+   * sends nothing, and its builds make games alone.
+   */
+  practices?: true
 }
 
 function asIds(raw: unknown, what: string, max = 200): string[] {
@@ -141,6 +170,7 @@ export function asPreviewRequest(raw: unknown): PreviewRequest {
     request.option = asOptionIndex(raw.option)
   }
   if (raw.run !== undefined) request.run = asPreviewRun(raw.run)
+  if (raw.practices === true) request.practices = true
   if (
     request.mode === 'partial' &&
     request.teamIds == null &&
@@ -205,6 +235,8 @@ export interface PreviewEdits {
   option: number
   rejectedGameKeys: string[]
   addedGames: Array<AddedGame & { key: string }>
+  /** The option's practices that its added games take the place of. */
+  displacedPracticeKeys?: string[]
 }
 
 export function asPreviewEditsBody(raw: unknown): {
@@ -303,6 +335,52 @@ const asWireOption: Cleaner<ScheduleOption> = asObject({
   score: asArray(asNumber)
 })
 
+/** One option's practices as a device uploads them, or that they broke. */
+export type OptionPractices = PracticeResult | { failed: true }
+
+/** What a preview's option holds of its practices. */
+export interface PreviewOptionPractices {
+  /** Its practices as they were built; `editedPractices` has them as edited. */
+  practices?: PracticeResult['practices']
+  /** The practices that found no place, by team and week. */
+  shortfalls?: PracticeResult['shortfalls']
+  /** The practices could not be built; the games are kept. */
+  practicesFailed?: true
+  /**
+   * By practice key, the teams of the published practices it joins in the
+   * same slot.
+   */
+  joinedTeamIds?: Record<string, string[]>
+  /** By practice key, the other league's booking it was placed over. */
+  bookedOver?: Record<string, PracticeBookedOver>
+}
+
+/** A preview's option: its games, and its practices when it was built with any. */
+export type PreviewOption = ScheduleOption & PreviewOptionPractices
+
+const asWireOptionPractices = asObject({
+  practices: asOptional(asArray(asUnknown)),
+  shortfalls: asOptional(asArray(asUnknown)),
+  practicesFailed: asOptional(asBoolean),
+  joinedTeamIds: asOptional(asObject(asArray(asString))),
+  bookedOver: asOptional(
+    asObject(
+      asObject({ league: asString, kind: asLiteral('game', 'practice') })
+    )
+  )
+})
+const asWirePreviewOption = (raw: unknown): PreviewOption => {
+  const { practices, shortfalls, practicesFailed, ...views } =
+    asWireOptionPractices(raw)
+  return {
+    ...asWireOption(raw),
+    ...(practices !== undefined &&
+      asStoredPracticeResult({ practices, shortfalls: shortfalls ?? [] })),
+    ...(practicesFailed === true && { practicesFailed }),
+    ...sent(views)
+  }
+}
+
 /** Where one published game stands. */
 export type PublishedState =
   'scheduled' | 'awaiting' | 'needsRescheduling' | 'rejected' | 'resolved'
@@ -329,7 +407,14 @@ const asWirePreviewDivision = asObject({
    * The fields the division selected. Optional, so an answer from a server
    * that does not send it yet still reads; every field is offered then.
    */
-  fieldIds: asOptional(asArray(asString))
+  fieldIds: asOptional(asArray(asString)),
+  /**
+   * Whether the preview schedules its games. False for a division built for
+   * practices alone; a server from before those leaves it out.
+   */
+  playsGames: asOptional(asBoolean),
+  /** The minutes its games keep free before them on their field. */
+  bufferMinutes: asOptional(asNumber)
 })
 
 /**
@@ -358,17 +443,20 @@ const asWireSchedulePreview = asObject({
   existing: asEither(asNull, asLiteral('replace', 'workAround')),
   status: asLiteral('building', 'open', 'published', 'discarded'),
   createdAt: asString,
-  options: asArray(asWireOption),
+  options: asArray(asWirePreviewOption),
   blocking: asEither(asNull, asString),
   /** False when the admin took the best schedule found at the time limit. */
   provenOptimal: asOptional(asBoolean, true),
   edits: asObject({
     option: asNumber,
     rejectedGameKeys: asArray(asString),
-    addedGames: asArray(asWirePlannedGame)
+    addedGames: asArray(asWirePlannedGame),
+    displacedPracticeKeys: asOptional(asArray(asString))
   }),
   /** Upcoming games this build replaces when it is published. */
   replacing: asNumber,
+  /** The same of practices; left out of a preview built without them. */
+  replacingPractices: asOptional(asNumber),
   publishedOption: asEither(asNull, asNumber),
   publishedAt: asEither(asNull, asString),
   /** Each published game's state, by its key. */
@@ -405,6 +493,35 @@ const asWireSchedulePreview = asObject({
     )
   ),
   divisions: asArray(asPreviewDivision),
+  /**
+   * Each field an option's practices are on, whether or not games use it:
+   * its names, and the zone a practice's times and day are read in.
+   */
+  practiceFields: asOptional(
+    asArray(
+      asObject({
+        id: asString,
+        name: asString,
+        venueName: asString,
+        byVenue: asBoolean,
+        timezone: asString
+      })
+    )
+  ),
+  /** The teams joined in `joinedTeamIds` that are not among `teams`. */
+  joinedTeams: asOptional(asArray(asObject({ id: asString, name: asString }))),
+  /**
+   * For each league that keeps a head coach's teams apart, its divisions
+   * with practices, and the lists of the run's teams with one head coach.
+   */
+  sharedCoaches: asOptional(
+    asArray(
+      asObject({
+        divisionIds: asArray(asString),
+        teams: asArray(asArray(asString))
+      })
+    )
+  ),
   fields: asArray(
     asObject({
       id: asString,
@@ -423,23 +540,52 @@ const asWireSchedulePreview = asObject({
 })
 type WireSchedulePreview = ReturnType<typeof asWireSchedulePreview>
 type WirePreviewDivision = WireSchedulePreview['divisions'][number]
+/** A field practices are on, by its names, with its zone. */
+export type PracticeField = NonNullable<
+  WireSchedulePreview['practiceFields']
+>[number]
+/** The run's teams that share a head coach, for one league's practices. */
+export type SharedCoaches = NonNullable<
+  WireSchedulePreview['sharedCoaches']
+>[number]
 export type SchedulePreview = Omit<
   WireSchedulePreview,
-  'divisions' | 'leagues' | 'groups'
+  | 'divisions'
+  | 'leagues'
+  | 'groups'
+  | 'edits'
+  | 'replacingPractices'
+  | 'practiceFields'
+  | 'joinedTeams'
+  | 'sharedCoaches'
 > & {
   leagues?: Array<{ id: string; name: string }>
   groups?: Array<{ id: string; name: string; divisionIds: string[] }>
+  edits: Omit<WireSchedulePreview['edits'], 'displacedPracticeKeys'> & {
+    displacedPracticeKeys?: string[]
+  }
+  replacingPractices?: number
+  practiceFields?: PracticeField[]
+  joinedTeams?: Array<{ id: string; name: string }>
+  sharedCoaches?: SharedCoaches[]
   divisions: Array<
-    Omit<WirePreviewDivision, 'fieldIds' | 'leagueId'> & {
+    Omit<
+      WirePreviewDivision,
+      'fieldIds' | 'leagueId' | 'playsGames' | 'bufferMinutes'
+    > & {
       fieldIds?: string[]
       leagueId?: string
+      playsGames?: boolean
+      bufferMinutes?: number
     }
   >
 }
 
 /** A preview as the server answers it, without the optional keys it left out. */
-export const asSchedulePreview = (raw: unknown): SchedulePreview =>
-  sent(asWireSchedulePreview(raw))
+export const asSchedulePreview = (raw: unknown): SchedulePreview => {
+  const preview = asWireSchedulePreview(raw)
+  return sent({ ...preview, edits: sent(preview.edits) })
+}
 
 /** The start order of games: ISO instants, and a key only to settle a tie. */
 export const byStart = (a: PlannedGame, b: PlannedGame): number =>
@@ -468,6 +614,52 @@ export function editedGames(
 }
 
 /**
+ * An option's practices as they stand after its edits: its own less those an
+ * added game took the place of. Those of an option whose practices failed, or
+ * that was built without any, are none.
+ */
+export function editedPractices(
+  option: Pick<PreviewOptionPractices, 'practices' | 'practicesFailed'>,
+  edits: { option: number; displacedPracticeKeys?: string[] },
+  index: number
+): PlannedPractice[] {
+  if (option.practicesFailed === true) return []
+  const { practices = [] } = option
+  if (edits.option !== index || edits.displacedPracticeKeys == null)
+    return practices
+  const displaced = new Set(edits.displacedPracticeKeys)
+  return practices.filter(practice => !displaced.has(practice.key))
+}
+
+/**
+ * The answer to an edit or a publication, with the practices of the preview it
+ * changed: the server leaves out of it what neither ever changes, which may be
+ * thousands. One of another preview stays as answered.
+ */
+export function withPracticesOf(
+  answer: SchedulePreview,
+  before: SchedulePreview | undefined
+): SchedulePreview {
+  if (before?.id !== answer.id) return answer
+  return {
+    ...answer,
+    options: answer.options.map((option, index) => {
+      if (option.practices != null || option.practicesFailed === true)
+        return option
+      const { practices, shortfalls, joinedTeamIds, bookedOver } =
+        before.options[index] ?? {}
+      return {
+        ...option,
+        ...(practices != null && { practices }),
+        ...(shortfalls != null && { shortfalls }),
+        ...(joinedTeamIds != null && { joinedTeamIds }),
+        ...(bookedOver != null && { bookedOver })
+      }
+    })
+  }
+}
+
+/**
  * The league's most recent open or published preview
  * (`GET /leagues/:leagueId/schedule-previews/latest`), or null.
  */
@@ -484,18 +676,27 @@ export const asLatestPreview = asEither(
 export type LatestPreview = NonNullable<ReturnType<typeof asLatestPreview>>
 
 /** A publication's outcome. */
-export const asPublication = asObject({
+const asWirePublication = asObject({
   preview: asSchedulePreview,
   /** Games on the schedule at once. */
   scheduled: asNumber,
   /** Games waiting for a team's approval. */
   awaiting: asNumber,
   /** Upcoming games the build replaced. */
-  removed: asNumber
+  removed: asNumber,
+  /** Practices put on the calendar, and the published ones they replaced. */
+  practices: asOptional(asObject({ scheduled: asNumber, removed: asNumber }))
 })
-export type Publication = Omit<ReturnType<typeof asPublication>, 'preview'> & {
+export type Publication = Omit<
+  ReturnType<typeof asWirePublication>,
+  'preview' | 'practices'
+> & {
   preview: SchedulePreview
+  /** Left out by a server that publishes games alone. */
+  practices?: { scheduled: number; removed: number }
 }
+export const asPublication = (raw: unknown): Publication =>
+  sent(asWirePublication(raw))
 
 /** Why a published game is listed for rescheduling. */
 export type RescheduleReason =
@@ -546,8 +747,15 @@ export function rescheduleReasonLabel(reason: RescheduleReason): string {
             : 'Rejected'
 }
 
+/** One league's practices to build, as its device gets them. */
+export interface PreparedPractices {
+  leagueId: string
+  name: string
+  input: PracticeInput
+}
+
 /** Authorized input prepared by the server for this device. */
-export const asPreparedPreview = asObject({
+const asWirePreparedPreview = asObject({
   id: asString,
   input: (raw: unknown): EngineInput => asUnknown(raw) as EngineInput,
   /**
@@ -555,9 +763,53 @@ export const asPreparedPreview = asObject({
    * sized to the games it has to place, or a test server's limit for the
    * league. A server that sends none means two minutes.
    */
-  solverLimitMs: asOptional(asNumber, 120_000)
+  solverLimitMs: asOptional(asNumber, 120_000),
+  practices: asOptional(
+    asArray(
+      asObject({
+        leagueId: asString,
+        name: asString,
+        input: (raw: unknown): PracticeInput => asUnknown(raw) as PracticeInput
+      })
+    )
+  ),
+  practiceLimitMs: asOptional(asNumber),
+  keep: asOptional(
+    asObject({
+      games: asArray(asWirePlannedGame),
+      practices: asArray(asUnknown)
+    })
+  )
 })
-export type PreparedPreview = ReturnType<typeof asPreparedPreview>
+export interface PreparedPreview {
+  id: string
+  input: EngineInput
+  solverLimitMs: number
+  /**
+   * Each league of the run that has practices, in the run's order; left out
+   * of a build that makes games alone.
+   */
+  practices?: PreparedPractices[]
+  /** How long all the build's practices together may take before it asks. */
+  practiceLimitMs?: number
+  /** A recalculation's games and practices that may stay where they are. */
+  keep?: { games: PlannedGame[]; practices: PlannedPractice[] }
+}
+export function asPreparedPreview(raw: unknown): PreparedPreview {
+  const { keep, ...prepared } = asWirePreparedPreview(raw)
+  return {
+    ...sent(prepared),
+    ...(keep !== undefined && {
+      keep: {
+        games: keep.games,
+        practices: asStoredPracticeResult({
+          practices: keep.practices,
+          shortfalls: []
+        }).practices
+      }
+    })
+  }
+}
 
 /**
  * A step of a build the client times: the server's preparation before the
@@ -567,12 +819,17 @@ export interface ClientPhase {
   kind: 'phase'
   phase: 'preparing' | 'practices' | 'upload'
   ms: number
+  /** Of a build with several options, the one its practices are for, from 1. */
+  option?: number
+  /** The practices could not be built; the build goes on with its games. */
+  failed?: true
 }
 
 /**
  * One of the client's steps has started; its `phase` event follows.
  * `practices` starts again with each week it comes to, the `week`th of
- * `weeks`.
+ * `weeks`. It says the option and the league it places them for where the
+ * build has several of them.
  */
 export type ClientPhaseStart =
   | { kind: 'phase-start'; phase: 'preparing' | 'upload' }
@@ -580,6 +837,8 @@ export type ClientPhaseStart =
       kind: 'phase-start'
       phase: 'practices'
       detail?: { week: number; weeks: number }
+      option?: number
+      league?: string
     }
 
 /**
@@ -629,8 +888,32 @@ function asZonedInstant(raw: string): string {
   return new Date(ms).toISOString()
 }
 
+/** The most practices, and lines of missing ones, an option may hold. */
+const MAX_OPTION_PRACTICES = 20000
+
+/** A device's practices, one entry for each of its options. */
+function asOptionPractices(raw: unknown, options: number): OptionPractices[] {
+  if (!Array.isArray(raw) || raw.length !== options)
+    throw new TypeError('Submit the practices of each schedule option')
+  return raw.map((entry: unknown): OptionPractices => {
+    if (!isRecord(entry))
+      throw new TypeError('Submit the practices of each schedule option')
+    if (entry.failed === true) return { failed: true }
+    for (const list of [entry.practices, entry.shortfalls])
+      if (!Array.isArray(list) || list.length > MAX_OPTION_PRACTICES)
+        throw new TypeError('Submit a bounded list of practices')
+    return asPracticeResult(entry)
+  })
+}
+
+/** What a device built: the games' options, and each option's practices. */
+export interface PreviewResult extends EngineResult {
+  /** Left out by a build that makes games alone. */
+  practices?: OptionPractices[]
+}
+
 /** Bound untrusted result arrays before interpreting individual games. */
-export function asPreviewResult(raw: unknown): EngineResult {
+export function asPreviewResult(raw: unknown): PreviewResult {
   if (!isRecord(raw) || !Array.isArray(raw.options) || raw.options.length > 3)
     throw new TypeError('Submit at most three schedule options')
   if (
@@ -673,7 +956,12 @@ export function asPreviewResult(raw: unknown): EngineResult {
     throw new TypeError('Explain why the schedule has no options')
   if (raw.provenOptimal !== undefined && typeof raw.provenOptimal !== 'boolean')
     throw new TypeError('Say whether the schedule was proven the best')
-  return raw.provenOptimal === false
-    ? { options, blocking, provenOptimal: false }
-    : { options, blocking }
+  return {
+    options,
+    blocking,
+    ...(raw.provenOptimal === false && { provenOptimal: false }),
+    ...(raw.practices !== undefined && {
+      practices: asOptionPractices(raw.practices, options.length)
+    })
+  }
 }

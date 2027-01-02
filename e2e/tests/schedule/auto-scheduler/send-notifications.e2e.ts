@@ -101,7 +101,7 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
   const path = stagePaths(ids).scheduler
   await visit(path)
   await pageHolds(web, 'Changes not sent')
-  await pageHolds(web, 'Build practices')
+  await pageHolds(web, 'Build Schedule')
   await pageHolds(web, 'Clear games and practices')
   await pageHolds(web, 'Send notifications')
   await scrollTo(
@@ -200,7 +200,7 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
   })
   await guest.m.takeScreenshot(ctx.artifact('send-summary-notice.png'))
   await visit(path)
-  await pageHolds(web, 'Build practices')
+  await pageHolds(web, 'Build Schedule')
   await web.m.assertNotVisible({ text: 'Changes not sent' })
   const setup = await api<{
     divisions: Array<{ id: string; changedAt: string; sentAt: string }>

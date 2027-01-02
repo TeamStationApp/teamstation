@@ -10,7 +10,9 @@ import {
 } from '../../common/autoScheduler/groups'
 import {
   gameSolverLimitMs,
-  gamesToPlace
+  gamesToPlace,
+  practiceSolverLimitMs,
+  practicesToPlace
 } from '../../common/autoScheduler/solverLimit'
 import type {
   EngineBooking,
@@ -27,13 +29,26 @@ import {
 import { badRequest, conflict, forbidden, notFound } from '../../common/errors'
 import { calendarDateText } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
+import type { PracticeResult } from '../../common/practicePreviews'
+import { practiceConflictSteps } from '../../common/practiceScheduler/buildPractices'
+import {
+  displacedBy,
+  type Planned,
+  withPlannedSteps
+} from '../../common/practiceScheduler/planned'
+import type {
+  PlannedPractice,
+  PracticeInput
+} from '../../common/practiceScheduler/types'
 import {
   type AddedGame,
   editedGames,
+  editedPractices,
   type LatestPreview,
   type PreparedPreview,
   type PreviewEdits,
   type PreviewRequest,
+  type PreviewResult,
   type PreviewRun,
   type SchedulePreview
 } from '../../common/schedulePreviews'
@@ -49,6 +64,7 @@ import { runCooperatively } from '../location/places'
 import type { CrossoverFiling } from '../schedule/gameApprovals'
 import { chosenDivisionIds, divisionRows, settingsOf } from '../scheduler/setup'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
+import { leagueNames } from '../venues/ownership'
 import { datesOf } from '../venues/venues'
 import { blackoutBookings } from './blackoutBookings'
 import { changedDivisions, type Tallies } from './cancel'
@@ -59,7 +75,23 @@ import {
   requireKeepsRules,
   runLeagueIds
 } from './placementChecks'
-import { proposePlanned, requireScheduleSendSupport } from './propose'
+import {
+  practiceDeviceInput,
+  practiceInputs,
+  type PracticeLeague,
+  practiceTokens,
+  schedulerPractices
+} from './practiceInput'
+import {
+  type LeaguePractices,
+  type StoredPractices,
+  storedPractices
+} from './practiceView'
+import {
+  proposePlanned,
+  requireRunInputSupport,
+  requireScheduleSendSupport
+} from './propose'
 import {
   gamesToReschedule,
   publishedStates,
@@ -69,6 +101,8 @@ import { type Holding, managerConflict } from './rules'
 import { markSchedulesChanged } from './scheduleChanges'
 import {
   deviceInput,
+  type DivisionKind,
+  divisionKinds,
   filedDaysOf,
   headCoachesOf,
   type RescheduleRef,
@@ -79,12 +113,40 @@ import {
   snapshot,
   upcoming
 } from './snapshot'
-import { type RunRole, teamEventBookings } from './teamEventBookings'
+import { runHolds, type RunRole, teamEventBookings } from './teamEventBookings'
 
 export { holdingOf, requireKeepsRules }
 
 type Db = Kysely<Database>
-export type PreviewRow = Selectable<SchedulePreviewsTable>
+
+/**
+ * A preview's row as every reader but the upload of its result takes it:
+ * without what its practices were built from, which can be megabytes.
+ */
+export type PreviewRow = Omit<
+  Selectable<SchedulePreviewsTable>,
+  'practice_input'
+>
+export const PREVIEW_COLUMNS = [
+  'id',
+  'league_id',
+  'created_by',
+  'created_at',
+  'mode',
+  'input',
+  'run_league_ids',
+  'options',
+  'blocking',
+  'edits',
+  'status',
+  'published_option',
+  'published_at',
+  'removed_games',
+  'result_hash',
+  'proven_optimal',
+  'practices',
+  'removed_practices'
+] as const satisfies ReadonlyArray<keyof PreviewRow>
 
 /**
  * A preview's row, for an admin of every league it schedules: to read it as
@@ -113,7 +175,7 @@ async function previewRow(
 ): Promise<PreviewRow> {
   let query = db
     .selectFrom('schedule_previews')
-    .selectAll()
+    .select(PREVIEW_COLUMNS)
     .where('id', '=', previewId)
   // Serialize preview writers without blocking a game that references this preview.
   if (options.forUpdate === true) query = query.forNoKeyUpdate()
@@ -156,9 +218,7 @@ export async function latestPreview(
       'status',
       'created_at',
       'published_at',
-      sql<
-        string[]
-      >`jsonb_path_query_array(input, '$.engine.divisions[*].id')`.as(
+      sql<string[]>`jsonb_path_query_array(input, '$.divisions[*].id')`.as(
         'division_ids'
       )
     ])
@@ -306,6 +366,7 @@ async function requireSameRun(
 async function requireFits({ run, engine }: Snapshot): Promise<void> {
   if (
     run == null ||
+    engine.divisions.length === 0 ||
     (run.leagues.length === 1 && engine.groups == null) ||
     engine.required != null
   )
@@ -348,27 +409,57 @@ export async function lockLeaguesForWrite(
   await requireLeaguesAdmin(trx, actor, leagueIds)
 }
 
-/** Hold every run league's calendar settings and each game's field and venue until the proposal is written. */
+/** A field a write holds, with the place it gives a practice. */
+export interface LockedField {
+  name: string
+  address: string | null
+  timezone: string
+  latitude: number | null
+  longitude: number | null
+  field_lat: number | null
+  field_lng: number | null
+}
+
+/**
+ * Hold every run league's calendar settings and the field and venue of each
+ * game and practice until they are written. Answers those fields that have not
+ * been deleted, by id, in id order.
+ */
 export async function lockGameClosures(
   trx: Transaction<Database>,
   leagueIds: readonly string[],
-  games: ReadonlyArray<{ fieldId: string }>
-): Promise<void> {
-  if (games.length === 0) return
+  events: ReadonlyArray<{ fieldId: string }>
+): Promise<Map<string, LockedField>> {
+  if (events.length === 0) return new Map()
   await lockKeys(
     trx,
     leagueIds.map(id => `schedule-setup:${id}`)
   )
-  await trx
+  const rows = await trx
     .selectFrom('venue_fields')
     .innerJoin('venues', 'venues.id', 'venue_fields.venue_id')
-    .select('venue_fields.id')
+    .select([
+      'venue_fields.id',
+      'venue_fields.deleted_at',
+      'venues.name',
+      'venues.address',
+      'venues.timezone',
+      'venues.latitude',
+      'venues.longitude',
+      'venue_fields.pin_latitude as field_lat',
+      'venue_fields.pin_longitude as field_lng'
+    ])
     .where('venue_fields.id', 'in', [
-      ...new Set(games.map(game => game.fieldId))
+      ...new Set(events.map(event => event.fieldId))
     ])
     .orderBy('venue_fields.id')
     .forShare()
     .execute()
+  return new Map(
+    rows.flatMap(({ id, deleted_at: deletedAt, ...field }) =>
+      deletedAt == null ? [[id, field] as const] : []
+    )
+  )
 }
 
 /**
@@ -402,6 +493,11 @@ export function snapshotOf(row: Pick<PreviewRow, 'input'>): Snapshot {
 
 export function optionsOf(row: PreviewRow): ScheduleOption[] {
   return row.options as ScheduleOption[]
+}
+
+/** What a preview stores of its options' practices; null for games alone. */
+export function practicesOf(row: PreviewRow): StoredPractices | null {
+  return row.practices as StoredPractices | null
 }
 
 export function editsOf(row: PreviewRow): PreviewEdits {
@@ -439,15 +535,87 @@ async function runView(
   }
 }
 
-/** A preview as the API returns it. */
+/**
+ * The preview's divisions: every one of the run, as a build with practices
+ * stored them, or the engine's, which one of games alone holds them all in.
+ */
+function divisionsView({
+  engine,
+  divisions
+}: Snapshot): SchedulePreview['divisions'] {
+  if (divisions.some(division => division.playsGames !== undefined))
+    return divisions.map(division => ({
+      id: division.id,
+      name: division.name,
+      ...(engine.leagues != null && { leagueId: division.leagueId! }),
+      timezone: division.timezone,
+      gameMinutes: division.gameMinutes!,
+      bufferMinutes: division.bufferMinutes!,
+      startsOn: division.startsOn,
+      participants: division.teams!,
+      fieldIds: division.fieldIds!,
+      playsGames: division.playsGames!
+    }))
+  return engine.divisions.map(division => ({
+    id: division.id,
+    name: division.name,
+    ...(engine.leagues != null && {
+      leagueId: engine.leagues[division.league ?? 0]
+    }),
+    // The division's stored zone, which no time here is read in.
+    timezone:
+      divisions.find(each => each.id === division.id)?.timezone ?? 'UTC',
+    gameMinutes: division.settings.gameMinutes,
+    bufferMinutes: division.settings.bufferMinutes,
+    // Its first day, where the preview's Week 1 starts.
+    startsOn: division.settings.startsOn,
+    participants: division.participants,
+    // The fields its games may go on, for the add-game picker.
+    fieldIds: division.settings.fieldIds ?? [],
+    playsGames: true
+  }))
+}
+
+/**
+ * A row as it was read, for the answer to a write. Checking games brings the
+ * divisions and fields of the snapshot in hand up to date
+ * (`currentHoldings`), which the stored one, and so its view, never is.
+ */
+export function asRead(row: PreviewRow): PreviewRow {
+  const snap = snapshotOf(row)
+  const { divisions, fields } = snap.engine
+  const input: Snapshot = {
+    ...snap,
+    engine: {
+      ...snap.engine,
+      divisions: divisions.map(division => ({ ...division })),
+      fields: fields.map(field => ({ ...field }))
+    }
+  }
+  return { ...row, input }
+}
+
+/** Whether a build made practices, for one of its divisions at least. */
+export function buildsPractices(snap: Snapshot): boolean {
+  return snap.divisions.some(division => division.practices === true)
+}
+
+/**
+ * A preview as the API returns it. The answer to a write that changes no
+ * practice leaves out each option's (`practices: false`), which the page has
+ * and which may be thousands.
+ */
 export async function previewView(
   db: Db,
   row: PreviewRow,
-  clock: Clock
+  clock: Clock,
+  { practices: withPractices = true }: { practices?: boolean } = {}
 ): Promise<SchedulePreview> {
   const snap = snapshotOf(row)
   const edits = editsOf(row)
   const run = await runView(db, snap)
+  // Stored as they are shown: nothing of the practices is worked out here.
+  const { options: practices = [], ...practiceView } = practicesOf(row) ?? {}
   return {
     id: row.id,
     leagueId: row.league_id,
@@ -455,15 +623,28 @@ export async function previewView(
     existing: snap.existing,
     status: row.status,
     createdAt: row.created_at.toISOString(),
-    options: optionsOf(row),
+    options: optionsOf(row).map((option, index) => ({
+      ...option,
+      ...(withPractices
+        ? practices[index]
+        : practices[index]?.practicesFailed === true && {
+            practicesFailed: true as const
+          })
+    })),
     blocking: row.blocking,
     provenOptimal: row.proven_optimal !== false,
     edits: {
       option: edits.option,
       rejectedGameKeys: edits.rejectedGameKeys,
-      addedGames: edits.addedGames.map(game => ({ ...game }))
+      addedGames: edits.addedGames.map(game => ({ ...game })),
+      ...(edits.displacedPracticeKeys != null && {
+        displacedPracticeKeys: edits.displacedPracticeKeys
+      })
     },
     replacing: snap.replaceGameIds.length,
+    ...(snap.practices === true && {
+      replacingPractices: snap.replacePracticeIds?.length ?? 0
+    }),
     publishedOption: row.published_option,
     publishedAt: row.published_at?.toISOString() ?? null,
     published:
@@ -472,22 +653,8 @@ export async function previewView(
         : [],
     teams: snap.teams,
     ...run,
-    divisions: snap.engine.divisions.map(division => ({
-      id: division.id,
-      name: division.name,
-      ...(snap.engine.leagues != null && {
-        leagueId: snap.engine.leagues[division.league ?? 0]
-      }),
-      // The division's stored zone, which no time here is read in.
-      timezone:
-        snap.divisions.find(each => each.id === division.id)?.timezone ?? 'UTC',
-      gameMinutes: division.settings.gameMinutes,
-      // Its first day, where the preview's Week 1 starts.
-      startsOn: division.settings.startsOn,
-      participants: division.participants,
-      // The fields its games may go on, for the add-game picker.
-      fieldIds: division.settings.fieldIds ?? []
-    })),
+    ...practiceView,
+    divisions: divisionsView(snap),
     // Each field's zone, which its games' times are placed and read in.
     fields: snap.fields.map(field => ({
       ...field,
@@ -521,6 +688,72 @@ export async function solverLimitFor(
   return setup?.solver_limit_ms ?? ms
 }
 
+/** The divisions a build makes practices for, by league, in the run's order. */
+export function practiceLeaguesOf(snap: Snapshot): PracticeLeague[] {
+  const byLeague = new Map<string, string[]>()
+  for (const { id, leagueId, practices } of snap.divisions) {
+    if (practices !== true || leagueId == null) continue
+    const own = byLeague.get(leagueId)
+    if (own === undefined) byLeague.set(leagueId, [id])
+    else own.push(id)
+  }
+  return [...byLeague].map(([leagueId, divisionIds]) => ({
+    leagueId,
+    divisionIds
+  }))
+}
+
+/**
+ * A build's practices, made with its games: each league that has any, in the
+ * run's order, from one read of the calendars. What the build replaces, games
+ * and practices alike, holds nothing for them.
+ */
+async function preparePractices(
+  db: Db,
+  actor: Actor,
+  leagueId: string,
+  snap: Snapshot,
+  clock: Clock
+): Promise<{ leagues: LeaguePractices[]; names: Map<string, string> }> {
+  const leagues = practiceLeaguesOf(snap)
+  const inputs = await practiceInputs(db, actor, leagues, clock, {
+    purpose: 'prepare',
+    leaveOut: [...snap.replaceGameIds, ...(snap.replacePracticeIds ?? [])],
+    runLeagueIds: runLeagueIds(snap, leagueId)
+  })
+  const names = await leagueNames(
+    db,
+    leagues.map(league => league.leagueId)
+  )
+  return {
+    leagues: inputs.map((input, index) => ({
+      leagueId: leagues[index].leagueId,
+      ...input
+    })),
+    names: new Map(names.map(({ id, name }) => [id, name]))
+  }
+}
+
+/** The most options a build can have, when it has games to place. */
+const MOST_OPTIONS = 3
+
+/**
+ * How long all of a build's practices may take before the device asks: for
+ * those of every league, in each option the build can have. With no game to
+ * place there is one option.
+ */
+function practiceLimitMs(
+  engine: EngineInput,
+  leagues: readonly LeaguePractices[]
+): number {
+  const games = engine.required?.length ?? gamesToPlace(engine)
+  const practices = leagues.reduce(
+    (sum, { input }) => sum + practicesToPlace(input),
+    0
+  )
+  return practiceSolverLimitMs(practices * (games > 0 ? MOST_OPTIONS : 1))
+}
+
 /** Prepare authorized input for the device; keep the snapshot for result validation. */
 export async function preparePreview(
   db: Db,
@@ -547,10 +780,14 @@ export async function preparePreview(
     let existing = request.existing
     let teamIds = request.teamIds ?? null
     let keep: PlannedGame[] | undefined
+    /** The practices the device keeps where they still fit. */
+    let keepPractices: PlannedPractice[] | undefined
     let required: NonNullable<EngineInput['required']> | undefined
     let crossings: Snapshot['crossings']
     let avoid: EngineBooking[] = []
     let earlier: PreviewRow | undefined
+    /** What each division has made for it, where the build makes practices. */
+    let kinds: Map<string, DivisionKind> | undefined
     if (request.fromPreviewId != null) {
       earlier = await previewFor(trx, actor, request.fromPreviewId)
       if (earlier.league_id !== leagueId) throw notFound()
@@ -560,13 +797,36 @@ export async function preparePreview(
       if (option == null)
         throw badRequest('Choose one of the preview’s options')
       const earlierSnap = snapshotOf(earlier)
+      // An app that places no practices would lose the ones it has.
+      if (buildsPractices(earlierSnap))
+        requireRunInputSupport(request.practices === true)
       // It places its games again in the run it was built for.
       run = earlierSnap.run
       if (request.run != null)
         await requireSameRun(trx, leagueId, request.run, run)
       existing = earlierSnap.existing
       teamIds = earlierSnap.teamIds
+      // It makes what its preview was built with, whatever has been set since.
+      if (earlierSnap.practices === true && request.practices === true)
+        kinds = new Map(
+          earlierSnap.divisions.map(division => [
+            division.id,
+            {
+              playsGames: division.playsGames === true,
+              practices: division.practices === true,
+              ...(division.playsGames !== true && {
+                startsOn: division.startsOn
+              })
+            }
+          ])
+        )
       const edits = editsOf(earlier)
+      if (kinds != null)
+        keepPractices = editedPractices(
+          practicesOf(earlier)?.options[request.option ?? 0] ?? {},
+          edits,
+          request.option ?? 0
+        )
       const edited = editedGames(option, edits, request.option ?? 0)
       // A game on a field its division no longer selects can't be kept where
       // it is, or publishing would refuse it; it is placed again with the
@@ -638,15 +898,39 @@ export async function preparePreview(
         ? []
         : (run?.leagues.flatMap(league => league.divisionIds) ??
           (await chosenDivisionIds(trx, leagueId)))
+    // Placing just some teams' games again works around the practices.
+    if (earlier == null && request.practices === true && teamIds == null)
+      kinds = await divisionKinds(trx, divisionIds, clock)
+    const playingIds = divisionIds.filter(
+      id => kinds?.get(id)?.playsGames !== false
+    )
+    const now = clock.now()
+    // The practices the build may replace, of every division of the run, also
+    // of one it makes none for.
+    const practicesAhead =
+      kinds == null || existing === 'workAround'
+        ? []
+        : await schedulerPractices(
+            trx,
+            run?.leagues.map(league => league.leagueId) ?? [leagueId],
+            [...kinds.keys()],
+            now
+          )
     if (existing == null) {
-      const now = clock.now()
       const ahead = (await runGames(trx, divisionIds)).filter(game =>
         upcoming(game, now)
       )
-      if (ahead.length > 0)
-        throw conflict('These divisions already have upcoming games', {
-          existingGames: ahead.length
-        })
+      if (ahead.length > 0 || practicesAhead.length > 0)
+        throw conflict(
+          `These divisions already have upcoming ${[
+            ...(ahead.length > 0 ? ['games'] : []),
+            ...(practicesAhead.length > 0 ? ['practices'] : [])
+          ].join(' and ')}`,
+          {
+            existingGames: ahead.length,
+            ...(kinds != null && { existingPractices: practicesAhead.length })
+          }
+        )
       existing = 'workAround'
     }
     // A recalculation places again only its rejected games, so it carries
@@ -661,7 +945,7 @@ export async function preparePreview(
               trx,
               run?.leagues.map(league => league.leagueId) ?? [leagueId],
               clock,
-              { divisionIds }
+              { divisionIds: playingIds }
             )
           ).filter(
             game =>
@@ -721,13 +1005,21 @@ export async function preparePreview(
         required,
         crossings,
         avoid,
-        requireReplaced: request.fromPreviewId == null && teamIds != null
+        requireReplaced: request.fromPreviewId == null && teamIds != null,
+        ...(kinds != null && {
+          kinds,
+          replacePracticeIds: existing === 'replace' ? practicesAhead : []
+        })
       },
       clock
     )
-    return { snap, keep, earlier }
+    const practices =
+      kinds == null
+        ? undefined
+        : await preparePractices(trx, actor, leagueId, snap, clock)
+    return { snap, keep, keepPractices, earlier, practices }
   })
-  const { snap, keep, earlier } = plan
+  const { snap, keep, keepPractices, earlier, practices } = plan
   await requireFits(snap)
   // A build whose device never sent its result expires after a day (and
   // completing one is refused then); its row and snapshot are swept here,
@@ -753,6 +1045,9 @@ export async function preparePreview(
       mode: earlier?.mode ?? request.mode,
       input: JSON.stringify(snap),
       run_league_ids: snap.engine.leagues ?? null,
+      ...(practices != null && {
+        practice_input: JSON.stringify(practices.leagues)
+      }),
       options: '[]',
       blocking: null,
       edits: JSON.stringify({
@@ -763,17 +1058,45 @@ export async function preparePreview(
       status: 'building'
     })
     .execute()
-  return {
+  const limitFor = async (ms: number): Promise<number> =>
+    await solverLimitFor(db, leagueId, ms, options.testSettings === true)
+  const prepared: PreparedPreview = {
     id,
     input: deviceInput(snap.engine),
-    solverLimitMs: await solverLimitFor(
-      db,
-      leagueId,
-      gameSolverLimitMs(gamesToPlace(snap.engine)),
-      options.testSettings === true
-    )
+    solverLimitMs: await limitFor(gameSolverLimitMs(gamesToPlace(snap.engine)))
+  }
+  if (practices == null) return prepared
+  const limitMs = await limitFor(
+    practiceLimitMs(snap.engine, practices.leagues)
+  )
+  // One pair of maps for the run: a team or coach has one token in it, and
+  // the run's own teams keep their ids, as do those of the games it keeps or
+  // places again. One of these may have left its division since, and the
+  // device finds its head coach by the id the game names.
+  const tokens = practiceTokens([
+    ...runTeamsOf(snap),
+    ...[...(keep ?? []), ...(snap.engine.required ?? [])].flatMap(game => [
+      game.homeTeamId,
+      game.awayTeamId
+    ])
+  ])
+  return {
+    ...prepared,
+    practices: practices.leagues.map(({ leagueId: id, input }) => ({
+      leagueId: id,
+      name: practices.names.get(id) ?? 'League',
+      input: practiceDeviceInput(input, limitMs, tokens)
+    })),
+    practiceLimitMs: limitMs,
+    ...(keepPractices != null && {
+      keep: { games: keep ?? [], practices: keepPractices }
+    })
   }
 }
+
+/** The teams of every division of a build with practices. */
+const runTeamsOf = (snap: Snapshot): Set<string> =>
+  new Set(snap.divisions.flatMap(division => division.teams ?? []))
 
 /**
  * Discards a preview still waiting for its device's result, as when the
@@ -801,7 +1124,7 @@ export async function discardPreparation(
 }
 
 /** A device result's fingerprint, to recognise a retry of the same result. */
-function resultHash(result: EngineResult): string {
+function resultHash(result: PreviewResult): string {
   return createHash('sha256').update(JSON.stringify(result)).digest('hex')
 }
 
@@ -833,6 +1156,149 @@ function serverKeyed(engine: EngineInput, result: EngineResult): EngineResult {
   }
 }
 
+/** Refuses an option's practices that are not of the build or do not fit. */
+async function requirePracticesFit(
+  leagues: readonly LeaguePractices[],
+  { practices, shortfalls }: PracticeResult,
+  planned: Omit<Planned, 'practices'>
+): Promise<void> {
+  const refused = (): Error =>
+    badRequest('Choose practices for the teams, weeks and fields in this build')
+  const divisions = new Map(
+    leagues.flatMap(({ input }) =>
+      input.divisions.map(
+        division =>
+          [
+            division.id,
+            {
+              teams: new Set(division.teamIds),
+              fields: new Set(division.settings.fieldIds)
+            }
+          ] as const
+      )
+    )
+  )
+  if (
+    shortfalls.some(
+      line => divisions.get(line.divisionId)?.teams.has(line.teamId) !== true
+    )
+  )
+    throw refused()
+  for (const practice of practices) {
+    const division = divisions.get(practice.divisionId)
+    if (
+      division?.teams.has(practice.teamId) !== true ||
+      !division.fields.has(practice.fieldId)
+    )
+      throw refused()
+  }
+  if ((await unfitPractices(leagues, practices, planned)).length > 0)
+    throw refused()
+}
+
+/**
+ * The keys of an option's practices that do not fit: league by league, each
+ * league's against its own input with the option's games and the earlier
+ * leagues' practices entered in it, in short turns, so that other requests are
+ * answered.
+ */
+export async function unfitPractices(
+  leagues: ReadonlyArray<{ input: PracticeInput }>,
+  practices: readonly PlannedPractice[],
+  planned: Omit<Planned, 'practices'>
+): Promise<string[]> {
+  const leagueOf = new Map(
+    leagues.flatMap(({ input }) =>
+      input.divisions.map(({ id }) => [id, input] as const)
+    )
+  )
+  const byLeague = new Map<PracticeInput, PlannedPractice[]>()
+  const unfit: string[] = []
+  for (const practice of practices) {
+    const input = leagueOf.get(practice.divisionId)
+    const own = input === undefined ? undefined : byLeague.get(input)
+    if (input === undefined) unfit.push(practice.key)
+    else if (own === undefined) byLeague.set(input, [practice])
+    else own.push(practice)
+  }
+  const placed: PlannedPractice[] = []
+  for (const { input } of leagues) {
+    const own = byLeague.get(input)
+    if (own === undefined) continue
+    unfit.push(
+      ...(await runCooperatively(
+        plannedConflictSteps(input, { ...planned, practices: placed }, own)
+      ))
+    )
+    placed.push(...own)
+  }
+  return unfit
+}
+
+/** What a run's games and practices hold beside their times (`Planned`). */
+export const heldBy = (snap: Snapshot): Pick<Planned, 'buffers' | 'zones'> => ({
+  buffers: Object.fromEntries(
+    snap.engine.divisions.map(({ id, settings }) => [
+      id,
+      settings.bufferMinutes
+    ])
+  ),
+  zones: Object.fromEntries(
+    snap.divisions.map(({ id, timezone }) => [id, timezone])
+  )
+})
+
+/** The practices that no longer fit once these games and practices stand. */
+function* plannedConflictSteps(
+  input: PracticeInput,
+  planned: Planned,
+  practices: readonly PlannedPractice[]
+): Generator<void, string[]> {
+  return yield* practiceConflictSteps(
+    yield* withPlannedSteps(input, planned),
+    practices
+  )
+}
+
+/**
+ * A device's practices as its preview stores them, checked before the write's
+ * transaction begins, so the long check holds no lock: what they are checked
+ * against never changes while the preview is being built. Undefined for a
+ * preview no longer being built, also one another upload finished between the
+ * two reads here, which the write then answers for.
+ */
+async function checkedPractices(
+  db: Db,
+  actor: Actor,
+  previewId: string,
+  result: PreviewResult
+): Promise<StoredPractices | undefined> {
+  const row = await previewFor(db, actor, previewId)
+  if (row.status !== 'building') return undefined
+  const snap = snapshotOf(row)
+  if (snap.practices !== true)
+    throw badRequest('This schedule was prepared without practices')
+  const stored = await db
+    .selectFrom('schedule_previews')
+    .select('practice_input')
+    .where('id', '=', row.id)
+    .executeTakeFirst()
+  if (stored?.practice_input == null) return undefined
+  const leagues = stored.practice_input as LeaguePractices[]
+  const kept = snap.preparation?.keep ?? []
+  const options = result.practices ?? []
+  for (const [index, option] of options.entries())
+    if (!('failed' in option))
+      await requirePracticesFit(leagues, option, {
+        games: [...kept, ...result.options[index].games],
+        ...heldBy(snap)
+      })
+  return storedPractices(leagues, options, {
+    runTeams: runTeamsOf(snap),
+    keyOf: () => `practice:${makeId('teamEvent')}`
+  })
+}
+
 /**
  * Complete a prepared preview with a device result `asPreviewResult` has
  * cleaned; a retry of the same result is idempotent.
@@ -841,15 +1307,21 @@ function serverKeyed(engine: EngineInput, result: EngineResult): EngineResult {
  * as it came: if the device broke a rule, that is its league's own schedule
  * it got wrong. What other leagues hold, fields, teams and Managers/Head
  * Coaches, is checked against live bookings when the preview is published.
+ * Its practices are checked here too, against the option's games and the
+ * calendars they were built from: nobody can correct one in the preview.
  */
 export async function completePreview(
   db: Db,
   actor: Actor,
   previewId: string,
-  result: EngineResult,
+  result: PreviewResult,
   clock: Clock
 ): Promise<SchedulePreview> {
   const hash = resultHash(result)
+  const practices =
+    result.practices == null
+      ? undefined
+      : await checkedPractices(db, actor, previewId, result)
   const done = await atomic(
     db,
     async (trx): Promise<SchedulePreview | { blocked: string }> => {
@@ -869,6 +1341,12 @@ export async function completePreview(
       // A device that waited past the sweep's day is too late to complete.
       if (row.created_at.getTime() < clock.now().getTime() - BUILD_EXPIRY_MS)
         throw conflict('Prepare the schedule again')
+      if (
+        practices == null &&
+        result.options.length > 0 &&
+        snap.divisions.some(division => division.practices === true)
+      )
+        throw badRequest('Submit the practices of each schedule option')
       const placed = serverKeyed(snap.engine, result)
       if (preparation.earlier != null) {
         const earlier = await previewFor(trx, actor, preparation.earlier.id, {
@@ -895,7 +1373,12 @@ export async function completePreview(
         const blocked = result.blocking ?? ''
         await trx
           .updateTable('schedule_previews')
-          .set({ status: 'discarded', result_hash: hash, blocking: blocked })
+          .set({
+            status: 'discarded',
+            result_hash: hash,
+            blocking: blocked,
+            practice_input: null
+          })
           .where('id', '=', row.id)
           .execute()
         return { blocked }
@@ -907,7 +1390,10 @@ export async function completePreview(
           result_hash: hash,
           options: JSON.stringify(options),
           blocking: result.blocking,
-          proven_optimal: result.provenOptimal !== false
+          proven_optimal: result.provenOptimal !== false,
+          ...(practices != null && { practices: JSON.stringify(practices) }),
+          // Only the upload is checked against it: it has served.
+          practice_input: null
         })
         .where('id', '=', row.id)
         .execute()
@@ -919,7 +1405,7 @@ export async function completePreview(
           .execute()
       const updated = await trx
         .selectFrom('schedule_previews')
-        .selectAll()
+        .select(PREVIEW_COLUMNS)
         .where('id', '=', row.id)
         .executeTakeFirstOrThrow()
       return await previewView(trx, updated, clock)
@@ -975,7 +1461,8 @@ function planned(snap: Snapshot, game: AddedGame, key: string): PlannedGame {
 
 /**
  * What holds the fields and teams of every league of the run now, read from
- * the database once for them all.
+ * the database once for them all, passing over the games and practices in
+ * `leaveOut`.
  */
 export async function currentHoldings(
   db: Db,
@@ -988,23 +1475,28 @@ export async function currentHoldings(
   headCoaches: Record<string, string>
   role: RunRole
 }> {
-  const settings = await db
-    .selectFrom('division_schedule_settings')
-    .select([
-      'division_id',
-      'max_games_on_weekdays',
-      'max_games_on_weekend',
-      'starts_on',
-      'ends_on',
-      'windows',
-      'blackouts',
-      'timed_blackouts'
-    ])
-    .where('division_id', 'in', [
-      ...snap.engine.divisions.map(division => division.id),
-      ...Object.keys(snap.filedDivisions ?? {})
-    ])
-    .execute()
+  const divisionIds = [
+    ...snap.engine.divisions.map(division => division.id),
+    ...Object.keys(snap.filedDivisions ?? {})
+  ]
+  // A preview of practices alone has no division that plays games.
+  const settings =
+    divisionIds.length === 0
+      ? []
+      : await db
+          .selectFrom('division_schedule_settings')
+          .select([
+            'division_id',
+            'max_games_on_weekdays',
+            'max_games_on_weekend',
+            'starts_on',
+            'ends_on',
+            'windows',
+            'blackouts',
+            'timed_blackouts'
+          ])
+          .where('division_id', 'in', divisionIds)
+          .execute()
   const settingsNow = new Map(settings.map(row => [row.division_id, row]))
   for (const [id, filed] of Object.entries(snap.filedDivisions ?? {})) {
     const current = settingsNow.get(id)
@@ -1047,7 +1539,8 @@ export async function currentHoldings(
     owners: await refreshPlacementFields(db, leagueIds, snap, clock),
     ...(leagueIds.length > 1 && {
       users: new Map([...users].map(([fieldId, ids]) => [fieldId, [...ids]]))
-    })
+    }),
+    ...runHolds(leagueIds, snap.practices === true)
   }
   snap.engine.bookings = [
     ...snap.engine.bookings.filter(
@@ -1099,7 +1592,7 @@ export async function currentHoldings(
     snap.engine.divisions.flatMap(division => division.participants)
   )
   const liveEvents = teamEventBookings(
-    await teamEventHolds(db, query),
+    await teamEventHolds(db, { ...query, leaveOut }),
     participants,
     role
   )
@@ -1110,12 +1603,39 @@ export async function currentHoldings(
   return { headCoaches, holdings, role }
 }
 
+/** The keys of the practices that these games take the place of. */
+function displacedKeys(
+  games: readonly PlannedGame[],
+  practices: readonly PlannedPractice[],
+  snap: Snapshot,
+  { practiceFields = [], sharedCoaches = [] }: StoredPractices
+): string[] {
+  const context = {
+    buffers: heldBy(snap).buffers,
+    fieldZones: Object.fromEntries(
+      practiceFields.map(({ id, timezone }) => [id, timezone])
+    ),
+    sharedCoaches
+  }
+  return [
+    ...new Set(
+      games.flatMap(game =>
+        displacedBy(game, practices, context).map(
+          ({ practice }) => practice.key
+        )
+      )
+    )
+  ]
+}
+
 /**
  * Edits one option of a preview. On an open preview the rejected games are
  * left out of it and the added games, each checked against the hard rules,
- * join it; the edits apply when it is published or recalculated. On a
+ * join it, each taking the place of the option's practices it meets; the
+ * edits apply when it is published or recalculated. On a
  * published preview both act at once: rejected games come off the
- * schedules, and added games are proposed the way publishing proposes.
+ * schedules, and added games are proposed the way publishing proposes. The
+ * answer leaves out every option's practices, which an edit never changes.
  */
 export async function editPreview(
   db: Db,
@@ -1127,6 +1647,10 @@ export async function editPreview(
 ): Promise<SchedulePreview> {
   return await atomic(db, async trx => {
     const row = await previewFor(trx, actor, previewId, { forUpdate: true })
+    // The answer is made from it: a row's practices can be megabytes, and it
+    // is held until the write ends.
+    const read = asRead(row)
+    let editsNow = editsOf(row)
     const snap = snapshotOf(row)
     const leagueIds = runLeagueIds(snap, row.league_id)
     const options = optionsOf(row)
@@ -1161,13 +1685,10 @@ export async function editPreview(
       const live =
         body.addedGames.length === 0
           ? undefined
-          : await currentHoldings(
-              trx,
-              row.league_id,
-              snap,
-              clock,
-              snap.replaceGameIds
-            )
+          : await currentHoldings(trx, row.league_id, snap, clock, [
+              ...snap.replaceGameIds,
+              ...(snap.replacePracticeIds ?? [])
+            ])
       for (const game of body.addedGames) {
         const next = planned(snap, game, `added:${makeId('game')}`)
         const optionHoldings = kept().map(holdingOf)
@@ -1221,17 +1742,28 @@ export async function editPreview(
         )
         added = [...added, next]
       }
+      // The option's own games fit its practices since the upload.
+      const stored = practicesOf(row)
+      const displaced =
+        added.length === 0 || stored == null
+          ? []
+          : displacedKeys(
+              added,
+              stored.options[body.option]?.practices ?? [],
+              snap,
+              stored
+            )
+      editsNow = {
+        option: body.option,
+        rejectedGameKeys: [...rejected].filter(key =>
+          option.games.some(game => game.key === key)
+        ),
+        addedGames: added,
+        ...(displaced.length > 0 && { displacedPracticeKeys: displaced })
+      }
       await trx
         .updateTable('schedule_previews')
-        .set({
-          edits: JSON.stringify({
-            option: body.option,
-            rejectedGameKeys: [...rejected].filter(key =>
-              option.games.some(game => game.key === key)
-            ),
-            addedGames: added
-          })
-        })
+        .set({ edits: JSON.stringify(editsNow) })
         .where('id', '=', row.id)
         .execute()
     } else {
@@ -1278,23 +1810,16 @@ export async function editPreview(
           before.option === publishedOption
             ? before
             : { option: publishedOption, rejectedGameKeys: [], addedGames: [] }
+        editsNow = { ...edits, addedGames: [...edits.addedGames, ...games] }
         await trx
           .updateTable('schedule_previews')
-          .set({
-            edits: JSON.stringify({
-              ...edits,
-              addedGames: [...edits.addedGames, ...games]
-            })
-          })
+          .set({ edits: JSON.stringify(editsNow) })
           .where('id', '=', row.id)
           .execute()
       }
     }
-    const updated = await trx
-      .selectFrom('schedule_previews')
-      .selectAll()
-      .where('id', '=', row.id)
-      .executeTakeFirstOrThrow()
-    return await previewView(trx, updated, clock)
+    return await previewView(trx, { ...read, edits: editsNow }, clock, {
+      practices: false
+    })
   })
 }

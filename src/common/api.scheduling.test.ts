@@ -16,7 +16,6 @@ import type {
   BuildLimit,
   BuildSession,
   GameToReschedule,
-  PracticeLimit,
   SchedulePreview
 } from './schedulePreviews'
 import {
@@ -597,7 +596,7 @@ describe('api client scheduling setup', () => {
       [
         'POST',
         '/api/v1/schedule-previews/spv%2F1/publications',
-        { option: 0, supportsScheduleSend: true }
+        { option: 0, supportsScheduleSend: true, supportsPractices: true }
       ],
       [
         'GET',
@@ -1359,18 +1358,24 @@ describe('api client schedule builds', () => {
   })
 })
 
-describe('api client practice builds', () => {
-  const input = practiceDeviceFixture()
+describe('api client builds with practices', () => {
+  const league = practiceDeviceFixture()
   const preview = {
-    id: 'ppv/1',
+    id: 'spv/1',
     leagueId: 'lea',
+    mode: 'full',
+    existing: null,
     status: 'open',
-    teamNames: { hawks: 'Hawks' },
-    divisionNames: { spring: 'Spring' },
-    fieldNames: { north: 'North field' },
-    timezones: { spring: 'UTC' },
-    practices: [],
-    shortfalls: []
+    createdAt: '2026-10-22T12:00:00.000Z',
+    options: [],
+    blocking: null,
+    edits: { option: 0, rejectedGameKeys: [], addedGames: [] },
+    replacing: 0,
+    publishedOption: null,
+    publishedAt: null,
+    teams: [],
+    divisions: [],
+    fields: []
   }
   /** Runs `work` with the device's practice build replaced by `fake`. */
   async function withDevice(
@@ -1394,62 +1399,98 @@ describe('api client practice builds', () => {
     }
   }
 
-  it('hands the device the session, and reports its practices between the preparation and the upload', async () => {
+  const games: EngineBuild = {
+    kind: 'options',
+    options: [1, 2].map(number => ({
+      games: [
+        {
+          key: `g${number}`,
+          divisionId: 'majors',
+          homeTeamId: 'hawks',
+          awayTeamId: 'owls',
+          exhibition: false,
+          fieldId: 'far',
+          size: '50/70',
+          startAt: `2027-03-0${number}T16:00:00.000Z`,
+          endAt: `2027-03-0${number}T17:30:00.000Z`
+        }
+      ],
+      fairness: [],
+      reasons: [],
+      unmet: [],
+      score: [number]
+    })),
+    causes: [],
+    blocking: null,
+    blockingCause: null,
+    targets: [],
+    provenOptimal: true
+  }
+  const played = input({ divisions: [division()], fields: [] })
+  const unplayed = input({ divisions: [], fields: [] })
+  const prepared = {
+    id: 'spv/1',
+    input: played,
+    solverLimitMs: 120000,
+    practices: [{ leagueId: 'lea', name: 'Eastside', input: league }],
+    practiceLimitMs: 130_000
+  }
+  const none: PracticeResult = { practices: [], shortfalls: [] }
+  const PREPARE = 'POST /api/v1/leagues/lea/schedule-previews/preparations'
+  const RESULT = 'PUT /api/v1/schedule-previews/spv%2F1/result'
+  const DISCARD = 'DELETE /api/v1/schedule-previews/spv%2F1/preparation'
+  const asked = (calls: Array<[string, string, unknown]>): string[] =>
+    calls.map(([method, url]) => `${method} ${url}`)
+
+  it('places each option’s practices after the games, and stores both at once', async () => {
     const heard: string[] = []
-    const limit: PracticeLimit = {
-      kind: 'limit',
-      stage: 'practices',
-      placed: 40,
-      week: 2,
-      weeks: 9,
-      solvedMs: 60_000
-    }
-    const asked: BuildLimit[] = []
-    const session: BuildSession = {
-      onProgress: event => {
-        heard.push(
-          event.kind === 'phase' || event.kind === 'phase-start'
-            ? `${event.kind} ${event.phase}`
-            : event.kind
-        )
-      },
-      onLimit: async state => {
-        asked.push(state)
-        return 'use'
-      },
-      signal: new AbortController().signal
-    }
-    let given: BuildSession | undefined
-    let answer: string | undefined
-    let limitMs: number | undefined
-    await withDevice(
-      async (sent, own) => {
-        given = own
-        limitMs = sent.solverLimitMs
-        own.onProgress?.({
-          kind: 'phase-start',
-          phase: 'practices',
-          detail: { week: 1, weeks: 9 }
-        })
-        answer = await own.onLimit?.(limit)
-        return { practices: [], shortfalls: [] }
-      },
+    const sent: PracticeInput[] = []
+    await withEngine(
+      async () => games,
       async () => {
-        const { api } = client([
-          { id: 'ppv/1', input: { ...input, solverLimitMs: 130_000 } },
-          preview
-        ])
-        await api.buildPracticePreview('lea', ['spring'], session)
+        await withDevice(
+          async given => {
+            sent.push(given)
+            return none
+          },
+          async () => {
+            const { api, calls } = client([prepared, preview])
+            await api.buildSchedulePreview(
+              'lea',
+              { mode: 'full', practices: true },
+              {
+                onProgress: event => {
+                  heard.push(
+                    'phase' in event ? `${event.kind} ${event.phase}` : ''
+                  )
+                }
+              }
+            )
+            expect(asked(calls)).deep.equals([PREPARE, RESULT])
+            expect(calls[0][2]).deep.equals({
+              mode: 'full',
+              practices: true,
+              supportsRunInput: true
+            })
+            expect(calls[1][2]).deep.equals({
+              ...engineResult(games),
+              practices: [none, none]
+            })
+          }
+        )
       }
     )
-    expect(given).equals(session)
-    expect(limitMs).equals(130_000)
-    expect(answer).equals('use')
-    expect(asked).deep.equals([limit])
+    // Each option's own game holds its teams.
+    expect(sent.map(({ teamBusy }) => teamBusy[0].start)).deep.equals([
+      Date.parse('2027-03-01T16:00:00.000Z'),
+      Date.parse('2027-03-02T16:00:00.000Z')
+    ])
+    expect(sent[0].solverLimitMs).equals(130_000)
     expect(heard).deep.equals([
       'phase-start preparing',
       'phase preparing',
       'phase-start practices',
+      'phase practices',
       'phase-start practices',
       'phase practices',
       'phase-start upload',
@@ -1457,31 +1498,140 @@ describe('api client practice builds', () => {
     ])
   })
 
+  it('skips the engine only when no division plays games, and has it count a recalculation’s kept games', async () => {
+    let engines = 0
+    const counts = async (): Promise<EngineBuild> => {
+      engines++
+      return {
+        ...games,
+        options: [
+          { games: [], fairness: [], reasons: ['Even'], unmet: [], score: [] }
+        ]
+      }
+    }
+    await withEngine(counts, async () => {
+      await withDevice(
+        async () => none,
+        async () => {
+          const alone = client([{ ...prepared, input: unplayed }, preview])
+          await alone.api.buildSchedulePreview('lea', { mode: 'full' })
+          expect(engines).equals(0)
+          expect(alone.calls[1][2]).deep.equals({
+            options: [
+              { games: [], fairness: [], reasons: [], unmet: [], score: [] }
+            ],
+            blocking: null,
+            practices: [none]
+          })
+          const again = client([
+            {
+              ...prepared,
+              input: { ...played, required: [] },
+              keep: { games: [], practices: [] }
+            },
+            preview
+          ])
+          await again.api.buildSchedulePreview('lea', {
+            mode: 'partial',
+            fromPreviewId: 'spv/0',
+            option: 0,
+            practices: true
+          })
+          expect(engines).equals(1)
+          expect(again.calls[1][2]).deep.include({ practices: [none] })
+          // With no practices either, the engine says why there is nothing.
+          const empty = client([
+            { ...prepared, input: unplayed, practices: [] },
+            preview
+          ])
+          await empty.api.buildSchedulePreview('lea', { mode: 'full' })
+          expect(engines).equals(2)
+          expect(empty.calls[1][2]).not.have.property('practices')
+        }
+      )
+    })
+  })
+
+  it('builds no practices for a blocked game build', async () => {
+    await withEngine(
+      async () => ({
+        ...games,
+        options: [],
+        blocking: 'not enough field time'
+      }),
+      async () => {
+        await withDevice(
+          async () => {
+            throw new Error('It started')
+          },
+          async () => {
+            const { api, calls } = client([prepared, preview])
+            await api.buildSchedulePreview('lea', { mode: 'full' })
+            expect(calls[1][2]).deep.equals({
+              options: [],
+              blocking: 'not enough field time',
+              provenOptimal: true
+            })
+          }
+        )
+      }
+    )
+  })
+
+  it('stores the games when the practices break, and with no game discards and fails', async () => {
+    const broken = new Error('The worker broke')
+    await withEngine(
+      async () => games,
+      async () => {
+        await withDevice(
+          async () => {
+            throw broken
+          },
+          async () => {
+            const { api, calls } = client([prepared, preview])
+            await api.buildSchedulePreview('lea', { mode: 'full' })
+            expect(calls[1][2]).deep.equals({
+              ...engineResult(games),
+              practices: [{ failed: true }, { failed: true }]
+            })
+            const alone = client([{ ...prepared, input: unplayed }, {}])
+            expect(
+              await alone.api
+                .buildSchedulePreview('lea', { mode: 'full' })
+                .catch((error: unknown) => error)
+            ).equals(broken)
+            expect(asked(alone.calls)).deep.equals([PREPARE, DISCARD])
+          }
+        )
+      }
+    )
+  })
+
   it('cancels on abort while the device places: nothing is sent, and the preparation is discarded', async () => {
     const abort = new AbortController()
-    const heard: string[] = []
-    await withDevice(
-      async (_input, { signal }) => {
-        abort.abort()
-        expect(signal?.aborted).equals(true)
-        throw new Error('Practice build canceled')
-      },
+    await withEngine(
+      async () => games,
       async () => {
-        const { api, calls } = client([{ id: 'ppv/1', input }, {}])
-        const failure = await api
-          .buildPracticePreview('lea', ['spring'], {
-            signal: abort.signal,
-            onProgress: event => heard.push(event.kind)
-          })
-          .catch((error: unknown) => error)
-        expect(failure).instanceOf(EngineFailureError)
-        expect(failure).include({ failure: 'canceled' })
-        expect(calls.map(([method, url]) => `${method} ${url}`)).deep.equals([
-          'POST /api/v1/leagues/lea/practice-previews/preparations',
-          'DELETE /api/v1/practice-previews/ppv%2F1/preparation'
-        ])
-        // The practices never ended, and no upload began.
-        expect(heard).deep.equals(['phase-start', 'phase', 'phase-start'])
+        await withDevice(
+          async (_input, { signal }) => {
+            abort.abort()
+            expect(signal?.aborted).equals(true)
+            throw new Error('The worker stopped')
+          },
+          async () => {
+            const { api, calls } = client([prepared, {}])
+            const failure = await api
+              .buildSchedulePreview(
+                'lea',
+                { mode: 'full' },
+                { signal: abort.signal }
+              )
+              .catch((error: unknown) => error)
+            expect(failure).instanceOf(EngineFailureError)
+            expect(failure).include({ failure: 'canceled' })
+            expect(asked(calls)).deep.equals([PREPARE, DISCARD])
+          }
+        )
       }
     )
   })

@@ -17,7 +17,9 @@ A row in a picker has:
 
 - an optional leading tile: a logo, initials or an icon (`Emblem`, or the
   tile in `ListRow`);
-- the name, on one line;
+- the name, on one line. The one exception is a list whose names may differ only
+  past the first line, such as two fields of one long-named venue: a
+  `ChoicePage` with `wraps` shows them whole;
 - a quieter detail line when there is something worth knowing: a division's
   dates and league, a team's divisions, a time zone's offset and time now;
 - a mark on the chosen row (`RadioMark`), never a filled background; immediate
@@ -69,6 +71,12 @@ scene and returns the choice. `PickerScene`
 Motion; `TeamSelectorScene`, `SeasonPicker` and the time zone picker are the
 examples. Such a picker is never a list expanding inside a card on the screen
 beneath.
+
+A long list that is only read, such as all of a schedule preview's practice
+shortfalls, opens in a `PickerScene` too, from a text button under the few
+lines the page has room for. Its rows take no press, and **Cancel** closes it.
+It is kept drawn and closed by `visible`, and shows its rows 50 at a time, with
+a text button, **Show more**, in a `Reveal` under them while some are left.
 
 A list with no limit, read once the picker is up, is always a scene, however
 few rows it has today: a league's seasons (`SeasonPicker`). Its loading, empty

@@ -326,7 +326,8 @@ export function schedulePreviewRoutes(
         actor(req),
         param(req.params.previewId),
         option,
-        clock
+        clock,
+        { supportsPractices: isRecord(body) && body.supportsPractices === true }
       )
       res.json({
         ...publication,

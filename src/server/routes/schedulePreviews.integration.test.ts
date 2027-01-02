@@ -7,11 +7,13 @@ import { eventLocalFields } from '../../common/eventTime'
 import { makeId } from '../../common/ids'
 import {
   asPreparedPreview,
+  asPreviewResult,
   editedGames,
   type Publication,
   type SchedulePreview
 } from '../../common/schedulePreviews'
 import { buildSchedule, engineResult } from '../../common/scheduler/engine'
+import { TEAM_TINTS } from '../../common/teamTints'
 import { userIdOfGumbo } from '../../common/userId'
 import { fieldSizeLabel } from '../../common/venues'
 import {
@@ -22,6 +24,14 @@ import {
 import { actor } from '../../test/groupFixtures'
 import { type SchedulerWorld, schedulerWorld } from '../../test/schedulerWorld'
 import { preparePracticePreview } from '../autoScheduler/practices'
+import {
+  completePreview,
+  editPreview,
+  preparePreview
+} from '../autoScheduler/previews'
+import { publishPreview } from '../autoScheduler/publish'
+import { runRunLeagues } from '../dev/fixtures/runLeagues'
+import { realClock } from '../groups/requests'
 
 const NEEDS_SEASON = 'Every league in a schedule needs a season of its own'
 
@@ -486,6 +496,108 @@ describe('schedule preview routes', function () {
     expect(addedKey).matches(/^added:/)
   })
 
+  it('files a game added to a group as a crossover, which counts as the run’s others do', async () => {
+    const { db } = w.fx.f.h
+    const { accounts, ids } = await runRunLeagues({
+      db,
+      mailbox: 'testmailbox@example.test',
+      nonce: 'a1b2c3d4'
+    })
+    const admin = {
+      userId: accounts.admin.userId,
+      scopes: [],
+      isAdmin: false
+    }
+    const keys = ['westside', 'eastside']
+    const divisionIds = keys.map(key => ids[`${key}CurrentMajors`])
+    const prepared = await preparePreview(
+      db,
+      admin,
+      ids.westsideLeague,
+      {
+        mode: 'full',
+        existing: 'workAround',
+        run: {
+          leagues: keys.map((key, index) => ({
+            leagueId: ids[`${key}League`],
+            seasonId: ids[`${key}CurrentSeason`],
+            divisionIds: [divisionIds[index]]
+          })),
+          groups: [
+            {
+              id: 'grp_majors',
+              name: 'Majors',
+              tint: TEAM_TINTS[0],
+              divisionIds,
+              interleagueGames: Object.fromEntries(
+                divisionIds.map(id => [id, 2])
+              ),
+              exhibition: false
+            }
+          ],
+          countInBoth: true
+        }
+      },
+      realClock
+    )
+    const built = await completePreview(
+      db,
+      admin,
+      prepared.id,
+      asPreviewResult(
+        engineResult(await buildSchedule({ input: prepared.input }))
+      ),
+      realClock
+    )
+    const taken = built.options[0].games.find(
+      game => game.groupId === 'grp_majors'
+    )!
+    const change = async (
+      body: Partial<Parameters<typeof editPreview>[3]>
+    ): Promise<SchedulePreview> =>
+      await editPreview(
+        db,
+        admin,
+        built.id,
+        { option: 0, rejectedGameKeys: [], addedGames: [], ...body },
+        realClock
+      )
+    await change({ rejectedGameKeys: [taken.key] })
+    // As the app files it: in the home team's division, naming no group.
+    const { key: _key, groupId: _groupId, ...added } = taken
+    const { edits } = await change({ addedGames: [added] })
+    expect(edits.addedGames).length(1)
+    expect(edits.addedGames[0]).includes({ ...added, groupId: 'grp_majors' })
+    await publishPreview(db, admin, built.id, 0, realClock)
+    const crossed = await db
+      .selectFrom('games')
+      .select([
+        'home_team_id',
+        'away_team_id',
+        'division_id',
+        'cross_division_id',
+        'counts_in_both',
+        'exhibition',
+        'start_at'
+      ])
+      .where('schedule_preview_id', '=', built.id)
+      .where('cross_division_id', 'is not', null)
+      .execute()
+    // Ten teams of two each, the added one among them.
+    expect(crossed).length(10)
+    const own = crossed.find(
+      game =>
+        game.home_team_id === added.homeTeamId &&
+        game.away_team_id === added.awayTeamId &&
+        game.start_at?.toISOString() === added.startAt
+    )!
+    expect(own.division_id).equals(added.divisionId)
+    expect(own.cross_division_id).equals(
+      divisionIds.find(id => id !== added.divisionId)
+    )
+    for (const game of crossed)
+      expect([game.counts_in_both, game.exhibition]).deep.equals([true, false])
+  })
   it('refuses an added game the engine could not have placed', async () => {
     const built = await build({ mode: 'full', existing: 'workAround' })
     const [first] = built.body.options[0].games

@@ -336,9 +336,15 @@ export interface EventHolds {
 
 export const EVENT_HOLD_MINUTES = 60
 
+/**
+ * What the calendars' entries hold of these fields and teams, passing over
+ * those in `leaveOut`: the practices a build takes off when it is published.
+ */
 export async function teamEventHolds(
   db: Kysely<Database>,
-  query: Pick<OccupancyQuery, 'from' | 'teamIds' | 'fieldIds'>
+  query: Pick<OccupancyQuery, 'from' | 'teamIds' | 'fieldIds'> & {
+    leaveOut?: readonly string[]
+  }
 ): Promise<EventHolds> {
   const teamIds = query.teamIds ?? []
   const fieldIds = query.fieldIds ?? []
@@ -396,11 +402,14 @@ export async function teamEventHolds(
     .orderBy('team_events.start_at')
     .orderBy('team_events.id')
     .execute()
+  const left = new Set(query.leaveOut)
+  const asked = { teams: new Set(teamIds), fields: new Set(fieldIds) }
   for (const row of rows) {
+    if (left.has(row.id)) continue
     const start = row.start_at.getTime()
     const end = row.end_at?.getTime() ?? start + EVENT_HOLD_MINUTES * 60_000
     const practice = row.event_type === 'practice'
-    if (teamIds.includes(row.team_id)) {
+    if (asked.teams.has(row.team_id)) {
       holds.teamHolds.push({
         key: row.id,
         teamId: row.team_id,
@@ -422,7 +431,7 @@ export async function teamEventHolds(
           timezone: row.timezone
         })
     }
-    if (practice && row.field_id !== null && fieldIds.includes(row.field_id))
+    if (practice && row.field_id !== null && asked.fields.has(row.field_id))
       holds.fieldHolds.push({
         key: row.id,
         fieldId: row.field_id,

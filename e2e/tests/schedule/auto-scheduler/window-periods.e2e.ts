@@ -117,8 +117,8 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
   })
   await web.m.takeScreenshot(ctx.artifact('window-gap-warning.png'))
   // A build places no game on those days.
-  await tapText(web, 'Build schedule')
-  await pageHolds(web, 'These divisions already have 2 upcoming games')
+  await tapText(web, 'Build Schedule')
+  await pageHolds(web, '2 upcoming games are already scheduled')
   await tapLabel(web, 'Work around them')
   const previewId = await openedPreview(web)
   await pageHolds(web, 'Publish this option')

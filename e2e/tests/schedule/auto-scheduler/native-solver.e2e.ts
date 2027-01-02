@@ -171,8 +171,8 @@ async function buildOnPhone(
     },
     phone
   )
-  await phone.scrollUntilVisible({ element: { text: 'Build schedule' } })
-  await phone.tapOn({ text: 'Build schedule' })
+  await phone.scrollUntilVisible({ element: { text: 'Build Schedule' } })
+  await phone.tapOn({ text: 'Build Schedule' })
   const tapped = Date.now()
   // The modal opens at once and logs the build while HiGHS solves on its
   // own thread.
