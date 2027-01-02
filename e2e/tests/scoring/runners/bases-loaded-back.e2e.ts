@@ -27,7 +27,7 @@ async function basesLoadedBack(ctx: HarnessContext): Promise<void> {
     )
     await field.m.takeScreenshot({ path: ctx.artifact('chain-popups.png') })
     await ctx.checkpoint('two-pop-ups', {
-      golden: {},
+      golden: { excludeIosStatusBar: true },
       expect: [{ text: 'Back' }],
       readBack: async () => {
         expect(await disabled(field, `Back ${toHome}`), 'home Back').equals(
@@ -40,7 +40,7 @@ async function basesLoadedBack(ctx: HarnessContext): Promise<void> {
     await caughtStealing(field, '3B')
     await field.shown(/^Safe /)
     await ctx.checkpoint('home-back-enabled', {
-      golden: {},
+      golden: { excludeIosStatusBar: true },
       expect: [{ text: 'Back' }],
       readBack: async () => {
         expect(await field.labels(/^Safe /)).deep.equals([`Safe ${toHome}`])
