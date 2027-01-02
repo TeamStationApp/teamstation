@@ -32,6 +32,8 @@ export const RELEASE_BRANCH = 'master'
 const SHARED_BRANCH = 'develop'
 /** Origin's branches as the checkout last fetched them. */
 const TRACKING = 'refs/remotes/origin/'
+/** How long origin is given to list its branches, which takes a second or two, before the listing counts as failed. */
+export const LISTING_MS = 60_000
 
 /** Whether a build or run listed at `built` is at exactly `commit`, in either case: a shortened commit is never taken for the full one. */
 export const atCommit = (built, commit) =>
@@ -46,9 +48,11 @@ export const refsSaid = ({ commit, refs }) =>
 
 const byName = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
 
-/** Origin's branches, name to tip (one `ls-remote`), or `{ error }` with git's words when it cannot be asked. */
+/** Origin's branches, name to tip (one `ls-remote`), or `{ error }` with git's words when it cannot be asked, or does not answer in LISTING_MS. */
 async function listBranches(git) {
-  const ran = await git(['ls-remote', '--heads', 'origin'])
+  const ran = await git(['ls-remote', '--heads', 'origin'], {
+    timeoutMs: LISTING_MS
+  })
   if (ran.code !== 0)
     return { error: ran.stderr.trim() || `git exited ${ran.code}` }
   const tips = new Map()
@@ -167,7 +171,8 @@ export async function resolveAppBuild({
   exec,
   say = () => {}
 }) {
-  const git = async args => await exec('git', ['-C', checkout, ...args])
+  const git = async (args, options) =>
+    await exec('git', ['-C', checkout, ...args], options)
   const own = branch === '' || branch === 'HEAD' ? undefined : branch
   const named = await readBuildRef({
     buildRef,

@@ -7,12 +7,13 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import {
   atCommit,
+  LISTING_MS,
   namedByCommit,
   readBuildRef,
   refsSaid,
   resolveAppBuild
 } from './buildRefs.mjs'
-import { execFile } from './mason/remote.mjs'
+import { execFile, TIMED_OUT } from './mason/remote.mjs'
 
 /** A commit no checkout here has. */
 const AWAY = 'beef000123456789beef000123456789beef0001'
@@ -70,11 +71,12 @@ describe('the app build a run installs', () => {
       git(clone, 'push', '-q', '-f', 'origin', `${at}:refs/heads/${branch}`)
   }
 
-  /** The runner's exec on real git, recording each git command; `listing` answers `ls-remote` in its place. */
-  const execOf = listing => async (file, args) => {
+  /** The runner's exec on real git, recording each git command; `listing` answers `ls-remote` in its place (called with its options, when a function). */
+  const execOf = listing => async (file, args, options) => {
     calls.push(args[2])
-    if (listing != null && args[2] === 'ls-remote') return listing
-    return await execFile(file, args)
+    if (listing != null && args[2] === 'ls-remote')
+      return typeof listing === 'function' ? listing(options) : listing
+    return await execFile(file, args, options)
   }
   const OFFLINE = { code: 128, stdout: '', stderr: 'fatal: unable to access\n' }
   const resolve = async (options, listing) => {
@@ -263,6 +265,27 @@ describe('the app build a run installs', () => {
     assert.deepEqual(said, [
       `origin's branches could not be listed (fatal: unable to access): the branch of ${serverCommit.slice(0, 7)} is chosen from those last fetched`
     ])
+  })
+
+  it('gives origin a minute to list its branches, then goes by those last fetched', async () => {
+    const serverCommit = commit(undefined, ['paul/x'])
+    const said = []
+    const given = []
+    const { branches } = await resolve(
+      { serverCommit, buildRef: serverCommit, say: line => said.push(line) },
+      options => {
+        given.push(options)
+        return {
+          code: TIMED_OUT,
+          stdout: '',
+          stderr: 'git did not finish within 60000 ms\n'
+        }
+      }
+    )
+    assert.deepEqual(given, [{ timeoutMs: 60_000 }])
+    assert.equal(LISTING_MS, 60_000)
+    assert.deepEqual(branches, ['paul/x'])
+    assert.match(said[0], /could not be listed \(git did not finish within/)
   })
 
   it('goes by the tips alone for a commit the checkout lacks', async () => {
