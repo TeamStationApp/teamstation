@@ -4,6 +4,7 @@ import { renameSync } from 'node:fs'
 import { mkdtemp, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { BASES, CATCHER_SPOT } from '../../../../src/app/field/fieldModel'
 import {
   CHEER_GAIN,
   CROWD_IDLE_GAIN
@@ -15,6 +16,8 @@ import {
   replayContextOf,
   replayTimelineOf
 } from '../../../../src/common/replay/replayTimeline'
+import type { ScoringAction } from '../../../../src/common/scoring/actions'
+import type { GameState } from '../../../../src/common/scoring/state'
 import type { FixtureManifest } from '../../../core/fixtures'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
@@ -27,13 +30,20 @@ import { clipAudio, joinAudio, recordScreen } from '../../../core/video'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
 import { SESSION_COOKIE, tokenOf } from '../../../rigs/eventWeb'
 import {
+  atRest,
+  emptySpots,
+  expectRunHome,
   maestroDriver,
   placeFielder,
-  setTrajectory
+  runnerAt,
+  setTrajectory,
+  watchFielder
 } from '../../../rigs/fieldPointer'
 import { stackControl } from '../../../rigs/media/stackSpace'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { fieldDriver } from '../../../rigs/scoring/scoringPage'
 import { EMBLEMS } from '../../../rigs/tessWeb'
+import { scoreWith } from '../../scoring/runners/scoringWorld'
 
 /**
  * The replay in a browser at a phone's size (and a tablet's and a desktop's
@@ -69,6 +79,10 @@ import { EMBLEMS } from '../../../rigs/tessWeb'
  *   game in progress.
  * - `live-in-play`: nothing on the viewer's card until the scorer places
  *   the ball.
+ * - `live-caught-stealing`: the scorer's own session puts a runner out
+ *   stealing second, the catcher's throw taken on the bag by the second
+ *   baseman. The viewer sees him run back to his place once the throw has
+ *   been shown, and every fielder in his own after the next Ball.
  * - `crowd`: the idle crowd's two copies crossfading at equal power, the
  *   cheers at gains rising with the play, pause pausing them.
  *
@@ -3184,6 +3198,92 @@ async function liveInPlay(): Promise<void> {
   await writeFile(join(out, `live-in-play-${phase}.log`), `${log.join('\n')}\n`)
 }
 
+/**
+ * A division member follows the game in progress while the scorer's own
+ * session puts a runner out stealing second, then throws a Ball.
+ */
+async function liveCaughtStealing(): Promise<void> {
+  const viewer = await attachWeb('402x874', 'viewer')
+  const gameId = worldGame('inProgressGame')
+  await signInWeb(viewer, DIVISION)
+  await openGame(viewer, gameId)
+  await tapHeroReplay(viewer, 'Live')
+  await cardUntil(viewer, 'the card', text => text !== '', 15000)
+  const field = fieldDriver(viewer)
+  await atRest(field)
+  const client = new TeamStationClient({
+    baseUrl: apiBase(),
+    token: await tokenFor(SCORER)
+  })
+  /** Scores `action`, and waits until the viewer has been shown it. */
+  const score = async (
+    action: (game: GameState) => ScoringAction
+  ): Promise<void> => {
+    const before = await evalJson<string>(viewer, `return ${CARD}`)
+    await scoreWith(client, gameId, game => [action(game)])
+    const shown = await cardUntil(
+      viewer,
+      'the next step',
+      text => text !== before,
+      20000
+    )
+    console.log(`card: ${shown}`)
+  }
+  const everyoneHome = async (after: string): Promise<void> => {
+    assert.deepEqual(
+      await emptySpots(field),
+      [],
+      `places are empty after ${after}`
+    )
+  }
+  let runner = 0
+  await scoreWith(client, gameId, game => {
+    const side = game.liveData.linescore.isTopInning ? 'away' : 'home'
+    const batter = game.liveData.plays.currentPlay!.matchup.batter.id
+    const order = game.liveData.boxscore.teams[side].battingOrder
+    runner = order.filter(id => id !== batter).at(-1)!
+    return [
+      {
+        type: 'gameFlow',
+        kind: 'override',
+        outs: 0,
+        bases: [runner, null, null]
+      }
+    ]
+  })
+  // The viewer has him on first.
+  await eventually(async () => {
+    await runnerAt(field, 1)
+  }, 20000)
+  await atRest(field)
+  await recordScreen(
+    viewer,
+    artifactsDir(),
+    'replay-fielder-runs-home',
+    async () => {
+      const samples = await watchFielder(field, '2B')
+      await score(game => {
+        const { C, '2B': second } = game.liveData.linescore.defense
+        return {
+          type: 'runnerMovement',
+          runner,
+          to: '2B',
+          out: true,
+          reason: 'Caught Stealing',
+          fielders: [C!.id, second!.id],
+          locations: [{ ...CATCHER_SPOT }, { ...BASES[2] }],
+          runnerLocation: { ...BASES[2] }
+        }
+      })
+      await everyoneHome('the out')
+      expectRunHome(await samples(), '2B', BASES[2])
+      await score(() => ({ type: 'pitch', call: 'B' }))
+      await everyoneHome('the pitch')
+    }
+  )
+  await shot(viewer, 'replay-fielders-home')
+}
+
 async function scorers(m: Device): Promise<void> {
   const out = artifactsDir()
   await signInWeb(m, LEAGUE)
@@ -3385,6 +3485,7 @@ export default defineHarness({
     rewind: scenario(rewind),
     'rewind-live': scenario(rewindLive),
     'live-in-play': scenario(liveInPlay),
+    'live-caught-stealing': scenario(liveCaughtStealing),
     crowd: scenario(async () => {
       await crowd(await attachWeb())
     })
