@@ -12,7 +12,7 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
-import { copyOf } from '../../test/fadingCopy'
+import { copyOf, faintestDuring } from '../../test/fadingCopy'
 import { propsOf } from '../../test/fiberProps'
 import { preferMotion } from '../../test/gameFormDom'
 import { holdTimers } from '../../test/heldTimers'
@@ -2272,14 +2272,17 @@ describe('another angle, at the same moment (U23)', function () {
           })
         }
         expect(cover()).equals(null)
-        await act(async () => {
-          document
-            .querySelectorAll<HTMLElement>(
-              '[aria-label="Camera angles"] [role="tab"]'
-            )[1]
-            .click()
-        })
-        expect(copyOf(cover()!).opacity).lessThan(1)
+        // Watched as it comes: a busy machine reads it once it is over.
+        const faintest = await faintestDuring(async () => {
+          await act(async () => {
+            document
+              .querySelectorAll<HTMLElement>(
+                '[aria-label="Camera angles"] [role="tab"]'
+              )[1]
+              .click()
+          })
+        }, cover)
+        expect(faintest).lessThan(1)
         // As it was, address and all, under black still coming in.
         expect(inline()).equals(last)
         expect(String(cardOpens.at(-1)!.source)).includes('/media/v1/')
