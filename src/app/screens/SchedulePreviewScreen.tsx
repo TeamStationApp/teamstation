@@ -502,11 +502,44 @@ const PracticeBox = memo(
   (was, now) => sameEventWords(was.words, now.words)
 )
 
+/**
+ * How long after its last move a week's scroller still leads the others on a
+ * phone: longer than they take to tell of a place they were sent to.
+ */
+const LEAD_MS = 500
+/** A glide has ended once it tells of no move for so long. */
+const GLIDE_QUIET_MS = 300
+
+type Scroller = React.ComponentRef<typeof ScrollView>
+
 /** The scrollers of a calendar's weeks, which move sideways together. */
 interface Together {
-  all: Set<React.ComponentRef<typeof ScrollView>>
+  all: Set<Scroller>
   /** Where they stand. */
   x: React.RefObject<number>
+  /** The one the others follow, and when it last moved. */
+  lead: React.RefObject<{
+    scroller: Scroller | null
+    at: number
+  }>
+  /** Those still gliding as another took the lead, each with its wait. */
+  gliding: Map<Scroller, ReturnType<typeof setTimeout>>
+}
+
+/** Lets a scroller glide to its end, and only then sends it to the others. */
+function letGlide({ gliding, x }: Together, scroller: Scroller): void {
+  clearTimeout(gliding.get(scroller))
+  const sent = setTimeout(() => {
+    gliding.delete(scroller)
+    scroller.scrollTo({ x: x.current, animated: false })
+  }, GLIDE_QUIET_MS)
+  gliding.set(scroller, sent)
+}
+
+/** Lets it glide no longer: it leads again, or has gone. */
+function endGlide({ gliding }: Together, scroller: Scroller): void {
+  clearTimeout(gliding.get(scroller))
+  gliding.delete(scroller)
 }
 
 /** A week's day headers, or its rows (`leads`), which a swipe scrolls. */
@@ -519,7 +552,7 @@ function Sideways({
   leads?: boolean
   children: React.ReactNode
 }): React.ReactElement {
-  const scroller = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const scroller = useRef<Scroller>(null)
   useLayoutEffect(() => {
     const own = scroller.current
     if (own == null) return
@@ -527,22 +560,50 @@ function Sideways({
     own.scrollTo({ x: together.x.current, animated: false })
     return () => {
       together.all.delete(own)
+      endGlide(together, own)
     }
   }, [together])
+  const lead = useCallback((): void => {
+    const own = scroller.current
+    if (own == null) return
+    const now = Date.now()
+    const { scroller: was, at } = together.lead.current
+    together.lead.current = { scroller: own, at: now }
+    endGlide(together, own)
+    if (Platform.OS === 'web' || was == null || was === own) return
+    if (now - at < LEAD_MS && together.all.has(was)) letGlide(together, was)
+  }, [together])
+  // On a phone one that leads or still glides is told nothing, and the others,
+  // which tell late of each place they were sent to, move none: on an iPhone a
+  // week was seen to take taps long after its swipe. The web is never late: it
+  // reads where each stands now.
   const follow = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
+      const own = scroller.current
+      if (own == null) return
+      if (together.gliding.has(own)) {
+        letGlide(together, own)
+        return
+      }
+      const { scroller: leader, at } = together.lead.current
+      const late = own !== leader && Date.now() - at < LEAD_MS
+      if (late && Platform.OS !== 'web') return
       const x = event.nativeEvent.contentOffset.x
       if (Math.abs(x - together.x.current) < 1) return
+      lead()
       together.x.current = x
-      for (const each of together.all) each.scrollTo({ x, animated: false })
+      for (const each of together.all)
+        if (each !== own && !together.gliding.has(each))
+          each.scrollTo({ x, animated: false })
     },
-    [together]
+    [together, lead]
   )
   return leads ? (
     <ScrollView
       horizontal
       ref={scroller}
       onScroll={follow}
+      onScrollBeginDrag={lead}
       scrollEventThrottle={16}
     >
       {children}
@@ -793,7 +854,12 @@ const PreviewCalendar = memo(function PreviewCalendar({
   onReject: (gameKey: string) => void
 }): React.ReactElement {
   const together = useMemo<Together>(
-    () => ({ all: new Set(), x: scrollX }),
+    () => ({
+      all: new Set(),
+      x: scrollX,
+      lead: { current: { scroller: null, at: 0 } },
+      gliding: new Map()
+    }),
     [scrollX]
   )
   // One that has gone keeps its place, empty, should an event come back to it.
