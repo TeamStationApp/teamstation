@@ -1779,6 +1779,41 @@ describe('practices prepared, checked and stored with a schedule', function () {
       expect(next.options[0].games).length(view.options[0].games.length + 2)
     })
 
+    it('places no practice of a head coach during a kept game of a team of theirs that left the division', async () => {
+      const [left, other] = hawksAndOwls()
+      await practicesOn(majors(), [ids.westsideField2])
+      await headCoach(left, other)
+      const { prepared } = await build({ run: run(), existing: 'workAround' })
+      // At the time the division's first practices share.
+      await edit(prepared.id, {
+        add: [added(monday, '17:00', { awayTeamId: ids.westsideTeamComets })]
+      })
+      const member = the()
+        .updateTable('division_teams')
+        .where('division_id', '=', majors())
+        .where('team_id', '=', left)
+      await member.set({ active: false }).execute()
+      try {
+        const again = await recalculate(prepared.id)
+        const kept = again.keep!.games.filter(({ homeTeamId, awayTeamId }) =>
+          [homeTeamId, awayTeamId].includes(left)
+        )
+        expect(kept).not.deep.equals([])
+        const [{ input }] = again.practices!
+        expect(input.divisions[0].teamIds).not.include(left)
+        expect(input.headCoaches[left]).equals(input.headCoaches[other])
+        // The server, which knows the team, takes what the device placed.
+        const view = await complete(again, await place(again))
+        const ofOther = view.options[0].practices!.filter(
+          ({ teamId }) => teamId === other
+        )
+        for (const practice of ofOther)
+          expect(kept.some(game => meet(game, practice))).equals(false)
+      } finally {
+        await member.set({ active: true }).execute()
+      }
+    })
+
     it('still has the input of a league that has lost its practice dates or its last field', async () => {
       await practicesOn(majors(), [ids.westsideField2])
       await practicesOn(ids.eastsideCurrentMajors, [ids.eastsideField2])
