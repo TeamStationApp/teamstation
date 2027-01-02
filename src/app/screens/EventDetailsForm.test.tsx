@@ -14,6 +14,12 @@ import {
   pressSchedule,
   typeSchedule
 } from '../../test/eventScheduleDom'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { EventDetailsForm } from './EventDetailsForm'
 
@@ -230,6 +236,11 @@ describe('title event creation and event detail editing', () => {
     await input('Venue address (optional)', ' 1 Demo Way ')
     await input('Notes (optional)', 'Field 2\nMeet by gate')
     await input('Arrival minutes (optional)', '45')
+    await withSecureSource(refusingSource, async () => {
+      await click('Create event')
+    })
+    expect(document.body.textContent).includes(NO_SECURE_SOURCE_MESSAGE)
+    expect(sent).deep.equals([])
     await click('Create event')
     expect(document.body.textContent).includes('Try saving again')
     await click('Create event')
@@ -245,6 +256,7 @@ describe('title event creation and event detail editing', () => {
       endAt: null
     })
     expect(sent[0]).not.property('awayTeamId')
+    expect(sent[0].idempotencyKey).match(uuidAfter('event-'))
     expect(sent[1].idempotencyKey).equals(sent[0].idempotencyKey)
   })
   it('rejects invalid end ordering, accepts overnight events and cancels from editing', async () => {

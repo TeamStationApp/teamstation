@@ -6,6 +6,12 @@ import { TessTurnError } from '../../common/api'
 import { newBoxKeyPair } from '../../common/chatCrypto/keys'
 import { HttpError } from '../../common/errors'
 import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
+import {
   chatChange,
   chatItem,
   chatMessage,
@@ -490,6 +496,45 @@ describe('useTess and the chat', function () {
     expect(
       document.body.querySelectorAll('[aria-label="Hold to confirm"]').length
     ).equals(1)
+  })
+
+  it('gives a message back without a secure source, is not busy, and sends it after', async function () {
+    const api = new FakeTess()
+    await render(<Harness api={api} />)
+    await loaded(api)
+    await withSecureSource(refusingSource, async () => {
+      await type('Add a game')
+    })
+    expect(api.sends).deep.equals([])
+    expect(texts('Tess user message').length).equals(1)
+    expect(byTestId('Tess error')!.textContent).equals(NO_SECURE_SOURCE_MESSAGE)
+    expect(byTestId('Tess thinking')).equals(null)
+    expect((byLabel('Ask Tess') as HTMLTextAreaElement).value).equals(
+      'Add a game'
+    )
+    await type('Add a game')
+    expect(api.sends.map(send => send.request.text)).deep.equals(['Add a game'])
+    expect(api.sends[0].request.clientId).match(uuidAfter('m'))
+  })
+
+  it('leaves the changes waiting when they cannot be confirmed without a secure source', async function () {
+    const api = new FakeTess()
+    clock = manualClock()
+    await render(<Harness api={api} />)
+    await loaded(api)
+    await act(async () => {
+      await withSecureSource(refusingSource, async () => {
+        await latest!.confirmAll(['c1'])
+      })
+    })
+    await settle()
+    expect(api.confirms).deep.equals([])
+    expect(byTestId('Tess error')!.textContent).equals(NO_SECURE_SOURCE_MESSAGE)
+    expect(byTestId('Tess thinking')).equals(null)
+    expect(byLabel('Hold to confirm')).not.equals(null)
+    await hold()
+    expect(api.confirms.map(confirm => confirm.ids)).deep.equals([['c1']])
+    expect(api.confirms[0].clientId).match(uuidAfter('m'))
   })
 
   it('takes a failed message back, says why, and returns the draft', async function () {
@@ -1838,6 +1883,24 @@ describe('useTess and the chat', function () {
       expect(queuedTexts()).deep.equals(['Third'])
       await answer(api, 2, [message('4', 'user', 'Second')])
       expect(sentTexts(api)).deep.equals(['First', 'Second', 'Second', 'Third'])
+    })
+
+    it('returns a message to the head, with why, when it cannot go out without a secure source', async function () {
+      const api = new FakeTess()
+      await render(<Harness api={api} />)
+      await loaded(api)
+      await type('First')
+      await type('Second')
+      await withSecureSource(refusingSource, async () => {
+        await answer(api, 0, [message('3', 'user', 'First')])
+      })
+      expect(sentTexts(api)).deep.equals(['First'])
+      expect(queuedTexts()).deep.equals(['Second'])
+      expect(texts('Tess queued error')).deep.equals([NO_SECURE_SOURCE_MESSAGE])
+      expect(byTestId('Tess thinking')).equals(null)
+      await click(onBubble('Second', 'Send now'))
+      expect(sentTexts(api)).deep.equals(['First', 'Second'])
+      expect(queuedTexts()).deep.equals([])
     })
 
     it('sends one now: stops her, sends it first, and leaves the rest in order; held changes it passes expire', async function () {
