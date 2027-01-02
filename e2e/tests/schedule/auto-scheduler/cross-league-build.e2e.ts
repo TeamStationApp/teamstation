@@ -58,6 +58,7 @@ import {
   tapLastLabel,
   tapUncovered
 } from '../../../rigs/schedule/schedulerSteps'
+import { STAND_IN } from '../../../rigs/umpires/standIn'
 
 /**
  * Builds of several leagues together, on the `run-leagues` world.
@@ -709,7 +710,7 @@ const total = async (
 
 /**
  * Holds back a league's setup, which its grid is drawn from, and answers
- * what lets it through. Its session observes the network.
+ * what lets it through. Its session opens with `STAND_IN`.
  */
 async function setupHeld(
   { web }: Session,
@@ -913,7 +914,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       })
     }
     if (filming) {
-      const film = await session(ctx, 'admin', FILM, false, true)
+      const film = await session(ctx, 'admin', FILM, false, STAND_IN)
       // A preview made before, whose button the warnings move.
       await visit(film, schedulerPath(world))
       await built(film)
@@ -926,7 +927,7 @@ async function threeAndSameLeague(ctx: HarnessContext): Promise<void> {
       })
       continue
     }
-    const s = await session(ctx, 'admin', TALL, false, true)
+    const s = await session(ctx, 'admin', TALL, false, STAND_IN)
     // Fifteen teams of 3 is odd, which is said once every team is read.
     await saveRun(
       s,

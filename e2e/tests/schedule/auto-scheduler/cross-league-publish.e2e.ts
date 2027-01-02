@@ -36,6 +36,7 @@ import {
   type World
 } from '../../../rigs/schedule/runWorld'
 import { tapUncovered } from '../../../rigs/schedule/schedulerSteps'
+import { STAND_IN } from '../../../rigs/umpires/standIn'
 
 /**
  * A run of Westside and Eastside published, on the `run-leagues` world: their
@@ -464,7 +465,7 @@ async function publishAndStandings(ctx: HarnessContext): Promise<void> {
 
   const sessions = [
     // `sendTried` answers their sends itself.
-    await session(ctx, 'admin', SIZE, false, true)
+    await session(ctx, 'admin', SIZE, false, STAND_IN)
   ]
   for (const each of sessions) {
     await filmed(each, 'standings-selector.mp4', async () => {

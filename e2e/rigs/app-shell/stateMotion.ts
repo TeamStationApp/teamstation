@@ -3,14 +3,11 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
-import {
-  MOTION_FRAMES_GAP,
-  pageFor,
-  REQUEST_HOLD_GAP
-} from '../../core/masonGap'
-import { checkMotion, type MotionReport } from '../../core/motion'
+import { pageFor, REQUEST_HOLD_GAP } from '../../core/masonGap'
+import type { MotionReport } from '../../core/motion'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import { expression } from '../../core/webReads'
+import { checkPictured } from '../app/motionPage'
 import { until } from '../people/creationWeb'
 import { foundTwice, type MotionFinding } from './motionFindings'
 
@@ -75,8 +72,6 @@ export function judged(
 
 /** The motion checks of one pass over a page. */
 export function motionPass(ctx: HarnessContext, web: WebSession): MotionPass {
-  // A browser with no page to sample is Blocked here, before any step.
-  const page = pageFor(web, MOTION_FRAMES_GAP)
   const reports: MotionReport[] = []
   const { found, again } = runs.get(ctx) ?? { found: [], again: false }
   // Scrollbars overlay the page and scroll anchoring is off, as on a phone:
@@ -102,7 +97,7 @@ export function motionPass(ctx: HarnessContext, web: WebSession): MotionPass {
     moves: async (label, act, ignore = []) => {
       await overlay(true)
       try {
-        const report = await checkMotion(page, label, act, {
+        const report = await checkPictured(web.m, label, act, {
           dir: join(ctx.artifact('motion'), again ? 'again' : '.'),
           stripAlways: true,
           // A dialog's modal is a transparent frame the size of the window,

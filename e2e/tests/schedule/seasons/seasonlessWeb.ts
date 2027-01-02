@@ -1,7 +1,6 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
-import { MOTION_FRAMES_GAP, pageFor } from '../../../core/masonGap'
 import type { Accepted } from '../../../core/motion'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import { expression, waitForExpression } from '../../../core/webReads'
@@ -62,9 +61,7 @@ export async function seasonlessOf(
 
 /**
  * A browser of `size` signed in as `role`, taking touches with `touch` (a
- * phone's screen, and a mobile page). When the scenario checks motion it needs
- * the puppeteer page, so a mesh browser's row is Blocked here, naming the gap,
- * before any step is taken.
+ * phone's screen, and a mobile page).
  */
 export async function session(
   w: Seasonless,
@@ -76,7 +73,6 @@ export async function session(
   const web = await ctx.browser(size, {
     ...(touch ? { touch: size } : {})
   })
-  if (w.motion) pageFor(web, MOTION_FRAMES_GAP)
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn(role, web.m)
   return { ctx, web, checked: w.motion, reports: [] }

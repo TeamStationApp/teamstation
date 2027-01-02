@@ -29,6 +29,7 @@ import {
   readerOf,
   tapUncovered
 } from '../../../rigs/schedule/schedulerSteps'
+import { STAND_IN } from '../../../rigs/umpires/standIn'
 
 /**
  * The leagues, seasons and fields of a schedule, on the `run-leagues` world:
@@ -124,7 +125,7 @@ async function address(s: Session): Promise<string> {
 
 async function seasonEntry(ctx: HarnessContext): Promise<void> {
   const { ids, nonce }: World = await ctx.fixture(WORLD)
-  const s = await session(ctx, 'admin', SIZE, false, true)
+  const s = await session(ctx, 'admin', SIZE, false, STAND_IN)
   const { web } = s
   const west = ids.westsideLeague
   await visit(s, `/groups/league/${encodeURIComponent(west)}?tab=divisions`)
@@ -402,7 +403,7 @@ async function searchAndRemove(ctx: HarnessContext): Promise<void> {
   // The admin's too, and with no season to schedule.
   const lakeside = `Lakeside ${nonce}`
   const sessions: Session[] = []
-  const s = await session(ctx, 'admin', SIZE, false, true)
+  const s = await session(ctx, 'admin', SIZE, false, STAND_IN)
   const { web } = s
   await seasonless(s, lakeside)
   const names = {

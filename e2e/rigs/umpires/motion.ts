@@ -1,8 +1,8 @@
 import { expect } from 'chai'
 
-import { MOTION_FRAMES_GAP, pageFor } from '../../core/masonGap'
-import { checkMotion, type MotionReport } from '../../core/motion'
+import type { MotionReport } from '../../core/motion'
 import type { HarnessContext, WebSession } from '../../core/spec'
+import { checkPictured } from '../app/motionPage'
 
 /**
  * How a scenario makes its state changes: `off` performs each and lets the
@@ -21,11 +21,7 @@ export interface StateChanges {
   clean: () => void
 }
 
-/**
- * The state changes of one browser. With a motion mode they need the
- * puppeteer page, so a mesh browser's row is Blocked here, naming the gap,
- * before any step is taken.
- */
+/** The state changes of one browser, checked or only made as `motion` says. */
 export function stateChanges(
   ctx: HarnessContext,
   web: WebSession,
@@ -39,12 +35,11 @@ export function stateChanges(
       },
       clean: () => {}
     }
-  const page = pageFor(web, MOTION_FRAMES_GAP)
   const reports: MotionReport[] = []
   return {
     change: async (label, act, ignore = []) => {
       reports.push(
-        await checkMotion(page, label, act, {
+        await checkPictured(web.m, label, act, {
           dir: ctx.artifact('motion'),
           stripAlways: true,
           ignore

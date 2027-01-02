@@ -2,15 +2,10 @@ import { appendFileSync, readFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-import { MOTION_FRAMES_GAP, pageFor } from '../core/masonGap'
-import {
-  type Accepted,
-  checkMotion,
-  type MotionReport,
-  type MotionSamples
-} from '../core/motion'
+import type { Accepted, MotionReport, MotionSamples } from '../core/motion'
 import type { HarnessContext, WebSession } from '../core/spec'
 import { recordPage } from '../core/video'
+import { checkPictured } from './app/motionPage'
 import { opposedEases } from './opposedEases'
 
 /**
@@ -30,10 +25,9 @@ export interface Session {
 }
 
 /**
- * A browser of `size`, taking touches with `touch`, signed in as `role`. With
- * `observeNetwork` the scenario can answer the page's requests itself. The
- * checks need the puppeteer page, so a mesh browser's row is Blocked here,
- * naming the gap, before any step is taken.
+ * A browser of `size`, taking touches with `touch`, signed in as `role`.
+ * `beforeLoad` runs in each page before its own scripts, as the stand-in does
+ * for a scenario that answers the page's requests itself (`STAND_IN`).
  */
 export async function session(
   ctx: HarnessContext,
@@ -41,11 +35,11 @@ export async function session(
   size: { width: number; height: number },
   /** A phone's screen: touches, and a mobile page. */
   touch = false,
-  observeNetwork = false
+  beforeLoad?: string
 ): Promise<Session> {
   const web = await ctx.browser(size, {
     ...(touch ? { touch: size } : {}),
-    ...(observeNetwork ? { observeNetwork } : {})
+    ...(beforeLoad === undefined ? {} : { beforeLoad })
   })
   const s = sessionOf(ctx, web)
   await web.m.openLink({ link: ctx.stack.origin })
@@ -53,12 +47,8 @@ export async function session(
   return s
 }
 
-/**
- * The motion session of a browser a scenario opened itself. A mesh browser's
- * row is Blocked here, before its changes are made, as `session` does.
- */
+/** The motion session of a browser a scenario opened itself. */
 export function sessionOf(ctx: HarnessContext, web: WebSession): Session {
-  pageFor(web, MOTION_FRAMES_GAP)
   return { ctx, web, reports: [] }
 }
 
@@ -111,14 +101,15 @@ export async function openedThenLeft(
   options: MotionOptions = {}
 ): Promise<void> {
   await motion(s, `${label}, cell opened`, open, ignore, options)
-  // Drawing the check's strip takes the window's focus, which leaves the cell
-  // and keeps it as it was: it is opened again.
-  const stillOpen = await s.web.web.evaluate(
-    () =>
-      document.activeElement !== null &&
-      document.activeElement.tagName === 'INPUT'
-  )
-  if (!stillOpen) await open()
+  // Nothing of the check takes the page's focus, which would leave the cell.
+  expect(
+    await s.web.web.evaluate(
+      () =>
+        document.activeElement !== null &&
+        document.activeElement.tagName === 'INPUT'
+    ),
+    `${label}: the cell still open`
+  ).equals(true)
   await motion(s, label, leave, ignore, options)
 }
 
@@ -166,20 +157,15 @@ async function checked(
   ignore: Accepted[],
   options: MotionOptions
 ): Promise<MotionReport> {
-  const found = await checkMotion(
-    pageFor(s.web, MOTION_FRAMES_GAP),
-    label,
-    act,
-    {
-      dir: s.ctx.artifact('motion'),
-      stripAlways: true,
-      ...(options.settleMs === undefined ? {} : { maxMs: options.settleMs }),
-      // A sheet's modal is a transparent frame the size of the window, there
-      // at once while its sheet slides and its scrim fades: nothing drawn
-      // pops. The sheet's own motion is still checked.
-      ignore: ['[dialog]', ...ignore]
-    }
-  )
+  const found = await checkPictured(s.web.m, label, act, {
+    dir: s.ctx.artifact('motion'),
+    stripAlways: true,
+    ...(options.settleMs === undefined ? {} : { maxMs: options.settleMs }),
+    // A sheet's modal is a transparent frame the size of the window, there
+    // at once while its sheet slides and its scrim fades: nothing drawn
+    // pops. The sheet's own motion is still checked.
+    ignore: ['[dialog]', ...ignore]
+  })
   const report = withoutOpposed(s, found, options.opposed)
   s.reports.push(
     options.settledOk === true ? { ...report, changed: true } : report
