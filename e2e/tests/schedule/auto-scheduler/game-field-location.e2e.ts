@@ -1,9 +1,8 @@
 import { expect } from 'chai'
 
-import { FRAME_SCRIPT_GAP, pageFor } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { inMapFrame, waitInMapFrame } from '../../../rigs/eventWeb'
+import { inMapFrame, waitInMapFrame } from '../../../rigs/mapFrame'
 import {
   EXAMPLE_PARK_ADDRESS,
   FIELD_ONE_PIN,
@@ -67,13 +66,12 @@ async function webInfo(ctx: HarnessContext): Promise<void> {
     centerElement: true,
     timeout: 20000
   })
-  const page = pageFor(web, FRAME_SCRIPT_GAP)
-  await waitInMapFrame(page, 'window.eventMapCenter != null')
+  await waitInMapFrame(web, 'window.eventMapCenter != null')
   await ctx.checkpoint('field-on-the-map', {
     readBack: async () => {
       expect(await gamePin(ctx, ids.g1)).deep.equals(FIELD_ONE_PIN)
       const center = await inMapFrame<{ latitude: number; longitude: number }>(
-        page,
+        web,
         'window.eventMapCenter'
       )
       expect(center.latitude, 'the map pin').closeTo(
