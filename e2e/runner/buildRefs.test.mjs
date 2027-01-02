@@ -157,6 +157,29 @@ describe('the app build a run installs', () => {
     )
   })
 
+  it('asks for more characters of a shortened commit that several commits here start with', async () => {
+    const server = commit(undefined, ['develop'])
+    // Two commits written out whole, so that their names are the same on every run: both start with 8c2d.
+    for (const n of [78, 216])
+      execFileSync('git', ['hash-object', '-t', 'commit', '-w', '--stdin'], {
+        cwd: checkout,
+        input: `tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor Example <dev@example.test> 1700000000 +0000\ncommitter Example <dev@example.test> 1700000000 +0000\n\nlike ${n}\n`
+      })
+    const short = '8c2d'
+    await assert.rejects(
+      read({
+        own: 'paul/x',
+        checkoutCommit: server,
+        serverCommit: server,
+        buildRef: short
+      }),
+      {
+        name: 'Blocked',
+        message: `--build-ref ${short} names no branch on origin, is not the server's commit (${server.slice(0, 7)}) and names no single commit of this checkout, where 2 objects start with it: give more characters, or the full commit`
+      }
+    )
+  })
+
   it("is the server's commit on the branch named, with no git call, and for a commit one ls-remote and one for-each-ref", async () => {
     const serverCommit = commit(undefined, ['paul/x'])
     for (const [options, name] of [

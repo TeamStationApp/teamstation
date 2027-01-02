@@ -12,8 +12,9 @@
 //   4 to 39 of them    a branch when origin has one of exactly that name,
 //                      else the server's commit when it starts with them,
 //                      else the checkout's commit git names by them; none of
-//                      those is Blocked, since a shortened commit taken for a
-//                      branch would name the build in Mason's run list
+//                      those, or several commits, is Blocked, since a
+//                      shortened commit taken for a branch would name the
+//                      build in Mason's run list
 //   anything else      a branch
 //
 // The app is built at the commit the server runs. An app named by a commit is
@@ -144,6 +145,15 @@ export async function readBuildRef({
     `${buildRef}^{commit}`
   ])
   const commit = ran.stdout.trim()
+  // git names no commit by characters several objects start with.
+  if (ran.code !== 0) {
+    const like = await git(['rev-parse', `--disambiguate=${short}`])
+    const count = like.stdout.split('\n').filter(line => line !== '').length
+    if (count > 1)
+      throw new Blocked(
+        `--build-ref ${buildRef} names no branch on origin, is not the server's commit (${serverCommit.slice(0, 7)}) and names no single commit of this checkout, where ${count} objects start with it: give more characters, or the full commit`
+      )
+  }
   // A tag or a local branch of that name answers a commit that does not start with it.
   if (ran.code !== 0 || !commit.startsWith(short))
     throw new Blocked(
