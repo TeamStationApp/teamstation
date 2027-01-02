@@ -673,6 +673,25 @@ describe('current-member mention picker', function () {
   })
 
   for (const platform of ['web', 'ios', 'android'] as const)
+    it(`lets ${platform} Search's submit key ${platform === 'ios' ? 'end the editing only where it chooses nobody' : 'end the editing'}`, async () => {
+      const native = platform === 'web' ? undefined : nativePicker(platform)
+      await render(
+        <MentionPicker
+          members={[member(userIdOfGumbo(2), 'Aaron Judge')]}
+          onSelect={() => {}}
+          onClose={() => {}}
+        />
+      )
+      await native?.arrive()
+      const search = labelled('Search members') as HTMLInputElement
+      const behavior = (): unknown =>
+        nativeProps(search, 'onSubmitEditing').submitBehavior
+      expect(behavior()).equals(platform === 'ios' ? 'submit' : undefined)
+      await type(search, 'nobody')
+      expect(behavior()).equals(undefined)
+    })
+
+  for (const platform of ['web', 'ios', 'android'] as const)
     it(`focuses ${platform} Search ${platform === 'web' ? 'in its trusted activation' : 'once the scene has arrived'}`, async () => {
       const native = platform === 'web' ? undefined : nativePicker(platform)
       const asked = watchFocus()

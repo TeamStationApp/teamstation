@@ -131,6 +131,12 @@ export function MentionPicker(props: {
             const first = candidates[0]
             if (first != null) request({ userId: first.userId })
           }}
+          // The key would end the editing, and with it the keyboard's stay.
+          submitBehavior={
+            Platform.OS === 'ios' && candidates.length > 0
+              ? 'submit'
+              : undefined
+          }
         />
       )}
       {props.error != null && (
