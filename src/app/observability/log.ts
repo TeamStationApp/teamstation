@@ -4,8 +4,8 @@ import type {
   Property
 } from '../../common/observability/contract'
 import { Logger } from '../../common/observability/logger'
+import { secureUuid } from '../../common/secureRandom'
 import { deviceStorage } from '../platform/deviceStorage'
-import { randomUuid } from '../stream/deviceId'
 
 let logger: Logger | undefined
 export function startAppLogging(
@@ -21,7 +21,7 @@ export function startAppLogging(
     version,
     request,
     storage: deviceStorage,
-    id: randomUuid
+    id: secureUuid
   })
   logger.emit('service_started', { op: 'service' })
 }

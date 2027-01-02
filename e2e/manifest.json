@@ -49049,13 +49049,16 @@
       "covers": [
         "src/app/tv/TvApp.tsx",
         "src/app/tv/session.ts",
+        "src/app/tv/tvSecureRandom.ts",
+        "appletv/ios/TeamStationTV/TVSession.m",
         "src/app/screens/TeamStationTvScreen.tsx",
         "src/server/auth/tvLogin.ts",
         "src/server/routes/auth.ts"
       ],
       "stack": "isolated",
       "fixtures": [
-        "team-with-roster"
+        "team-with-roster",
+        "observability-funnel"
       ],
       "exclusive": false,
       "surfaces": {

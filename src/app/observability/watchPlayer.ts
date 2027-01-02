@@ -48,7 +48,16 @@ export function watchPlayer(
     })
   }
   const start = (): void => {
-    clock ??= new WatchClock(video, id(), emit, now)
+    if (clock == null) {
+      let watch: string
+      try {
+        watch = id()
+      } catch {
+        // Not counted, and the player plays on.
+        return
+      }
+      clock = new WatchClock(video, watch, emit, now)
+    }
     state()
   }
   const stop = (completed: boolean): void => {

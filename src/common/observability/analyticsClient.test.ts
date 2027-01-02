@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { SecureRandomUnavailable } from '../secureRandomSource'
 import { AnalyticsClient } from './analyticsClient'
 import type { EventRecord } from './contract'
 import { WatchClock } from './watch'
@@ -88,6 +89,57 @@ describe('Explicit analytics delivery', () => {
         .filter(([key]) => key.endsWith('user-one'))
         .every(([, value]) => value === '[]')
     ).equals(true)
+  })
+})
+
+describe('Analytics without a secure source', () => {
+  it('throws nothing, sends nothing, and goes on with one session for each identity once there is one', async () => {
+    const sent: EventRecord[] = []
+    let n = 0
+    let source = false
+    const analytics = new AnalyticsClient({
+      endpoint: 'https://example.com/api/analytics/events',
+      app: 'TS',
+      version: '1',
+      id: () => {
+        if (!source) throw new SecureRandomUnavailable('refused')
+        return uuid(++n)
+      },
+      monotonic: () => 1000,
+      storage: {
+        getItem: async () => null,
+        setItem: async () => undefined
+      },
+      request: (async (_url, options: RequestInit) => {
+        sent.push(...(JSON.parse(options.body as string) as EventRecord[]))
+        return { status: 202 }
+      }) as typeof fetch
+    })
+    analytics.navigate('discover')
+    analytics.identify('user-one', 'synthetic-one')
+    analytics.navigate('home')
+    await analytics.emit('login_succeeded', { mt: 'email_code' })
+    await analytics.flush()
+    expect(sent).deep.equals([])
+
+    source = true
+    await analytics.emit('login_succeeded', { mt: 'email_code' })
+    analytics.navigate('teams')
+    await analytics.flush()
+    const first = sent.splice(0)
+    expect(first.length).greaterThan(1)
+    expect(new Set(first.map(row => row.S)).size).equals(1)
+    expect(new Set(first.map(row => row.I)).size).equals(first.length)
+
+    analytics.identify('user-two', 'synthetic-two')
+    await analytics.emit('login_succeeded', { mt: 'email_code' })
+    await analytics.flush()
+    expect(sent.map(row => row.E)).deep.equals([
+      'session_started',
+      'login_succeeded'
+    ])
+    expect(new Set(sent.map(row => row.S)).size).equals(1)
+    expect(sent[0].S).not.equals(first[0].S)
   })
 })
 

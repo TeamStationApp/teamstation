@@ -1,6 +1,9 @@
 #import <React/RCTBridgeModule.h>
 #import <Security/Security.h>
 
+/** The most bytes one call gives. */
+static const NSInteger TVMaxRandomBytes = 1024;
+
 /** The TV bearer session never leaves the app's Keychain access group. */
 @interface TVSession : NSObject <RCTBridgeModule>
 @end
@@ -39,5 +42,15 @@ RCT_EXPORT_METHOD(clear:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseReject
   OSStatus status = SecItemDelete((__bridge CFDictionaryRef)[self query]);
   if (status == errSecSuccess || status == errSecItemNotFound) resolve(nil);
   else reject(@"storage", @"Unable to clear TV session", nil);
+}
+/** `length` bytes of the system's secure generator as numbers, or nothing when it refuses or may not give as many. */
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(secureRandomBytes:(NSInteger)length) {
+  if (length < 0 || length > TVMaxRandomBytes) return nil;
+  NSMutableData *data = [NSMutableData dataWithLength:(NSUInteger)length];
+  if (length > 0 && SecRandomCopyBytes(kSecRandomDefault, data.length, data.mutableBytes) != errSecSuccess) return nil;
+  const uint8_t *bytes = data.bytes;
+  NSMutableArray<NSNumber *> *numbers = [NSMutableArray arrayWithCapacity:data.length];
+  for (NSUInteger i = 0; i < data.length; i++) [numbers addObject:@(bytes[i])];
+  return numbers;
 }
 @end
