@@ -6842,13 +6842,10 @@
   "e2e/tests/app-shell/settings/state-motion.e2e.ts:890",
   "e2e/tests/app-shell/settings/state-motion.e2e.ts:915",
   "src/server/autoScheduler/schedulePractices.integration.test.ts:213",
-  "src/server/autoScheduler/schedulePractices.integration.test.ts:1922",
-  "src/server/autoScheduler/schedulePractices.integration.test.ts:2001",
-  "src/server/autoScheduler/schedulePractices.integration.test.ts:2042",
-  "src/server/autoScheduler/schedulePractices.integration.test.ts:2081",
+  "src/server/autoScheduler/schedulePractices.integration.test.ts:1957",
+  "src/server/autoScheduler/schedulePractices.integration.test.ts:2036",
+  "src/server/autoScheduler/schedulePractices.integration.test.ts:2077",
+  "src/server/autoScheduler/schedulePractices.integration.test.ts:2116",
   "src/server/autoScheduler/schedulePractices.unit.test.ts:223",
-  "src/server/autoScheduler/schedulePractices.unit.test.ts:1196",
-  "e2e/tests/schedule/auto-scheduler/qa-r2.e2e.ts:772",
-  "e2e/tests/schedule/auto-scheduler/qa-r2.e2e.ts:776",
-  "e2e/tests/schedule/auto-scheduler/qa-r2.e2e.ts:779"
+  "src/server/autoScheduler/schedulePractices.unit.test.ts:1243"
 ]

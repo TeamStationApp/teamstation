@@ -1051,8 +1051,16 @@ export async function preparePreview(
     practiceLimitMs(snap.engine, practices.leagues)
   )
   // One pair of maps for the run: a team or coach has one token in it, and
-  // the run's own teams, which its games and practices name, keep their ids.
-  const tokens = practiceTokens(runTeamsOf(snap))
+  // the run's own teams keep their ids, as do those of the games it keeps or
+  // places again. One of these may have left its division since, and the
+  // device finds its head coach by the id the game names.
+  const tokens = practiceTokens([
+    ...runTeamsOf(snap),
+    ...[...(keep ?? []), ...(snap.engine.required ?? [])].flatMap(game => [
+      game.homeTeamId,
+      game.awayTeamId
+    ])
+  ])
   return {
     ...prepared,
     practices: practices.leagues.map(({ leagueId: id, input }) => ({

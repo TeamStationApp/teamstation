@@ -485,6 +485,53 @@ describe('preparing practices with a schedule', () => {
     ])
     expect(replacePracticeIds).deep.equals(['tev_new'])
   })
+
+  it('keeps the ids of the teams of its kept games and of those it places again, one that left its division too', async () => {
+    mock.method(calendars, 'schedulerPractices', async () => [])
+    mock.method(calendars, 'practiceInputs', async () => [league()])
+    mock.method(setup, 'divisionRows', async () => [])
+    mock.method(
+      setup,
+      'settingsOf',
+      async () => new Map([['majors', { settings: { fieldIds: ['north'] } }]])
+    )
+    const rejected = { ...game('05', 17), awayTeamId: 'rays' }
+    mock.method(snapshots, 'snapshot', async () => {
+      const snap = snapshotOf({
+        engine: engineInput({ divisions: [games], required: [rejected] })
+      })
+      // The Rays are of no division of this run any more, nor are the others.
+      snap.divisions = [snap.divisions[0]]
+      return snap
+    })
+    const { prepared } = await prepare(
+      { mode: 'partial', fromPreviewId: 'spv_old', option: 0, practices: true },
+      {
+        id: 'spv_old',
+        league_id: 'lea_west',
+        status: 'open',
+        mode: 'full',
+        input: snapshotOf(),
+        options: [
+          option({ ...game('04', 17), homeTeamId: 'others' }, rejected)
+        ],
+        edits: {
+          option: 0,
+          rejectedGameKeys: [rejected.key],
+          addedGames: []
+        },
+        practices: { options: [{ practices: [] }] }
+      }
+    )
+    expect(prepared.keep?.games.map(each => each.homeTeamId)).deep.equals([
+      'others'
+    ])
+    expect(prepared.practices?.[0].input.headCoaches).deep.equals({
+      hawks: 'coach:1',
+      others: 'coach:1',
+      rays: 'coach:1'
+    })
+  })
 })
 
 describe('what each division of a build has to schedule', () => {
