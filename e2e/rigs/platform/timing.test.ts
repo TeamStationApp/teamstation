@@ -695,6 +695,8 @@ describe('timing', function () {
         /** The same without the pitch's first frame. */
         noPitch?: [absentEarly: Answer, shownInTime: Answer]
         why?: string
+        /** When the last screenshot was asked for and answered. */
+        endShot?: { askedAtMs: number; tookMs: number }
       }
       const open: [Answer, Answer] = [undefined, undefined]
       const LEAD: Array<[number, number]> = [
@@ -773,18 +775,66 @@ describe('timing', function () {
           noPitch: [false, undefined]
         })),
         ...BOTH.slice(0, 2).map((lit): Row => ({
-          what: 'a line in time',
+          what: 'a line in time, last without it past the early limit',
           frames: [...LEAD, [10.3, 0], [10.35, 0.9]],
           lit,
           want: [true, true]
         })),
         // Seen by 9.9 s and not drawn at 10.1 s: a line had come and gone.
         ...BOTH.slice(2).map((lit): Row => ({
-          what: 'a line in time, after a lit screenshot',
+          what: 'a line in time, last without it past the early limit, after a lit screenshot',
           frames: [...LEAD, [10.3, 0], [10.35, 0.9]],
           lit,
           want: [undefined, true],
           why: LOST
+        })),
+        // No frame for 2 s before it: only a line that stays lets a dark early
+        // screenshot stand in for one.
+        ...BOTH.map((lit): Row => ({
+          what: 'a line in time, last without it before the early limit',
+          frames: [...LEAD, [8.3, 0], [10.35, 0.9]],
+          lit,
+          want: [!lit[0] && lit[1] ? true : undefined, true],
+          why: !lit[0] && lit[1] ? undefined : 'absent until 9000 ms'
+        })),
+        // Drawn 13,000 ms after the pitch at the earliest, past it at the latest.
+        ...BOTH.slice(0, 2).map((lit): Row => ({
+          what: 'a last frame without the line on either side of the late limit, the line after it',
+          frames: [...LEAD, [13.5, 0], [13.55, 0.9]],
+          lit,
+          want: [true, undefined],
+          why: 'shows by 13000 ms'
+        })),
+        ...BOTH.slice(2).map((lit): Row => ({
+          what: 'a last frame without the line on either side of the late limit, the line after it, after a lit screenshot',
+          frames: [...LEAD, [13.5, 0], [13.55, 0.9]],
+          lit,
+          want: open,
+          why: LOST
+        })),
+        ...BOTH.map((lit): Row => ({
+          what: 'a last frame without the line before the late limit, the line after it',
+          frames: [...LEAD, [8.3, 0], [13.6, 0.9]],
+          lit,
+          want: [!lit[0] && lit[1] ? true : undefined, undefined],
+          why: 'shows by 13000 ms'
+        })),
+        // Drawn 8,900 ms after the stall at the earliest, 9,100 at the latest.
+        ...BOTH.map((lit): Row => ({
+          what: 'a first frame with the line on either side of the early limit',
+          frames: [...LEAD, [9.05, 0], [9.1, 0.9]],
+          lit,
+          want: [!lit[0] && lit[1] ? true : undefined, true],
+          why: !lit[0] && lit[1] ? undefined : 'absent until 9000 ms'
+        })),
+        // The last screenshot, answered at 16.2 s, came before the last frame.
+        ...BOTH.slice(1).map((lit): Row => ({
+          what: 'a dark frame after the last screenshot',
+          frames: [...LEAD, [16.5, 0]],
+          endShot: { askedAtMs: 116_000, tookMs: 200 },
+          lit,
+          want: open,
+          why: NO_FRAME
         })),
         ...BOTH.slice(0, 2).map((lit): Row => ({
           what: 'a line too late',
@@ -800,7 +850,15 @@ describe('timing', function () {
           why: LOST
         }))
       ]
-      for (const { what, frames, lit, want, noPitch = open, why } of rows)
+      for (const {
+        what,
+        frames,
+        lit,
+        want,
+        noPitch = open,
+        why,
+        endShot = END_DARK
+      } of rows)
         for (const pitched of [true, false])
           it(`${what}; the early screenshot ${lit[0] ? 'lit' : 'dark'}, the last ${lit[1] ? 'lit' : 'dark'}; the pitch ${pitched ? 'found' : 'not found'}`, function () {
             const verdict = stallDeadline(
@@ -812,7 +870,7 @@ describe('timing', function () {
                 ]),
                 {
                   earlyShot: { ...EARLY_DARK, lit: lit[0] ? 0.9 : 0 },
-                  endShot: { ...END_DARK, lit: lit[1] ? 0.9 : 0 }
+                  endShot: { ...endShot, lit: lit[1] ? 0.9 : 0 }
                 }
               ),
               at
@@ -821,7 +879,10 @@ describe('timing', function () {
               pitched ? want : noPitch
             )
             // Which frame comes after a screenshot is known by the pitch alone.
-            if (why != null && (pitched || why !== LOST))
+            if (
+              why != null &&
+              (pitched || why.includes('up before') || why === NO_FRAME)
+            )
               expect(verdict.unproven).includes(why)
             if (!pitched)
               expect(verdict.unproven).includes(
