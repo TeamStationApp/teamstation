@@ -66,20 +66,22 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    goes on as though none had been free), or, for a role `--lease` names,
    the device its caller already holds (see "A lease the caller holds");
    the Mason build of the
-   caller's app id made at the commit the stack runs (with no stack, the
-   checkout's), looked up on `--build-ref`, else the checkout's branch, else
-   that commit, and never on develop, with the build key (see "The build
-   key"). When Mason has no build of that commit (a ref with no build, or
-   whose builds are all at other commits), the runner requests one (see
+   caller's app id made at exactly the commit the stack runs (with no stack,
+   the checkout's), looked up on `--build-ref`, else the checkout's branch,
+   else that commit (see "What `--build-ref` names"), with the build key (see
+   "The build key"). When Mason has no build of that commit (refs with no
+   build, or whose builds are all at other commits), the runner requests one (see
    "Requested builds"), follows the run until Mason lists its build of the
    app for the platform (never waiting for its other stages) and installs
    that build.
-   Each lookup lists the
+   Each ref's lookup lists the
    newest 500 builds, the most Mason's builds API answers (it takes no
-   commit to ask by and no cursor): a full answer with none at the commit
-   says so, as a harness error, since the build may be older than that, and
-   requests none. The
-   run logs both commits. It is installed by the device's own node (on a leased device
+   commit to ask by and no cursor). With none at the commit on any ref, a
+   full answer for a branch a request could go on (unless a variant's build at
+   the commit was listed, so the listing reached it), or for a commit with no branch to ask after it,
+   is a harness error that says so, since the build may be older than that,
+   and requests none. The
+   run logs the server's commit, the app's and the checkout's. It is installed by the device's own node (on a leased device
    that holds a newer build, which Android refuses as a downgrade, after
    an uninstall of that app id), then `clearState`, the develop build's
    server link (`teamstation-develop://server?origin=…`), `killApp` and
@@ -424,20 +426,78 @@ MASON_BUILD_API_KEY …` without one, before anything is asked. It is
   npm run e2e -- run …
   ```
 
+- **What `--build-ref` names** (`buildRefs.mjs`): a branch, or a commit, in
+  full or shortened (`HEAD` is the checkout's). 4 to 39 hex characters are a
+  branch when origin has one of exactly that name, else the server's commit
+  when it starts with them, else the checkout's commit they name; any other
+  such value is blocked, never sent to Mason as a branch. Without
+  `--build-ref` it is the checkout's branch, or, on a detached checkout, the
+  server's commit. The app is built at the server's commit in every case. An
+  app named by a branch is looked up and requested there. One named by a
+  commit is looked up by that commit, over every branch's builds but
+  `master`'s, which are production's (the TV app has one id on every branch),
+  then on the branch it is requested on, then on develop when that holds it; and it is
+  requested under a branch that holds the commit on origin, so that Mason's
+  run list shows a branch's name: the checkout's own, else develop when the
+  commit is its tip, else another branch whose tip it is, else develop when
+  it holds the commit, else any other that does (the first by name each time),
+  and one named a backup last; never `master`. A checkout of develop has no
+  branch of its own here. A branch gone from
+  origin, or moved there since the last fetch, does not count (develop does:
+  it only moves on); when origin's branches cannot be listed, those last
+  fetched serve, and the run says so.
 - **Requested builds** (`buildRuns.mjs`): with no build of the commit a
   role needs, the runner follows a run of the platform's workflow of
   project `teamstation` (`tvos` for a tvOS build: the Masonfile's
   request-only workflow, the only one that publishes the TV app; `build`
-  for iOS and Android) already queued or running at that commit
-  (`GET /api/v2/runs`, when the key may list runs), else requests one,
+  for iOS and Android) already queued or running at exactly that commit
+  (`GET /api/v2/runs`, when the key may list runs; for an app named by its
+  commit on any branch but `master`, whose runs publish another app, the
+  queued ones read before the running ones, so one that starts in between is
+  not missed; of several, a running one, then one on the branch a request
+  would go on first; one only queued on a branch no request would go on is
+  followed just when a request would wait too, each of its own branches having
+  a run under way; one whose stage of the platform needed has failed already is
+  passed over on any branch, since it may go on for hours with its other
+  platform, which still takes its build from it, so the two may end on
+  different runs), else requests one, at most one for both. A run being cancelled counts as none
+  under way: it is neither followed nor waited behind. When someone cancels the
+  run being followed before it has the build, as a lane does once it has the
+  platform it wanted, the runner looks again for a run at the commit, which
+  another runner may have requested by then, and requests one when there is
+  none; any other end without the build, a run past its workflow's timeout
+  included, blocks. The request is
   `POST /api/v2/runs` with `{ project: 'teamstation', workflow, branch,
 commit, params: { seat: 'production' } }` (the seat a string: a branch other than master
   on `production` builds the develop app against the standing develop
   environment, and the run points the app at its stack itself). A run is
   never requested without a branch, which TeamStation's Masonfile would
-  read as master and build the production app: the branch is `--build-ref`,
-  else the checkout's, whichever is not a commit; a run whose refs are all
-  commits is blocked naming `--build-ref <branch>`. Nor is one ever
+  read as master and build the production app. A commit no branch on origin but
+  `master` holds, on a checkout that is detached or on `master`, has none: the run ends saying so and
+  naming `--build-ref <branch>`, as a harness error when the builds of every
+  branch fill Mason's answer (the usual case: the build may be older than the
+  500 it lists), else blocked.
+  A commit the checkout has not fetched is on the branches whose tip it is;
+  when it is none's, which branch holds it is not known, so none is chosen, the
+  checkout's own included, and the run says so at once. A finished build at
+  exactly that commit (looked up by the commit, then on the checkout's branch
+  and develop) or a run under way at it is still used, as for a stack brought
+  up from another clone; only a run that has to be requested is blocked, saying
+  to fetch the commit and run again.
+  Mason runs one run of a workflow per branch at a time, so when the
+  checkout's own branch has a run under way, develop has none, and the commit
+  is develop's tip, the request goes on develop. Any older commit of develop's
+  that the checkout's own branch does not hold, and that is no other branch's
+  tip, is requested on develop too, with two effects on develop: until
+  that run ends Mason makes no run for a push to develop, and then builds only
+  the newest commit pushed, so those between are never built; and the older
+  commit's build becomes develop's newest, which whoever downloads develop's
+  latest build then gets. Push the commit to a branch of your own to avoid
+  both. A request for develop's tip has the first effect alone; a baseline
+  (below) is always requested on develop, and has both. An
+  ordinary build's request that waits behind another run says which, and so
+  does a variant's that has both branches to choose from; one with a single
+  branch to go on (a baseline always) does not look. Nor is a run ever
   requested on `master`: there the Masonfile's `release` and `play`
   stages (seat `production` on master) would upload the build to
   TestFlight or Google Play, so a master build with no run under way is
@@ -453,8 +513,8 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   minutes after the last device was leased, when one is a shared phone, lets
   them go and blocks),
   and a sweep obtains every build its Mac items install once, beside its
-  stacks, before its Mac pass, and hands them to its runs. One run per
-  commit and workflow serves every build of a run, or of a sweep: the
+  stacks, before its Mac pass, and hands them to its runs. At most one run is
+  requested per commit and workflow for every build of a run, or of a sweep: the
   iOS and Android builds share a `build` run, the TV's is a `tvos` run. It
   asks Mason for the run's ready build of the app for the platform, default
   variant (`GET /api/v2/builds?run=…`), and the run (`GET
@@ -464,8 +524,9 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   platform's stage is never waited for (the live Mason may never start an
   Android builder, so such a run never ends). A stage of the needed
   platform that fails, is cancelled or times out while the run goes on is
-  blocked at once naming the stage. With no build after two hours it is a
-  harness error naming the run, which is left running. A 403 to the request is `blocked:
+  blocked at once naming the stage. A run still queued
+  after two hours, or with no build two hours after it left the queue, is a
+  harness error naming the run, which is left as it is. A 403 to the request is `blocked:
 mason-gap:build-trigger-key`: the build key may not request runs, and no
   other key is tried. Any other refusal is blocked with Mason's error; a
   run that ends other than `succeeded` or `unstable` with no such build is
@@ -492,8 +553,9 @@ mason-gap:build-trigger-key`: the build key may not request runs, and no
   params) while it is under way or Mason still lists its unexpired build of
   the platform, whether it succeeded, failed or was cancelled (as a lane
   cancels a run once its iOS build is taken), else requested with
-  `{ project, branch, workflow, params, commit }`, and followed (`GET /api/v2/runs/:id`, every 30 s for up to two
-  hours) only until Mason lists a ready build of it for the kind's app id,
+  `{ project, branch, workflow, params, commit }`, its branch chosen as an
+  ordinary build's is, and followed (`GET /api/v2/runs/:id`, every 30 s for up to two
+  hours in the queue and two once it runs) only until Mason lists a ready build of it for the kind's app id,
   platform and variant (`GET /api/v2/builds?run=…`; an iOS simulator's
   `simulator`, any other device's the default), which is taken then: a
   `build` run builds iOS and Android in parallel stages, and an iOS
@@ -518,7 +580,9 @@ mason-gap:build-trigger-key`: the build key may not request runs, and no
 kind)`, which installs the second over it with no uninstall and opens the
   stack link without `clearState`. The second build must be numbered above
   the first, or Android refuses it: one that is not is replaced by a fresh
-  run's of the same kind, and one still not newer fails the run before
+  run's of the same kind, requested on the branch the first was built on when
+  that is one it may be requested on (the develop app is numbered branch by
+  branch), and one still not newer fails the run before
   anything is installed. A downgrade during the second install fails naming
   both builds; nothing is uninstalled. A role given one kind (`[<first>]`)
   installs that kind's build and keeps no second install.
@@ -1074,10 +1138,13 @@ than those stacks together blocks before anything is brought up, saying how
 many it needs and which sets; the sweep never takes a free name outside it.
 Every run, the Mac's and the browser droplets', gets the sweep's ref as
 its `--build-ref`: `--build-ref`, else the checkout's branch, else (a
-detached checkout) its commit; each installs the Mason build made
-at the stacks' commit on that ref. A build Mason lacks is requested on a
-branch only: a sweep whose refs are all commits blocks its device runs
-naming `--build-ref <branch>`.
+detached checkout) its commit, a commit in full. What it names is settled
+once, before anything is made, when a Mac item installs an app (see "What
+`--build-ref` names"), and every Mac run is handed the answer; each installs
+the Mason build made at the stacks' commit. A build Mason lacks is requested on a
+branch only: with no branch on origin that holds HEAD's commit, a detached
+checkout's sweep ends its device runs naming `--build-ref <branch>` (see
+"Requested builds").
 `--fault` and `--accept-goldens` go to every run, the Mac's and the browser
 droplets', as `run` takes them, so a lane that may not open a browser on
 the Mac can still run a fault or accept goldens. A fault's detect rows go to
