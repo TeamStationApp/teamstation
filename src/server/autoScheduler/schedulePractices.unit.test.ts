@@ -1087,6 +1087,12 @@ describe('editing a schedule with practices', () => {
     const few = await reject(row([practice('owls', '05')], [over]))
     const lots = await reject(row(many, [over]))
     expect(lots.seen).deep.equals(few.seen)
+    // The practices are read with the row, and not again to answer.
+    expect(
+      lots.seen.filter(
+        sql => sql.startsWith('select') && sql.includes('"practices"')
+      )
+    ).length(1)
     expect(lots.seen.some(sql => sql.includes('practice_input'))).equals(false)
     expect(lots.view).deep.equals(few.view)
     for (const key of [
@@ -1166,6 +1172,7 @@ describe('publishing practices with a schedule', () => {
     answer: Awaited<ReturnType<typeof publishPreview>>
     row: Record<string, unknown>
     inserted: number
+    seen: string[]
   }> => {
     const store = storage(row)
     let inserted = 0
@@ -1190,7 +1197,7 @@ describe('publishing practices with a schedule', () => {
         })
       }
     )
-    return { answer: answer!, row: store.row(), inserted }
+    return { answer: answer!, row: store.row(), inserted, seen: store.seen }
   }
 
   it('checks them against one read without what it replaces, refreshes the warnings and marks the divisions once', async () => {
@@ -1208,8 +1215,18 @@ describe('publishing practices with a schedule', () => {
       'markSchedulesChanged',
       async () => undefined
     )
-    const { answer, row, inserted } = await attempt(open())
+    const { answer, row, inserted, seen } = await attempt(open())
     expect(answer.practices).deep.equals({ scheduled: 2, removed: 1 })
+    expect(answer.preview).include({
+      status: 'published',
+      publishedOption: 0,
+      publishedAt: clock.now().toISOString()
+    })
+    expect(
+      seen.filter(
+        sql => sql.startsWith('select') && sql.includes('"practices"')
+      )
+    ).length(1)
     expect(answer.preview.options[0]).not.any.keys(
       'practices',
       'shortfalls',

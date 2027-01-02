@@ -1713,6 +1713,53 @@ describe('practices prepared, checked and stored with a schedule', function () {
       )
     })
 
+    it('answers an edit and a publication with what is stored, whatever has been set since the build', async () => {
+      await practicesOn(majors(), [ids.westsideField2])
+      const { prepared, view } = await build({
+        run: run(),
+        existing: 'workAround'
+      })
+      const stored = async (): Promise<SchedulePreview> =>
+        await previewView(
+          the(),
+          await previewFor(the(), actor, prepared.id),
+          clock,
+          { practices: false }
+        )
+      // The division now starts a day later than the preview's weeks do.
+      const starts = async (day: string): Promise<void> => {
+        await the()
+          .updateTable('division_schedule_settings')
+          .set({ starts_on: day })
+          .where('division_id', '=', majors())
+          .execute()
+      }
+      const { starts_on: was } = await the()
+        .selectFrom('division_schedule_settings')
+        .select('starts_on')
+        .where('division_id', '=', majors())
+        .executeTakeFirstOrThrow()
+      await starts(addDays(monday, 1))
+      try {
+        const edited = await edit(prepared.id, {
+          add: [added(addDays(monday, 2), '17:00')]
+        })
+        expect(edited).deep.equals(await stored())
+        expect(edited.divisions).deep.equals(view.divisions)
+        const rejected = await edit(prepared.id, {
+          reject: view.options[0].games.map(({ key }) => key)
+        })
+        expect(rejected).deep.equals(await stored())
+        expect((await publish(prepared.id)).preview).deep.equals(await stored())
+        const later = await edit(prepared.id, {
+          add: [added(addDays(monday, 9), '17:00')]
+        })
+        expect(later).deep.equals(await stored())
+      } finally {
+        await starts(was as unknown as string)
+      }
+    })
+
     it('publishes an edited option without the displaced practices, and another with all its own', async () => {
       await practicesOn(majors(), [ids.westsideField2])
       const two = async (): Promise<SchedulePreview> => {
