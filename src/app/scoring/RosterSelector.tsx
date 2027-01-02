@@ -13,7 +13,9 @@ import Animated, {
   cancelAnimation,
   interpolateColor,
   ReduceMotion,
+  type SharedValue,
   useAnimatedStyle,
+  useDerivedValue,
   useSharedValue,
   withDelay,
   withSequence,
@@ -155,14 +157,18 @@ export function RosterSelector({
   // Its place as a share of the pill it was measured in, where it can be.
   const shared = Platform.OS === 'web' || !fitContent
   const track = useSharedValue(0)
-  const animated = useAnimatedStyle(() => {
-    // In the pill, wherever the finger goes while the thumb comes to it.
-    const at = Math.max(0, Math.min(count - 1, thumb.value + behind.value))
-    return {
-      left: shared ? `${(100 * at) / count}%` : (at * track.value) / count,
-      opacity: chosen.value * dip.value
-    }
-  })
+  // Where it is drawn, in tabs from the first: in the pill, wherever the finger
+  // goes while the thumb comes to it.
+  const place = useDerivedValue(() =>
+    Math.max(0, Math.min(count - 1, thumb.value + behind.value))
+  )
+  const shown = useDerivedValue(() => chosen.value * dip.value)
+  const animated = useAnimatedStyle(() => ({
+    left: shared
+      ? `${(100 * place.value) / count}%`
+      : (place.value * track.value) / count,
+    opacity: shown.value
+  }))
   const placed = useRef(value >= 0)
   const tabs = labels.join('\n')
   const among = useRef(tabs)
@@ -337,7 +343,9 @@ export function RosterSelector({
           }}
         >
           <SegmentLabel
-            selected={value === index}
+            index={index}
+            place={place}
+            shown={shown}
             onLayout={event => {
               // Read before the updater runs: React Native has released the
               // event by then, and `nativeEvent` is null on a phone.
@@ -429,23 +437,34 @@ export function RosterSelector({
   )
 }
 
-/** A segment's label, whose colour eases as the thumb comes under it. */
+/**
+ * A segment's label, in the thumb's text colour as far as the thumb is under
+ * it, whether a tap, a finger or a new choice brings the thumb there.
+ */
 function SegmentLabel({
   label,
-  selected,
+  index,
+  place,
+  shown,
   onLayout
 }: {
   label: string
-  selected: boolean
+  index: number
+  /** Where the thumb is drawn, in tabs from the first. */
+  place: SharedValue<number>
+  /** The thumb's opacity. */
+  shown: SharedValue<number>
   onLayout: (event: LayoutChangeEvent) => void
 }): React.ReactElement {
   const theme = useTheme()
-  const lit = useEased(selected)
   const off = theme.primaryTextColor
   const on = theme.scoringMenuActiveText
-  const color = useAnimatedStyle(() => ({
-    color: interpolateColor(lit.value, [0, 1], [off, on])
-  }))
+  const color = useAnimatedStyle(() => {
+    const under = 1 - Math.min(1, Math.abs(place.value - index))
+    return {
+      color: interpolateColor(under * shown.value, [0, 1], [off, on])
+    }
+  })
   return (
     <Animated.Text
       onLayout={onLayout}

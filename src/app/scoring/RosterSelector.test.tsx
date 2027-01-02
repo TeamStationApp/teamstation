@@ -37,6 +37,19 @@ afterEach(async () => {
   })
   root = undefined
 })
+/** The colours of the labels drawn, in order. */
+const labelColors = (): string[] =>
+  [...host.querySelectorAll('[role="tab"]')].map(
+    tab => getComputedStyle(tab.firstElementChild!).color
+  )
+/** A label's colour as it is read back: under the thumb, or off it. */
+const labelColor = (under: boolean): string => {
+  const probe = document.createElement('div')
+  probe.style.color = under
+    ? tsBallpark.scoringMenuActiveText
+    : tsBallpark.primaryTextColor
+  return probe.style.color
+}
 /** One finger on a phone, down at `from` and at `x` by `time`. */
 function finger(from: number, x: number, time: number): GestureResponderEvent {
   const at = {
@@ -67,6 +80,8 @@ interface PhonePill {
   /** The thumb's place, in px. */
   left: () => number
   responder: () => ViewProps
+  /** Its labels' colours. */
+  colors: () => string[]
   /** Puts the pill, 300 wide, at a window x, laying nothing out. */
   standsAt: (x: number) => void
   /** A finger comes down, and the pill has measured itself. */
@@ -125,6 +140,7 @@ async function phonePill(labels: string[]): Promise<PhonePill> {
     chosen,
     left: () => parseFloat(thumb.style.left),
     responder,
+    colors: labelColors,
     standsAt: x => {
       pill.getBoundingClientRect = () => ({
         x,
@@ -718,6 +734,135 @@ describe('roster selector', function () {
       await settle()
       expect(chosen).deep.equals([1])
       expect(left()).closeTo(150, 0.01)
+    })
+  )
+
+  it(
+    'colours its labels by where the thumb is under a finger, not by the choice',
+    onAPhone(async () => {
+      const pill = await phonePill(['Away', 'Home'])
+      const { chosen, left, colors, press, drag, lift, taken } = pill
+      const on = labelColor(true)
+      const off = labelColor(false)
+      pill.standsAt(10)
+      await layOutAll(36, 300)
+      await settle()
+      expect(colors(), 'at rest').deep.equals([on, off])
+
+      // Held over the other tab, which is not chosen yet.
+      await press(60)
+      await drag(60, 235, 200)
+      expect(left()).closeTo(150, 0.01)
+      expect(chosen).deep.equals([])
+      expect(colors(), 'held over Home').deep.equals([off, on])
+      // Half way, each is as far from the thumb as the other.
+      await drag(60, 160)
+      expect(left()).closeTo(75, 0.01)
+      const [away, home] = colors()
+      expect(away, 'half way').equals(home)
+      expect([on, off]).not.includes(away)
+
+      await taken(60, 160)
+      await settle()
+      expect(chosen).deep.equals([])
+      expect(colors(), 'taken away').deep.equals([on, off])
+
+      await press(60)
+      await drag(60, 235, 200)
+      await lift(60, 235)
+      await settle()
+      expect(chosen).deep.equals([1])
+      expect(colors(), 'let go over Home').deep.equals([off, on])
+    })
+  )
+
+  it(
+    'colours its labels by the thumb for a tap, a choice from none, other tabs and a mouse',
+    steadily(async () => {
+      const restore = preferMotion(false)
+      try {
+        host = document.createElement('div')
+        document.body.appendChild(host)
+        root = createRoot(host)
+        const chosen: number[] = []
+        const draw = async (labels: string[], value: number): Promise<void> => {
+          await act(async () => {
+            root!.render(
+              <ThemeProvider>
+                <RosterSelector
+                  labels={labels}
+                  value={value}
+                  onChange={index => {
+                    chosen.push(index)
+                  }}
+                />
+              </ThemeProvider>
+            )
+          })
+        }
+        const on = labelColor(true)
+        const off = labelColor(false)
+        const two = ['Roster', 'Lineup']
+        const four = ['Box Score', 'Roster', 'Lineup', 'Defense']
+        await draw(two, -1)
+        expect(labelColors(), 'none chosen').deep.equals([off, off])
+        await layOutAll(48, 300)
+        await draw(two, 1)
+        await settle()
+        expect(labelColors(), 'chosen from none').deep.equals([off, on])
+        await draw(two, 0)
+        await settle(50)
+        for (const color of labelColors())
+          expect([on, off], 'on its way').not.includes(color)
+        await settle()
+        expect(labelColors(), 'chosen by a tap').deep.equals([on, off])
+
+        // Two tabs come, one of them before the one chosen.
+        await draw(four, 1)
+        await settle()
+        expect(labelColors(), 'other tabs').deep.equals([off, on, off, off])
+
+        const wrapper = host.firstElementChild as HTMLElement
+        wrapper.getBoundingClientRect = () => ({
+          x: 0,
+          y: 0,
+          left: 0,
+          top: 0,
+          width: 300,
+          height: 48,
+          right: 300,
+          bottom: 48,
+          toJSON: () => ({})
+        })
+        const mouse = async (type: string, x: number): Promise<void> => {
+          await act(async () => {
+            const event = new window.MouseEvent(type, {
+              bubbles: true,
+              button: 0,
+              clientX: x,
+              clientY: 10
+            })
+            Object.defineProperty(event, 'pointerId', { value: 1 })
+            wrapper.dispatchEvent(event)
+          })
+          await settle(50)
+        }
+        await mouse('pointerdown', 110)
+        await mouse('pointermove', 262.5)
+        expect(chosen).deep.equals([])
+        expect(labelColors(), 'held by a mouse').deep.equals([
+          off,
+          off,
+          off,
+          on
+        ])
+        await mouse('pointercancel', 262.5)
+        await settle()
+        expect(chosen).deep.equals([])
+        expect(labelColors(), 'put back').deep.equals([off, on, off, off])
+      } finally {
+        restore()
+      }
     })
   )
 
