@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, before, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { Platform } from 'react-native'
 
 import { type RosterEntry, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -632,10 +633,19 @@ function smoothBox(atBatIndex: number): HTMLElement {
 
 /** Tells a line's content how tall it laid out, as a browser would. */
 async function layOut(atBatIndex: number, height: number): Promise<void> {
-  const measured = smoothBox(atBatIndex).firstElementChild as
+  await layOutIn(smoothBox(atBatIndex), height, `line ${atBatIndex}`)
+}
+
+/** Tells what stands in a `Smooth` box how tall it laid out. */
+async function layOutIn(
+  box: HTMLElement,
+  height: number,
+  name: string
+): Promise<void> {
+  const measured = box.firstElementChild as
     (HTMLElement & { __reactLayoutHandler?: (event: unknown) => void }) | null
   const handler = measured?.__reactLayoutHandler
-  expect(typeof handler, `line ${atBatIndex} measures`).equals('function')
+  expect(typeof handler, `${name} measures`).equals('function')
   await act(async () => {
     handler!({ nativeEvent: { layout: { x: 0, y: 0, width: 320, height } } })
   })
@@ -805,6 +815,61 @@ describe('the Plays tab stream, live', function () {
       expect(smoothBox(atBat).style.overflowY, `${atBat}`).not.equals('hidden')
     }
   })
+
+  for (const os of ['ios', 'android'] as const)
+    it(`opens a play, a half-inning and a half’s closing figures that come on ${os} from a box that measures them at their own height`, async () => {
+      const ended = await halfEnded(games.stored)
+      const { client } = clientFor(async () => games.start)
+      const { socket, send } = fakeSocket()
+      const saved = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+      Object.defineProperty(Platform, 'OS', { ...saved, value: os })
+      try {
+        await mount(
+          <PlaysTab
+            client={client}
+            game={liveGame}
+            signedIn
+            onSignIn={() => undefined}
+            socket={socket}
+          />
+        )
+        const byId = (id: string): HTMLElement => {
+          const found = document.querySelector<HTMLElement>(
+            `[data-testid="${id}"]`
+          )
+          if (found == null) throw new Error(`no ${id}`)
+          return found
+        }
+        // Not measured yet, a box is as short as it ever is, and scrolls.
+        const opens = async (box: HTMLElement, name: string): Promise<void> => {
+          expect(box.style.overflowY, name).equals('scroll')
+          expect(parseFloat(box.style.height), name).greaterThan(0)
+          expect(parseFloat(box.style.height), name).lessThan(1)
+          await layOutIn(box, 56, name)
+        }
+        await send(change(editsBetween(games.start, games.stored)))
+        await opens(smoothBox(next()), 'the play')
+        expect(smoothBox(next()).style.height).equals('56px')
+        expect(smoothBox(next()).style.overflowY).equals('scroll')
+
+        const halves = testIds('plays-half-')
+        await send(change(editsBetween(games.stored, ended)))
+        const added = testIds('plays-half-').filter(id => !halves.includes(id))
+        expect(added).deep.equals(['plays-half-top-3'])
+        const header = byId(added[0]).firstElementChild as HTMLElement
+        await opens(header, 'the half-inning')
+        const figures = byId('plays-summary-bottom-2')
+        const summary = figures.parentElement!.parentElement!
+        await opens(summary, 'the closing figures')
+        // Neither changes again: each is let go to its own height.
+        for (const box of [header, summary]) {
+          expect(box.style.height).equals('auto')
+          expect(box.style.overflowY).not.equals('scroll')
+        }
+      } finally {
+        Object.defineProperty(Platform, 'OS', saved)
+      }
+    })
 
   it('reads again on a change it cannot apply, a resync, and after a refusal is lifted', async () => {
     const { client, reads } = clientFor(async () => games.start)
