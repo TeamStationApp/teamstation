@@ -433,8 +433,9 @@ MASON_BUILD_API_KEY …` without one, before anything is asked. It is
   `--build-ref` it is the checkout's branch, or, on a detached checkout, the
   server's commit. The app is built at the server's commit in every case. An
   app named by a branch is looked up and requested there. One named by a
-  commit is looked up by that commit, over every branch's builds, then on the
-  branch it is requested on, then on develop when that holds it; and it is
+  commit is looked up by that commit, over every branch's builds but
+  `master`'s, which are production's (the TV app has one id on every branch),
+  then on the branch it is requested on, then on develop when that holds it; and it is
   requested under a branch that holds the commit on origin, so that Mason's
   run list shows a branch's name: the checkout's own, else develop when the
   commit is its tip, else another branch whose tip it is, else develop when

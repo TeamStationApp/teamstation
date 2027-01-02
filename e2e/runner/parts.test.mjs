@@ -736,6 +736,21 @@ describe('the app builds', () => {
     }
   })
 
+  it("passes over master's build at the commit, which is production's, unless master is the ref", async () => {
+    const mason = listings({
+      '': [
+        { id: 9, commit: AT, branch: 'master' },
+        { id: 8, commit: AT, branch: 'paul/other' }
+      ],
+      master: [{ id: 9, commit: AT, branch: 'master' }]
+    })
+    assert.equal((await findBuild(byCommit(mason))).id, 8)
+    assert.equal(
+      (await findBuild({ ...byCommit(mason), refs: ['master'] })).id,
+      9
+    )
+  })
+
   it('never takes a build at a commit that shares its first characters, and finds the exact one filed under a shortened commit', async () => {
     const NEAR = `${AT.slice(0, 10)}${'0'.repeat(30)}`
     const near = listings({ 'paul/x': [{ id: 7, commit: NEAR }] })

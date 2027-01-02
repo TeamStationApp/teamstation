@@ -21,7 +21,12 @@
 import { join } from 'node:path'
 
 import { rememberedRuns, VARIANT_RUNS_FILE } from './appVariants.mjs'
-import { atCommit, FULL_COMMIT, GIVE_A_BRANCH } from './buildRefs.mjs'
+import {
+  atCommit,
+  FULL_COMMIT,
+  GIVE_A_BRANCH,
+  RELEASE_BRANCH
+} from './buildRefs.mjs'
 import { MasonRefused, read, workflowFor } from './buildRuns.mjs'
 import {
   BACKOFF_MS,
@@ -135,7 +140,8 @@ export const MASON_LIST_LIMIT = 500
  * the run needs, in full: buildRefs.mjs atCommit), on the first of `refs`
  * that lists one: its default variant (`variant` empty), never a named
  * variant the same run published beside it. A ref that is a full commit lists
- * that commit's builds on every branch. Each lookup asks for the newest
+ * that commit's builds on every branch but master, whose builds are for
+ * production: the TV app has the same id there. Each lookup asks for the newest
  * MASON_LIST_LIMIT, the most Mason lists. With none on any ref: a full
  * answer for a branch, or for a commit that was the only ref (no branch may be
  * asked after it: the fault says how to give one), is a harness
@@ -252,7 +258,8 @@ export async function findBuild({
         row.app === appId &&
         row.platform === platform &&
         (row.variant ?? '') === '' &&
-        (byCommit ? atCommit(row.commit, ref) : true)
+        (!byCommit ||
+          (row.branch !== RELEASE_BRANCH && atCommit(row.commit, ref)))
     )
     // Said when a later ref is asked; the last ref's reason is the error's.
     const goOn = reason => {
