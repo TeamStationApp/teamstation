@@ -3,6 +3,15 @@ import { expect } from 'chai'
 import { defineHarness } from '../../../core/spec'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
 import {
+  analyticsRowsWhen,
+  readerToken
+} from '../../../rigs/platform/analyticsQuery'
+import {
+  eventsQuery,
+  PHONE_APP,
+  sessionsStarted
+} from '../../../rigs/platform/analyticsRows'
+import {
   pointTvAtStack,
   shownCode,
   typedCode
@@ -20,6 +29,10 @@ const SIGNED_IN = 'Your TV is signed in'
  * camera at the TV's QR code, so the QR's link is proved where the
  * operating system opens it (`platform/tv-login/phone-link`), and here the
  * TV is shown to draw it beside the same request's letters.
+ *
+ * The TV also says it started, before any phone is there to say the same
+ * under the one app label both use: its analytics ids come from the system's
+ * generator through a native module, and only a TV that reaches it sends any.
  */
 export default defineHarness({
   id: 'platform/tv-login/tv-qr',
@@ -28,12 +41,14 @@ export default defineHarness({
   covers: [
     'src/app/tv/TvApp.tsx',
     'src/app/tv/session.ts',
+    'src/app/tv/tvSecureRandom.ts',
+    'appletv/ios/TeamStationTV/TVSession.m',
     'src/app/screens/TeamStationTvScreen.tsx',
     'src/server/auth/tvLogin.ts',
     'src/server/routes/auth.ts'
   ],
   stack: 'isolated',
-  fixtures: ['team-with-roster'],
+  fixtures: ['team-with-roster', 'observability-funnel'],
   exclusive: false,
   surfaces: {
     'ios-app': {
@@ -56,8 +71,12 @@ export default defineHarness({
       const world = await ctx.fixture('team-with-roster')
       const first = world.accounts.player.displayName.split(' ')[0]
 
+      const readers = await ctx.fixture('observability-funnel')
+      const token = await readerToken(ctx.stack.origin, readers.accounts.admin)
+
       const tvApp = ctx.app('teamstation-tvos')
       const tv = await ctx.attach('tv', { appId: tvApp })
+      const since = new Date(Date.now() - 5000).toISOString()
       await pointTvAtStack(tv, ctx.stack.origin, tvApp)
       await tv.assertVisible({ text: TV_LOGIN, timeout: 60000 })
       const code = shownCode(await tv.hierarchy())
@@ -74,6 +93,17 @@ export default defineHarness({
           golden: { mask: [{ id: 'tv-login-code' }, { text: 'New code in.*' }] }
         },
         tv
+      )
+      await analyticsRowsWhen(
+        ctx.stack.origin,
+        token,
+        eventsQuery({ since, app: PHONE_APP }),
+        rows => {
+          expect(
+            sessionsStarted(rows).length,
+            'sessions the signed-out TV started, by ids of its own'
+          ).greaterThan(0)
+        }
       )
 
       const appId = ctx.app('teamstation-ios')

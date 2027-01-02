@@ -10,8 +10,8 @@ import {
   type SeekKind
 } from '../../common/observability/contract'
 import { RateLimit } from '../../common/observability/rateLimit'
+import { secureUuid } from '../../common/secureRandom'
 import { emitAppLog } from '../observability/log'
-import { randomUuid } from '../stream/deviceId'
 import type { PlayIntent } from './playIntent'
 import { isLanding, onLandingEnd } from './seekLanding'
 import { seekableEndOf, type VideoHandle } from './videoHandle'
@@ -357,7 +357,7 @@ export class PlaybackSession {
     private readonly description: PlaybackDescription,
     private readonly emit: PlaybackEmit = emitAppLog,
     private readonly clock: PlaybackClock = Date.now,
-    makeId: () => string = randomUuid
+    makeId: () => string = secureUuid
   ) {
     this.id = makeId()
     this.attachedAt = clock()

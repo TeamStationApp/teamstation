@@ -13,6 +13,7 @@ import {
   PHONE_VIDEO_EVENTS,
   playerSessions,
   rowsOf,
+  sessionsStarted,
   signedOutBetween,
   watchedMs,
   WEB_APP,
@@ -35,12 +36,36 @@ const row = (
 describe('analytics rows', function () {
   it('asks for one app since a time, and for one video when given', function () {
     expect(eventsQuery({ since: 'T', app: WEB_APP })).deep.equals({
-      sql: 'SELECT event_name, properties, user_id, session_id, occurred_at FROM analytics.events WHERE occurred_at >= $1 AND app = $2 ORDER BY occurred_at',
+      sql: 'SELECT event_id, event_name, properties, user_id, session_id, occurred_at FROM analytics.events WHERE occurred_at >= $1 AND app = $2 ORDER BY occurred_at',
       parameters: ['T', 'TS web']
     })
     const video = eventsQuery({ since: 'T', app: PHONE_APP, videoId: 'v1' })
     expect(video.sql).contains("AND properties->>'vi' = $3 ORDER BY")
     expect(video.parameters).deep.equals(['T', 'TS', 'v1'])
+  })
+
+  it('finds the events a signed-out app began sessions with, by ids it made', function () {
+    const uuid = '00000000-0000-4000-8000-000000000001'
+    const started = (
+      id: string | undefined,
+      session: string | null,
+      user: string | null = null
+    ): AnalyticsRow => ({
+      ...row('session_started', user, session),
+      event_id: id
+    })
+    const made = started(uuid, uuid)
+    expect(
+      sessionsStarted([
+        made,
+        started(uuid, uuid, 'u1'),
+        started(undefined, uuid),
+        started('mabc123', uuid),
+        started(uuid, null),
+        started(uuid, 'mabc123'),
+        { ...row('page_viewed', null, uuid), event_id: uuid }
+      ])
+    ).deep.equals([made])
   })
 
   it('keeps the people’s rows and their sessions’, and nobody else’s', function () {

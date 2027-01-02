@@ -30,6 +30,12 @@ import {
 } from '../../test/assessmentUiHarness'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { fill } from '../../test/gameFormDom'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import { steadily } from '../../test/steadyClock'
 import { fakeWindowSize } from '../../test/windowSize'
 import type { ListGap } from '../components/listGap'
@@ -637,7 +643,15 @@ describe('league assessment management', () => {
   it('creates and duplicates setup through the administrator forms, a gap between the field and its button', async () => {
     const f = setup()
     await f.mount('overview', 'list')
+    await withSecureSource(refusingSource, async () => {
+      await click('Create assessment')
+    })
+    expect(text()).contains(NO_SECURE_SOURCE_MESSAGE)
+    expect(document.querySelector('[aria-label="Assessment name"]')).eq(null)
     await click('Create assessment')
+    // The line fades out.
+    await pause(600)
+    expect(text()).not.contains(NO_SECURE_SOURCE_MESSAGE)
     expect(stackGap('Assessment name', 'Create')).eq('16px')
     await changeField('Assessment name', 'Sunday skills')
     // It is the listed season's, which the dialog names and offers no choice of.
@@ -651,7 +665,13 @@ describe('league assessment management', () => {
     })
     expect(f.opens).deep.eq([['new', 'overview']])
     await close!()
+    expect((f.writes('create')[0][1] as { id: string }).id).match(uuidAfter(''))
     await f.mount('overview')
+    await withSecureSource(refusingSource, async () => {
+      await click('Duplicate setup')
+    })
+    expect(text()).contains(NO_SECURE_SOURCE_MESSAGE)
+    expect(document.querySelector('[aria-label="Assessment name"]')).eq(null)
     await click('Duplicate setup')
     await click('Create')
     expect(f.calls.at(-1)?.[1][1]).deep.include({
@@ -1847,6 +1867,14 @@ describe('adding league players and assessors', () => {
     await searchFor('Search players', 'Hank')
     await reply(server, [person(HANK, 'Hank Aaron')])
     await click('Hank Aaron')
+    await withSecureSource(refusingSource, async () => {
+      await click('Save')
+    })
+    expect(text()).contains(NO_SECURE_SOURCE_MESSAGE)
+    expect(f.writes('key')).deep.eq([])
+    expect(hasRemove('Hank Aaron')).eq(true)
+    f.calls.length = 0
+    loads = 1
     await click('Save')
     expect(text()).contains('Could not add player')
     expect(loads).eq(2)
@@ -1858,6 +1886,7 @@ describe('adding league players and assessors', () => {
     expect(f.writes('preview')).deep.eq([[matchRow(HANK, 1)]])
     expect(f.writes('enroll')).deep.eq([[matchDecision(HANK, 1)]])
     const [first, second] = f.writes('key')
+    expect(first[0]).match(uuidAfter(''))
     expect(second).deep.eq(first)
     expect(f.writes()).deep.eq([])
     expect(f.backs).deep.eq(['playersAdd'])
@@ -2525,8 +2554,15 @@ describe('adding league players and assessors', () => {
         }}
       />
     )
+    await withSecureSource(refusingSource, async () => {
+      await click('Create player')
+    })
+    expect(text()).contains(NO_SECURE_SOURCE_MESSAGE)
+    expect(document.querySelector('[aria-label="First name"]')).eq(null)
     for (const first of [true, false]) {
       await click('Create player')
+      await pause(600)
+      expect(text()).not.contains(NO_SECURE_SOURCE_MESSAGE)
       await fill('First name', 'Ted')
       await fill('Last name', 'Williams')
       await click('Add to pool')
@@ -2535,7 +2571,7 @@ describe('adding league players and assessors', () => {
         await click('Add to pool')
       }
     }
-    expect(ids[0]).match(/^[a-f0-9-]{36}$/i)
+    expect(ids[0]).match(uuidAfter(''))
     expect(ids[1]).eq(ids[0])
     expect(ids[2]).not.eq(ids[0])
     await click('Create player')
