@@ -3,17 +3,28 @@ import { runInNewContext } from 'node:vm'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { BASES } from '../../src/app/field/fieldModel'
+import {
+  advancePlayer,
+  BASES,
+  createPlayers,
+  type FieldPlayer
+} from '../../src/app/field/fieldModel'
+import { FigureMotion } from '../../src/app/field/figureMotion'
 import { runnerTargets } from '../../src/app/scoring/runnerDrag'
 import {
   aimLanding,
   aimLandingAt,
+  dragFielderTo,
   dropOfferedRunner,
   dropRunner,
+  emptySpots,
+  expectRunHome,
   FIELD_SCENE_PROBE,
   type FieldDriver,
+  type FielderSample,
   groundPoint,
   installSceneProbe,
+  leftBag,
   maestroDriver,
   measuredBoard,
   offeredIds,
@@ -26,7 +37,8 @@ import {
   setTrajectory,
   shownAngle,
   tapFielder,
-  tapOffered
+  tapOffered,
+  watchFielder
 } from './fieldPointer'
 
 type Point = [number, number]
@@ -158,6 +170,136 @@ function committedField(): FieldDriver {
     tap: async () => {},
     drag: async () => {}
   }
+}
+
+interface ScenePage extends FieldDriver {
+  drags: Array<[Point, Point]>
+  /** Draws one frame, `at` ms on the page's clock. */
+  frame: (at: number) => void
+}
+
+/** Where the page's camera stands, looking straight down. */
+const EYE = { x: 0, y: 100.7, z: 0 }
+
+/**
+ * A camera 100 m above the ground the players stand on, whose page is 200
+ * pixels square and shows a metre of that ground as a pixel: ground (x, z)
+ * draws at (x + 100, z + 100).
+ */
+function overhead(): { camera: unknown; gl: unknown } {
+  const vector = (x: number, y: number, z: number): any => ({
+    x,
+    y,
+    z,
+    clone: () => vector(x, y, z),
+    set: vector,
+    sub: (from: typeof EYE) => vector(x - from.x, y - from.y, z - from.z),
+    project: () => {
+      const scale = 100 / (EYE.y - y)
+      return vector((x * scale) / 100, (-z * scale) / 100, 0)
+    },
+    // A point 50 m down the ray through the pointer.
+    unproject: () => vector(x * 50, EYE.y - 50, -y * 50)
+  })
+  const position = vector(EYE.x, EYE.y, EYE.z)
+  return {
+    camera: { position, getWorldPosition: () => position },
+    gl: {
+      domElement: {
+        getBoundingClientRect: () => ({ x: 0, y: 0, width: 200, height: 200 })
+      }
+    }
+  }
+}
+
+/**
+ * A page at rest whose scene draws `players` where they are now, with a
+ * nameplate for whoever plays `plated`. Each probe runs as page script;
+ * `looked` is told as each one reads the scene.
+ */
+function scenePage(
+  players: FieldPlayer[],
+  plated?: string,
+  looked: () => void = () => {}
+): ScenePage {
+  const figures = (): any[] =>
+    players.map(({ id, team, position }) => ({
+      name: team === 'runner' ? `player-offense-${id}` : `player-${id}`,
+      getWorldPosition: () => ({ ...position })
+    }))
+  let clock = 0
+  let earlier = 0
+  const scene = {
+    onAfterRender: () => {
+      earlier++
+    },
+    traverse: (visit: (object: unknown) => void) => {
+      looked()
+      for (const object of [{ name: 'grass' }, ...figures()]) visit(object)
+    },
+    getObjectByName: (name: string) => figures().find(one => one.name === name)
+  }
+  const state = { scene, ...overhead() }
+  const atRest: Record<string, string> = {
+    'data-moving': '',
+    'data-presentation': 'none'
+  }
+  const page = {
+    window: {
+      qaRoots: [
+        { current: { memoizedProps: { value: { getState: () => state } } } }
+      ]
+    },
+    document: {
+      querySelector: (selector: string) =>
+        selector === '[aria-label="Baseball field"]'
+          ? { getAttribute: (name: string) => atRest[name] }
+          : plated != null && selector.includes(`data-position="${plated}"`)
+            ? {
+                getAttribute: () => plated,
+                getBoundingClientRect: () => {
+                  const { position } = players.find(one => one.id === plated)!
+                  // His plate is 20 pixels up the page from him.
+                  return {
+                    x: position.x + 90,
+                    y: position.z + 75,
+                    width: 20,
+                    height: 10
+                  }
+                }
+              }
+            : null
+    },
+    getComputedStyle: () => ({ visibility: 'visible' }),
+    performance: { now: () => clock }
+  }
+  const drags: Array<[Point, Point]> = []
+  return {
+    evaluate: async <T>(expression: string) =>
+      JSON.parse(JSON.stringify(runInNewContext(expression, page))) as T,
+    tap: async () => {},
+    drag: async (from, to) => {
+      drags.push([from, to])
+    },
+    drags,
+    frame: at => {
+      clock = at
+      const before = earlier
+      scene.onAfterRender()
+      expect(earlier, "the scene's own").equals(before + 1)
+    }
+  }
+}
+
+/** The second baseman on second base, and his own place. */
+const BAG = BASES[2]
+const atSecond = (): {
+  player: FieldPlayer
+  home: { x: number; z: number }
+} => {
+  const player = createPlayers().find(one => one.id === '2B')!
+  const home = player.position
+  return { player: { ...player, position: { ...BAG } }, home }
 }
 
 /** The centre of the target `runnerTargets` lays out for an anchor in the box. */
@@ -402,5 +544,158 @@ describe('fieldPointer', function () {
     } finally {
       Date.now = now
     }
+  })
+
+  it('drags a fielder by his plate until he stands on a ground point', async function () {
+    const home = atSecond().home
+    const field = scenePage(createPlayers(), '2B')
+    await dragFielderTo(field, '2B', BAG)
+    const [[from, to]] = field.drags
+    expect(from[0]).closeTo(home.x + 100, 0.001)
+    expect(from[1]).closeTo(home.z + 80, 0.001)
+    // The pointer stays as far from him as it was on his plate.
+    expect(to[0]).closeTo(BAG.x + 100, 0.001)
+    expect(to[1]).closeTo(BAG.z + 80, 0.001)
+  })
+
+  it("names the spots with no fielder on them, never a runner's", async function () {
+    const players = createPlayers()
+    const fielders = players.filter(player => player.team === 'defense')
+    expect(await emptySpots(scenePage(fielders))).deep.equals([])
+    const second = players.find(player => player.id === '2B')!
+    second.position = { ...BAG }
+    expect(await emptySpots(scenePage(players))).deep.equals(['2B'])
+  })
+
+  it('waits for the fielders to stand still before it looks for an empty spot', async function () {
+    const { player, home } = atSecond()
+    const fielders = createPlayers().filter(
+      one => one.team === 'defense' && one.id !== '2B'
+    )
+    let looks = 0
+    const field = scenePage([...fielders, player], undefined, () => {
+      looks++
+      if (looks === 2) player.position = { x: 5, z: -42 }
+      if (looks === 3) player.position = { ...home }
+    })
+    expect(await emptySpots(field)).deep.equals([])
+    expect(looks).equals(4)
+  })
+
+  it('says when the fielders never stand still', async function () {
+    const { player } = atSecond()
+    const field = scenePage([player], undefined, () => {
+      player.position = { x: player.position.x + 1, z: player.position.z }
+    })
+    const now = Date.now
+    let clock = now()
+    Date.now = () => (clock += 20000)
+    try {
+      const error = await emptySpots(field).catch((caught: unknown) => caught)
+      expect(String(error)).contains(
+        'Timed out waiting for the fielders to stand still'
+      )
+    } finally {
+      Date.now = now
+    }
+  })
+
+  it('samples a fielder in every frame drawn until it is read, found by his plate or by his spot', async function () {
+    for (const plated of ['2B', undefined]) {
+      const players = createPlayers()
+      const second = players.find(player => player.id === '2B')!
+      // His plate finds him away from his spot; without one he is at it.
+      if (plated != null) second.position = { ...BAG }
+      const start = { ...second.position }
+      const field = scenePage(players, plated)
+      const read = await watchFielder(field, '2B')
+      field.frame(10)
+      second.position = { x: 3, z: -40 }
+      field.frame(26)
+      expect(await read()).deep.equals([
+        { at: 10, ...start },
+        { at: 26, x: 3, z: -40 }
+      ])
+      field.frame(42)
+      expect(await read(), 'sampling goes on').length(2)
+    }
+  })
+
+  it('has no fielder to watch on an empty field', async function () {
+    const error = await watchFielder(scenePage([]), '2B').catch(
+      (caught: unknown) => caught
+    )
+    expect(String(error)).contains('No fielder at 2B')
+  })
+
+  describe('a fielder leaving the bag', function () {
+    const sample = (at: number, x: number, z = BAG.z): FielderSample => ({
+      at,
+      x,
+      z
+    })
+    /** He stands on the bag for two frames, then goes home as the app's run draws him. */
+    const run = (): FielderSample[] => {
+      const { player, home } = atSecond()
+      const samples = [sample(0, BAG.x), sample(16, BAG.x)]
+      player.target = { ...home }
+      for (let at = 32; at < 3000; at += 16) {
+        advancePlayer(player, 0.016)
+        samples.push({ at, ...player.position })
+      }
+      return samples
+    }
+    /** The same, slid home as the app draws any other change of place. */
+    const slide = (): FielderSample[] => {
+      const { player, home } = atSecond()
+      const motion = new FigureMotion()
+      const samples: FielderSample[] = []
+      for (let at = 0; at < 3000; at += 16) {
+        if (at === 32) player.position = { ...home }
+        const [figure] = motion.figures([player])
+        motion.step(0.016, { reducedMotion: false, follows: () => false })
+        const { x, z } = motion.look(figure.key, player)
+        samples.push({ at, x, z })
+      }
+      return samples
+    }
+
+    it('starts at the first frame more than 1 m off it', function () {
+      const samples = [
+        sample(0, 9),
+        sample(16, 4),
+        sample(32, 0.5),
+        sample(48, -0.9),
+        sample(64, 1.2),
+        sample(80, 6)
+      ]
+      expect(leftBag(samples, BAG)).equals(samples[4])
+      // He ran onto it and only moved there, or never came to it.
+      expect(leftBag(samples.slice(0, 4), BAG)).equals(undefined)
+      expect(leftBag(samples.slice(0, 2), BAG)).equals(undefined)
+    })
+
+    it('passes the run home', function () {
+      expectRunHome(run(), '2B', BAG)
+    })
+
+    it('fails a slide, which is over in 250 ms', function () {
+      expect(() => {
+        expectRunHome(slide(), '2B', BAG)
+      }).throws('metres the 2B has left to run after')
+    })
+
+    it('fails a fielder who stays, turns back, stops short or is not seen for long enough', function () {
+      const samples = run()
+      const fails = (seen: FielderSample[], why: string): void => {
+        expect(() => {
+          expectRunHome(seen, '2B', BAG)
+        }).throws(why)
+      }
+      fails(samples.slice(0, 2), 'The 2B never left the bag in 2 frames')
+      fails(samples.slice(0, 12), 'a frame 250 ms after the 2B left the bag')
+      fails(samples.slice(0, 24), 'metres the 2B ended from his spot')
+      fails([...samples, sample(3000, BAG.x)], 'metres from his spot')
+    })
   })
 })

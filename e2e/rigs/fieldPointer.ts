@@ -8,7 +8,14 @@
  * lands on. Every press and drag is a maestro-d command (`maestroDriver`);
  * the page is only read, through `evalBrowserScript`.
  */
-import { BASES, createPlayers } from '../../src/app/field/fieldModel'
+import { expect } from 'chai'
+
+import {
+  BASES,
+  createPlayers,
+  type GroundPoint
+} from '../../src/app/field/fieldModel'
+import { TERRAIN } from '../../src/app/field/terrain'
 import { runnerTargets } from '../../src/app/scoring/runnerDrag'
 import { BOARD_BOUNDS, FIELD_SCENE_PROBE, THREE_STATE } from './fieldScene.cjs'
 import { scriptLiteral } from './pageScript'
@@ -564,4 +571,216 @@ export async function aimLandingAt(
     [rect[0] + rect[2] / 2, rect[1] + rect[3] / 2],
     await groundPoint(field, x, z)
   )
+}
+
+/**
+ * Page script that leaves `three`, `place` (where an object is drawn on the
+ * ground) and `name`, the scene's name for the fielder at `position`: the one
+ * his nameplate names wherever he stands, or without a plate the fielder
+ * nearest the position's usual spot.
+ */
+function findFielder(position: string): string {
+  const spot = HOME_SPOTS.get(position)!
+  return `
+    ${THREE_STATE}
+    if (three == null) throw new Error('No field scene: install the scene probe')
+    const place = o => {
+      const { x, z } = o.getWorldPosition(three.camera.position.clone())
+      return { x, z }
+    }
+    const plate = document.querySelector(${scriptLiteral(`[data-nameplate][data-position="${position}"]`)})
+    let name = plate == null ? undefined : 'player-' + plate.getAttribute('data-nameplate')
+    if (name == null) {
+      let nearest = Infinity
+      three.scene.traverse(o => {
+        if (!o.name.startsWith('player-') || o.name.startsWith('player-offense-')) return
+        const at = place(o)
+        const d = (at.x - ${spot.x}) ** 2 + (at.z - ${spot.z}) ** 2
+        if (d < nearest) { nearest = d; name = o.name }
+      })
+    }
+    if (name == null) throw new Error('No fielder at ' + ${scriptLiteral(position)})
+  `
+}
+
+/**
+ * Drags the fielder at `position` onto ground point `point`, through the live
+ * camera. A mouse keeps a fielder as far from the ground under it as where it
+ * took hold of him (`beginMove`), and it takes him by his nameplate, above
+ * his head: it lets go that far from `point`. The page needs its scene found
+ * (`installSceneProbe`, or a driver that finds it).
+ */
+export async function dragFielderTo(
+  field: FieldDriver,
+  position: string,
+  point: GroundPoint
+): Promise<void> {
+  const from = await playerAt(field, position)
+  const held = await field.evaluate<GroundPoint>(`(() => {
+    ${findFielder(position)}
+    const { camera, gl } = three
+    const box = gl.domElement.getBoundingClientRect()
+    const eye = camera.getWorldPosition(camera.position.clone())
+    const ray = camera.position.clone().set(
+      ((${from[0]} - box.x) / box.width) * 2 - 1,
+      1 - ((${from[1]} - box.y) / box.height) * 2,
+      0.5
+    ).unproject(camera).sub(eye)
+    const along = (${TERRAIN.players} - eye.y) / ray.y
+    const at = place(three.scene.getObjectByName(name))
+    return { x: eye.x + ray.x * along - at.x, z: eye.z + ray.z * along - at.z }
+  })()`)
+  await field.drag(
+    from,
+    await groundPoint(
+      field,
+      point.x + held.x,
+      point.z + held.z,
+      TERRAIN.players
+    )
+  )
+}
+
+const apart = (a: GroundPoint, b: GroundPoint): number =>
+  Math.hypot(a.x - b.x, a.z - b.z)
+
+/** The nine positions a defense stands at: `HOME_SPOTS` has the runners' too. */
+const DEFENSE = ['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF']
+
+/** Where every defensive figure is drawn on the ground, by its name. */
+async function fielders(
+  field: FieldDriver
+): Promise<Record<string, GroundPoint>> {
+  return await field.evaluate<Record<string, GroundPoint>>(`(() => {
+    ${THREE_STATE}
+    if (three == null) throw new Error('No field scene: install the scene probe')
+    const places = {}
+    three.scene.traverse(o => {
+      if (!o.name.startsWith('player-') || o.name.startsWith('player-offense-')) return
+      const at = o.getWorldPosition(three.camera.position.clone())
+      places[o.name] = { x: at.x, z: at.z }
+    })
+    return places
+  })()`)
+}
+
+/**
+ * The fielding positions with nobody on their spot once the field is still.
+ * `data-moving` names runners alone, so the fielders are still once none of
+ * them has moved between two looks.
+ */
+export async function emptySpots(field: FieldDriver): Promise<string[]> {
+  await atRest(field)
+  const end = Date.now() + 30000
+  let places = await fielders(field)
+  for (;;) {
+    await pause(250)
+    const last = places
+    places = await fielders(field)
+    const names = Object.keys(places)
+    const still =
+      names.length === Object.keys(last).length &&
+      names.every(
+        name => last[name] != null && apart(places[name], last[name]) < 0.01
+      )
+    if (still) break
+    if (Date.now() > end)
+      throw new Error('Timed out waiting for the fielders to stand still')
+  }
+  const points = Object.values(places)
+  return DEFENSE.filter(position => {
+    const spot = HOME_SPOTS.get(position)!
+    return !points.some(point => apart(point, spot) < 0.5)
+  })
+}
+
+/** Where a fielder was drawn in one frame, `at` ms on the page's own clock. */
+export interface FielderSample extends GroundPoint {
+  at: number
+}
+
+/**
+ * Notes where the fielder at `position` is in every frame the field draws,
+ * inside the page, from now until the function it answers is called, which
+ * answers the samples. It notes them as the scene is drawn: between two
+ * frames a figure can already be where the game has him, and not yet where
+ * the next frame draws him. He is found as `findFielder` says.
+ */
+export async function watchFielder(
+  field: FieldDriver,
+  position: string
+): Promise<() => Promise<FielderSample[]>> {
+  const key = scriptLiteral(position)
+  await field.evaluate<boolean>(`(() => {
+    ${findFielder(position)}
+    const { scene } = three
+    const samples = []
+    const before = scene.onAfterRender
+    scene.onAfterRender = function (...drawn) {
+      before.apply(this, drawn)
+      const figure = scene.getObjectByName(name)
+      if (figure != null) samples.push({ at: performance.now(), ...place(figure) })
+    }
+    const read = () => {
+      scene.onAfterRender = before
+      return samples
+    }
+    window.qaWatched = { ...window.qaWatched, [${key}]: read }
+    return true
+  })()`)
+  return async () =>
+    await field.evaluate<FielderSample[]>(`window.qaWatched[${key}]()`)
+}
+
+/**
+ * The first sample more than 1 m from `bag` after one within 1 m of it: the
+ * fielder leaving it. Neither his way onto the bag nor the small move of a
+ * tag on it counts. Nothing when he never reached it, or never left.
+ */
+export function leftBag(
+  samples: FielderSample[],
+  bag: GroundPoint
+): FielderSample | undefined {
+  const on = samples.findIndex(sample => apart(sample, bag) <= 1)
+  return on === -1
+    ? undefined
+    : samples.slice(on).find(sample => apart(sample, bag) > 1)
+}
+
+/**
+ * Fails unless the fielder at `position` ran from `bag` to his spot: still
+ * more than 1 m from it 250 ms after he left the bag, when a figure sliding
+ * to a new place (`MOVE_MS`) would be there, and never farther from it in a
+ * later frame.
+ */
+export function expectRunHome(
+  samples: FielderSample[],
+  position: string,
+  bag: GroundPoint
+): void {
+  const spot = HOME_SPOTS.get(position)!
+  const left = leftBag(samples, bag)
+  if (left == null)
+    expect.fail(
+      `The ${position} never left the bag in ${samples.length} frames`
+    )
+  const run = samples.slice(samples.indexOf(left))
+  const later = run.find(sample => sample.at >= left.at + 250)
+  expect(later, `a frame 250 ms after the ${position} left the bag`).not.equals(
+    undefined
+  )
+  expect(
+    apart(later!, spot),
+    `metres the ${position} has left to run after ${Math.round(later!.at - left.at)} ms`
+  ).greaterThan(1)
+  run.slice(1).forEach((sample, i) => {
+    expect(
+      apart(sample, spot),
+      `metres from his spot, ${Math.round(sample.at - left.at)} ms after the ${position} left the bag`
+    ).most(apart(run[i], spot) + 0.01)
+  })
+  expect(
+    apart(run.at(-1)!, spot),
+    `metres the ${position} ended from his spot`
+  ).lessThan(0.5)
 }

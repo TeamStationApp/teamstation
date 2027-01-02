@@ -55130,6 +55130,68 @@
       "file": "e2e/tests/playback/replay-web/game-replay.e2e.ts"
     },
     {
+      "id": "playback/replay-web/game-replay#live-caught-stealing",
+      "title": "A game replays and follows live in the browser: pacing, controls, rewind and crowd",
+      "kind": "e2e",
+      "covers": [
+        "src/app/replay/**",
+        "src/common/replay/**",
+        "src/server/replay/**",
+        "src/app/components/HeroReplayButton.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/gameTabs.ts",
+        "src/server/dev/fixtures/replayLeague.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "replay-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video",
+              "gpu"
+            ],
+            "codecs": [
+              "aac"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "missing-font",
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "sendsNoMail": true,
+      "quarantine": {
+        "reason": "maestro-d#13: an offline network condition does not apply to a web page since maestro-d 3.2.0, so the scorer keeps writing while it should be offline",
+        "since": "2026-11-27",
+        "scenarios": [
+          "live"
+        ]
+      },
+      "spec": "playback/replay-web/game-replay",
+      "file": "e2e/tests/playback/replay-web/game-replay.e2e.ts"
+    },
+    {
       "id": "playback/replay-web/game-replay#live-in-play",
       "title": "A game replays and follows live in the browser: pacing, controls, rewind and crowd",
       "kind": "e2e",
@@ -68683,6 +68745,42 @@
     },
     {
       "id": "scoring/between-pitches/runner-reasons#advanced-safe-wild-pitch",
+      "title": "A runner moved between pitches, credited to each reason",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/**",
+        "src/app/field/**"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "scoring-field"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/between-pitches/runner-reasons",
+      "file": "e2e/tests/scoring/between-pitches/runner-reasons.e2e.ts"
+    },
+    {
+      "id": "scoring/between-pitches/runner-reasons#fielders-go-home-after-caught-stealing",
       "title": "A runner moved between pitches, credited to each reason",
       "kind": "e2e",
       "covers": [
