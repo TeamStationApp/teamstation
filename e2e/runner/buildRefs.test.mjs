@@ -311,6 +311,13 @@ describe('the app build a run installs', () => {
         ).branches,
         ['paul/x']
       )
+      // Nor as the checkout's own: a lookup on it could take production's TV app.
+      const onMaster = await resolve(
+        { serverCommit, buildRef: serverCommit, branch: 'master' },
+        listing
+      )
+      assert.deepEqual(onMaster.branches, [])
+      assert.deepEqual(onMaster.refs, [serverCommit])
     }
   })
 

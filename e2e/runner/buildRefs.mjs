@@ -34,7 +34,8 @@
 // ends, and one of an older commit becomes the branch's newest build. So an
 // older commit of develop goes there, never on one of the many lanes'
 // branches started since, which hold it too. master is never one: its build
-// runs release to the stores. With none, the checkout's own branch.
+// runs release to the stores. With none, the checkout's own branch,
+// unless that is master.
 //
 // A commit git does not know here (one not fetched) is on the branches whose
 // tip it is. When it is none's, which branch holds it is not known, so none is
@@ -57,7 +58,7 @@ const BACKUP = /backup/i
 export const GIVE_A_BRANCH =
   'push the commit to a branch or check one out (never master), or, without --app-at-build-ref, name one with --build-ref <branch>'
 /** Why a run is requested on no branch, when the checkout knows the commit. */
-export const NO_BRANCH = `no branch on origin it may be requested on holds the commit, and the checkout is on none; ${GIVE_A_BRANCH}`
+export const NO_BRANCH = `no branch on origin it may be requested on holds the commit, and the checkout is detached or on master; ${GIVE_A_BRANCH}`
 /** Why --app-at-build-ref is refused with no commit to build the app at. */
 export const NEEDS_BUILD_REF =
   '--app-at-build-ref needs --build-ref <commit>, the commit the app is built at'
@@ -149,7 +150,7 @@ function shownBranch(holders, own) {
   const [first] = [...holders.keys()].sort(
     (a, b) => place(a) - place(b) || byName(a, b)
   )
-  return first ?? own
+  return first ?? (own === RELEASE_BRANCH ? undefined : own)
 }
 
 /**

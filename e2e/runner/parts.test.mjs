@@ -900,7 +900,7 @@ describe('the app builds', () => {
         commit: OLD,
         fetchFn: full
       }),
-      /^HarnessFault: no Mason build of app.x for ios at fedcba9 among the newest 500 Mason lists \(it takes no commit to ask by\), and no branch to look it up or request it on: none on origin but master holds the commit, and the checkout is on none; push the commit to a branch or check one out \(never master\), or, without --app-at-build-ref, name one with --build-ref <branch>$/
+      /^HarnessFault: no Mason build of app.x for ios at fedcba9 among the newest 500 Mason lists \(it takes no commit to ask by\), and no branch to look it up or request it on: none on origin but master holds the commit, and the checkout is detached or on master; push the commit to a branch or check one out \(never master\), or, without --app-at-build-ref, name one with --build-ref <branch>$/
     )
     // Within the window, the build at the commit is found as ever.
     assert.equal(

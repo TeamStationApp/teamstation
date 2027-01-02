@@ -490,7 +490,7 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   environment, and the run points the app at its stack itself). A run is
   never requested without a branch, which TeamStation's Masonfile would
   read as master and build the production app. A commit no branch on origin but
-  `master` holds, on a detached checkout, has none: the run ends saying so and
+  `master` holds, on a checkout that is detached or on `master`, has none: the run ends saying so and
   naming `--build-ref <branch>` (with `--app-at-build-ref`, which needs a
   commit there, push the commit to a branch or check one out), as a harness error when the builds of every
   branch fill Mason's answer (the usual case: the build may be older than the

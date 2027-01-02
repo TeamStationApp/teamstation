@@ -283,7 +283,7 @@ export async function findBuild({
         if (!byCommit) beyond(reason)
         else if (refs.length === 1)
           beyond(
-            `${reason}, and no branch to look it up or request it on: none on origin but master holds the commit, and the checkout is on none; ${GIVE_A_BRANCH}`
+            `${reason}, and no branch to look it up or request it on: none on origin but master holds the commit, and the checkout is detached or on master; ${GIVE_A_BRANCH}`
           )
         else goOn(reason)
       } else say(`no Mason build of ${appId} for ${platform} on ${ref}`)
