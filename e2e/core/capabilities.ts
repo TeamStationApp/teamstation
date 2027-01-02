@@ -27,23 +27,45 @@ export function platformOf(deviceClass: string): string | undefined {
   return undefined
 }
 
+/**
+ * What a role may ask of a device. Each is set by hand in Mason's device
+ * configuration, except the three Mason's listing gives. The table under
+ * "Device capabilities" in e2e/runner/README.md says when a device gets each.
+ */
 export const FEATURES = [
+  // Its camera can film for a test.
   'camera',
+  // Its microphone can record for a test.
   'microphone',
+  // It receives real push notifications.
   'push',
+  // A real GPU draws its 3D screens.
   'gpu',
+  // A hardware keyboard is connected.
   'keyboard-hardware',
-  // Mason shapes the phone's own link (drop, stall, impair) and clears it.
+  // Mason shapes the phone's own link (drop, stall, impair) and clears it:
+  // from Mason's listing.
   'network-shaping',
   // Mason sets and restores the phone's OS appearance and accessibility
   // settings (dark mode, Reduce Motion, Reduce Transparency); a simulator
   // always can.
   'appearance',
-  // In the bench webcam's view, for a scenario whose proof is its picture.
+  // In the bench webcam's view, with the crop that frames it, for a scenario
+  // whose proof is the webcam's picture: the run is handed the stream.
   'bench-webcam',
-  // Mason returns the picture the device draws, video included.
+  // Its screen is visible on the bench webcam, and nothing more: no crop, and
+  // no stream is handed over.
+  'webcam',
+  // Its camera looks at the running stopwatch; a role asks for `camera` too.
+  'stopwatch',
+  // Signed in to an account that can play Apple Music. Only the sign-in is
+  // known, not that the subscription is active.
+  'apple-music',
+  // Mason returns the picture the TV draws, video included: from Mason's
+  // listing, in a field no Mason has, so no TV has it.
   'tv-picture',
-  // Mason samples the device's per-process memory.
+  // Mason samples the memory of each of its processes: from Mason's listing.
+  // Not in Mason yet (requested in mason#72), so no device has it.
   'memory-profiling'
 ] as const
 export type Feature = (typeof FEATURES)[number]
@@ -68,6 +90,10 @@ export const REAL_ONLY: readonly Feature[] = [
   // A simulator shares the Mac's link, so only a phone's can be shaped alone.
   'network-shaping',
   'bench-webcam',
+  // A simulator is on no bench, and has no camera or Apple Music account.
+  'webcam',
+  'stopwatch',
+  'apple-music',
   // A simulator's picture and memory are the Mac's, not a device's.
   'tv-picture',
   'memory-profiling'

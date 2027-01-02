@@ -65,6 +65,16 @@ describe('the testing secrets a scenario needs', () => {
       }).names,
       ['testingSpace', 'webcam']
     )
+    // The feature `webcam` only says the screen is in view: no stream goes with it.
+    assert.deepEqual(
+      neededSecrets({
+        roles: [
+          { needs: ['ios-phone', 'webcam'] },
+          { needs: ['ios-phone', 'camera', 'stopwatch', 'apple-music'] }
+        ]
+      }).names,
+      ['testingSpace']
+    )
     assert.deepEqual(neededSecrets({ roles: [{}] }).names, ['testingSpace'])
     assert.deepEqual(
       neededSecrets({ fixtures: ['mail', 'team-with-roster'] }).names,

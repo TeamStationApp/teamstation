@@ -662,27 +662,45 @@ one TeamStation-specific capability sits under the `teamstation` key:
 ```
 
 `class` is one of `ios-phone`, `ipad`, `android-phone`, `android-tablet`,
-`apple-tv`; `features` any of `camera`, `microphone`, `push`, `gpu`,
-`keyboard-hardware`. `teamstation.benchWebcam` is set on the devices the bench
-webcam can see, and reads as the feature `bench-webcam`. Other keys are
-ignored; a device with no `class` matches nothing. `npm run e2e -- devices`
-lists the target's devices with each one's class and features.
+`apple-tv`; a device with no `class` matches nothing. Other keys are ignored.
+`npm run e2e -- devices` lists the target's devices with each one's class and
+features.
 
-Four features are Mason's own (`MASON_FEATURES`). `network-shaping`: the
-device's listing says `trafficShaping: true` (Mason, or maestro-d, has a
-traffic shaper configured for it, which `setTrafficShape` drives), and
-only that: a `network-shaping` in the configured `features` is ignored; no
-simulator has it. `tv-picture`: the listing says `tvPicture: true` (Mason
-returns the picture the device draws, video included, as a PNG; an Apple
-TV's HDMI picture). `memory-profiling`: the listing says
-`memoryProfiling: true` (Mason samples the device's per-process memory).
-Like `network-shaping`, each comes from its listing field alone, and no
-simulator has either. `appearance`: Mason can set and restore the phone's OS
-appearance and accessibility settings, listed in `features` as `camera` is;
-a simulator always has it. A spec declares either per scenario
-(`scenarioNeeds`), and the runner reads the chosen scenario's needs with
-`normalizedNeeds(spec, scenario)`. When the roles that must have a physical
-device (no simulator allowed, or `simulatorSlots` 0) are short only because
+These are the features a role may ask for (`FEATURES` in
+`core/capabilities.ts`). "Hand" means a person sets it in the node's device
+configuration, and nothing checks that it is true of the device. "Mason's
+listing" means the runner reads it from a field of its own in the device's
+listing, never from the configured `features`. Where Simulator says `never`,
+only a real device of ours meets the role (`REAL_ONLY`).
+
+| Feature             | Promises                                                                                                         | Simulator      | Set by                                                              | When a device gets it                                                                                                                    |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `camera`            | its camera can film for a test                                                                                   | `never`        | hand, in `features`                                                 | a real device whose camera is free to film                                                                                               |
+| `microphone`        | its microphone can record for a test                                                                             | may be allowed | hand, in `features`                                                 | a real device whose microphone may be used                                                                                               |
+| `push`              | it receives real push notifications                                                                              | `never`        | hand, in `features`                                                 | a real device that gets them                                                                                                             |
+| `gpu`               | a real GPU draws its 3D screens                                                                                  | `never`        | hand, in `features`                                                 | a real device                                                                                                                            |
+| `keyboard-hardware` | a hardware keyboard is connected                                                                                 | may be allowed | hand, in `features`                                                 | a device with one attached                                                                                                               |
+| `appearance`        | Mason sets and restores its OS appearance and accessibility settings; a simulator always can                     | may be allowed | hand, in `features`                                                 | a phone on which Mason can do so                                                                                                         |
+| `bench-webcam`      | the bench webcam sees its screen, and Mason lists the crop that frames it; the run is handed the webcam's stream | `never`        | hand, `teamstation.benchWebcam: true`, with a crop                  | a device with both                                                                                                                       |
+| `webcam`            | its screen is visible on the bench webcam, and nothing more: no crop, and no stream is handed over               | `never`        | hand, in `features`                                                 | a device whose screen the webcam sees                                                                                                    |
+| `stopwatch`         | its camera looks at the running stopwatch; a role asks for `camera` beside it                                    | `never`        | hand, in `features`                                                 | a device placed so                                                                                                                       |
+| `apple-music`       | it is signed in to an account that can play Apple Music, for tests that play it (DJ, walk-up songs)              | `never`        | hand, in `features`                                                 | an iPhone signed in so                                                                                                                   |
+| `network-shaping`   | Mason shapes the phone's own link                                                                                | `never`        | Mason's listing, `trafficShaping: true`; a hand-set one is ignored  | Mason has a traffic shaper for it, which `setTrafficShape` drives                                                                        |
+| `tv-picture`        | Mason returns the picture the TV draws, video included                                                           | `never`        | Mason's listing, `tvPicture: true`; a hand-set one is ignored       | none: no Mason lists that field, so no TV has it                                                                                         |
+| `memory-profiling`  | Mason samples the memory of each of its processes                                                                | `never`        | Mason's listing, `memoryProfiling: true`; a hand-set one is ignored | none yet: not in Mason, requested in [mason#72: per-process memory on iOS, Android and tvOS](https://github.com/EdgeApp/mason/issues/72) |
+
+`stopwatch` and `webcam` are for future tests of the delay from a camera to
+its viewers: one device films the running stopwatch, and the bench webcam sees
+it on the others. The feature `webcam` is not the testing secret the runner
+calls `webcam` (see "Secrets"): that one is the webcam's stream, and goes with
+`bench-webcam`. For `apple-music` only the sign-in is known: no one has checked
+that the account has an active Apple Music subscription.
+
+Four features are Mason's to give (`MASON_FEATURES`): `network-shaping`,
+`appearance`, `tv-picture` and `memory-profiling`. A spec declares one on a
+role, or per scenario (`scenarioNeeds`), and the runner reads the chosen
+scenario's needs with `normalizedNeeds(spec, scenario)`. When the roles that
+must have a physical device (no simulator allowed, or `simulatorSlots` 0) are short only because
 the mesh's devices of their class lack such a feature, the row is Blocked at
 once, before any stack or lease, naming the gap:
 `mason-gap:network-shaping: no physical ios-phone on the mesh has
@@ -1337,10 +1355,11 @@ role run on a real phone in AWS Device Farm, leased through the Mason node
 that holds the credentials (`cloud.mjs`), once no free physical device or
 allowed simulator meets the role, before the wait. A role goes there only when it is an
 `android-phone` or `ios-phone`, declares none of `camera`, `microphone`,
-`push`, `keyboard-hardware` and `bench-webcam`, and its spec file and the
-rigs it imports (not `e2e/core`) call none of the steps a cloud phone
-refuses: screen recordings and streams, `addMedia`, traffic shaping and
-network conditions, `setPermissions` (iOS), airplane and dark mode,
+`push`, `keyboard-hardware`, `bench-webcam`, `webcam`, `stopwatch`,
+`apple-music` and Mason's four features (see "Device capabilities"), and its
+spec file and the rigs it imports (not `e2e/core`) call none of the steps a
+cloud phone refuses: screen recordings and streams, `addMedia`, traffic
+shaping and network conditions, `setPermissions` (iOS), airplane and dark mode,
 biometrics, `uninstallApp`, notifications, the keychain and `clearState`.
 TeamStation's needs vocabulary declares none of those steps, so the source
 is read, for the whole file, for the call forms that make them

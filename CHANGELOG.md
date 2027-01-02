@@ -5,6 +5,8 @@
 - added: Tests: recorded softball sentences go through the whole dictation engine, from the sound to the scored play, with the other real-model tests (`npm run test.models`)
 - added: Test infrastructure: an end-to-end test leaves the phone app while a live game, a recording, the full-screen angles and the home card play, comes back, and checks the picture plays on from where it stopped, or stays paused if it was
 - added: Test infrastructure: a browser test sets the page's clock, or runs a script before the page loads, on shared browsers too, so the tests that need it run there instead of being skipped
+- added: Test infrastructure: a test may ask for a device whose camera looks at the stopwatch (`stopwatch`), whose screen the bench webcam sees (`webcam`), or that is signed in to play Apple Music (`apple-music`)
+- changed: Test infrastructure: the documents list every feature a test may ask of a device: what it promises, who sets it and when a device has it, and that no device has `memory-profiling` until Mason adds it
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
