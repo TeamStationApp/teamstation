@@ -18,9 +18,18 @@
 //   anything else      a branch
 //
 // The app is built at the commit the server runs. An app named by a commit is
-// requested under a branch that holds it on origin: the checkout's own, else
-// develop, else one whose tip it is, else any other, by name. master never is:
-// its build runs release to the stores. With none, the checkout's own branch.
+// requested under a branch that holds it on origin, in this order:
+//
+//   1  the checkout's own, unless that is develop
+//   2  develop, when the commit is its tip
+//   3  another, one whose tip it is first, then by name
+//   4  a backup branch (BACKUP), in the same order
+//   5  develop, when it alone holds the commit
+//
+// A request on develop keeps Mason from making runs of its pushes until it
+// ends, and one of an older commit becomes develop's newest build, so it is
+// the last choice for any commit but its tip. master is never one: its build
+// runs release to the stores. With none, the checkout's own branch.
 import { Blocked } from './secrets.mjs'
 
 /** A full commit, which a run is pinned to. */
@@ -31,6 +40,8 @@ const SHORT_COMMIT = /^[0-9a-f]{4,39}$/i
 export const RELEASE_BRANCH = 'master'
 /** The branch every other one starts from and lands on; never force-pushed. */
 const SHARED_BRANCH = 'develop'
+/** A branch kept as a copy of another before its history was rewritten, which is nobody's work in progress. */
+const BACKUP = /backup/i
 /** Origin's branches as the checkout last fetched them. */
 const TRACKING = 'refs/remotes/origin/'
 /** How long origin is given to list its branches, which takes a second or two, before the listing counts as failed. */
@@ -85,10 +96,10 @@ async function trackingHolders(git, commit) {
 }
 
 /**
- * The branches on origin that hold `commit`, each with whether it is its tip:
- * those `listing` has there, and the tracking branches that still are where
- * the listing has them (develop wherever it is, since it only moves on). With
- * no listing, the tracking branches alone.
+ * The branches on origin that hold `commit`, each with whether it is its tip
+ * there: those `listing` has there, and the tracking branches that still are
+ * where the listing has them (develop wherever it is, since it only moves on).
+ * With no listing, the tracking branches alone.
  */
 async function holdersOf(git, commit, { tips }) {
   const holders = new Map()
@@ -98,7 +109,7 @@ async function holdersOf(git, commit, { tips }) {
       tips.get(name) === tip ||
       (name === SHARED_BRANCH && tips.has(name))
     )
-      holders.set(name, tip === commit)
+      holders.set(name, (tips?.get(name) ?? tip) === commit)
   for (const [name, tip] of tips ?? [])
     if (tip === commit) holders.set(name, true)
   holders.delete(RELEASE_BRANCH)
@@ -107,9 +118,17 @@ async function holdersOf(git, commit, { tips }) {
 
 /** The branch among `holders` a build is shown under, `own` the checkout's: see this module's head. */
 function shownBranch(holders, own) {
-  for (const name of [own, SHARED_BRANCH]) if (holders.has(name)) return name
-  const names = [...holders.keys()].sort(byName)
-  return names.find(name => holders.get(name)) ?? names[0] ?? own
+  if (own !== SHARED_BRANCH && holders.has(own)) return own
+  if (holders.get(SHARED_BRANCH) === true) return SHARED_BRANCH
+  const others = [...holders.keys()]
+    .filter(name => name !== SHARED_BRANCH)
+    .sort(byName)
+  const first = names => names.find(name => holders.get(name)) ?? names[0]
+  return (
+    first(others.filter(name => !BACKUP.test(name))) ??
+    first(others) ??
+    (holders.has(SHARED_BRANCH) ? SHARED_BRANCH : own)
+  )
 }
 
 /**
@@ -167,7 +186,7 @@ export async function readBuildRef({
  * at `checkoutCommit` on `branch` (undefined, or HEAD, when detached), for
  * `buildRef` (--build-ref): `{ commit, branches, refs }`. `branches` are those
  * a run may be requested on, preferred first: one, or the checkout's own and
- * then develop when both hold the commit, or none. `refs` are those a finished
+ * then develop when the commit is develop's tip too, or none. `refs` are those a finished
  * build is looked up on: the branch, or the commit (every branch's builds)
  * and then the branches. At most one `ls-remote` and one `for-each-ref`, and
  * neither for an app named by a branch.
@@ -202,8 +221,8 @@ export async function resolveAppBuild({
   const holders = await holdersOf(git, commit, listing)
   const shown = shownBranch(holders, own)
   const shared = holders.has(SHARED_BRANCH) ? [SHARED_BRANCH] : []
-  const branches =
-    shown == null ? [] : [...new Set([shown, ...(shown === own ? shared : [])])]
+  const second = shown === own && holders.get(SHARED_BRANCH) ? shared : []
+  const branches = shown == null ? [] : [...new Set([shown, ...second])]
   return {
     commit,
     branches,

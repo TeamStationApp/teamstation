@@ -21,7 +21,8 @@
 //              branch: the Masonfile reads a missing branch as master and
 //              builds the production app. Mason runs one run of a workflow
 //              per branch at a time, so of the branches the app may be built
-//              on (buildRefs.mjs resolveAppBuild) it is the first with no
+//              on (buildRefs.mjs resolveAppBuild: develop a second one only
+//              for its own tip) it is the first with no
 //              run of the workflow under way, else the first, and the run
 //              ahead is named (branchFor); with no branch, the run is Blocked
 //              naming `--build-ref <branch>`. Nor is one requested on master
