@@ -31,6 +31,7 @@ import { isRecord } from './groupCreation'
 import { compareIds } from './nameOrder'
 import {
   asPracticeResult,
+  asStoredPracticeResult,
   type PracticeBookedOver,
   type PracticeResult
 } from './practicePreviews'
@@ -374,7 +375,7 @@ const asWirePreviewOption = (raw: unknown): PreviewOption => {
   return {
     ...asWireOption(raw),
     ...(practices !== undefined &&
-      asPracticeResult({ practices, shortfalls: shortfalls ?? [] })),
+      asStoredPracticeResult({ practices, shortfalls: shortfalls ?? [] })),
     ...(practicesFailed === true && { practicesFailed }),
     ...sent(views)
   }
@@ -801,7 +802,7 @@ export function asPreparedPreview(raw: unknown): PreparedPreview {
     ...(keep !== undefined && {
       keep: {
         games: keep.games,
-        practices: asPracticeResult({
+        practices: asStoredPracticeResult({
           practices: keep.practices,
           shortfalls: []
         }).practices

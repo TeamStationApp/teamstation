@@ -1,3 +1,5 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
@@ -159,6 +161,32 @@ describe('a preview’s practices on the wire', () => {
       sharedCoaches: sent.sharedCoaches
     })
     expect(read.divisions[0]).include({ playsGames: false, bufferMinutes: 20 })
+  })
+
+  it('reads the server’s own practices as plain fields, and refuses ones of another shape', () => {
+    const read = (practices: unknown, shortfalls: unknown = []): unknown =>
+      asSchedulePreview({
+        ...plain,
+        options: [{ ...games, practices, shortfalls }]
+      }).options[0]
+    const parsed = mock.method(Date, 'parse')
+    try {
+      expect(read([practice('one'), practice('two')])).deep.include({
+        practices: [practice('one'), practice('two')]
+      })
+      // The server checked every time before it stored it.
+      expect(parsed.mock.callCount()).equals(0)
+    } finally {
+      parsed.mock.restore()
+    }
+    const late = { ...shortfall, timeLimit: true as const }
+    expect(read([], [late, { ...shortfall, timeLimit: false }])).deep.include({
+      shortfalls: [late, shortfall]
+    })
+    for (const wrong of [{}, [null], [{ ...practice('one'), startAt: 5 }]])
+      expect(() => read(wrong)).throws(TypeError)
+    for (const wrong of [{}, [{ ...shortfall, cause: 'weather' }]])
+      expect(() => read([], wrong)).throws(TypeError)
   })
 
   it('reads practices sent without their shortfalls as short of none', () => {
