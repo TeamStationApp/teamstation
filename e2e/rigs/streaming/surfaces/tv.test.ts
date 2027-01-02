@@ -2,17 +2,30 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { BlockedError, HarnessError } from '../../../core/result'
-import { awaitable, fakeDevice, fixture, noSleep, png } from './fakes.test'
-import { readScreen } from './hierarchy'
+import type { TileClock } from '../clockReader'
 import {
-  masonTvCapture,
+  awaitable,
+  encoded,
+  fakeDevice,
+  fixture,
+  noSleep,
+  png,
+  tvScreen
+} from './fakes.test'
+import { readScreen } from './hierarchy'
+import { decodePng, FROZEN_NOISE, regionDifference } from './regions'
+import {
+  CARD_PAUSE_MS,
+  cardTvCapture,
   masonTvRemote,
   parseTvDump,
   type TvDevice,
   tvDumpText,
   type TvElement,
   tvHierarchy,
+  type TvLook,
   type TvNode,
+  type TvPictures,
   TvSurface
 } from './tv'
 
@@ -23,6 +36,11 @@ function moveFocus(dump: string, label: string): string {
     .replace(', Focused', '')
     .replace(`label: '${label}'`, `label: '${label}', Focused`)
 }
+
+const TOP_LEFT = { x: 0, y: 0, width: 480, height: 270 }
+/** SynthA's tile at a fixture's frame, on a screen drawn at half size. */
+const moving = (index: number): Uint8Array =>
+  encoded(tvScreen([{ box: TOP_LEFT, index }], { width: 960, height: 540 }))
 
 describe('the TV surface', function () {
   it('parses the accessibility dump: frames, labels, values and focus', function () {
@@ -81,7 +99,7 @@ describe('the TV surface', function () {
   function tv(
     options: {
       dump?: () => string
-      captures?: Uint8Array[]
+      captures?: TvPictures
       restartForLive?: () => Promise<void>
     } = {}
   ): {
@@ -90,8 +108,7 @@ describe('the TV surface', function () {
   } {
     const runs: string[][] = []
     let dump = DUMP
-    let shot = 0
-    const captures = options.captures ?? [
+    const captures: TvPictures = options.captures ?? [
       png(1920, 1080),
       png(1920, 1080, [{ x: 0, y: 0, width: 960, height: 540 }])
     ]
@@ -117,7 +134,7 @@ describe('the TV surface', function () {
           dump = moveFocus(dump, 'Jump to present')
         return steps.includes('dump') ? (options.dump?.() ?? dump) : ''
       },
-      capture: async () => captures[shot++ % captures.length],
+      capture: async () => captures,
       bundleId: 'app.example.tv',
       appName: 'TeamStation TV',
       joinSteps: ['select', 'wait:3', 'select'],
@@ -171,9 +188,13 @@ describe('the TV surface', function () {
       reason: 'tv: empty dump'
     })
     // No picture: the dump's tiles, notices and bar, with movement unknown.
-    const broken = tv({ captures: [new Uint8Array([1, 2, 3])] })
+    const broken = tv({
+      captures: [new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 3])]
+    })
     const blind = await broken.surface.probe()
-    expect(blind.reason).match(/^tv: no picture: /)
+    expect(blind.reason).equals(
+      "tv: no picture: setup-gap:tv-picture: the capture card's picture could not be read"
+    )
     expect(blind.tiles).deep.equals([
       { angle: 'PhoneA', advancing: null, notice: null },
       { angle: 'PhoneB', advancing: null, notice: null },
@@ -185,7 +206,7 @@ describe('the TV surface', function () {
       remote: async () => {
         throw new Error('helper failed')
       },
-      capture: async () => png(1, 1),
+      capture: async () => [png(1, 1), png(1, 1)],
       bundleId: 'app.example.tv',
       appName: 'TeamStation TV',
       joinSteps: [],
@@ -203,6 +224,8 @@ describe('the TV surface', function () {
     const { surface, runs } = tv()
     await surface.cut('Synthetic')
     expect(runs).deep.equals([
+      // No player tile is up.
+      ['dump'],
       ['dump'],
       ['right', 'wait:0.5', 'dump'],
       ['right', 'wait:0.5', 'dump'],
@@ -244,14 +267,18 @@ describe('the TV surface', function () {
       choices,
       search + '\n' + watch + ', Focused',
       "Other, 0x3, identifier: 'tv-player'",
-      "Button, 0x4, identifier: 'tv-angle-0', label: 'Camera PhoneA'"
+      ...Array<string>(3).fill(
+        "Other, 0x3, {{0, 0}, {1920, 1080}}, identifier: 'tv-player'\nButton, 0x4, {{0, 0}, {960, 540}}, identifier: 'tv-angle-0', label: 'Camera SynthA'"
+      )
     ]
     let restarts = 0
     const { surface, runs } = tv({
       restartForLive: async () => {
         restarts++
       },
-      dump: () => screen.shift() ?? ''
+      dump: () => screen.shift() ?? '',
+      // Its picture shows the one camera playing.
+      captures: [moving(10), moving(49)]
     })
     await surface.join()
     expect(restarts).equals(1)
@@ -418,51 +445,6 @@ describe('the TV surface', function () {
     expect(tvDumpText(null)).equals('')
   })
 
-  it("saves the leased TV's picture, and blocks a look Mason gives no picture for", async function () {
-    const picture = png(4, 4)
-    const written: Array<[string, Uint8Array]> = []
-    const write = (file: string, data: Uint8Array): void => {
-      written.push([file, data])
-    }
-    const { device } = fakeDevice({ screenshot: () => picture })
-    const capture = masonTvCapture(
-      awaitable(device) as unknown as TvDevice,
-      '/run/tv-picture.png',
-      write
-    )
-    expect(await capture()).equals(picture)
-    expect(written).deep.equals([['/run/tv-picture.png', picture]])
-    const none = fakeDevice({ screenshot: () => new Uint8Array() })
-    const blind = masonTvCapture(
-      awaitable(none.device) as unknown as TvDevice,
-      '/run/tv-picture.png',
-      write
-    )
-    const refused = await blind().catch((error: unknown) => error)
-    expect(refused).instanceOf(BlockedError)
-    expect((refused as Error).message).equals(
-      'mason-gap:tv-picture: Mason gave no picture of the TV'
-    )
-    expect(written).length(1)
-    const surface = new TvSurface({
-      remote: async () => DUMP,
-      capture: blind,
-      bundleId: 'app.example.tv',
-      appName: 'TeamStation TV',
-      joinSteps: [],
-      sleep: noSleep
-    })
-    const look = await surface.probe()
-    expect(look.reason).equals(
-      'tv: no picture: mason-gap:tv-picture: Mason gave no picture of the TV'
-    )
-    expect(look.tiles!.map(tile => tile.advancing)).deep.equals([
-      null,
-      null,
-      null
-    ])
-  })
-
   it("reads the helper's log, whose lines end in CR LF", function () {
     const log =
       "Test Case started.\r\n    Button, 0x1, {{1680.0, 26.0}, {164.0, 64.0}}, identifier: 'tv-sign-out', label: 'Sign out'\r\n"
@@ -476,5 +458,466 @@ describe('the TV surface', function () {
         focused: false
       }
     ])
+  })
+})
+
+/** The player's grid of four as Mason's hierarchy gives it, which marks no focus. */
+function grid(
+  options: {
+    full?: string
+    up?: string[]
+    focused?: string
+    angles?: string[]
+  } = {}
+): string {
+  const angles = options.angles ?? ['SynthA', 'SynthB', 'SynthC', 'SynthD']
+  return [
+    "Application, 0x0, {{0.0, 0.0}, {1920.0, 1080.0}}, label: 'TeamStation'",
+    "Other, 0x1, {{0.0, 0.0}, {1920.0, 1080.0}}, identifier: 'tv-player'",
+    ...angles.map((angle, i) => {
+      const bounds =
+        options.full === angle
+          ? '{{0.0, 0.0}, {1920.0, 1080.0}}'
+          : `{{${(i % 2) * 960}.0, ${Math.floor(i / 2) * 540}.0}, {960.0, 540.0}}`
+      return `Button, 0x${i + 2}, ${bounds}, identifier: 'tv-angle-${i}', label: 'Camera ${angle}'${options.focused === angle ? ', Focused' : ''}`
+    }),
+    ...(options.up ?? []).map(
+      (id, i) =>
+        `Other, 0x${i + 20}, {{0.0, 0.0}, {356.0, 1080.0}}, identifier: '${id}'`
+    )
+  ].join('\n')
+}
+
+const QUARTERS = [0, 1, 2, 3].map(i => ({
+  x: (i % 2) * 480,
+  y: Math.floor(i / 2) * 270,
+  width: 480,
+  height: 270
+}))
+const SMALL = { width: 960, height: 540 }
+
+/** The four tiles' pictures, each at its own fixture frame. */
+function shot(
+  indexes: number[],
+  options: Parameters<typeof tvScreen>[1] = {}
+): Uint8Array {
+  return encoded(
+    tvScreen(
+      indexes.map((index, i) => ({ box: QUARTERS[i], index })),
+      { ...SMALL, ...options }
+    )
+  )
+}
+
+const CARD_GAP =
+  'setup-gap:tv-picture: the capture card gave no picture of the TV: the connection was refused'
+
+describe("the TV's pictures, from its capture card", function () {
+  function capture(answers: Array<TvPictures | Error>): {
+    take: ReturnType<typeof cardTvCapture>
+    written: Array<[string, Uint8Array]>
+    reads: () => number
+    clock: { t: number }
+  } {
+    const written: Array<[string, Uint8Array]> = []
+    const clock = { t: 0 }
+    let reads = 0
+    const take = cardTvCapture(
+      async () => {
+        const answer = answers[reads++]
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+      '/run/tv-picture.png',
+      (file, data) => {
+        written.push([file, data])
+      },
+      () => clock.t
+    )
+    return { take, written, reads: () => reads, clock }
+  }
+  const pair: TvPictures = [png(4, 4), png(2, 2)]
+  const refused = new Error('the connection was refused')
+  const gapOf = async (work: Promise<unknown>): Promise<string> => {
+    const error = await work.then(
+      () => undefined,
+      (reason: unknown) => reason
+    )
+    expect(error).instanceOf(BlockedError)
+    return (error as Error).message
+  }
+
+  it('answers both and saves the second', async function () {
+    const card = capture([pair])
+    expect(await card.take()).equals(pair)
+    expect(card.written).deep.equals([['/run/tv-picture.png', pair[1]]])
+  })
+
+  it('blocks a look the card gives no picture for, and asks a card that keeps failing once a minute', async function () {
+    const card = capture([
+      ...[refused, refused, refused],
+      new Error('the connection timed out'),
+      pair,
+      ...[refused, refused, refused]
+    ])
+    for (let i = 0; i < 3; i++) {
+      card.clock.t += 1000
+      expect(await gapOf(card.take())).equals(CARD_GAP)
+    }
+    expect(card.reads()).equals(3)
+    // Left alone for a minute: the last cause, and nothing read.
+    for (const t of [3001, 30_000, 3000 + CARD_PAUSE_MS - 1]) {
+      card.clock.t = t
+      expect(await gapOf(card.take())).equals(CARD_GAP)
+    }
+    expect(card.reads()).equals(3)
+    // Then one try, whose failure starts the minute again.
+    card.clock.t = 3000 + CARD_PAUSE_MS
+    expect(await gapOf(card.take())).contains('the connection timed out')
+    expect(card.reads()).equals(4)
+    card.clock.t += CARD_PAUSE_MS - 1
+    expect(await gapOf(card.take())).contains('the connection timed out')
+    expect(card.reads()).equals(4)
+    // A picture at the first look after it, and the count starts over.
+    card.clock.t += 1
+    expect(await card.take()).equals(pair)
+    for (let i = 0; i < 3; i++)
+      expect(await gapOf(card.take())).equals(CARD_GAP)
+    expect(card.reads()).equals(8)
+    expect(card.written).length(1)
+  })
+
+  function surface(options: {
+    dump: () => string | Promise<string>
+    pictures: () => TvPictures | Promise<TvPictures>
+  }): { tv: TvSurface; looks: TvLook[]; captures: () => number } {
+    const looks: TvLook[] = []
+    let captures = 0
+    const tv = new TvSurface({
+      remote: async steps =>
+        steps.includes('dump') ? await options.dump() : '',
+      capture: async () => {
+        captures++
+        return await options.pictures()
+      },
+      bundleId: 'app.example.tv',
+      appName: 'TeamStation',
+      joinSteps: [],
+      sleep: noSleep,
+      now: () => 1000,
+      onLook: look => {
+        looks.push(look)
+      }
+    })
+    return { tv, looks, captures: () => captures }
+  }
+  const advancing = (
+    probe: Awaited<ReturnType<TvSurface['probe']>>
+  ): Array<boolean | null> => (probe.tiles ?? []).map(t => t.advancing)
+
+  it('leaves the motion of a look without a picture unknown, saying why', async function () {
+    const { tv, looks } = surface({
+      dump: () => grid(),
+      pictures: async () => {
+        throw new BlockedError(CARD_GAP)
+      }
+    })
+    const probe = await tv.probe()
+    expect(advancing(probe)).deep.equals([null, null, null, null])
+    expect(probe.reason).equals(`tv: no picture: ${CARD_GAP}`)
+    expect(
+      (await tv.readClocks()).every(clock => clock.reading == null)
+    ).equals(true)
+    expect(looks[0].reason).equals(probe.reason)
+    // Neither the hierarchy nor the picture: both are said.
+    const neither = surface({
+      dump: () => {
+        throw new Error('helper failed')
+      },
+      pictures: async () => {
+        throw new BlockedError(CARD_GAP)
+      }
+    })
+    expect((await neither.tv.probe()).reason).equals(
+      `tv: helper failed; no picture: ${CARD_GAP}`
+    )
+  })
+
+  it('asks for the hierarchy and the pictures at the same time', async function () {
+    const order: string[] = []
+    let dumped = (_: string): void => {}
+    let pictured = (_: TvPictures): void => {}
+    const { tv } = surface({
+      dump: async () => {
+        order.push('hierarchy')
+        return await new Promise(resolve => {
+          dumped = resolve
+        })
+      },
+      pictures: async () => {
+        order.push('pictures')
+        return await new Promise(resolve => {
+          pictured = resolve
+        })
+      }
+    })
+    const probe = tv.probe()
+    await new Promise(resolve => setImmediate(resolve))
+    // Neither has answered, and both were asked.
+    expect(order).members(['hierarchy', 'pictures'])
+    pictured([shot([10, 10, 10, 10]), shot([10, 10, 10, 10])])
+    dumped(grid())
+    expect((await probe).tiles).length(4)
+  })
+
+  it('tells a moving tile from a still one by its burned-in time, and by pixels only when it does not read', async function () {
+    const banner = { x: 0, y: 25, width: 480, height: 90 }
+    // SynthA: a frame on, under the noise a pixel difference needs. SynthB:
+    // the same frame. SynthC: a flash, then a frame. SynthD: a flash still.
+    const a = shot([40, 50, 300, 300], { dim: 0.43 })
+    const b = shot([41, 50, 60, 301], { dim: 0.43 })
+    const quarter = { x: 48, y: 27, width: 384, height: 216 }
+    expect(regionDifference(decodePng(a), decodePng(b), quarter)).lessThan(
+      FROZEN_NOISE
+    )
+    const { tv, looks, captures } = surface({
+      dump: () => grid(),
+      pictures: () => [a, b]
+    })
+    const probe = await tv.probe()
+    expect(advancing(probe)).deep.equals([true, false, true, false])
+    expect(probe.reason).equals(undefined)
+    // The second picture's times, from the same look: no picture of their own.
+    const at = (clocks: TileClock[]): Array<[string, number | undefined]> =>
+      clocks.map(({ angle, reading }) => [angle, reading?.msOfDay])
+    expect(at(await tv.readClocks())).deep.equals([
+      ['SynthA', 1367],
+      ['SynthB', 1667],
+      ['SynthC', 2000],
+      ['SynthD', undefined]
+    ])
+    expect(captures()).equals(1)
+    expect(looks[0].tiles!.map(t => t.by)).deep.equals([
+      'time',
+      'time',
+      'pixels',
+      'pixels'
+    ])
+    expect(looks[0].tiles![0].times).deep.equals([
+      { ms: 1333, by: 'clock' },
+      { ms: 1367, by: 'clock' }
+    ])
+    // One frame, read by its clock and then, under a banner, by its counter.
+    const covered = surface({
+      dump: () => grid({ angles: ['SynthA'] }),
+      pictures: () => [shot([40]), shot([40], { covers: [banner] })]
+    })
+    expect(advancing(await covered.tv.probe())).deep.equals([false])
+    expect(covered.looks[0].tiles![0].times).deep.equals([
+      { ms: 1333, by: 'clock' },
+      { ms: 1333, by: 'counter' }
+    ])
+  })
+
+  it('knows nothing of the tiles behind one that fills the screen', async function () {
+    const whole = (index: number): Uint8Array =>
+      encoded(
+        tvScreen([{ box: { x: 0, y: 0, ...SMALL }, index }], { ...SMALL })
+      )
+    const { tv } = surface({
+      dump: () => grid({ full: 'SynthC' }),
+      pictures: () => [whole(40), whole(79)]
+    })
+    expect(advancing(await tv.probe())).deep.equals([null, null, true, null])
+    expect(
+      (await tv.readClocks()).map(clock => clock.reading?.msOfDay)
+    ).deep.equals([undefined, undefined, 2633, undefined])
+  })
+})
+
+describe("the TV's remote, where the hierarchy marks no focus", function () {
+  const HOME =
+    "Button, 0x1, {{400, 40}, {80, 40}}, label: 'Search'\nButton, 0x2, {{40, 340}, {100, 50}}, identifier: 'tv-watch-game', label: '▶ Watch Live'"
+  const PANELS = ['tv-cameras-panel', 'tv-box-panel']
+  const STILL: TvPictures = [shot([40, 40, 40, 40]), shot([40, 40, 40, 40])]
+  const PLAYS: TvPictures = [shot([40, 40, 40, 40]), shot([79, 79, 79, 79])]
+
+  /** A TV that shows `screens` in turn, one a hierarchy, the last one on. */
+  function joining(
+    screens: string[],
+    pictures: (look: number) => TvPictures | Error
+  ): {
+    tv: TvSurface
+    steps: string[][]
+    shown: () => number
+    clock: { t: number }
+  } {
+    const steps: string[][] = []
+    const clock = { t: 0 }
+    let shown = 0
+    let looks = 0
+    const tv = new TvSurface({
+      remote: async asked => {
+        const keys = asked.filter(step => !/^(?:app|wait):|^dump$/.test(step))
+        if (keys.length > 0) steps.push(keys)
+        clock.t += 1000
+        return asked.includes('dump')
+          ? screens[Math.min(shown++, screens.length - 1)]
+          : ''
+      },
+      capture: async () => {
+        const answer = pictures(looks++)
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+      bundleId: 'app.example.tv',
+      appName: 'TeamStation',
+      joinSteps: [],
+      restartForLive: noSleep,
+      sleep: async ms => {
+        clock.t += ms
+      },
+      now: () => clock.t
+    })
+    return { tv, steps, shown: () => shown, clock }
+  }
+
+  it('selects Watch Live without moving, and joins once the cameras play and the panels have gone', async function () {
+    // The tiles first, still; then the panels; then the grid alone.
+    const late = joining(
+      [HOME, grid(), grid(), grid(), grid({ up: PANELS }), grid()],
+      () => STILL
+    )
+    await late.tv.join()
+    expect(late.steps).deep.equals([['select']])
+    expect(late.shown()).equals(6)
+    // The panels open already at the first look, one of them longer.
+    const open = joining(
+      [
+        HOME,
+        grid(),
+        grid({ up: PANELS }),
+        grid({ up: ['tv-box-panel'] }),
+        grid()
+      ],
+      () => STILL
+    )
+    await open.tv.join()
+    expect(open.shown()).equals(5)
+    // The panels fell between two looks: a tile that moves shows the start,
+    // and only a hierarchy read after that look ends the wait.
+    const between = joining([HOME, grid()], look => (look < 2 ? STILL : PLAYS))
+    await between.tv.join()
+    expect(between.shown()).equals(6)
+  })
+
+  it('does not take tiles whose pixels alone move, or a hierarchy without tiles, for a game that plays', async function () {
+    const flash: TvPictures = [
+      shot([300, 300, 300, 300]),
+      shot([40, 40, 40, 40])
+    ]
+    const { tv, clock } = joining([HOME, grid()], () => flash)
+    const error = await tv.join().catch((reason: unknown) => reason)
+    expect((error as Error).message).match(
+      /^tv: the player did not start within 60 s: SynthA moving, /
+    )
+    expect(clock.t).greaterThan(60_000)
+    // The app gone once it had started: an empty hierarchy is no grid.
+    const gone = joining([HOME, grid(), grid({ up: PANELS }), ''], () => STILL)
+    expect(
+      ((await gone.tv.join().catch((reason: unknown) => reason)) as Error)
+        .message
+    ).equals("tv: the player's tiles were gone after 60 s: tv: empty dump")
+  })
+
+  it('gives up after a minute, naming the panel that stayed, or Blocked for a card without a picture', async function () {
+    const stuck = joining(
+      [HOME, grid(), grid({ up: ['tv-box-panel'] })],
+      () => STILL
+    )
+    const error = await stuck.tv.join().catch((reason: unknown) => reason)
+    expect(error).not.instanceOf(BlockedError)
+    expect((error as Error).message).equals(
+      'tv: tv-box-panel still up after 60 s: SynthA still, SynthB still, SynthC still, SynthD still'
+    )
+    const blind = joining([HOME, grid()], () => new BlockedError(CARD_GAP))
+    const blocked = await blind.tv.join().catch((reason: unknown) => reason)
+    expect(blocked).instanceOf(BlockedError)
+    expect((blocked as Error).message).equals(
+      `tv: no picture: ${CARD_GAP}; whether the player started in 60 s is unknown`
+    )
+  })
+
+  /** A TV in its player: the keys pressed, and what each hierarchy shows. */
+  function playing(screens: string[]): {
+    tv: TvSurface
+    steps: string[][]
+    shown: () => number
+  } {
+    const { tv, steps, shown } = joining(screens, () => STILL)
+    return { tv, steps, shown }
+  }
+
+  it('enlarges the first camera, and the one below it, and confirms it fills the screen', async function () {
+    const first = playing([grid(), grid(), grid({ full: 'SynthA' })])
+    await first.tv.cut('SynthA')
+    expect(first.steps).deep.equals([['select']])
+    expect(first.shown()).equals(3)
+    const below = playing([grid(), grid({ full: 'SynthC' })])
+    await below.tv.cut('SynthC')
+    expect(below.steps).deep.equals([['down', 'select']])
+    // From the marked tile, where one is.
+    const marked = playing([
+      grid({ focused: 'SynthB' }),
+      grid({ full: 'SynthD' })
+    ])
+    await marked.tv.cut('SynthD')
+    expect(marked.steps).deep.equals([['down', 'select']])
+  })
+
+  it('waits for the panels and the scrubber to go before it presses anything', async function () {
+    const { tv, steps, shown } = playing([
+      grid({ up: PANELS }),
+      grid({ up: ['tv-scrubber'] }),
+      grid(),
+      grid({ full: 'SynthC' })
+    ])
+    await tv.cut('SynthC')
+    expect(steps).deep.equals([['down', 'select']])
+    expect(shown()).equals(4)
+    const stuck = playing([grid({ up: ['tv-scrubber'] })])
+    const error = await stuck.tv.cut('SynthC').catch((e: unknown) => e)
+    expect((error as Error).message).equals(
+      'tv: tv-scrubber still over the cameras'
+    )
+    expect(stuck.steps).deep.equals([])
+    expect(stuck.shown()).equals(10)
+  })
+
+  it('is Blocked for a camera only a swipe reaches, and fails one that is not there or does not enlarge', async function () {
+    for (const [angle, screen] of [
+      ['SynthB', grid()],
+      ['SynthD', grid()],
+      // Behind a camera that fills the screen, no press reaches another.
+      ['SynthC', grid({ full: 'SynthA' })]
+    ]) {
+      const { tv, steps } = playing([screen])
+      const error = await tv.cut(angle).catch((e: unknown) => e)
+      expect(error).instanceOf(BlockedError)
+      expect((error as Error).message).match(
+        new RegExp(`^mason-gap:tv-swipe: ${angle} is not directly below`)
+      )
+      expect(steps).deep.equals([])
+    }
+    const none = await playing([grid()])
+      .tv.cut('SynthE')
+      .catch((e: unknown) => e)
+    expect((none as Error).message).equals('tv: no "Camera SynthE" on screen')
+    const small = await playing([grid()])
+      .tv.cut('SynthC')
+      .catch((e: unknown) => e)
+    expect((small as Error).message).equals(
+      'tv: "Camera SynthC" did not fill the screen'
+    )
   })
 })

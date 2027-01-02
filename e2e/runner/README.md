@@ -137,7 +137,7 @@ without one is Blocked `mason-gap:webcam-crops`), `apps`, `browser?`,
 `stack`, `secrets` (the spec's declared ones), `fault?`, `aiBudgetUsd`,
 `goldensDir?`, `runDir`, `tools` (`{ ffmpeg, ffprobe, tesseract }`, by
 path) and `settings` (`{ mailbox, seats, seatCommand, seatManifest,
-judgeBudgetUsd, gogEnvFile?, webcam?: { url } }`).
+judgeBudgetUsd, gogEnvFile?, webcam?: { url }, benchTv?: { url } }`).
 
 The handover (`handover.mjs`) is what TeamStation's own code reads:
 `<runDir>/handover.json`, mode 0600, with the target, the tools, the
@@ -329,6 +329,7 @@ The runner reads no vault, keychain, 1Password item or settings file.
   | `googleMaps`       | `GOOGLE_MAPS`        | a Google Maps web key: a `google-maps` stack's map                                                                          |
   | `googlePlaces`     | `GOOGLE_PLACES`      | a Google Places key, for a test that declares it                                                                            |
   | `webcam`           | `WEBCAM_URL`         | the bench camera's stream, for a `bench-webcam` role                                                                        |
+  | `benchTv`          | `BENCH_TV_URL`       | the RTSP stream of the HDMI capture card on the TV tagged `tv-picture`, for a role that needs it                            |
   | `gogKeyring`       | `GOG_KEYRING`        | the test mailbox's gog keyring (a file), for the `mail` fixture                                                             |
   | `apns`             | `APNS`               | APNs credentials as JSON text, `{ keyId, teamId, p8Key, topic }`: a `real-push` stack's push                                |
   | `devSpace`         | `DEV_SPACE`          | the dev Space that holds the synthetic camera fixtures, `<bucket>/<region>`: a pool stack's, when no `--dev-space` is given |
@@ -686,7 +687,7 @@ only a real device of ours meets the role (`REAL_ONLY`).
 | `stopwatch`         | its camera looks at the running stopwatch; a role asks for `camera` beside it                                    | `never`        | hand, in `features`                                                 | a device placed so                                                                                                                       |
 | `apple-music`       | it is signed in to an account that can play Apple Music, for tests that play it (DJ, walk-up songs)              | `never`        | hand, in `features`                                                 | an iPhone signed in so                                                                                                                   |
 | `network-shaping`   | Mason shapes the phone's own link                                                                                | `never`        | Mason's listing, `trafficShaping: true`; a hand-set one is ignored  | Mason has a traffic shaper for it, which `setTrafficShape` drives                                                                        |
-| `tv-picture`        | Mason returns the picture the TV draws, video included                                                           | `never`        | Mason's listing, `tvPicture: true`; a hand-set one is ignored       | none: no Mason lists that field, so no TV has it                                                                                         |
+| `tv-picture`        | an HDMI capture card is attached to this TV, and the tests read its picture from the card                        | `never`        | hand, in `features`                                                 | the one Apple TV whose card `BENCH_TV_URL` names                                                                                         |
 | `memory-profiling`  | Mason samples the memory of each of its processes                                                                | `never`        | Mason's listing, `memoryProfiling: true`; a hand-set one is ignored | none yet: not in Mason, requested in [mason#72: per-process memory on iOS, Android and tvOS](https://github.com/EdgeApp/mason/issues/72) |
 
 `stopwatch` and `webcam` are for future tests of the delay from a camera to
@@ -696,8 +697,16 @@ calls `webcam` (see "Secrets"): that one is the webcam's stream, and goes with
 `bench-webcam`. For `apple-music` only the sign-in is known: no one has checked
 that the account has an active Apple Music subscription.
 
-Four features are Mason's to give (`MASON_FEATURES`): `network-shaping`,
-`appearance`, `tv-picture` and `memory-profiling`. A spec declares one on a
+A TV's picture comes from its capture card and never from Mason, so a person
+sets `tv-picture` on the TV once the card is there. One secret names one card,
+so a Mason installation has one TV with the tag, and the machine that runs the
+tests must be able to reach the card. Without `BENCH_TV_URL` in Mason's testing
+secrets, a row that needs `tv-picture` is Blocked, naming the secret, before
+any stack or lease.
+
+Four features block their row at once when the mesh has none
+(`MASON_FEATURES`): `network-shaping`, `appearance`, `tv-picture` and
+`memory-profiling`. A spec declares one on a
 role, or per scenario (`scenarioNeeds`), and the runner reads the chosen
 scenario's needs with `normalizedNeeds(spec, scenario)`. When the roles that
 must have a physical device (no simulator allowed, or `simulatorSlots` 0) are short only because

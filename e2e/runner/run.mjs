@@ -17,8 +17,9 @@
 //                the surface has a device role (a client that cannot reach
 //                a target yet is Blocked mason-gap:js-client-target); the
 //                roles no simulator can serve checked together against the
-//                mesh's listing, so a Mason feature it lacks
-//                (mason-gap:<feature>, capabilities.mjs masonGap) blocks
+//                mesh's listing, so a feature none of its devices has
+//                (one Mason lists, or a hand-set appearance or tv-picture:
+//                mason-gap:<feature>, capabilities.mjs masonGap) blocks
 //                before any stack or lease; each lease the caller holds
 //                (--lease, callerLeases.mjs) checked with its device, against
 //                the one listing; watched for a hub outage
@@ -396,6 +397,8 @@ export function handoffShapeProblems(handoff) {
       string(settings.gogEnvFile, 'settings.gogEnvFile')
     if (settings.webcam != null)
       string(settings.webcam.url, 'settings.webcam.url')
+    if (settings.benchTv != null)
+      string(settings.benchTv.url, 'settings.benchTv.url')
   }
   for (const [kind, id] of Object.entries(handoff.apps ?? {}))
     string(id, `apps.${kind}`)

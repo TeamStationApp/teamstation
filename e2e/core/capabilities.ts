@@ -29,7 +29,7 @@ export function platformOf(deviceClass: string): string | undefined {
 
 /**
  * What a role may ask of a device. Each is set by hand in Mason's device
- * configuration, except the three Mason's listing gives. The table under
+ * configuration, except the two Mason's listing gives. The table under
  * "Device capabilities" in e2e/runner/README.md says when a device gets each.
  */
 export const FEATURES = [
@@ -61,8 +61,8 @@ export const FEATURES = [
   // Signed in to an account that can play Apple Music. Only the sign-in is
   // known, not that the subscription is active.
   'apple-music',
-  // Mason returns the picture the TV draws, video included: from Mason's
-  // listing, in a field no Mason has, so no TV has it.
+  // An HDMI capture card is attached to this TV, and the tests read its
+  // picture from the card (`cardPicture.ts`).
   'tv-picture',
   // Mason samples the memory of each of its processes: from Mason's listing.
   // Not in Mason yet (requested in mason#72), so no device has it.

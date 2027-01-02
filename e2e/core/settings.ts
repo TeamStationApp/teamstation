@@ -29,6 +29,8 @@ export interface HandedSettings {
   gogEnvFile?: string
   /** The bench camera's stream: the `webcam` testing secret. */
   webcam?: { url: string }
+  /** The capture card's stream of the TV tagged `tv-picture`: the `benchTv` testing secret. */
+  benchTv?: { url: string }
   /** The testing secrets the spec declares, by name. */
   secrets?: Record<string, string>
 }

@@ -946,7 +946,7 @@ describe('the TV scenario', function () {
     ])
     expect(fake.steps[0].observed).equals('it shows its sign-in code')
     expect(control).deep.equals(['launch', 'approve'])
-    expect(w.calls).deep.equals(['join', 'cut SynthD', 'skip 10,-10,-10'])
+    expect(w.calls).deep.equals(['join', 'cut SynthC', 'skip 10,-10,-10'])
     expect(world.endCalls).deep.equals(['g1 id-SynthD'])
   })
 
@@ -1384,4 +1384,201 @@ describe('the stream-cuts scenario', function () {
       expect(cut.verdict).equals(verdict)
       expect(cut.observed).includes("past the stream's return without it")
     })
+})
+
+describe('the stream-cuts scenario on a TV read from its capture card', function () {
+  const FOUR = ['SynthA', 'SynthB', 'SynthC', 'SynthD']
+  const GAP =
+    'tv: no picture: setup-gap:tv-picture: the capture card gave no picture of the TV: the connection was refused'
+
+  /**
+   * One cut of `seconds`, watched by a TV `delayMs` behind live whose every
+   * angle stands still while SynthA's buffer is empty: from the hole's start
+   * until `lateMs` past the moment the return is due there (never, for
+   * null). `gaps` are the times without a picture, and `before` whether the
+   * look just before the cut had one.
+   */
+  async function oneCut(model: {
+    role?: WatcherRole
+    seconds?: number
+    delayMs?: number
+    lateMs: number | null
+    /** In ms from the moment the return is due. */
+    gaps?: Array<[number, number]>
+    before?: boolean
+    /** The stall ends this long before the return is due, and the others play on to it. */
+    freezeEndsMs?: number
+  }): Promise<{
+    steps: StepRecord[]
+    cut: StepRecord
+    aligned: StepRecord | undefined
+    looksAfterCut: number
+  }> {
+    const { role = 'tv', seconds = 4, delayMs = 10_000, gaps = [] } = model
+    const world = makeWorld(FOUR)
+    const fake = session(world, [watcher(world, role)])
+    let looks = 0
+    let looksAfterCut = 0
+    fake.session.look = async () => {
+      const atMs = world.clock.t
+      if (fake.steps.length > 0) looksAfterCut++
+      const look = (
+        tiles: (angle: string) => { advancing: boolean; wallMs: number }
+      ): Look => ({
+        atMs,
+        tiles: FOUR.map(angle => ({ angle, notice: null, ...tiles(angle) }))
+      })
+      const unseen: Look = {
+        atMs,
+        tiles: FOUR.map(angle => ({
+          angle,
+          advancing: null,
+          notice: null,
+          wallMs: null
+        })),
+        reason: GAP
+      }
+      const hole = world.holes.get('SynthA')?.[0]
+      if (hole == null) {
+        return model.before === false && looks++ === 0
+          ? unseen
+          : look(() => ({ advancing: true, wallMs: atMs - delayMs }))
+      }
+      const [start, end] = hole
+      const due = end + delayMs
+      if (gaps.some(([from, to]) => atMs >= due + from && atMs < due + to)) {
+        return unseen
+      }
+      const reached = start + delayMs
+      if (atMs < reached)
+        return look(() => ({ advancing: true, wallMs: atMs - delayMs }))
+      const back = model.lateMs == null ? Infinity : due + model.lateMs
+      if (atMs >= back)
+        return look(() => ({ advancing: true, wallMs: end + atMs - back }))
+      const goesOn = due - (model.freezeEndsMs ?? -Infinity)
+      if (atMs >= goesOn) {
+        // The others play on from the hole's start to the return.
+        const wallMs = end - (due - atMs)
+        return look(angle =>
+          angle === 'SynthA'
+            ? { advancing: false, wallMs: start }
+            : { advancing: true, wallMs }
+        )
+      }
+      return look(() => ({ advancing: false, wallMs: start }))
+    }
+    await streamCuts(0.05, { ladder: [seconds] }).run(fake.session)
+    const first = fake.steps.find(step => step.step.startsWith('cut-'))!
+    return {
+      steps: fake.steps,
+      cut: first,
+      aligned: fake.steps.find(step => step.step.startsWith('aligned-')),
+      looksAfterCut
+    }
+  }
+
+  // A cut the TV's own delay covers, and one that outlasts it.
+  for (const seconds of [4, 32]) {
+    it(`times a TV that stood still whole by the wall clock, after a ${seconds} s cut`, async function () {
+      for (const [lateMs, verdict] of [
+        [0, 'passed'],
+        [3000, 'passed'],
+        [20_000, 'failed'],
+        [60_000, 'failed'],
+        [null, 'failed']
+      ] as const) {
+        const { cut } = await oneCut({ seconds, lateMs })
+        expect(cut.verdict, `${lateMs} ms late: ${cut.observed}`).equals(
+          verdict
+        )
+        if (verdict === 'failed')
+          expect(cut.observed).includes('every angle stood still until')
+      }
+    })
+  }
+
+  it('passes a freeze that ends in time, after which the others play on to the return', async function () {
+    const { cut, aligned } = await oneCut({
+      seconds: 32,
+      lateMs: 0,
+      freezeEndsMs: 8000
+    })
+    expect(cut.verdict, cut.observed).equals('passed')
+    expect(aligned?.verdict).equals('passed')
+  })
+
+  it('keeps the verdict a phone gets for the same looks', async function () {
+    const { cut } = await oneCut({ role: 'iphone', lateMs: 20_000 })
+    expect(cut.verdict).equals('passed')
+    expect(cut.observed).equals(
+      "SynthA back before the other angles reached the stream's return"
+    )
+  })
+
+  it('judges the cut when the pictures around a gap still prove it', async function () {
+    // Back by the first look after the gap, and in time.
+    const early = await oneCut({ lateMs: 0, gaps: [[-3000, 2000]] })
+    expect(early.cut.verdict, early.cut.observed).equals('passed')
+    // Seen still, past the time allowed, before the gap.
+    const late = await oneCut({ lateMs: 12_000, gaps: [[8000, 15_000]] })
+    expect(late.cut.verdict).equals('failed')
+    // A gap, and then still to the end.
+    const never = await oneCut({ lateMs: null, gaps: [[-3000, 2000]] })
+    expect(never.cut.verdict).equals('failed')
+  })
+
+  it('blocks a cut whose recovery a gap hid, and takes one alignment look and no more', async function () {
+    for (const model of [
+      // Back in time or not: the gap ended too late to say.
+      { lateMs: 0, gaps: [[-2000, 9000]] as Array<[number, number]> },
+      // Overdue by the wall clock, with the others still at the return.
+      { lateMs: 7000, gaps: [[-2000, 9000]] as Array<[number, number]> },
+      // The card gone for good.
+      { lateMs: 0, gaps: [[-2000, Infinity]] as Array<[number, number]> }
+    ]) {
+      const { cut, aligned, looksAfterCut } = await oneCut(model)
+      expect(cut.verdict, cut.observed).equals('blocked')
+      expect(cut.observed).match(
+        /^looks without a picture hid the recovery: .*setup-gap:tv-picture/
+      )
+      expect(looksAfterCut).equals(1)
+      if (model.gaps[0][1] === Infinity) {
+        expect(aligned?.verdict).equals('blocked')
+        expect(aligned?.observed).match(
+          /^no look could tell: .*setup-gap:tv-picture/
+        )
+      } else expect(aligned?.verdict).equals('passed')
+    }
+  })
+
+  it('takes the alignment again while the card gives no picture, and blocks it when none comes', async function () {
+    const short = await oneCut({ lateMs: 0, gaps: [[5000, 14_000]] })
+    expect(short.cut.verdict).equals('passed')
+    expect(short.aligned?.verdict).equals('passed')
+    expect(short.looksAfterCut).greaterThan(1)
+    const gone = await oneCut({ lateMs: 0, gaps: [[5000, Infinity]] })
+    expect(gone.cut.verdict).equals('passed')
+    expect(gone.aligned?.verdict).equals('blocked')
+  })
+
+  it('times a TV with no picture just before the cut from its stall, and blocks what a gap hid of it', async function () {
+    for (const [lateMs, gaps, verdict] of [
+      [0, [], 'passed'],
+      [20_000, [], 'failed'],
+      [null, [], 'failed'],
+      // A gap that may hide the stall, its start or its end.
+      [0, [[-1000, 3000]], 'blocked'],
+      [0, [[20_000, 24_000]], 'passed'],
+      [20_000, [[18_000, 22_000]], 'blocked'],
+      // A stall seen, and still there in the last look.
+      [null, [[5000, 9000]], 'failed'],
+      [null, [[5000, Infinity]], 'blocked']
+    ] as Array<[number | null, Array<[number, number]>, Verdict]>) {
+      const { cut } = await oneCut({ seconds: 16, before: false, lateMs, gaps })
+      const named = `${lateMs} ms late, gaps ${JSON.stringify(gaps)}: ${cut.observed}`
+      expect(cut.verdict, named).equals(verdict)
+      if (verdict === 'blocked')
+        expect(cut.observed).includes('setup-gap:tv-picture')
+    }
+  })
 })

@@ -7,6 +7,7 @@
 - added: Test infrastructure: a browser test sets the page's clock, or runs a script before the page loads, on shared browsers too, so the tests that need it run there instead of being skipped
 - added: Test infrastructure: a test may ask for a device whose camera looks at the stopwatch (`stopwatch`), whose screen the bench webcam sees (`webcam`), or that is signed in to play Apple Music (`apple-music`)
 - changed: Test infrastructure: the documents list every feature a test may ask of a device: what it promises, who sets it and when a device has it, and that no device has `memory-profiling` until Mason adds it
+- changed: Test infrastructure: the TV tests read the TV's picture from an HDMI capture card, and run where a TV has one (`tv-picture`)
 - changed: Test infrastructure: the runner uses Mason's 2.15.0 client and resizes a shared browser's page, so tests that change the window's size run there instead of being skipped
 - changed: Test infrastructure: the tests of the sidebar's width, chat approval, the people picker, the roster and the scoring screen's framing run on shared browsers
 - changed: Test infrastructure: the runner uses Mason's 2.14.1 client, and a browser test reads what the page asked for, what it was answered and what its sockets carried from Mason's network log, so the tests that were waiting for that log run on the shared mesh browsers
@@ -24,6 +25,7 @@
 - changed: Tests: the tests of watching several cameras together move their own clock instead of waiting on the machine's, so the longest unit test file takes seconds instead of twelve minutes
 - changed: Tests: the tests of watching several cameras together also catch seven faults they used to miss, such as every angle stopping when another app pauses one
 - changed: Tests: the box score's growing lines and the questions a Back asks over unsaved switches and rosters are checked in seconds, so a slow machine no longer comes near their time limit
+- fixed: Test infrastructure: the TV tests join a game and enlarge a camera on a TV whose focus Mason does not mark
 - fixed: On the phones, a play, a half-inning or a half's closing figures scored while a live game's Plays tab is open is shown, without opening the page again
 - fixed: Test infrastructure: the tests of two iPhones scoring one game run on the shared mesh browsers again, and a test that signs in on an iPhone puts away both of iOS's offers of a saved password
 - fixed: On Android, tapping back into Add People's Search users with a name still in it shows the accounts found again, under the field, without typing another letter

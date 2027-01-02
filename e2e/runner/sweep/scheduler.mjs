@@ -22,8 +22,9 @@
 // names (config.mjs, with --exclude-devices) is never set aside and never
 // counts toward what the mesh has: a role whose every match is excluded is
 // blocked at once, naming the excluded devices. A role short only because
-// the mesh's devices of its class lack a feature Mason's configuration
-// gives (network-shaping, appearance, tv-picture, memory-profiling) is
+// the mesh's devices of its class lack a feature no wait brings (one Mason
+// lists: network-shaping, memory-profiling; or one set by hand: appearance,
+// and tv-picture on a TV with a capture card) is
 // blocked at once naming the gap, `mason-gap:<feature>` (capabilities.mjs masonGap), with no runner call.
 //
 // An item whose run a hub outage stopped mid-step (its row's `hubOutage`)

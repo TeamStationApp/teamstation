@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,6 +9,7 @@ import type { Client } from 'pg'
 import { lintFile, noInfraProblems } from '../../core/lint'
 import { ROOT } from '../../core/manifest'
 import { BlockedError, HarnessError } from '../../core/result'
+import { HANDOVER_ENV } from '../../core/settings'
 import type { E2eContext } from '../../core/spec'
 import type { StreamingHandle } from '../../core/streamingStack'
 import type { SoakFixtureManifest } from './soakFixture'
@@ -28,6 +29,7 @@ import {
   type WorldDeps
 } from './streamingSession'
 import { awaitable, fakeDevice, png } from './surfaces/fakes.test'
+import type { TvPictures } from './surfaces/tv'
 
 const HANDLE: StreamingHandle = {
   version: 4,
@@ -407,7 +409,30 @@ describe('the device kit', function () {
   })
 })
 
+/** Runs `work` with `settings` as the handover file's. */
+async function handed(
+  settings: Record<string, unknown>,
+  work: () => Promise<void>
+): Promise<void> {
+  const file = join(
+    mkdtempSync(join(tmpdir(), 'streaming-handover-')),
+    'handover.json'
+  )
+  writeFileSync(file, JSON.stringify({ settings }))
+  const kept = process.env[HANDOVER_ENV]
+  process.env[HANDOVER_ENV] = file
+  try {
+    await work()
+  } finally {
+    if (kept == null) Reflect.deleteProperty(process.env, HANDOVER_ENV)
+    else process.env[HANDOVER_ENV] = kept
+  }
+}
+
 describe("the TV's kit", function () {
+  const pictures: TvPictures = [png(8, 4), png(4, 2)]
+  const readPictures = async (): Promise<TvPictures> => pictures
+
   it('restarts the leased TV with its pairing intact for each live join, attached once', async function () {
     const { ctx } = context()
     const { device, calls } = fakeDevice()
@@ -417,7 +442,11 @@ describe("the TV's kit", function () {
       return awaitable(device)
     }
     expect(TV_JOIN_STEPS).deep.equals(['watchLive'])
-    const { tv } = tvKit(ctx, { write: () => {}, sleep: async () => {} })
+    const { tv } = tvKit(ctx, {
+      write: () => {},
+      sleep: async () => {},
+      readPictures
+    })
     for (let i = 0; i < 2; i++) {
       expect(
         await tv.join().catch((error: unknown) => (error as Error).message)
@@ -434,9 +463,8 @@ describe("the TV's kit", function () {
     expect(looks.slice(0, 2)).deep.equals(restart)
   })
 
-  it('presses the leased TV, reads its hierarchy, and saves its picture to the run directory', async function () {
+  it('presses the leased TV, reads its hierarchy, and saves the picture its card gives, never one Mason takes', async function () {
     const { ctx, dir } = context()
-    const picture = png(1920, 1080)
     const { device, calls } = fakeDevice({
       hierarchy: () => ({
         type: 'Application',
@@ -449,15 +477,16 @@ describe("the TV's kit", function () {
             bounds: { x: 1680, y: 26, width: 164, height: 64 }
           }
         ]
-      }),
-      screenshot: () => picture
+      })
     })
     ctx.attach = async () => awaitable(device)
     const written: Array<[string, Uint8Array]> = []
     const kit = tvKit(ctx, {
       write: (file, data) => {
         written.push([file, data])
-      }
+      },
+      now: () => 5000,
+      readPictures
     })
     const shown = await kit.remote(['select', 'dump'])
     expect(shown).contains("identifier: 'tv-sign-out', label: 'Sign out'")
@@ -465,9 +494,39 @@ describe("the TV's kit", function () {
       ['pressKey', { key: 'select' }],
       ['hierarchy', undefined]
     ])
-    expect(await kit.capture()).equals(picture)
-    expect(written).deep.equals([[join(dir, 'tv-picture.png'), picture]])
+    expect(await kit.capture()).equals(pictures)
+    expect(written).deep.equals([[join(dir, 'tv-picture.png'), pictures[1]]])
     expect(await kit.device()).equals(await kit.device())
+    // Each look is a line in the run directory.
+    await kit.tv.probe()
+    await kit.tv.probe()
+    const looks = readFileSync(join(dir, 'tv-looks.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map(line => JSON.parse(line) as { atMs: number })
+    expect(looks.map(look => look.atMs)).deep.equals([5000, 5000])
+    expect(calls.map(([name]) => name)).not.includes('screenshot')
+  })
+
+  it('is Blocked at once without the capture card, and reads the one handed over', async function () {
+    await handed({}, async () => {
+      const { ctx } = context()
+      expect(() => tvKit(ctx)).throws(
+        BlockedError,
+        "settings.benchTv.url, the stream of the TV's capture card, was not handed over"
+      )
+    })
+    await handed(
+      { benchTv: { url: 'https://card.example.test/' } },
+      async () => {
+        const { ctx } = context()
+        const error = await rejection(tvKit(ctx).capture())
+        expect(error).instanceOf(BlockedError)
+        expect(error.message).equals(
+          'setup-gap:tv-picture: the capture card gave no picture of the TV: its address is not an rtsp:// or rtsps:// address'
+        )
+      }
+    )
   })
 
   it('attaches the TV again after an attach that failed', async function () {
@@ -479,7 +538,7 @@ describe("the TV's kit", function () {
       if (attaches === 1) throw new Error('the relay dropped the attach')
       return awaitable(device)
     }
-    const kit = tvKit(ctx, { write: () => {} })
+    const kit = tvKit(ctx, { write: () => {}, readPictures })
     expect((await rejection(kit.device())).message).equals(
       'the relay dropped the attach'
     )

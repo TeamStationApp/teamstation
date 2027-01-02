@@ -38,8 +38,8 @@ export const HANDOVER_FILE = 'handover.json'
 /** The gog keyring's file in a run directory. */
 export const GOG_KEYRING_FILE = 'gog-keyring.env'
 
-/** The testing secrets the handover carries in its settings, never among its secrets: `gogKeyring` (a file) and `webcam` (`settings.webcam.url`). */
-export const SETTINGS_SECRETS = ['gogKeyring', 'webcam']
+/** The testing secrets the handover carries in its settings, never among its secrets: `gogKeyring` (a file), `webcam` (`settings.webcam.url`) and `benchTv` (`settings.benchTv.url`). */
+export const SETTINGS_SECRETS = ['gogKeyring', 'webcam', 'benchTv']
 
 /** The handed secrets: the declared names the run has, and no other, as strings (an object as its JSON). */
 export function handedSecrets(secrets = {}, declared = []) {
@@ -56,7 +56,7 @@ export function handedSecrets(secrets = {}, declared = []) {
 /**
  * The handed settings from the runner's settings and the fetched secrets:
  * `{ mailbox?, seats, seatCommand, seatManifest, judgeBudgetUsd, gogEnvFile?,
- * webcam?: { url } }`.
+ * webcam?: { url }, benchTv?: { url } }`.
  */
 export function handedSettings(config, secrets = {}, { gogEnvFile } = {}) {
   // No mailbox when Mason holds none: the harness's own check (requireMailbox) blocks a scenario that needs one.
@@ -70,7 +70,10 @@ export function handedSettings(config, secrets = {}, { gogEnvFile } = {}) {
     ...(gogEnvFile == null ? {} : { gogEnvFile }),
     ...(secrets.webcam == null
       ? {}
-      : { webcam: { url: String(secrets.webcam) } })
+      : { webcam: { url: String(secrets.webcam) } }),
+    ...(secrets.benchTv == null
+      ? {}
+      : { benchTv: { url: String(secrets.benchTv) } })
   }
 }
 
