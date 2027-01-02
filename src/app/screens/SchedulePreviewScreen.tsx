@@ -507,6 +507,8 @@ interface Together {
   all: Set<React.ComponentRef<typeof ScrollView>>
   /** Where they stand. */
   x: React.RefObject<number>
+  /** The one a finger swiped last; the web tells of none. */
+  swiped: React.RefObject<React.ComponentRef<typeof ScrollView> | null>
 }
 
 /** A week's day headers, or its rows (`leads`), which a swipe scrolls. */
@@ -527,14 +529,25 @@ function Sideways({
     own.scrollTo({ x: together.x.current, animated: false })
     return () => {
       together.all.delete(own)
+      if (together.swiped.current === own) together.swiped.current = null
     }
   }, [together])
+  const lead = useCallback((): void => {
+    together.swiped.current = scroller.current
+  }, [together])
+  // The one swiped is told nothing: an iPhone's scroller, told to scroll as it
+  // glides, can take every later tap for its own. So the others, which tell of
+  // each place they were sent to, late or short of a bounce, move none.
   const follow = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>): void => {
+      const own = scroller.current
+      const swiped = together.swiped.current
+      if (swiped != null && swiped !== own) return
       const x = event.nativeEvent.contentOffset.x
       if (Math.abs(x - together.x.current) < 1) return
       together.x.current = x
-      for (const each of together.all) each.scrollTo({ x, animated: false })
+      for (const each of together.all)
+        if (each !== own) each.scrollTo({ x, animated: false })
     },
     [together]
   )
@@ -543,6 +556,7 @@ function Sideways({
       horizontal
       ref={scroller}
       onScroll={follow}
+      onScrollBeginDrag={lead}
       scrollEventThrottle={16}
     >
       {children}
@@ -793,7 +807,7 @@ const PreviewCalendar = memo(function PreviewCalendar({
   onReject: (gameKey: string) => void
 }): React.ReactElement {
   const together = useMemo<Together>(
-    () => ({ all: new Set(), x: scrollX }),
+    () => ({ all: new Set(), x: scrollX, swiped: { current: null } }),
     [scrollX]
   )
   // One that has gone keeps its place, empty, should an event come back to it.

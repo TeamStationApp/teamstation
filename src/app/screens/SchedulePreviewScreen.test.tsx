@@ -30,7 +30,7 @@ import {
   standing,
   standingText
 } from '../../test/fadingCopy'
-import { propsAbove, propsOf } from '../../test/fiberProps'
+import { innerProp, propsAbove, propsOf } from '../../test/fiberProps'
 import { FRAME_MS, installFrameClock, runFrames } from '../../test/frameClock'
 import {
   mount,
@@ -626,6 +626,95 @@ describe('a schedule preview', () => {
       clock.restore()
       for (const each of undo) each()
     }
+  })
+
+  describe('the weeks’ scrollers', () => {
+    interface Scroller {
+      node: HTMLElement
+      /** Each place it was told to scroll to. */
+      told: number[]
+      /** It stands at `x`, as a swipe or its own glide took it there. */
+      at: (x: number) => Promise<void>
+      /** A finger starts to swipe it, which a phone tells of. */
+      touched: () => Promise<void>
+    }
+    const scrollerAbove = (within: HTMLElement): Scroller => {
+      let node = within
+      while (!Object.hasOwn(node, 'scrollTo')) node = node.parentElement!
+      const told: number[] = []
+      const scrollTo = node.scrollTo.bind(node)
+      node.scrollTo = (to?: ScrollToOptions | number) => {
+        told.push((to as { x: number }).x)
+        scrollTo(to as ScrollToOptions)
+      }
+      return {
+        node,
+        told,
+        at: async x => {
+          node.scrollLeft = x
+          await act(async () => {
+            node.dispatchEvent(new window.Event('scroll'))
+          })
+          // The browser's end of a scroll is told 100 ms after its last.
+          await settle(150)
+        },
+        touched: async () => {
+          await act(async () => {
+            innerProp<(event: unknown) => void>(within, 'onScrollBeginDrag')({})
+          })
+        }
+      }
+    }
+    /** Each week's rows, and each week's day headers. */
+    const shownWeeks = async (): Promise<{
+      rows: Scroller[]
+      heads: Scroller[]
+    }> => {
+      await show(fakeClient(previewOf()).client)
+      const all = (id: string): Scroller[] =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            `[data-testid="preview-week"] [data-testid="${id}"]`
+          )
+        ].map(scrollerAbove)
+      const rows = all('preview-week-row')
+      const heads = all('preview-week-days')
+      expect(rows).length(2)
+      expect(heads).length(2)
+      return { rows, heads }
+    }
+
+    it('tells every other week and header to follow a swiped week, and the swiped one nothing', async () => {
+      const { rows, heads } = await shownWeeks()
+      const [first, second] = rows
+      await first.at(120)
+      expect(first.told).deep.equals([])
+      for (const each of [second, ...heads])
+        expect(each.told).deep.equals([120])
+      // The other one next, from where the first left it.
+      await second.at(40)
+      expect(second.told).deep.equals([120])
+      for (const each of [first, ...heads]) expect(each.told.at(-1)).equals(40)
+      expect(first.told).deep.equals([40])
+    })
+
+    it('moves none for a week that tells late of where it was sent, or stops short of a bounce', async () => {
+      const { rows, heads } = await shownWeeks()
+      const [first, second] = rows
+      await first.touched()
+      await first.at(120)
+      await first.at(260)
+      for (const late of [120, 250]) await second.at(late)
+      expect(first.told).deep.equals([])
+      for (const head of heads) expect(head.told).deep.equals([120, 260])
+      // A finger on the other makes it the one to follow.
+      await second.touched()
+      await second.at(40)
+      await first.at(255)
+      expect(second.told).deep.equals([120, 260])
+      expect(first.told).deep.equals([40])
+      for (const head of heads) expect(head.told.at(-1)).equals(40)
+    })
   })
 
   it('lays the games out in weeks, a row for each game on the busiest day', async () => {
