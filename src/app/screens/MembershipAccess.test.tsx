@@ -16,6 +16,12 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
+import {
   ContentEase,
   ContentShow,
   ContentShrank
@@ -82,12 +88,20 @@ describe('membership access requests', () => {
     expect(text()).includes('Choose the team you want to join.')
     expect(requests).length(0)
     await press('Demo Hawks')
+    await withSecureSource(refusingSource, async () => {
+      await press('Send request')
+    })
+    expect(text()).includes(NO_SECURE_SOURCE_MESSAGE)
+    expect(requests).length(0)
     await press('Send request')
     expect(text()).includes('Please retry')
     await press('Send request')
     expect(requests).length(2)
     expect(requests[1]).deep.equals(requests[0])
     expect(requests[0]).includes({ kind: 'membership', teamId: 'hawks' })
+    expect((requests[0] as { idempotencyKey: string }).idempotencyKey).match(
+      uuidAfter('membership-')
+    )
     expect(text()).includes('Membership request sent')
     expect(text()).includes('Videos become available after approval.')
     await press('Done')

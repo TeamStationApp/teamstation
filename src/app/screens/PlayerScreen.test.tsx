@@ -32,6 +32,12 @@ import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import { expectSpacedRows } from '../../test/listGaps'
 import { reachEnd } from '../../test/PagedListStandIn'
 import { endFades, growing, leaving, pageSays } from '../../test/revealTesting'
+import {
+  NO_SECURE_SOURCE_MESSAGE,
+  refusingSource,
+  uuidAfter,
+  withSecureSource
+} from '../../test/secureSource'
 import { steadily } from '../../test/steadyClock'
 import {
   type ManualClock,
@@ -2509,6 +2515,11 @@ describe('inviting a guardian from a player’s Settings', function () {
       'A guardian sees every team Jordan P plays on and manages their number'
     )
     await typeInto('E-mail address', ' Parent@Example.com ')
+    await withSecureSource(refusingSource, async () => {
+      await press('Send invitation')
+    })
+    expect(text()).includes(NO_SECURE_SOURCE_MESSAGE)
+    expect(sent).deep.equals([])
     await press('Send invitation')
     expect(text()).includes('Network request failed')
     fail = false
@@ -2521,7 +2532,7 @@ describe('inviting a guardian from a player’s Settings', function () {
       guardian: { email: 'parent@example.com' },
       sender: { kind: 'team', id: 't1' }
     })
-    expect(first.idempotencyKey).a('string')
+    expect(first.idempotencyKey).match(uuidAfter('guardian-'))
     expect(second).deep.equals(first)
     expect(text()).includes(
       'An invitation is on its way to Parent@Example.com.'
@@ -2668,6 +2679,12 @@ describe('asking to be a player’s guardian', function () {
     expect(sent).deep.equals([])
     expect(text()).not.includes('Ask to be Jordan P’s guardian?')
     await press('Request to be a guardian')
+    await withSecureSource(refusingSource, async () => {
+      await press('Send request')
+    })
+    expect(text()).includes(NO_SECURE_SOURCE_MESSAGE)
+    expect(sent).deep.equals([])
+    await press('Request to be a guardian')
     await press('Send request')
     expect(sent).has.length(1)
     expect(sent[0]).deep.include({
@@ -2676,7 +2693,7 @@ describe('asking to be a player’s guardian', function () {
       guardian: { userId: userIdOfGumbo(100) }
     })
     expect(sent[0]).not.has.property('sender')
-    expect(sent[0].idempotencyKey).a('string')
+    expect(sent[0].idempotencyKey).match(uuidAfter('guardian-request-'))
     const button = requestButton()
     expect(button?.textContent).equals('Guardian request sent')
     expect(button?.getAttribute('aria-disabled')).equals('true')
