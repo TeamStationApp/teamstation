@@ -454,9 +454,9 @@ MASON_BUILD_API_KEY …` without one, before anything is asked. It is
   device leased or a stack made. With the flag, exactly the commit
   `--build-ref` names is looked up, requested and installed, so an older app
   runs on a newer server, or the reverse. The flag needs a commit: with no
-  `--build-ref`, or a branch, it is blocked; so is `--accept-goldens` beside it
-  when the commits differ, since this checkout's pins would be another commit's
-  screens. `result.json` has the app's commit
+  `--build-ref`, or a branch, it is blocked; so is `--accept-goldens` or
+  `--fault` beside it when the commits differ, since this checkout's pins, or its
+  rows in the fault ledger, would be another commit's. `result.json` has the app's commit
   and the server's in `runner.app` (`commit`, `serverCommit`) for every run that
   installs an app, so a pass of another commit's app says so. The bench, icon fixture and
   per-stack variants and a second install's fresh run are built at that commit

@@ -1075,35 +1075,48 @@ describe('the runner', () => {
           }
       })
 
-      it("refuses --accept-goldens for an app of another commit than the server's, before a build, a lease or a stack is asked for", async () => {
-        for (const stackHandle of [handleAt(STACK_COMMIT), undefined]) {
-          const mason = fakeMason([builtAt(AT, 70)])
-          const ups = []
-          const deps = gitAt(
-            depsOf({
-              needs: stackNeeds(),
-              mason,
-              stackUp: async () => ups.push('up')
-            })
-          )
-          const { code, result } = await runOne(
-            options({
-              stackHandle,
-              buildRef: AT,
-              appAtBuildRef: true,
-              acceptGoldens: ['first'],
-              runDir: join(dir, `pins-${stackHandle == null}`)
-            }),
-            deps
-          )
-          assert.equal(code, 2, said.join('\n'))
-          assert.equal(
-            result.reason,
-            `--accept-goldens pins the screens of the app run, and --app-at-build-ref runs the app of d00d000 where the server runs ${stackHandle == null ? 'c0ffee0' : 'beef000'}: leave one of them out`
-          )
-          assert.deepEqual([mason.calls, ups], [[], []])
-          assert.ok(!deps.maestro.calls.some(call => call[0] === 'lease'))
-        }
+      it("refuses --accept-goldens and --fault for an app of another commit than the server's, before a build, a lease or a stack is asked for", async () => {
+        for (const [given, why] of [
+          [
+            { acceptGoldens: ['first'] },
+            '--accept-goldens pins the screens of the app run'
+          ],
+          [
+            { fault: 'api-hang' },
+            '--fault records whether the app run catches it'
+          ]
+        ])
+          for (const stackHandle of [handleAt(STACK_COMMIT), undefined]) {
+            const mason = fakeMason([builtAt(AT, 70)])
+            const ups = []
+            const deps = gitAt(
+              depsOf({
+                needs: stackNeeds(),
+                mason,
+                stackUp: async () => ups.push('up')
+              })
+            )
+            const { code, result } = await runOne(
+              options({
+                stackHandle,
+                buildRef: AT,
+                appAtBuildRef: true,
+                ...given,
+                runDir: join(
+                  dir,
+                  `${Object.keys(given)[0]}-${stackHandle == null}`
+                )
+              }),
+              deps
+            )
+            assert.equal(code, 2, said.join('\n'))
+            assert.equal(
+              result.reason,
+              `${why}, and --app-at-build-ref runs the app of d00d000 where the server runs ${stackHandle == null ? 'c0ffee0' : 'beef000'}: leave one of them out`
+            )
+            assert.deepEqual([mason.calls, ups], [[], []])
+            assert.ok(!deps.maestro.calls.some(call => call[0] === 'lease'))
+          }
       })
 
       it('lets a run that installs no app name any commit', async () => {

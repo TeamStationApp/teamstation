@@ -1392,6 +1392,7 @@ async function runScoped(options, deps, containment) {
         buildRef: options.buildRef,
         atBuildRef: options.appAtBuildRef,
         acceptGoldens: options.acceptGoldens,
+        fault: options.fault,
         branch,
         checkoutCommit: commit,
         serverCommit,

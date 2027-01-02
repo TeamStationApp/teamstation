@@ -208,7 +208,8 @@ export async function readBuildRef({
  * `buildRef` (--build-ref): `{ commit, branches, refs }`. `commit` is the
  * server's, or with `atBuildRef` (--app-at-build-ref) the one `buildRef`
  * names; another commit without it, or it without a commit, is Blocked, and so
- * is another commit whose screens would be pinned (`acceptGoldens`).
+ * is another commit whose screens would be pinned (`acceptGoldens`) or whose
+ * result would be recorded as this checkout's (`fault`).
  * `branches` are those a run may be requested on, preferred first: one, or the
  * checkout's own and then develop when the commit is develop's tip too, or none. `refs`
  * are those a finished build is looked up on: the branch, or the commit (every
@@ -221,6 +222,7 @@ export async function resolveAppBuild({
   buildRef,
   atBuildRef = false,
   acceptGoldens = [],
+  fault,
   branch,
   checkoutCommit,
   serverCommit,
@@ -249,9 +251,15 @@ export async function resolveAppBuild({
     throw new Blocked(
       `--build-ref ${buildRef} is at commit ${commit.slice(0, 7)} and the server runs ${serverCommit.slice(0, 7)}: the app is installed at the server's commit, so leave --build-ref out or name a branch; to run the app of ${commit.slice(0, 7)} against this server on purpose, add --app-at-build-ref`
     )
-  if (acceptGoldens.length > 0 && !atCommit(commit, serverCommit))
+  const ofTheApp =
+    acceptGoldens.length > 0
+      ? '--accept-goldens pins the screens of the app run'
+      : fault != null
+        ? '--fault records whether the app run catches it'
+        : undefined
+  if (ofTheApp != null && !atCommit(commit, serverCommit))
     throw new Blocked(
-      `--accept-goldens pins the screens of the app run, and --app-at-build-ref runs the app of ${commit.slice(0, 7)} where the server runs ${serverCommit.slice(0, 7)}: leave one of them out`
+      `${ofTheApp}, and --app-at-build-ref runs the app of ${commit.slice(0, 7)} where the server runs ${serverCommit.slice(0, 7)}: leave one of them out`
     )
   if (named.branch != null)
     return { commit, branches: [named.branch], refs: [named.branch] }

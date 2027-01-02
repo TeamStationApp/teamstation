@@ -406,7 +406,8 @@ describe('the app build a run installs', () => {
           serverCommit: newer,
           buildRef,
           atBuildRef: true,
-          acceptGoldens: ['home']
+          acceptGoldens: ['home'],
+          fault: 'api-hang'
         }),
         await resolve({ serverCommit: newer, buildRef })
       )
