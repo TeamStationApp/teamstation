@@ -1064,6 +1064,11 @@ describe('the runner', () => {
           'https://mason.test/api/v2/builds/72/download'
         )
         assert.ok(mason.calls.every(call => call.method !== 'POST'))
+        assert.deepEqual(
+          JSON.parse(readFileSync(join(dir, 'run', 'result.json'), 'utf8'))
+            .runner.app,
+          { commit: AT, serverCommit: STACK_COMMIT }
+        )
         const log = readFileSync(join(dir, 'run', 'run.log'), 'utf8')
         for (const line of [
           ' --build-ref d00d000123 --app-at-build-ref',

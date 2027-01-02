@@ -925,6 +925,7 @@ async function runScoped(options, deps, containment) {
     ])
     return {
       ...(masonUsed == null ? {} : { mason: masonUsed }),
+      ...(appUsed == null ? {} : { app: appUsed }),
       ...(cloudUsed.length === 0 ? {} : { cloud: cloudUsed }),
       ...(accepted.length === 0 ? {} : { accepted }),
       shortfalls
@@ -955,6 +956,8 @@ async function runScoped(options, deps, containment) {
   const abandoned = () => deps.held?.abandoned?.signal.aborted === true
   // The Mason client and binary the run uses, once it has them: named in result.json (`runner.mason`).
   let masonUsed
+  // The commits the app is built at and the server runs, once a device role installs an app: in result.json (`runner.app`), since --app-at-build-ref may set them apart.
+  let appUsed
   // The Mason target, once a device role needs one.
   let target
   // The target the scenario is handed (MASON_URL, MASON_API_KEY): the device roles', else a pool stack's.
@@ -1395,6 +1398,7 @@ async function runScoped(options, deps, containment) {
         exec,
         say
       })
+      appUsed = { commit: appBuild.commit, serverCommit }
       say(
         `builds: the server at ${serverCommit.slice(0, 7)}, the app at ${appBuild.commit.slice(0, 7)}, the checkout at ${commit.slice(0, 7)}, looked up on ${refsSaid(appBuild)}`
       )
