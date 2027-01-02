@@ -784,6 +784,76 @@ async function buildWindow(ctx: HarnessContext): Promise<void> {
   )
 }
 
+/**
+ * A game's ✕ in the calendar of a built preview, pressed for real: each press
+ * asks whether to reject the game, the second as the first, and the answer
+ * takes it out. An iPhone once took a press back as the ✕ went faint.
+ */
+async function rejectsGame(ctx: HarnessContext): Promise<void> {
+  const { m, world, open, photograph } = await phoneOf(ctx)
+  await keepPractices(ctx, westside(world))
+  await open(schedulerPath(world))
+  await m.scrollUntilVisible({
+    element: { text: 'Build Schedule' },
+    timeout: 60_000,
+    maxScrolls: 30
+  })
+  await m.tapOn({ text: 'Build Schedule' })
+  await m.assertVisible({ text: 'Fairness', timeout: 180_000 })
+  await m.waitForAnimationToEnd()
+  const { width: wide, height: tall } = await screenOf(m)
+  /** A ✕ wholly in sight, clear of the pinned rows and of the bar. */
+  const inSight = async (): Promise<Box | undefined> =>
+    flatten(await m.hierarchy())
+      .filter(node =>
+        (node.accessibilityText ?? node.text ?? '').startsWith('Reject ')
+      )
+      .map(node => boxOf(node))
+      .find(
+        (box): box is Box =>
+          box != null &&
+          box.width >= 24 &&
+          box.height >= 24 &&
+          box.x > 0 &&
+          box.x + box.width < wide &&
+          box.y > tall * 0.4 &&
+          footOf(box) < tall * 0.75
+      )
+  let found: Box | undefined
+  for (let screen = 0; screen < 6 && found == null; screen++) {
+    // By the page's edge, which no week's own scroller takes.
+    await m.swipe({ start: '3%,72%', end: '3%,42%', duration: 500 })
+    await m.waitForAnimationToEnd()
+    found = await inSight()
+    // The week's later days are past the edge: there, or back again.
+    const [start, end] =
+      screen % 2 === 0 ? ['85%,58%', '30%,58%'] : ['30%,58%', '85%,58%']
+    for (let days = 0; days < 4 && found == null; days++) {
+      await m.swipe({ start, end, duration: 500 })
+      await m.waitForAnimationToEnd()
+      found = await inSight()
+    }
+  }
+  if (found == null) throw new Error('No game’s ✕ was brought in sight')
+  const point = `${Math.round(found.x + found.width / 2)},${Math.round(found.y + found.height / 2)}`
+  const asked = { text: 'Reject this game\\?', timeout: 10_000 }
+  await m.tapOnPoint({ point })
+  await m.assertVisible(asked)
+  await photograph('reject-question')
+  await m.tapOn({ text: 'Keep this game' })
+  await m.assertNotVisible(asked)
+  await m.waitForAnimationToEnd()
+  await m.tapOnPoint({ point })
+  await m.assertVisible(asked)
+  await m.waitForAnimationToEnd()
+  await m.tapOn({ text: 'Reject' })
+  await ctx.checkpoint(
+    'rejected',
+    { expect: [{ text: 'Game rejected.*', timeout: 20_000 }] },
+    m
+  )
+}
+
 /** A build long enough on a phone to read its log, a line every few seconds. */
 const LONG_BUILD = 'packed-league'
 
@@ -1281,6 +1351,7 @@ export default defineHarness({
     'src/app/screens/DivisionPracticesScreen.tsx',
     'src/app/components/ScheduleBuildModal.tsx',
     'src/app/screens/SchedulePreviewScreen.tsx',
+    'src/app/components/EasedHolds.tsx',
     'src/app/components/InPlaceFade.tsx',
     'src/app/components/Reveal.tsx',
     'src/app/components/usePinnedHead.native.ts',
@@ -1315,6 +1386,7 @@ export default defineHarness({
     'field-ranks': fieldRanks,
     'practice-steps': practiceSteps,
     'build-window': buildWindow,
+    'reject-game': rejectsGame,
     'build-log-scrolled-up': buildLogScrolledUp,
     'field-manager': fieldManager,
     'preview-turns': previewTurns
