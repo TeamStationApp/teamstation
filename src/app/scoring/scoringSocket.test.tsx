@@ -45,6 +45,7 @@ import { scoringRoster } from '../../test/scoringSession'
 import {
   refusingSource,
   reportedErrors,
+  sourceFor,
   withSecureSource
 } from '../../test/secureSource'
 import { steadily } from '../../test/steadyClock'
@@ -1531,42 +1532,6 @@ describe('the scoring screen on the game socket', function () {
     expect(after[0]).to.include({ type: 'lineup', kind: 'roster' })
   })
 
-  /** A walk that closed by itself on the screen when no id could be made. */
-  async function unsavedClose(
-    then: () => Promise<void> = async () => undefined
-  ): Promise<Awaited<ReturnType<typeof scoring>>> {
-    const game = await scoring()
-    const { changes, other, session } = game
-    const peer = await other()
-    for (let pitch = 0; pitch < 3; pitch++)
-      peer.apply({ type: 'pitch', call: 'B' })
-    await peer.flush()
-    await changes.plays()
-    // The source gives out as the tap makes ids ahead, answers once more for
-    // the tap's own identity, and is gone when the walk closes.
-    const { crypto } = globalThis
-    let draws = 0
-    await withSecureSource(
-      piece => {
-        draws++
-        if (draws === 17 || draws > 18) return refusingSource(piece)
-        return crypto.getRandomValues(piece)
-      },
-      async () => {
-        const errors = await reportedErrors(async () => {
-          await click('Ball')
-          await finishMoves()
-          await settle()
-          expect(session().actions).deep.equals(fourBalls)
-          expect(document.body.textContent).includes('0 balls 0 strikes')
-          await then()
-        })
-        expect(errors).deep.equals([])
-      }
-    )
-    expect(draws).greaterThan(18)
-    return game
-  }
   const fourBalls = Array.from({ length: 4 }, (): ScoringAction => ({
     type: 'pitch',
     call: 'B'
@@ -1575,50 +1540,72 @@ describe('the scoring screen on the game socket', function () {
     ...fourBalls,
     { type: 'gameFlow', kind: 'closePlay' }
   ]
-
-  it('saves the close of a walk no id could be made for with the next pitch', async function () {
-    const { other, session, store } = await unsavedClose()
-    await click('Ball')
+  /** Leaves the screen, which asks nothing first. */
+  async function leavesUnasked(): Promise<void> {
+    await act(async () => {
+      window.dispatchEvent(new window.Event('pagehide'))
+    })
     await settle()
-    await session().flush()
-    expect(session().actions).deep.equals([...walkClosed, fourBalls[0]])
-    expect(session().pending).equals(0)
-    expect((await other()).actions).deep.equals(session().actions)
-    expect(store.games.get('g1')!.plays).has.length(1)
-  })
-
-  it('saves the close of a walk no id could be made for by itself, with nothing more tapped', async function () {
-    const { other, session } = await unsavedClose(async () => {
-      // Tried again while there is still no source, and refused again.
-      await pass(1100)
-    })
-    expect(session().actions).deep.equals(fourBalls)
-    await pass(1100)
-    await session().flush()
-    expect(session().actions).deep.equals(walkClosed)
-    expect((await other()).actions).deep.equals(walkClosed)
-  })
-
-  it('asks before leaving with a close the game could not take, and takes it on the way out once it can', async function () {
-    const leave = async (): Promise<void> => {
-      await act(async () => {
-        window.dispatchEvent(new window.Event('pagehide'))
-      })
-      await settle()
-    }
-    const lost = '1 change has not reached the server yet and will be lost.'
-    const { session } = await unsavedClose(async () => {
-      await leave()
-      expect(document.body.textContent).includes(lost)
-      await click('Cancel')
-      await untilGone('Discard and Exit')
-    })
-    await leave()
-    expect(session().actions).deep.equals(walkClosed)
     expect(document.querySelector('[aria-label="Discard and Exit"]')).equals(
       null
     )
+  }
+
+  it('saves the close of a walk though the source is gone once the last ball is tapped', async function () {
+    const { changes, other, session } = await scoring()
+    const peer = await other()
+    for (const pitch of fourBalls.slice(1)) peer.apply(pitch)
+    await peer.flush()
+    await changes.plays()
+    await withSecureSource(sourceFor(2), async () => {
+      const errors = await reportedErrors(async () => {
+        await click('Ball')
+        await finishMoves()
+        await settle()
+        expect(document.body.textContent).includes('0 balls 0 strikes')
+        await session().flush()
+        expect(session().actions).deep.equals(walkClosed)
+        expect(session().pending).equals(0)
+        await leavesUnasked()
+      })
+      expect(errors).deep.equals([])
+    })
+    expect((await other()).actions).deep.equals(walkClosed)
   })
+
+  for (const taken of ['opens on', 'follows'] as const)
+    it(`loses nothing scored when a screen with no source ${taken} a walk not closed yet, and saves the close with the next pitch`, async function () {
+      const { changes, other, reopen, session } = await scoring()
+      const peer = await other()
+      for (const pitch of fourBalls) peer.apply(pitch)
+      await peer.flush()
+      await withSecureSource(
+        refusingSource,
+        async () => {
+          const errors = await reportedErrors(async () => {
+            if (taken === 'opens on') await reopen()
+            else await changes.plays()
+            await finishMoves()
+            await settle()
+            expect(session().actions).deep.equals(fourBalls)
+            expect(session().pending).equals(0)
+            await leavesUnasked()
+          })
+          expect(errors).deep.equals([])
+        },
+        { mathRandom: true }
+      )
+      expect((await other()).actions).deep.equals(fourBalls)
+      await reopen()
+      await finishMoves()
+      await settle()
+      expect(document.body.textContent).includes('0 balls 0 strikes')
+      await click('Ball')
+      await settle()
+      await session().flush()
+      expect(session().pending).equals(0)
+      expect((await other()).actions).deep.equals([...walkClosed, fourBalls[0]])
+    })
 
   it('says a coach’s column did not come in when putting it in fails for any other reason', async function () {
     const { changes, session } = await scoring({

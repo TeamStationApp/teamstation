@@ -6,6 +6,7 @@ import {
   completedPlayTag,
   eventSignature,
   historyTargets,
+  newTagTargetId,
   normalizeTag,
   TagIdentityRegistry,
   tagMetadata,
@@ -70,6 +71,21 @@ describe('event tag identity and labels', () => {
         SecureRandomUnavailable
       )
     })
+  })
+
+  it('takes the longest id a scoring session can give', () => {
+    const longest = `${newTagTargetId()}_${Number.MAX_SAFE_INTEGER}`
+    const document = {
+      ...new TagIdentityRegistry().decorate(
+        { about: { atBatIndex: 0 }, playEvents: [pitch()] },
+        false,
+        () => longest
+      )
+    }
+    expect(tagMetadata(document).events.map(({ id }) => id)).deep.equals([
+      longest
+    ])
+    expect(longest.length).lessThan(80)
   })
 
   it('shows six logical Undo events without duplicating the terminal strikeout pitch', () => {

@@ -291,8 +291,6 @@ export interface ScoringScreenProps {
 }
 /** How long the notice that home and away were swapped stays up. */
 const SWAP_NOTICE_MS = 8000
-/** How often the session is given a log again that it could not take. */
-const SYNC_RETRY_MS = 1000
 
 /**
  * Where the notice bar stands: on the field, in front of Set Team Rosters, or
@@ -1923,41 +1921,22 @@ function ScoringPanel(props: {
       if (reading != null) clearTimeout(reading)
     }
   }, [props.game, dispatch])
-  /**
-   * Set while the session has not taken the screen's log, because the device
-   * could make no ids for it: tries once more, and says whether it has.
-   */
-  const lateSync = useRef<() => boolean>(undefined)
-  const [late, setLate] = useState(false)
   // The screen's log is the game: the session saves whatever it says.
   useEffect(() => {
-    const refreshed = isRefreshedLog(state.log, refreshedLog.current)
-    refreshedLog.current = undefined
-    const sync = (): boolean => {
-      try {
-        props.game.sync(state.log, [], false, model.authorship ?? null)
-      } catch (error: unknown) {
-        // What the scorer did was identified as it was tapped, so this is a
-        // play that closed by itself.
-        if (!(error instanceof SecureRandomUnavailable)) throw error
-        return false
-      }
-      lateSync.current = undefined
-      setLate(false)
-      return true
-    }
-    if (refreshed || state.log === openedLog.current || sync()) {
-      lateSync.current = undefined
-      setLate(false)
+    if (isRefreshedLog(state.log, refreshedLog.current)) {
+      refreshedLog.current = undefined
       return
     }
-    lateSync.current = sync
-    setLate(true)
-    const retry = setInterval(() => {
-      if (sync()) clearInterval(retry)
-    }, SYNC_RETRY_MS)
-    return () => {
-      clearInterval(retry)
+    refreshedLog.current = undefined
+    if (state.log === openedLog.current) return
+    try {
+      props.game.sync(state.log, [], false, model.authorship ?? null)
+    } catch (error: unknown) {
+      // After a tap the session can name all that follows, so this is a play
+      // that closed by itself before any. What was scored is saved without
+      // the close, which goes with the next change or is made again as the
+      // game is next opened.
+      if (!(error instanceof SecureRandomUnavailable)) throw error
     }
   }, [props.game, state.log, model.authorship])
   // A sync that took back actions behind a read's rosters reconciles them
@@ -2961,7 +2940,6 @@ function ScoringPanel(props: {
     const decision = (async (): Promise<boolean> => {
       stopWalkUp.current()
       const game = props.game
-      const unsynced = lateSync.current?.() === false
       const handOff = async (): Promise<void> => {
         if (props.persistent) await game.handedOff().catch(() => undefined)
       }
@@ -2975,12 +2953,8 @@ function ScoringPanel(props: {
         await handOff()
       }
       if (props.persistent) {
-        // Changes the server will never take, or the session could not, are
-        // the only ones to ask about.
-        return (
-          !(game.readOnly || game.stopped || unsynced) ||
-          (await requestConfirmation())
-        )
+        // Changes the server will never take are the only ones to ask about.
+        return !(game.readOnly || game.stopped) || (await requestConfirmation())
       }
       const { losesPlays, log } = scoredHere.current
       if (!losesPlays || discarded.current === log) return true
@@ -2995,10 +2969,9 @@ function ScoringPanel(props: {
       if (leaving.current === decision) leaving.current = null
     }
   }, [props.game, props.persistent, requestConfirmation, askOverRosters])
-  const unsaved = status.pending + (late ? 1 : 0)
   const exit = useScoringExit(
     session.gamePk,
-    props.persistent ? unsaved > 0 : losesPlays,
+    props.persistent ? status.pending > 0 : losesPlays,
     props.onExit,
     leave,
     true,
@@ -4840,7 +4813,7 @@ function ScoringPanel(props: {
                   }}
                 >
                   {props.persistent
-                    ? `${unsaved} ${unsaved === 1 ? 'change has' : 'changes have'} not reached the server yet and will be lost.`
+                    ? `${status.pending} ${status.pending === 1 ? 'change has' : 'changes have'} not reached the server yet and will be lost.`
                     : practising
                       ? lstrings.practice_exit
                       : 'Your local development scoring will be discarded.'}

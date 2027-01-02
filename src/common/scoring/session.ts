@@ -92,21 +92,6 @@ function attributionOf(play: GamePlay): string {
   })
 }
 
-/** How many ids for new plays and events are made ahead of a change. */
-const TAG_IDS_AHEAD = 32
-
-/** How many plays, and events of them, `session` holds from at-bat `from` on. */
-function targetsFrom(session: ScoringSession, from: number): number {
-  const { plays, current } = session.picture()
-  return [...plays.values(), ...(current == null ? [] : [current])]
-    .filter(play => play.about.atBatIndex >= from)
-    .reduce(
-      (count, { playEvents }) =>
-        count + 1 + (Array.isArray(playEvents) ? playEvents.length : 0),
-      0
-    )
-}
-
 /**
  * A game being scored, and kept on the server as it is scored.
  *
@@ -711,7 +696,7 @@ export class ScoringSession {
 
   /** Capture the calibrated time of input before rendering or animation runs. */
   captureScoringAction(at = this.now().getTime()): ScoringMutation {
-    this.reserveTagIds()
+    this.readyTagIds()
     // Calibration may move wall time backwards. Keep local action identities
     // increasing; the server resolves conflicts against the observed base.
     this.lastAuthoredAt = Math.min(
@@ -743,19 +728,12 @@ export class ScoringSession {
   }
 
   /**
-   * Makes the ids a change's plays and events will need, before the change:
-   * made after it, one the device could not make would leave it in the game
-   * and not in the save. It throws only when few are left beyond the `needed`
-   * the caller counted.
+   * Makes the one secure part of this session's tag ids, before its first
+   * change: made after it, one the device could not make would leave the
+   * change in the game and not in the save. Nothing later can be refused.
    */
-  private reserveTagIds(needed = 0): void {
-    const few = TAG_IDS_AHEAD / 2 + needed
-    try {
-      while (this.tagIds.length < TAG_IDS_AHEAD + needed)
-        this.tagIds.push(newTagTargetId())
-    } catch (error: unknown) {
-      if (this.tagIds.length < few) throw error
-    }
+  private readyTagIds(): string {
+    return (this.tagIdStem ??= newTagTargetId())
   }
 
   private authorMutation(next: ScoringMutation | null): void {
@@ -776,9 +754,16 @@ export class ScoringSession {
   /** Set while `sync` applies a run of actions, which it matches once. */
   private holding = false
   private tagIdentities = new TagIdentityRegistry()
-  /** Secure ids made ahead of the plays and events they will name. */
-  private readonly tagIds: string[] = []
-  private readonly tagId = (): string => this.tagIds.pop() ?? newTagTargetId()
+  /**
+   * What the ids this session gives begin with, and how many it has given.
+   * Every session makes its own, and it is never stored or handed on, so two
+   * sessions of one game cannot give the same id.
+   */
+  private tagIdStem: string | undefined
+  private tagIdsGiven = 0
+  private readonly tagId = (): string =>
+    `${this.readyTagIds()}_${++this.tagIdsGiven}`
+
   private tagSnapshot = 0
   private readonly importedDocuments = new Map<number, GumboPlay>()
   /** The log as far as the server has acknowledged it. */
@@ -1641,7 +1626,7 @@ export class ScoringSession {
     // logged meanwhile, so the log's play times run forward.
     const now = this.now().toISOString()
     const authored = save && action.type !== 'lineup'
-    if (save) this.reserveTagIds()
+    if (save) this.readyTagIds()
     const mutation = authored
       ? this.nextMutation(
           action.type === 'gameFlow' && action.kind === 'closePlay',
@@ -1703,7 +1688,7 @@ export class ScoringSession {
     const length = undoLength(this.log)
     if (length === 0)
       return unchanged({ code: 'notNow', message: 'Nothing to undo' })
-    this.reserveTagIds()
+    this.readyTagIds()
     // An Undo puts nothing back, so what it took off within the minute is let
     // go at once (`settle`).
     if (this.log.slice(length - 1).some(action => action.type !== 'lineup')) {
@@ -1830,13 +1815,7 @@ export class ScoringSession {
     const rosterCompletion =
       automatic && target.slice(same).some(action => action.type === 'lineup')
     const authors = authored && !rosterCompletion
-    if (same < this.log.length || same < target.length) {
-      const held = new Set(this.log)
-      const added = target.slice(same).filter(action => !held.has(action))
-      // A dictated sentence adds several at once, each an event, a play it
-      // ends and the runners it moves.
-      this.reserveTagIds(4 * Math.max(0, added.length - 1))
-    }
+    if (same < this.log.length || same < target.length) this.readyTagIds()
     const mutation = !authors
       ? null
       : authorship != null &&
@@ -2209,14 +2188,8 @@ export class ScoringSession {
     const swapped =
       fresh.context?.teams.home.id !== this.context?.teams.home.id ||
       fresh.context?.teams.away.id !== this.context?.teams.away.id
-    // What is put back is named anew: at most the plays both games hold from
-    // the first at-bat it touches, with their events. Made before anything
-    // changes, so a rebase the device cannot finish is not begun.
-    const from = Math.min(
-      ...ourAtBats.map(({ atBat }) => atBat),
-      ...theirAtBats.map(({ atBat }) => atBat)
-    )
-    this.reserveTagIds(targetsFrom(this, from) + targetsFrom(fresh, from))
+    // What is put back is named anew, by this session.
+    this.readyTagIds()
     const lost = swapped ? ours.length : 0
     this.swapLost += lost
     if (swapped) {
@@ -3340,7 +3313,7 @@ export class ScoringSession {
       code === 'internal' ||
       code === 'unavailable' ||
       code === 'unauthorized' ||
-      // No id could be made for what a rebase puts back: later one can.
+      // No id could be made for a play the rebase read: later one can.
       error instanceof SecureRandomUnavailable ||
       stale(error)
     ) {
