@@ -172,7 +172,7 @@ export function variantRequest(
   // Master's production build run goes on to the Masonfile's release stages (TestFlight, Google Play): a variant is never built there.
   if (at.branches.includes(MASTER))
     throw new Blocked(
-      `${kind} is built by a Mason run of its own, and the run's branch is master, whose build runs release to TestFlight and Google Play; a variant run is never requested on master: name another branch with --build-ref <branch>`
+      `${kind} is built by a Mason run of its own, and the run's branch is master, whose build runs release to TestFlight and Google Play; a variant run is never requested on master: ${GIVE_A_BRANCH}`
     )
   return {
     kind,
@@ -384,7 +384,7 @@ export async function variantRun(
   // Master's build runs release (variantRequest's rule), and a request made by hand (run.mjs's fresh second build) meets it here too.
   if (request.branches.includes(MASTER))
     throw new Blocked(
-      `${request.kind} is built by a Mason run of its own, and the run's branch is master, whose build runs release to TestFlight and Google Play; no run is requested on master here: name another branch with --build-ref <branch>`
+      `${request.kind} is built by a Mason run of its own, and the run's branch is master, whose build runs release to TestFlight and Google Play; no run is requested on master here: ${GIVE_A_BRANCH}`
     )
   if (!FULL_COMMIT.test(String(request.commit)))
     throw new HarnessFault(
