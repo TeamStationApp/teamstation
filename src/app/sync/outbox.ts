@@ -4577,6 +4577,9 @@ export class Outbox {
               }
       } catch (error: unknown) {
         if (read.signal.aborted) return await this.cutRead(store, row)
+        // The phone could not identify the rebuilt plays. That says nothing
+        // of the server's game, so the row waits as it is, and says why.
+        if (error instanceof SecureRandomUnavailable) throw error
         // A read that failed as a send would waits as one: for the signal,
         // for a sign-in, for an update. Any other only decided how to send
         // the save, so it holds the save rather than give it up.

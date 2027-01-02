@@ -59,6 +59,7 @@ import {
 import type { DefaultLineups } from '../../common/scoring/startingSetup'
 import { type GameState, setupOf } from '../../common/scoring/state'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
+import { SecureRandomUnavailable } from '../../common/secureRandom'
 import type { WalkUpSong } from '../../common/walkUpSong'
 import {
   type ModalPresence,
@@ -178,7 +179,7 @@ import type { RunnerDragView } from './runnerDrag'
 import { RunnerDragTargets } from './RunnerDragTargets'
 import { scoringAudio } from './scoringAudio'
 import { runnerDecisionError } from './scoringFlow'
-import { ScoringFollow } from './scoringFollow'
+import { authoredScoringEvent, ScoringFollow } from './scoringFollow'
 import {
   actsOnOpening,
   atRest,
@@ -290,6 +291,8 @@ export interface ScoringScreenProps {
 }
 /** How long the notice that home and away were swapped stays up. */
 const SWAP_NOTICE_MS = 8000
+/** How often the session is given a log again that it could not take. */
+const SYNC_RETRY_MS = 1000
 
 /**
  * Where the notice bar stands: on the field, in front of Set Team Rosters, or
@@ -1739,11 +1742,12 @@ function ScoringPanel(props: {
     (event: ScoringEvent | SavedUndone): void => {
       if (!accepting.current) return
       const observing = follow.current.observing
-      const authored = follow.current.input(event)
-      const authorship =
-        authored && event.type !== 'GESTURE'
-          ? props.game.captureScoringAction()
-          : undefined
+      // Before the screen stops following another scorer: without an identity
+      // nothing is scored, and it throws here.
+      const authorship = authoredScoringEvent(event)
+        ? props.game.captureScoringAction()
+        : undefined
+      follow.current.input(event)
       if (authorship != null) latestInput.current = authorship
       reduceEvent({
         event,
@@ -1919,15 +1923,42 @@ function ScoringPanel(props: {
       if (reading != null) clearTimeout(reading)
     }
   }, [props.game, dispatch])
+  /**
+   * Set while the session has not taken the screen's log, because the device
+   * could make no ids for it: tries once more, and says whether it has.
+   */
+  const lateSync = useRef<() => boolean>(undefined)
+  const [late, setLate] = useState(false)
   // The screen's log is the game: the session saves whatever it says.
   useEffect(() => {
-    if (isRefreshedLog(state.log, refreshedLog.current)) {
-      refreshedLog.current = undefined
+    const refreshed = isRefreshedLog(state.log, refreshedLog.current)
+    refreshedLog.current = undefined
+    const sync = (): boolean => {
+      try {
+        props.game.sync(state.log, [], false, model.authorship ?? null)
+      } catch (error: unknown) {
+        // What the scorer did was identified as it was tapped, so this is a
+        // play that closed by itself.
+        if (!(error instanceof SecureRandomUnavailable)) throw error
+        return false
+      }
+      lateSync.current = undefined
+      setLate(false)
+      return true
+    }
+    if (refreshed || state.log === openedLog.current || sync()) {
+      lateSync.current = undefined
+      setLate(false)
       return
     }
-    refreshedLog.current = undefined
-    if (state.log !== openedLog.current)
-      props.game.sync(state.log, [], false, model.authorship ?? null)
+    lateSync.current = sync
+    setLate(true)
+    const retry = setInterval(() => {
+      if (sync()) clearInterval(retry)
+    }, SYNC_RETRY_MS)
+    return () => {
+      clearInterval(retry)
+    }
   }, [props.game, state.log, model.authorship])
   // A sync that took back actions behind a read's rosters reconciles them
   // again after the screen's log (`sync`): once the screen is quiet — at
@@ -2641,8 +2672,10 @@ function ScoringPanel(props: {
     }
     // Scored before this screen opened: the game steps back one action, and
     // on past any step the screen cannot rest on, as an Undo tap does.
-    props.game.sync(state.log)
-    const undone = undoSavedScoring(props.game)
+    // One identity for the whole step back, made before its first action goes.
+    const authorship = props.game.captureScoringAction()
+    props.game.sync(state.log, [], false, authorship)
+    const undone = undoSavedScoring(props.game, authorship)
     if (undone == null) return null
     dispatch({ type: 'RESET', ...undone })
     // The Undo can put a new roster on the end, so what it removed is told by
@@ -2928,6 +2961,7 @@ function ScoringPanel(props: {
     const decision = (async (): Promise<boolean> => {
       stopWalkUp.current()
       const game = props.game
+      const unsynced = lateSync.current?.() === false
       const handOff = async (): Promise<void> => {
         if (props.persistent) await game.handedOff().catch(() => undefined)
       }
@@ -2941,8 +2975,12 @@ function ScoringPanel(props: {
         await handOff()
       }
       if (props.persistent) {
-        // Changes the server will never take are the only ones to ask about.
-        return !(game.readOnly || game.stopped) || (await requestConfirmation())
+        // Changes the server will never take, or the session could not, are
+        // the only ones to ask about.
+        return (
+          !(game.readOnly || game.stopped || unsynced) ||
+          (await requestConfirmation())
+        )
       }
       const { losesPlays, log } = scoredHere.current
       if (!losesPlays || discarded.current === log) return true
@@ -2957,9 +2995,10 @@ function ScoringPanel(props: {
       if (leaving.current === decision) leaving.current = null
     }
   }, [props.game, props.persistent, requestConfirmation, askOverRosters])
+  const unsaved = status.pending + (late ? 1 : 0)
   const exit = useScoringExit(
     session.gamePk,
-    props.persistent ? status.pending > 0 : losesPlays,
+    props.persistent ? unsaved > 0 : losesPlays,
     props.onExit,
     leave,
     true,
@@ -3172,7 +3211,14 @@ function ScoringPanel(props: {
         ...event,
         column: planRowsIn(event.column, playersMadeBy(client), battingOrder)
       }
-      if (scoringReducer(now, own) !== now) dispatch(own)
+      if (scoringReducer(now, own) === now) return true
+      try {
+        dispatch(own)
+      } catch (error: unknown) {
+        // Not scored, so still held: nobody pressed anything to be told.
+        if (error instanceof SecureRandomUnavailable) return false
+        throw error
+      }
       return true
     },
     scoring: state
@@ -3568,6 +3614,8 @@ function ScoringPanel(props: {
         defensiveSlotRef.current !== slot
       )
         return
+      // A player is made only for a placement that can be identified.
+      props.game.captureScoringAction()
       const add = await prepare(fresh, slot.side)
       if (
         attempt !== defensiveCreation.current ||
@@ -3579,8 +3627,8 @@ function ScoringPanel(props: {
         throw new Error('The current defense has changed.')
       const draft = copyState(current)
       add(draft)
-      currentSetup.current = draft
       dispatch({ type: 'ROSTER', draft })
+      currentSetup.current = draft
     } finally {
       if (attempt === defensiveCreation.current)
         creatingDefender.current = false
@@ -4792,7 +4840,7 @@ function ScoringPanel(props: {
                   }}
                 >
                   {props.persistent
-                    ? `${status.pending} ${status.pending === 1 ? 'change has' : 'changes have'} not reached the server yet and will be lost.`
+                    ? `${unsaved} ${unsaved === 1 ? 'change has' : 'changes have'} not reached the server yet and will be lost.`
                     : practising
                       ? lstrings.practice_exit
                       : 'Your local development scoring will be discarded.'}
