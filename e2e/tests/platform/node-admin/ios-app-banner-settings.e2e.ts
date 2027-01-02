@@ -1,14 +1,15 @@
 import { expect } from 'chai'
 
 import type { NodeSettings } from '../../../../src/common/nodeSettings'
-import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
 import {
   defineHarness,
-  type E2eContext,
+  type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { exists } from '../../../core/webReads'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { holdRequests } from '../../../rigs/scoring/scorerSheets'
 import {
   apiClient,
   byLabel,
@@ -52,51 +53,76 @@ async function visit(
   )
 }
 
-/** Keep the metadata off the wire until after the browser has parsed the body. */
+/** The banner's stylesheet, as the page asks for it. */
+const BANNER = '/api/v1/node/ios-app-banner'
+/** Longer than the page is given to draw. */
+const STALL_MS = 15000
+
+/**
+ * Notes when the page asks for the banner's stylesheet and when its body has
+ * been parsed, on the page's own clock.
+ */
+const WATCH_PARSING = `(() => {
+  if (window !== window.top) return
+  const seen = (window.e2eParsing = { asked: 0, parsed: 0, tagged: false })
+  new MutationObserver((changes, observer) => {
+    if (seen.asked === 0 && document.getElementById('teamstation-ios-app-banner-css') !== null)
+      seen.asked = performance.now()
+    if (document.getElementById('root') === null) return
+    seen.parsed = performance.now()
+    seen.tagged = document.querySelector('meta[name="apple-itunes-app"]') !== null
+    observer.disconnect()
+  }).observe(document, { childList: true, subtree: true })
+})()`
+
+/** Keep the metadata's answer back until after the browser has parsed the body. */
 async function visitWithStalledBanner(
-  session: WebSession,
+  ctx: HarnessContext,
   address: string
 ): Promise<void> {
-  // The hold and the timed reads that measure it, all on the one page.
-  const held = pageFor(session, REQUEST_HOLD_GAP)
-  const cdp = await held.createCDPSession()
-  await cdp.send('Fetch.enable', {
-    patterns: [
-      { urlPattern: '*/node/ios-app-banner', resourceType: 'Stylesheet' }
-    ]
-  })
-  let pausedAt = 0
-  cdp.on('Fetch.requestPaused', () => {
-    pausedAt = performance.now()
-  })
-  const opened: Promise<void> = session.m.openLink({ link: address })
+  const session = await browserAs(ctx, 'iPhone', 'iPhone', 5, true)
+  await holdRequests(ctx, BANNER, STALL_MS)
   try {
-    await eventually(async () => {
-      expect(pausedAt).greaterThan(0)
+    const before = await session.network.mark()
+    await session.m.openLink({ link: address })
+    const parsing = await session.web.waitFor(
+      () => {
+        const { e2eParsing } = window as unknown as {
+          e2eParsing: { asked: number; parsed: number; tagged: boolean }
+        }
+        return e2eParsing.parsed > 0 ? e2eParsing : undefined
+      },
+      { timeout: 10000 }
+    )
+    expect(parsing!.asked, 'the stylesheet asked for').greaterThan(0)
+    expect(parsing!.parsed - parsing!.asked).lessThan(3500)
+    expect(parsing!.tagged).equals(false)
+    // It was the stall the page got past: nothing had answered its request.
+    const [banner] = await session.network.exchanges(
+      { url: BANNER },
+      { since: before, need: 'sent' }
+    )
+    expect(banner, 'the banner request').not.equals(undefined)
+    expect(banner.response).equals(undefined)
+    await session.m.assertVisible({
+      text: 'Use a password instead',
+      timeout: 60000
     })
-    await held.waitForFunction(() => document.getElementById('root') != null, {
-      timeout: 3500
-    })
-    expect(performance.now() - pausedAt).lessThan(3500)
-    expect(await held.$('meta[name="apple-itunes-app"]')).equals(null)
+    expect(await exists(session, 'meta[name="apple-itunes-app"]')).equals(false)
   } finally {
-    await cdp.detach()
-    await opened
+    await holdRequests(ctx, null)
   }
-  await session.m.assertVisible({
-    text: 'Use a password instead',
-    timeout: 60000
-  })
 }
 
 async function browserAs(
-  ctx: E2eContext,
+  ctx: HarnessContext,
   device: string,
   platform: string,
-  touches: number
+  touches: number,
+  parsing = false
 ): Promise<WebSession> {
   const userAgent = `Mozilla/5.0 (${device}) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1`
-  const beforeLoad = Object.entries({
+  const identity = Object.entries({
     userAgent,
     platform,
     maxTouchPoints: touches
@@ -106,7 +132,12 @@ async function browserAs(
         `Object.defineProperty(navigator, ${scriptLiteral(key)}, { value: ${scriptLiteral(value)} });`
     )
     .join('\n')
-  return await ctx.browser(size, { beforeLoad })
+  return await ctx.browser(
+    size,
+    parsing
+      ? { beforeLoad: `${identity}\n${WATCH_PARSING}`, observeNetwork: true }
+      : { beforeLoad: identity }
+  )
 }
 
 export default defineHarness({
@@ -271,10 +302,7 @@ export default defineHarness({
         await m.assertVisible({ css: byLabel(label + ': ' + listing) })
         const phone = await browserAs(ctx, 'iPhone', 'iPhone', 5)
         await visit(phone, address, '6824597245', 1)
-        await visitWithStalledBanner(
-          await browserAs(ctx, 'iPhone', 'iPhone', 5),
-          address
-        )
+        await visitWithStalledBanner(ctx, address)
         for (const [identity, platform, touches, expected] of [
           ['Macintosh', 'MacIntel', 5, '6824597245'],
           ['Macintosh', 'MacIntel', 0, null],
