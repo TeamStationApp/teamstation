@@ -1129,13 +1129,20 @@ export function AutoSchedulerScreen({
   const zone = viewerTimezone()
   /** A league of the run still to be read, without which nothing is built. */
   const partial = rows.some(row => row.setup == null)
+  // The groups as the build makes them, without a division that plays no games.
+  const playing = playingGroups(groups, id => {
+    const division = inRunDivisions.get(id)?.division
+    return division === undefined || !isPracticesOnly(division)
+  })
   // Until it is read, how many warnings there are is not known.
   const checks = schedulingChecks(
     scheduled.flatMap(league =>
       league.divisions.map(division => ({
         ...division,
         name: inRunDivisions.get(division.id)!.name,
-        interleagueGames: groupOf(division.id)?.interleagueGames[division.id]
+        interleagueGames: playing.find(group =>
+          group.divisionIds.includes(division.id)
+        )?.interleagueGames[division.id]
       }))
     ),
     runFields(scheduled)

@@ -2291,6 +2291,49 @@ describe('the Auto-Scheduler setup', () => {
       expect(fake.builds[0].run?.groups).deep.equals([majors(4)])
     })
 
+    it('warns of an odd total by the games the build makes, without the interleague games of a group its practices-only division leaves alone', async () => {
+      const ODD = '7 teams × 5 games is 35 team games'
+      // East plays 3 games with its group, or has practices alone.
+      for (const [regularGames, odd] of [
+        [3, false],
+        [0, true]
+      ] as const) {
+        const { fake, control } = run(undefined, [majors(1)])
+        const setup = setupOf({
+          divisions: [
+            division({
+              participants: 7,
+              settings: { ...SETTINGS, regularGames: 5 }
+            })
+          ]
+        })
+        const read = fake.client.scheduleSetup.bind(fake.client)
+        fake.client.scheduleSetup = async (id, options) => {
+          const answer = await read(id, options)
+          return id === 'lea_a'
+            ? { ...setup, crossSchedule: answer.crossSchedule }
+            : answer
+        }
+        control.setup = {
+          divisions: [
+            division({
+              id: 'sea_e',
+              name: 'East Fall',
+              settings: { ...SETTINGS, regularGames },
+              practices: {
+                fieldIds: ['fld_one'],
+                fieldRanks: {},
+                scheduled: true
+              }
+            })
+          ]
+        }
+        await open(fake.client, 'szn_now')
+        expect(text().includes(ODD)).equals(odd)
+        await unmount()
+      }
+    })
+
     for (const from of ['the run', 'elsewhere'])
       it(`reads an added league again once practice dates saved from ${from} land, with the screen never left`, async () => {
         const { fake, asked, control } = run()
