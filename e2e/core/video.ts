@@ -667,8 +667,9 @@ export function splitFrames(
 }
 
 /**
- * Every frame of a recording, cropped, upright, in grayscale, as the strip
- * down the crop's middle that an edge is followed down.
+ * Every frame of a recording, once each, cropped, upright, in grayscale, as
+ * the strip down the crop's middle that an edge is followed down. A frame's
+ * number is not its time: a phone's frames are unevenly apart.
  */
 export async function frames(
   file: string,
@@ -694,7 +695,9 @@ export async function frames(
         `crop=${strip}:ih:(iw-${strip})/2:0`,
         'format=gray'
       ].join(','),
-      ...['-f', 'rawvideo', 'pipe:1']
+      // A phone films a frame when its screen changes. Without this FFmpeg
+      // repeats frames to fill a steady rate, and a move reads as stops.
+      ...['-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1']
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] }
   )
