@@ -825,7 +825,7 @@ describe('the Auto-Scheduler setup', () => {
     expect(existingWords({ games: 12, practices: 30 })).deep.equals({
       title: '12 upcoming games and 30 practices are already scheduled',
       replace:
-        'Take off all upcoming games and practices when the new schedule is published. Played games, games a team outside the league agreed to, and practices entered by hand stay.',
+        'Take off all upcoming games and practices when the new schedule is published. Played games, games a team outside the league agreed to, and practices entered by hand or for another league’s team stay.',
       workAround:
         'Keep every upcoming game and practice and schedule around them.'
     })
@@ -838,7 +838,7 @@ describe('the Auto-Scheduler setup', () => {
     expect(existingWords({ games: 0, practices: 1 })).deep.equals({
       title: '1 upcoming practice is already scheduled',
       replace:
-        'Take off all upcoming practices when the new schedule is published. Practices entered by hand stay.',
+        'Take off all upcoming practices when the new schedule is published. Practices entered by hand or for another league’s team stay.',
       workAround: 'Keep every upcoming practice and schedule around it.'
     })
     const fake = fakeClient(setupOf(), { existing: 0, existingPractices: 3 })
