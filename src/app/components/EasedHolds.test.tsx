@@ -308,13 +308,28 @@ describe('buttons held by a write', () => {
     byRow(7)
   })
 
-  it('ease what one of a HeldTogether draws as it is pressed, and nothing of the others', async () => {
+  it('ease one of a HeldTogether as it is pressed, and no other, with no view coming, going or standing in it', async () => {
     await mount(<Many />)
-    const drawn = (index: number): number =>
-      opacityOf(buttons()[index].firstElementChild!)
     const [first] = buttons()
-    const glyph = first.firstElementChild
+    // What is drawn stands in the button itself, with no view between the two.
+    const inside = (): Element[] => [...first.querySelectorAll('*')]
+    const drawn = inside()
+    expect(drawn).length(1)
+    expect(drawn[0].textContent).equals('x')
+    const moved: MutationRecord[] = []
+    const watch = new window.MutationObserver(records => {
+      moved.push(...records)
+    })
+    watch.observe(document.body, { childList: true, subtree: true })
     const clock = installFrameClock(performance.now())
+    const frames = async (): Promise<number[][]> => {
+      const seen: number[][] = []
+      for (let frame = 0; frame < 20; frame++) {
+        await runFrames(clock, FRAME_MS)
+        seen.push(opacities())
+      }
+      return seen
+    }
     try {
       for (const press of [1, 2]) {
         for (const [type, end] of [
@@ -322,24 +337,34 @@ describe('buttons held by a write', () => {
           ['mouseup', 1]
         ] as const) {
           await mouse(first, type)
-          const seen: number[] = []
-          for (let frame = 0; frame < 20; frame++) {
-            await runFrames(clock, FRAME_MS)
-            seen.push(drawn(0))
-          }
+          const seen = await frames()
           expect(
-            seen.filter(each => each > 0.61 && each < 0.99),
+            seen.filter(([each]) => each > 0.61 && each < 0.99),
             `${type} ${press}`
           ).lengthOf.least(3)
-          expect(seen.at(-1), `${type} ${press}`).closeTo(end, 0.001)
-          expect(drawn(1)).equals(1)
+          expect(seen.at(-1)![0], `${type} ${press}`).closeTo(end, 0.001)
+          for (const [, ...others] of seen)
+            expect(others.every(opacity => opacity === 1)).equals(true)
         }
+      }
+      // One that has been pressed still goes faint and back with the rest.
+      for (const [held, end] of [
+        [true, 0.4],
+        [false, 1]
+      ] as const) {
+        await setHeld(held)
+        const seen = await frames()
+        for (const [each, ...others] of seen)
+          for (const other of others) expect(other).closeTo(each, 0.001)
+        expect(seen.at(-1)![0]).closeTo(end, 0.001)
       }
     } finally {
       clock.restore()
     }
-    // The view under the pointer is the same one all along.
-    expect(first.firstElementChild).equals(glyph)
-    expect(opacities().every(opacity => opacity === 1)).equals(true)
+    moved.push(...watch.takeRecords())
+    watch.disconnect()
+    expect(moved).length(0)
+    expect(buttons()[0]).equals(first)
+    expect(inside()).deep.equals(drawn)
   })
 })

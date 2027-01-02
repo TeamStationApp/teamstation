@@ -123,9 +123,11 @@ const Together = createContext<{
 }>({ held: false })
 
 /** The same for the buttons of a `HeldRow`, with the one style they share. */
-const Row = createContext<{ held: boolean; faint?: EasedOpacity }>({
-  held: false
-})
+const Row = createContext<{
+  held: boolean
+  opacity?: SharedValue<number>
+  faint?: EasedOpacity
+}>({ held: false })
 
 /**
  * Holds every `HeldPressable` in its `HeldRow`s at once, for a page that draws
@@ -163,14 +165,17 @@ export function HeldRow({
   const faint = useAnimatedStyle(() => ({
     opacity: opacity == null ? 1 : opacity.value
   }))
-  const row = useMemo(() => ({ held, faint }), [held, faint])
+  const row = useMemo(() => ({ held, opacity, faint }), [held, opacity, faint])
   return <Row.Provider value={row}>{children}</Row.Provider>
 }
 
 /**
- * A button of a `HeldRow`, which takes no press while that is held. What
- * it draws eases to `pressedTo` and back as it is pressed, with an ease of its
- * own that it has from its first press on.
+ * A button of a `HeldRow`, which takes no press while that is held. It eases
+ * to `pressedTo` and back as it is pressed, by a style of its own that takes
+ * the row's place at its first press.
+ *
+ * It is one view around what it draws, and eases itself. With a view between
+ * the two that took the press's ease, an iPhone ended each press as it began.
  */
 export function HeldPressable({
   label,
@@ -180,48 +185,62 @@ export function HeldPressable({
   children
 }: {
   label: string
-  /** The opacity of what it draws while it is pressed. */
+  /** Its opacity while it is pressed. */
   pressedTo: number
   style: ViewStyle
   onPress: () => void
   children: React.ReactNode
 }): React.ReactElement {
-  const { held, faint } = useContext(Row)
+  const { held, opacity, faint } = useContext(Row)
   const [pressed, setPressed] = useState(false)
-  const [ease, setEase] = useState<EasedOpacity>()
+  const [own, setOwn] = useState<EasedOpacity>()
   return (
-    <AnimatedPressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={held}
-      onPressIn={() => {
-        setPressed(true)
-      }}
-      onPressOut={() => {
-        setPressed(false)
-      }}
-      onPress={onPress}
-      style={[style, faint]}
-    >
-      {(pressed || ease != null) && (
-        <PressEase to={pressed && !held ? pressedTo : 1} onMade={setEase} />
+    <>
+      {(pressed || own != null) && (
+        <PressEase
+          to={pressed && !held ? pressedTo : 1}
+          row={opacity}
+          onMade={setOwn}
+        />
       )}
-      <Animated.View style={ease}>{children}</Animated.View>
-    </AnimatedPressable>
+      <AnimatedPressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        disabled={held}
+        onPressIn={() => {
+          setPressed(true)
+        }}
+        onPressOut={() => {
+          setPressed(false)
+        }}
+        onPress={onPress}
+        style={[style, own ?? faint]}
+      >
+        {children}
+      </AnimatedPressable>
+    </>
   )
 }
 
-/** Makes the ease of a press, in a component of its own: few are pressed. */
+/**
+ * Makes the style of a button that has been pressed, over the opacity of its
+ * `row`, in a component of its own: few are pressed.
+ */
 function PressEase({
   to,
+  row,
   onMade
 }: {
   to: number
-  onMade: (ease: EasedOpacity) => void
+  row?: SharedValue<number>
+  onMade: (own: EasedOpacity) => void
 }): null {
-  const ease = useEasedOpacity(to, 1)
+  const press = useEasedValue(to, 1)
+  const own = useAnimatedStyle(() => ({
+    opacity: press.value * (row == null ? 1 : row.value)
+  }))
   useLayoutEffect(() => {
-    onMade(ease)
-  }, [ease, onMade])
+    onMade(own)
+  }, [own, onMade])
   return null
 }
