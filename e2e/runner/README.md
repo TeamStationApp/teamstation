@@ -453,9 +453,15 @@ MASON_BUILD_API_KEY …` without one, before anything is asked. It is
   commit on any branch but `master`, whose runs publish another app, the
   queued ones read before the running ones, so one that starts in between is
   not missed; of several, a running one, then one on the branch a request
-  would go on first; never one being cancelled, and one cancelled while it is
-  followed, without the build, is replaced by a request, since a lane cancels
-  its run once it has the platform it wanted), else requests one,
+  would go on first; one only queued on a branch no request would go on is
+  followed just when a request would wait too, each of its own branches having
+  a run under way), else requests one. A run being cancelled counts as none
+  under way: it is neither followed nor waited behind. When someone cancels the
+  run being followed before it has the build, as a lane does once it has the
+  platform it wanted, the runner looks again for a run at the commit, which
+  another runner may have requested by then, and requests one when there is
+  none; any other end without the build, a run past its workflow's timeout
+  included, blocks. The request is
   `POST /api/v2/runs` with `{ project: 'teamstation', workflow, branch,
 commit, params: { seat: 'production' } }` (the seat a string: a branch other than master
   on `production` builds the develop app against the standing develop

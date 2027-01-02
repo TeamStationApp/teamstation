@@ -12,11 +12,13 @@
 //              (`GET /api/v2/runs`), when the key may list runs: on any
 //              branch but master for an app named by its commit, on its
 //              branch for one named by that (buildRefs.mjs); of several, a
-//              running one, then one on the branch preferred (toFollow).
-//              One being cancelled is passed over, and one cancelled while it
-//              is followed, without the build, is replaced by a request, as
-//              another lane cancels its run once it has its own platform's
-//              build; else
+//              running one, then one on the branch preferred, and a queued one
+//              of a branch the app is not requested on only when none of its
+//              own is idle (toFollow). A run being cancelled is no run under
+//              way: neither followed nor waited behind. One cancelled while
+//              it is followed, without the build, as another lane cancels its
+//              run once it has its own platform's build, sends the runner
+//              back to this step; else
 //   2 request  one: `POST /api/v2/runs` with the project, that workflow,
 //              the commit, the branch and the seat `production`, a
 //              string (the TeamStation Masonfile's `seat`: a branch other
@@ -268,7 +270,7 @@ export function endReason(run) {
   return parts.length === 0 ? 'Mason gave no reason' : parts.join('; ')
 }
 
-/** The project's runs of `workflow` queued or running that Mason lists for `filter`; undefined, said, when the key may not list runs. */
+/** The project's runs of `workflow` queued or running that Mason lists for `filter`, less those being cancelled, which Mason lets others of their branch pass; undefined, said, when the key may not list runs. */
 async function listUnderWay(
   base,
   filter,
@@ -297,6 +299,7 @@ async function listUnderWay(
   return listed.filter(
     run =>
       UNDER_WAY.has(run?.status) &&
+      !run.cancel &&
       (run.workflow ?? BUILD_WORKFLOW) === workflow
   )
 }
@@ -319,6 +322,11 @@ async function everyRunUnderWay(base, asked) {
   ]
 }
 
+/** The run of `runs` that holds `branch`, a running one first; undefined when it is idle. */
+const holding = (runs, branch) =>
+  runs.find(run => run.branch === branch && run.status === 'running') ??
+  runs.find(run => run.branch === branch)
+
 /**
  * The branch of `branches` (at least one, preferred first) a run of
  * `workflow` is requested on. Mason runs one run of a workflow per branch at
@@ -329,11 +337,9 @@ async function everyRunUnderWay(base, asked) {
 export async function branchFor(base, { branches, runs, ...asked }) {
   const underWay =
     runs ?? (branches.length > 1 ? await everyRunUnderWay(base, asked) : [])
-  const ahead = branch =>
-    underWay.find(run => run.branch === branch && run.status === 'running') ??
-    underWay.find(run => run.branch === branch)
-  const chosen = branches.find(branch => ahead(branch) == null) ?? branches[0]
-  const before = ahead(chosen)
+  const chosen =
+    branches.find(branch => holding(underWay, branch) == null) ?? branches[0]
+  const before = holding(underWay, chosen)
   if (before != null)
     asked.say(
       `a run requested on ${chosen} waits behind ${runName(before)}, ${before.status}`
@@ -342,17 +348,27 @@ export async function branchFor(base, { branches, runs, ...asked }) {
 }
 
 /**
- * The run to follow among `runs`, or undefined: a running one before a queued
- * one, which may wait long behind another of its branch, then the one whose
- * branch comes first in `branches`, any other's last.
+ * The run to follow among `runs`, every one under way, or undefined: an
+ * ordinary one of `workflow` at `commit`, a running one before a queued one,
+ * which may wait long behind another of its branch, then the one whose branch
+ * comes first in `branches`, any other's last. A queued one of another branch
+ * is followed only when a request would wait too: none of `branches` is idle.
  */
-function toFollow(runs, branches) {
+function toFollow(runs, { branches, commit, workflow }) {
+  const idle = branches.some(branch => holding(runs, branch) == null)
   const waits = run => (run.status === 'running' ? 0 : 1)
   const place = run => {
     const at = branches.indexOf(run.branch)
     return at < 0 ? branches.length : at
   }
-  return [...runs].sort((a, b) => waits(a) - waits(b) || place(a) - place(b))[0]
+  return runs
+    .filter(
+      run =>
+        atCommit(commitOf(run), commit) &&
+        ordinaryListed(run, workflow) &&
+        !(idle && waits(run) && place(run) === branches.length)
+    )
+    .sort((a, b) => waits(a) - waits(b) || place(a) - place(b))[0]
 }
 
 /** Whether a listed run is `workflow`'s default (isOrdinaryRun); false for one listed with no params. */
@@ -415,9 +431,9 @@ async function requestRun(
  * on, preferred first, and `lookup.refs` the refs beside them (buildRefs.mjs
  * resolveAppBuild): with no branch, a run that has to be requested is Blocked
  * naming `--build-ref <branch>`; `keySource` names the key's variable;
- * `requested` (a Map) holds the run followed for each commit and workflow
- * (runSlot), and the one requested in place of a followed one that was
- * cancelled: both platforms' builds share it too.
+ * `requested` (a Map) holds the run followed or requested for each commit and
+ * workflow (runSlot), and the one that took the place of each followed one
+ * that was cancelled: both platforms' builds share them.
  */
 export async function obtainBuild(
   lookup,
@@ -453,7 +469,6 @@ export async function obtainBuild(
   const base = String(origin).replace(/\/+$/, '')
   const asked = { key, fetchFn, sleep, say }
   const workflow = workflowFor(platform)
-  const slot = runSlot(commit, workflow)
   // An app named by its commit is followed on every branch but master, whose runs publish another app; one named by a branch, or only master's, there alone.
   const anywhere = namedByCommit(lookup.refs) && branches[0] !== RELEASE_BRANCH
   const runsUnderWay = async () =>
@@ -486,27 +501,17 @@ export async function obtainBuild(
     say(`${runName(run)}: ${run.status}`)
     return run
   }
-  const { run: first, followed } = await obtainOnce(
-    requested,
-    slot,
-    async () => {
-      const runs = await runsUnderWay()
-      const run = toFollow(
-        runs.filter(
-          row =>
-            (!anywhere || (row.branch ?? RELEASE_BRANCH) !== RELEASE_BRANCH) &&
-            !row.cancel &&
-            atCommit(commitOf(row), commit) &&
-            ordinaryListed(row, workflow)
-        ),
-        branches
-      )
-      if (run == null) return { run: await requestOne(runs), followed: false }
-      say(`following ${runName(run)}, under way already`)
-      say(`${runName(run)}: ${run.status}`)
-      return { run, followed: true }
-    }
-  )
+  // A run under way to follow, else one requested.
+  const followOrRequest = async () => {
+    const runs = (await runsUnderWay()).filter(
+      run => !anywhere || (run.branch ?? RELEASE_BRANCH) !== RELEASE_BRANCH
+    )
+    const run = toFollow(runs, { branches, commit, workflow })
+    if (run == null) return { run: await requestOne(runs), followed: false }
+    say(`following ${runName(run)}, under way already`)
+    say(`${runName(run)}: ${run.status}`)
+    return { run, followed: true }
+  }
   // Taken as soon as Mason lists it: the run's other platform's stages are never waited for (the live Mason may never start an Android builder).
   const publishedBy = async run =>
     await followForBuild(
@@ -522,20 +527,18 @@ export async function obtainBuild(
           Object.assign(new Blocked(reason), { stopped })
       }
     )
+  let slot = runSlot(commit, workflow)
   let ended
-  try {
-    ended = await publishedBy(first)
-  } catch (error) {
-    // A run another lane made, and cancelled: one of this runner's own takes its place, once.
-    if (!followed || error?.stopped !== true) throw error
-    say(`${error.message}: a build is requested`)
-    ended = await publishedBy(
-      await obtainOnce(
-        requested,
-        `${slot}|again`,
-        async () => await requestOne(await runsUnderWay())
-      )
-    )
+  while (ended == null) {
+    const { run, followed } = await obtainOnce(requested, slot, followOrRequest)
+    try {
+      ended = await publishedBy(run)
+    } catch (error) {
+      // Another lane's run, cancelled: Mason is looked over again, since another runner that followed it may have requested one already.
+      if (!followed || error?.stopped !== true) throw error
+      say(`${error.message}: another run is looked for, else requested`)
+      slot = `${slot}|${run.id}`
+    }
   }
   const { run, build } = ended
   if (build == null)

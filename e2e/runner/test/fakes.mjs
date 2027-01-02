@@ -514,7 +514,7 @@ export function fakeMason(builds = [], { secrets, runs } = {}) {
           return json({ error: 'no' }, runs.listStatus)
         const only = name => parsed.searchParams.get(name)
         return json(
-          (runs.underWay ?? []).filter(
+          [...(runs.underWay ?? []), ...made.values()].filter(
             run =>
               (only('status') == null || run.status === only('status')) &&
               (only('branch') == null || run.branch === only('branch'))

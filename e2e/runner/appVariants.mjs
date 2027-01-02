@@ -517,8 +517,13 @@ const stageFor = (stage, platform) =>
   typeof stage?.name === 'string' &&
   stage.name.split(/[/_-]/).includes(platform)
 
-/** Whether `run` was cancelled (ended so, or with `cancel` set) and no stage of `platform` failed by itself: another run may well build it. */
+/** The reason Mason gives a run past its workflow's timeout, which it stops as a cancelled one (`cancel` set) before the run ends `timed_out`. */
+const TIMED_OUT = 'The run passed its workflow timeout'
+
+/** Whether someone cancelled `run` (ended so, or with `cancel` set by no timeout) and no stage of `platform` failed by itself: another run may well build it. */
 const stoppedFor = (run, platform) =>
+  run.status !== 'timed_out' &&
+  run.reason !== TIMED_OUT &&
   (run.status === 'cancelled' || Boolean(run.cancel)) &&
   !(run.stages ?? []).some(
     stage =>
@@ -574,7 +579,7 @@ async function listedOf(
  * mason, cancelled, stopped })` makes the Blocked: gapOf for a variant's run
  * (signing only from what Mason wrote of the platform, never for a cancelled
  * run or stage), a plain Blocked for an ordinary build's (buildRuns.mjs
- * obtainBuild), which replaces a run someone stopped (stoppedFor).
+ * obtainBuild), which looks for another run when someone stopped this one (stoppedFor).
  */
 export async function followForBuild(
   base,
