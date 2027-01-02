@@ -19,6 +19,7 @@ import { fakeMicrophone } from './fakeMicrophone'
 import { stackMedia } from './media/stackSpace'
 import { scriptLiteral } from './pageScript'
 import { nodePasswordKdf } from './passwordKdfStub'
+import { withReader } from './readerSession'
 
 /**
  * Tess in this machine's browser, on the pool stack's web build: each
@@ -244,10 +245,32 @@ export interface TessWebOptions {
   liveClock?: boolean
   /** Plays the May 3 game's two camera angles, which the stack makes first. */
   video?: boolean
+  /** Reads the page through Mason where a leased Mason browser gives none. */
+  masonPage?: boolean
 }
 
 /** The instant every pinned scenario sees, ahead of the fixture's games. */
 export const PINNED_CLOCK = '2027-02-01T18:00:00.000Z'
+
+/** The scenario's browser, with its clock, its steady caret and its microphone. */
+export async function tessBrowser(
+  ctx: Pick<E2eContext, 'browser'>,
+  options: TessWebOptions = {}
+): Promise<WebSession> {
+  const session = await ctx.browser(
+    // Wide enough for the navigation sidebar, her column and an 880-point
+    // pane beside it, as develop's own Tess script draws it (fb5ef504a).
+    { width: options.width ?? 1536, height: options.height ?? 900 },
+    {
+      timeZone: 'America/Los_Angeles',
+      ...(options.liveClock === true ? {} : { clock: PINNED_CLOCK }),
+      ...(options.video === true ? { h264: true } : {}),
+      beforeLoad: `${STEADY_CARET}
+        ;(${fakeMicrophone.toString()})(${scriptLiteral(toneWav())})`
+    }
+  )
+  return options.masonPage === true ? withReader(session) : session
+}
 
 /** How long each camera angle the stack makes for `video` runs. */
 const ANGLE_SECONDS = 90
@@ -458,18 +481,7 @@ export async function withTess(
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       })
   }
-  const session = await ctx.browser(
-    // Wide enough for the navigation sidebar, her column and an 880-point
-    // pane beside it, as develop's own Tess script draws it (fb5ef504a).
-    { width: options.width ?? 1536, height: options.height ?? 900 },
-    {
-      timeZone: 'America/Los_Angeles',
-      ...(options.liveClock === true ? {} : { clock: PINNED_CLOCK }),
-      ...(options.video === true ? { h264: true } : {}),
-      beforeLoad: `${STEADY_CARET}
-        ;(${fakeMicrophone.toString()})(${scriptLiteral(toneWav())})`
-    }
-  )
+  const session = await tessBrowser(ctx, options)
   const { m, page } = session
   const see: TessWeb['see'] = async (selector, timeout = 20000) => {
     await m.assertVisible({ css: selector, timeout })

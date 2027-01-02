@@ -685,24 +685,33 @@ export async function publishedFor(
  * camera's video is a hidden placeholder, which playback answers as not
  * found, and each publisher first encodes until its T0, the latest of
  * which is `t0`; until its first segment is written, playback answers with
- * no address.
+ * no address. A question lost on its way to the stack is asked again: it says
+ * nothing of the camera, and the wait still ends five minutes after `t0`.
  */
-async function connected(
-  pw: PlayerWorld,
+export async function connected(
+  pw: Pick<PlayerWorld, 'say'> & {
+    client: Pick<PlayerWorld['client'], 'playback'>
+  },
   videoIds: string[],
-  t0: number
+  t0: number,
+  everyMs = 2000
 ): Promise<void> {
   const end = t0 + 300_000
   for (const videoId of videoIds) {
     for (;;) {
+      let lost = ''
       try {
         if ((await pw.client.playback(videoId)).url != null) break
       } catch (error: unknown) {
-        if (!(error instanceof HttpError) || error.code !== 'notFound')
-          throw error
+        if (!(error instanceof HttpError)) throw error
+        if (error.code === 'offline') {
+          lost = `, and the stack was not reached when last asked: ${error.message}`
+          pw.say('asking again, as the stack was not reached', videoId)
+        } else if (error.code !== 'notFound') throw error
       }
-      if (Date.now() > end) throw new Error(`${videoId} never began publishing`)
-      await pause(2000)
+      if (Date.now() > end)
+        throw new Error(`${videoId} was not seen publishing${lost}`)
+      await pause(everyMs)
     }
   }
   pw.say('the live angles are publishing', videoIds)
@@ -758,8 +767,8 @@ export interface PlayerWeb extends EventWeb {
 }
 
 /**
- * This run's browser, `width`×`height`, in Chrome for Testing (it plays the
- * stack's HEVC), signed in as the world's administrator.
+ * This run's browser, `width`×`height`, one that plays the stack's HEVC,
+ * signed in as the world's administrator.
  */
 export async function playerWeb(
   pw: PlayerWorld,
@@ -795,13 +804,36 @@ export async function playerWeb(
   return Object.assign(web, { width, height })
 }
 
-/** Opens a path of the app and waits for its page to settle. */
+/** What the server answered the page's own question of who is signed in. */
+const SESSION_ANSWERS = `performance.getEntriesByType('resource').filter(one => new URL(one.name).pathname === '/api/v1/auth/me').map(one => one.responseStatus)`
+
+/**
+ * The page came up signed in. It asks once as it opens, and any answer but
+ * yes leaves it a guest's, which has no player: said here, with the answer,
+ * rather than by a wait for videos that never come.
+ */
+export async function signedIn(web: Pick<EventWeb, 'page'>): Promise<void> {
+  await web.page.waitForFunction(`${SESSION_ANSWERS}.length > 0`, {
+    timeout: 30_000
+  })
+  const answers = (await web.page.evaluate(SESSION_ANSWERS)) as number[]
+  if (answers.includes(200)) return
+  const now = await web.page.evaluate(
+    `fetch('/api/v1/auth/me').then(answer => answer.status, String)`
+  )
+  throw new Error(
+    `the page opened signed out: /auth/me answered ${answers.join(', ')}, and ${String(now)} when asked again`
+  )
+}
+
+/** Opens a path of the app, signed in, and waits for its page to settle. */
 export async function open(web: EventWeb, path: string): Promise<void> {
   await web.go(path)
   await web.page.waitForFunction(
     `(() => { const root = document.querySelector('#root'); return root != null && root.childElementCount > 0 })()`,
     { timeout: 30_000 }
   )
+  await signedIn(web)
 }
 
 /** The screen, once fonts are in, kept in the run directory as `file`. */
@@ -915,6 +947,7 @@ export async function videoReadings(
   return (await page.evaluate(`(() => {
     const readMarker = ${readMarkerSource}
     const seeks = window.__seeks
+    if (seeks == null) throw new Error('nothing counts seeks in this page')
     const grid = ${GRID_VIDEOS}
     const all = [...grid, ...[...document.querySelectorAll('video')].filter(one => !grid.includes(one))]
     const now = performance.now()
@@ -922,7 +955,7 @@ export async function videoReadings(
       currentTime: v.currentTime,
       seekableEnd: v.seekable.length > 0 ? v.seekable.end(v.seekable.length - 1) : null,
       paused: v.paused,
-      seekingPerSec: ((seeks?.get(v) ?? []).filter(at => now - at < ${windowMs}).length * 1000) / ${windowMs},
+      seekingPerSec: ((seeks.get(v) ?? []).filter(at => now - at < ${windowMs}).length * 1000) / ${windowMs},
       markerLow32: readMarker(v, ${scriptLiteral(geometry)}),
       state: v.closest('[data-tile-state]')?.getAttribute('data-tile-state') ?? null
     }))
