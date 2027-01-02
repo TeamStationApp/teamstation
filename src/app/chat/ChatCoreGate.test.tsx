@@ -322,6 +322,7 @@ describe('chatCoreLog', () => {
     expect(warned).deep.equals(['Chat crypto core unavailable: fetchFailed'])
     expect(posts).lengthOf(1)
     expect(posts[0].url).equals('http://api.example/api/v1/logs')
+    expect(Object.keys(posts[0].body)).deep.equals(['source', 'lines'])
     expect(posts[0].body.source).equals('chatCore-web')
     expect(posts[0].body.lines[0]).deep.include({
       level: 'warn',
@@ -411,6 +412,8 @@ describe('chatStartLog', () => {
     ])
     expect(posts).lengthOf(2)
     expect(posts[0].url).equals('http://api.example/api/v1/logs')
+    for (const post of posts)
+      expect(Object.keys(post.body)).deep.equals(['source', 'lines'])
     expect(posts[0].body.source).equals('chatStart-web')
     expect(posts[0].body.lines[0]).deep.include({
       level: 'warn',

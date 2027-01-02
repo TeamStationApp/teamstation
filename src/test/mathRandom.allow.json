@@ -1,0 +1,62 @@
+[
+  {
+    "path": "src/app/player/sponsors/useGameSponsors.ts",
+    "line": "NOTICE_DEBOUNCE_MS + Math.random() * (spreadMs ?? 0)",
+    "reason": "Spreads the reads or sends of many viewers over time"
+  },
+  {
+    "path": "src/app/retryRead.ts",
+    "line": "const { clock = realClock, random = Math.random, once = false } = options",
+    "reason": "Spreads retries, so that many devices do not come back at once"
+  },
+  {
+    "path": "src/app/scheduling/schedulerRun.ts",
+    "line": "tint: free[Math.floor(Math.random() * free.length)],",
+    "reason": "Picks a free colour for a new group"
+  },
+  {
+    "path": "src/app/sync/outbox.ts",
+    "line": "random: Math.random,",
+    "reason": "Spreads retries, so that many devices do not come back at once"
+  },
+  {
+    "path": "src/app/tv/TvPlayer.tsx",
+    "line": "Math.min(RECONNECT_MS * 2 ** tries, 20_000) * (0.75 + Math.random() / 2),",
+    "reason": "Spreads retries, so that many devices do not come back at once"
+  },
+  {
+    "path": "src/app/tv/TvPlayer.tsx",
+    "line": "firstTick.current = Math.random() * BOARD_POLL_MS",
+    "reason": "Spreads the reads or sends of many viewers over time"
+  },
+  {
+    "path": "src/common/gameSocket.ts",
+    "line": "this.random = options.random ?? Math.random",
+    "reason": "Spreads retries, so that many devices do not come back at once"
+  },
+  {
+    "path": "src/common/observability/queue.ts",
+    "line": "const random = this.options.random ?? Math.random",
+    "reason": "Spreads retries, so that many devices do not come back at once"
+  },
+  {
+    "path": "src/logServer/spool.ts",
+    "line": "Math.min(60000, 1000 * 2 ** this.failures) * (0.5 + Math.random() * 0.5)",
+    "reason": "Spreads retries, so that many devices do not come back at once"
+  },
+  {
+    "path": "src/server/changeFeed/relay.ts",
+    "line": "this.pollMs + Math.random() * this.jitterMs",
+    "reason": "Spreads the reads or sends of many viewers over time"
+  },
+  {
+    "path": "src/server/scoreboard/scoreboardHub.ts",
+    "line": "starvedCheckMs * (0.5 + Math.random())",
+    "reason": "Spreads the reads or sends of many viewers over time"
+  },
+  {
+    "path": "src/server/socket/spread.ts",
+    "line": "}, Math.random() * windowMs)",
+    "reason": "Spreads the reads or sends of many viewers over time"
+  }
+]
