@@ -552,7 +552,8 @@ async function settingsSwap(ctx: HarnessContext): Promise<void> {
   const p = await signedIn(ctx)
   const { m, ids, hawks } = p
   const android = ctx.surface === 'android-app'
-  const eagles = ids.teamBName
+  // The team's own row: the Forfeit section names the team too.
+  const eagles = `${ids.teamBName}, Away`
   await p.visit(`games/${ids.managedGame}/settings`)
   await p.show('Swap home and away')
   const before = await inspect(ctx, ids)
@@ -571,10 +572,12 @@ async function settingsSwap(ctx: HarnessContext): Promise<void> {
     )
   }, 15000)
   await p.visit(`games/${ids.settingsGame}/settings`)
+  // At the end of a form of three pages.
   await m.scrollUntilVisible({
     element: { text: 'Save' },
     centerElement: true,
-    timeout: 15000
+    maxScrolls: 20,
+    timeout: 60000
   })
   await p.show('Save')
   const count = (await inspect(ctx, ids)).teams.length
