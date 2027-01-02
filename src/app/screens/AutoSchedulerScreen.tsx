@@ -333,13 +333,13 @@ export function existingWords({ games, practices }: Existing): {
     return {
       title,
       replace:
-        'Take off all upcoming practices when the new schedule is published. Practices entered by hand stay.',
+        'Take off all upcoming practices when the new schedule is published. Practices entered by hand or for another league’s team stay.',
       workAround: 'Keep every upcoming practice and schedule around it.'
     }
   return {
     title,
     replace:
-      'Take off all upcoming games and practices when the new schedule is published. Played games, games a team outside the league agreed to, and practices entered by hand stay.',
+      'Take off all upcoming games and practices when the new schedule is published. Played games, games a team outside the league agreed to, and practices entered by hand or for another league’s team stay.',
     workAround:
       'Keep every upcoming game and practice and schedule around them.'
   }
