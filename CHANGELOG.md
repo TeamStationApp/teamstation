@@ -528,6 +528,7 @@
 - changed: An open draft board and an assessment's open results ask only whether anything changed, and read themselves again when something did, so a draft that many coaches watch and an assessment of a whole season stay quick
 - changed: Tests: nothing checks what the app does with Reduce Motion on any more; the tests that only use the setting to hold a page still are kept
 - changed: Tests: large text is tested up to a phone's largest ordinary size, 1.35 times on an iPhone and 1.3 on Android; the unit tests' cases for the accessibility sizes, which the apps do not support, are gone
+- changed: Tests: the phone test of the scoring sounds fails when its recording on an iPhone is silent, and a new one checks that they come back after iOS restarts its audio
 - added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
 - fixed: On the web, switching tabs on Set Team Rosters in a short window no longer shifts the team and tab pills sideways as the header's scroll bar comes and goes; the header shows no scroll bar
 - fixed: On the web, in a browser whose scroll bar takes room, a player's settings opened from a game's rosters no longer narrow as "Saved." makes them long enough to scroll; the sheet keeps the bar's room from the start
@@ -559,6 +560,9 @@
 - fixed: Plays scored offline no longer wait for good behind a lineup change saved with a play that lost to another scorer's, when the game cannot be read again. The scorer is told what was not recorded
 - fixed: The box score beside a game's video no longer jumps ahead and back where a lineup change or a steal made offline was sent later
 - fixed: In the Android app, the history over Undo stays open until it is closed
+- fixed: On an iPhone, the scoring sounds come back on the next tap after another player or a call switched the app's sound off
+- fixed: On an iPhone, the scoring sounds come back on the next tap after iOS restarts its audio or the sound output changes, without closing the app
+- fixed: In the iPhone and Android apps, a scoring sound that fails to load is tried again on the next tap
 
 ## 1.6.2 (2026-12-18)
 

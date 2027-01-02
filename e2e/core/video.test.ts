@@ -36,6 +36,7 @@ import {
   mediaCountersScript,
   mediaProblems,
   OCR_SCRIPT,
+  peakLevel,
   PICTURE_STATE_SCRIPT,
   type PictureState,
   pictureStateScript,
@@ -1871,5 +1872,40 @@ describe('the video layer: a tool’s output, held to a cap (L112)', function ()
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('a recording’s peak level', function () {
+  const answering =
+    (status: number, stderr: string): RunTool =>
+    () => ({ status, stdout: '', stderr })
+  const input = "Input #0, mov, from 'pitch.mp4':\n  Stream #0:0: Video: h264\n"
+  const sound = '  Stream #0:1(und): Audio: aac (LC), 44100 Hz\n'
+
+  it('is FFmpeg’s max_volume', function () {
+    const asked: string[][] = []
+    const peak = peakLevel('pitch.mp4', (_file, args) => {
+      asked.push(args)
+      return answering(0, `${input}${sound}max_volume: -1.4 dB\n`)('', [])
+    })
+    expect(peak).equals(-1.4)
+    expect(asked).has.length(1)
+    expect(asked[0]).includes.members(['pitch.mp4', 'volumedetect'])
+  })
+
+  it('is null with no sound track, and the lowest there is for an empty one', function () {
+    expect(peakLevel('pitch.mp4', answering(234, input))).equals(null)
+    expect(
+      peakLevel('pitch.mp4', answering(0, `${input}${sound}n_samples: 0\n`))
+    ).equals(-Infinity)
+  })
+
+  it('throws when FFmpeg fails', function () {
+    expect(() =>
+      peakLevel('gone.mp4', answering(254, 'gone.mp4: No such file'))
+    ).throws('gone.mp4: No such file')
+    expect(() =>
+      peakLevel('cut.mp4', answering(1, `${input}${sound}Invalid data`))
+    ).throws('Invalid data')
   })
 })

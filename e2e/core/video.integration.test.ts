@@ -1,12 +1,17 @@
-import { spawn, type SpawnOptions } from 'node:child_process'
+import { spawn, type SpawnOptions, spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { toolPath } from './tools'
 import {
   decodeFirstFrame,
   eachGrayFrame,
   frames,
+  peakLevel,
   type StreamTool
 } from './video'
 
@@ -41,5 +46,30 @@ describe('the video layer: a real FFmpeg’s log', function () {
     expect(
       await decodeFirstFrame('e.mp4', { pixFmt: 'gray' }, standIn(big))
     ).deep.equals(Uint8Array.from([1, 2, 3, 4]))
+  })
+
+  it('hears a 60 ms click in five silent seconds, and nothing in silence', function () {
+    this.timeout(30_000)
+    const dir = mkdtempSync(join(tmpdir(), 'peak-level-'))
+    try {
+      const sound = (name: string, source: string): string => {
+        const file = join(dir, name)
+        const made = spawnSync(
+          toolPath('ffmpeg'),
+          [
+            ...['-hide_banner', '-f', 'lavfi', '-i', `${source}:d=5`],
+            ...['-c:a', 'aac', file]
+          ],
+          { encoding: 'utf8' }
+        )
+        expect(made.status, made.stderr).equals(0)
+        return file
+      }
+      const click = "aevalsrc='0.5*sin(2*PI*1000*t)*between(t,2,2.06)'"
+      expect(peakLevel(sound('click.m4a', click))).greaterThan(-50)
+      expect(peakLevel(sound('silence.m4a', 'aevalsrc=0'))).lessThan(-50)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

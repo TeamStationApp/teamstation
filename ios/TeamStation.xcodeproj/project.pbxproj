@@ -15,6 +15,7 @@
 		A26200000000000000000001 /* GlassViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A26200000000000000000002 /* GlassViewTests.swift */; };
 		F831D567321D434490F52BE5 /* ChatBrowserTests.mm in Sources */ = {isa = PBXBuildFile; fileRef = F831D567321D434490F52BE6 /* ChatBrowserTests.mm */; };
 		DF956DBC49D844D88D92F481 /* TabBarViewTests.mm in Sources */ = {isa = PBXBuildFile; fileRef = EC43B8330DE44332BC0AB301 /* TabBarViewTests.mm */; };
+		C0E5A0D1C0E5A0D1C0E5A004 /* CueSoundsTests.mm in Sources */ = {isa = PBXBuildFile; fileRef = C0E5A0D1C0E5A0D1C0E5A003 /* CueSoundsTests.mm */; };
 		B621A9C41123456789000003 /* ChatHardwareKeysTests.mm in Sources */ = {isa = PBXBuildFile; fileRef = B621A9C41123456789000004 /* ChatHardwareKeysTests.mm */; };
 		DF492311664A419680BF0217 /* ChatPreviewTests.mm in Sources */ = {isa = PBXBuildFile; fileRef = 5D995FB8380742968626F68A /* ChatPreviewTests.mm */; };
 		B7A0C0DE0000000000000B01 /* ChatWakeDecryptor.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7A0C0DE0000000000000F01 /* ChatWakeDecryptor.swift */; };
@@ -130,6 +131,7 @@
 		A26200000000000000000002 /* GlassViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassViewTests.swift; sourceTree = "<group>"; };
 		F831D567321D434490F52BE6 /* ChatBrowserTests.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = ChatBrowserTests.mm; sourceTree = "<group>"; };
 		EC43B8330DE44332BC0AB301 /* TabBarViewTests.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = TabBarViewTests.mm; sourceTree = "<group>"; };
+		C0E5A0D1C0E5A0D1C0E5A003 /* CueSoundsTests.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = CueSoundsTests.mm; sourceTree = "<group>"; };
 		B621A9C41123456789000004 /* ChatHardwareKeysTests.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = ChatHardwareKeysTests.mm; sourceTree = "<group>"; };
 		5D995FB8380742968626F68A /* ChatPreviewTests.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = ChatPreviewTests.mm; sourceTree = "<group>"; };
 		B7A0C0DE0000000000000F01 /* ChatWakeDecryptor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatWakeDecryptor.swift; sourceTree = "<group>"; };
@@ -392,6 +394,7 @@
 				A26200000000000000000002 /* GlassViewTests.swift */,
 				F831D567321D434490F52BE6 /* ChatBrowserTests.mm */,
 				EC43B8330DE44332BC0AB301 /* TabBarViewTests.mm */,
+				C0E5A0D1C0E5A0D1C0E5A003 /* CueSoundsTests.mm */,
 				B621A9C41123456789000004 /* ChatHardwareKeysTests.mm */,
 				5D995FB8380742968626F68A /* ChatPreviewTests.mm */,
 				D3C1A9E10000000000000006 /* DeclaredAgeTests.swift */,
@@ -823,6 +826,7 @@
 				A26200000000000000000001 /* GlassViewTests.swift in Sources */,
 				F831D567321D434490F52BE5 /* ChatBrowserTests.mm in Sources */,
 				DF956DBC49D844D88D92F481 /* TabBarViewTests.mm in Sources */,
+				C0E5A0D1C0E5A0D1C0E5A004 /* CueSoundsTests.mm in Sources */,
 				B621A9C41123456789000003 /* ChatHardwareKeysTests.mm in Sources */,
 				DF492311664A419680BF0217 /* ChatPreviewTests.mm in Sources */,
 				D3C1A9E10000000000000007 /* DeclaredAgeTests.swift in Sources */,

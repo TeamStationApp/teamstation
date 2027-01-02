@@ -1,41 +1,36 @@
+import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 
-import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { recordScreen } from '../../../core/video'
-import { appLink } from '../../../rigs/app/pointAtStack'
+import { defineHarness } from '../../../core/spec'
 import {
-  clearSignInLimits,
-  serverKeptOnHubPhone
-} from '../../../rigs/coach/coachApp'
+  openPitchScorer,
+  recordPitch,
+  scorePitch
+} from '../../../rigs/scoring/pitchSound'
 
 /**
- * The scoring screen's field sounds on a phone: a ball, a called strike and
+ * The scoring screen's field sounds on a phone: a called strike, a ball and
  * a foul, which between them play the swish of the release, the pop of the
  * glove and the bat. The scorer opens the replay game in progress straight
- * in the scorer and throws the three pitches while maestro-d records the
- * screen, `scoring-sounds-<surface>.mp4`, for a person to hear.
+ * in the scorer and throws the three pitches, each unlike the play before it,
+ * so that the Undo button's name shows it scored. Mason records the ball and
+ * the foul, each on its own, `scoring-sounds-<surface>-<pitch>.mp4`. On an
+ * iPhone a recording with no sound in it fails the test. On Android Mason's
+ * recording has none of these sounds, most likely because the app plays them
+ * as interface sounds and not as media: there the test shows the pitches
+ * scored, and nothing about their sound.
  */
-
-const PITCH_GAP_MS = 3500
-
-const wait = async (ms: number): Promise<void> => {
-  await new Promise(resolve => setTimeout(resolve, ms))
-}
-
-function appKind(ctx: HarnessContext): string {
-  return ctx.surface === 'android-app'
-    ? 'teamstation-android'
-    : 'teamstation-ios'
-}
 
 export default defineHarness({
   id: 'scoring/field-sounds/pitch-sounds',
-  title: 'A ball, a called strike and a foul play their field sounds',
+  title: 'A called strike, a ball and a foul play their field sounds',
   kind: 'e2e',
   covers: [
     'src/app/scoring/cueSoundsController.ts',
     'src/app/scoring/NativeCueSounds.ts',
-    'src/app/scoring/scoringCueSamples.ts'
+    'src/app/scoring/scoringCueSamples.ts',
+    'ios/TeamStation/RCTCueSounds.mm',
+    'android/app/src/main/java/app/teamstation/app/cues/**'
   ],
   stack: 'isolated',
   fixtures: ['replay-games'],
@@ -65,40 +60,23 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'three-pitches': async ctx => {
-      const world = await ctx.fixture('replay-games')
-      const appId = ctx.app(appKind(ctx))
-      const m = ctx.attached('device')
-      await clearSignInLimits(ctx)
-      await m.launchApp({ appId, clearState: true })
-      // A clear forgets the server: the link points the app back at the stack.
-      await serverKeptOnHubPhone(m, appId, ctx.stack.origin)
-      await ctx.signIn('scorer', m)
-      await m.openLink({
-        link: appLink(`games/${world.ids.inProgressGame}/score`)
-      })
-      await m.assertVisible({ text: 'Ball', timeout: 30000 })
+      const { m } = await openPitchScorer(ctx)
       await m.takeScreenshot({
         path: ctx.artifact(`scoring-sounds-${ctx.surface}-screen.png`)
       })
-      const thrown: string[] = []
-      await recordScreen(
-        m,
-        ctx.runDir,
-        `scoring-sounds-${ctx.surface}`,
-        async () => {
-          await wait(3000)
-          for (const control of ['^Ball$', '^Called Strike$', '^Foul Ball$']) {
-            await m.tapOn({ text: control })
-            // The wall clock of each pitch, to find its sound in the recording.
-            thrown.push(`${control}: tapped at ${new Date().toISOString()}`)
-            await wait(PITCH_GAP_MS)
-          }
-        }
-      )
-      writeFileSync(
-        ctx.artifact(`scoring-sounds-${ctx.surface}.log`),
-        thrown.join('\n') + '\n'
-      )
+      await scorePitch(m, 'Called Strike')
+      const judged = ctx.surface === 'ios-app'
+      const silent: string[] = []
+      let log = ''
+      for (const control of ['Ball', 'Foul Ball'] as const) {
+        const name = `scoring-sounds-${ctx.surface}-${control.toLowerCase().replace(' ', '-')}`
+        const pitch = await recordPitch(m, ctx.runDir, name, control)
+        log += pitch.log
+        if (judged && !pitch.heard) silent.push(control)
+      }
+      if (!judged) log += 'Sound not judged: an Android recording has none\n'
+      writeFileSync(ctx.artifact(`scoring-sounds-${ctx.surface}.log`), log)
+      assert.deepEqual(silent, [], `recordings with no sound:\n${log}`)
     }
   }
 })

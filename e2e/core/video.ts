@@ -1230,6 +1230,27 @@ export function hasAudio(file: string, run: RunTool = runTool): boolean {
 }
 
 /**
+ * A recording's loudest sample in dBFS, as FFmpeg's volumedetect reads it: a
+ * click far shorter than a loudness window still shows. Null when it has no
+ * sound track, `-Infinity` when the track holds no sound at all.
+ */
+export function peakLevel(file: string, run: RunTool = runTool): number | null {
+  const measured = run(toolPath('ffmpeg'), [
+    ...['-nostdin', '-hide_banner', '-i', file],
+    ...['-vn', '-af', 'volumedetect', '-f', 'null', '-']
+  ])
+  const opened = measured.stderr.includes('Input #0')
+  if (opened && !/Stream #\S+.*: Audio:/.test(measured.stderr)) return null
+  if (measured.status !== 0) {
+    throw new Error(
+      `ffmpeg measured no volume in ${file}: ${measured.stderr.slice(-300)}`
+    )
+  }
+  const peak = /max_volume: (-?[\d.]+) dB/.exec(measured.stderr)
+  return peak == null ? -Infinity : Number(peak[1])
+}
+
+/**
  * A recording's loudness, as FFmpeg's ebur128 filter measures it: each
  * second's first momentary loudness in LUFS (or `-inf`), by whole second,
  * and the filter's closing summary.

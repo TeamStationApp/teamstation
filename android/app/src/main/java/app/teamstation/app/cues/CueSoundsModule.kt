@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
 import app.teamstation.app.walkup.NativeCueSoundsSpec
+import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReadableArray
 
@@ -18,12 +19,14 @@ import com.facebook.react.bridge.ReadableArray
 class CueSoundsModule(context: ReactApplicationContext) : NativeCueSoundsSpec(context) {
   private val tracks = mutableMapOf<String, List<AudioTrack>>()
 
-  override fun load(kind: String, samples: ReadableArray, sampleRate: Double) {
+  override fun load(kind: String, samples: ReadableArray, sampleRate: Double, promise: Promise) {
+    var loaded = false
     guarded("load $kind") {
       val pcm = ShortArray(samples.size()) { samples.getDouble(it).toInt().toShort() }
-      tracks.remove(kind)?.forEach { it.release() }
-      tracks[kind] = List(VOICES) { track(pcm, sampleRate.toInt()) }
+      tracks.put(kind, voices(pcm, sampleRate.toInt()))?.forEach { it.release() }
+      loaded = true
     }
+    promise.resolve(loaded)
   }
 
   override fun play(kind: String, voice: Double) {
@@ -47,13 +50,34 @@ class CueSoundsModule(context: ReactApplicationContext) : NativeCueSoundsSpec(co
 
   override fun useAmbientSession() = Unit
 
+  override fun needsRebuild(): Boolean = false
+
+  override fun rebuild() = Unit
+
   override fun invalidate() {
     tracks.values.flatten().forEach { it.release() }
     tracks.clear()
     super.invalidate()
   }
 
-  private fun track(pcm: ShortArray, rate: Int): AudioTrack =
+  /** A track per voice, each holding the whole cue; if one fails, none is kept. */
+  private fun voices(pcm: ShortArray, rate: Int): List<AudioTrack> {
+    val made = mutableListOf<AudioTrack>()
+    try {
+      repeat(VOICES) {
+        val track = track(pcm.size * 2, rate)
+        made += track
+        val taken = track.write(pcm, 0, pcm.size)
+        check(taken == pcm.size) { "wrote $taken of ${pcm.size} samples" }
+      }
+      return made
+    } catch (error: Exception) {
+      made.forEach { it.release() }
+      throw error
+    }
+  }
+
+  private fun track(bytes: Int, rate: Int): AudioTrack =
       AudioTrack.Builder()
           .setAudioAttributes(
               AudioAttributes.Builder()
@@ -67,9 +91,8 @@ class CueSoundsModule(context: ReactApplicationContext) : NativeCueSoundsSpec(co
                   .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                   .build())
           .setTransferMode(AudioTrack.MODE_STATIC)
-          .setBufferSizeInBytes(pcm.size * 2)
+          .setBufferSizeInBytes(bytes)
           .build()
-          .also { it.write(pcm, 0, pcm.size) }
 
   private inline fun guarded(what: String, step: () -> Unit) {
     try {
