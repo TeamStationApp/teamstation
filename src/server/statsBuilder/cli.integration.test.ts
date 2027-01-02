@@ -257,11 +257,14 @@ describe('statsBuilder cli', function () {
           sleep: async () => undefined
         }
       )
-      // Drain manually in case wait sleep was no-op and builder raced.
+      expect(summary).not.equals(null)
+      // The wait may end before the builder has built every game, so what it
+      // came to is read once the builder has stopped, with none in its hands,
+      // and none is left.
+      await builder.stop('SIGTERM')
       await drain(db, () => new Date())
-      const final = summary ?? (await summarizeStatuses(db))
-      // Re-print after drain for assertion stability.
-      const printed = formatSummary(await summarizeStatuses(db))
+      const final = await summarizeStatuses(db)
+      const printed = formatSummary(final)
       expect(printed).includes('built')
       expect(printed).includes('incomplete')
       expect(final.incomplete).greaterThan(0)
