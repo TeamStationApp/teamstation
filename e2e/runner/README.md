@@ -451,7 +451,9 @@ MASON_BUILD_API_KEY …` without one, before anything is asked. It is
   device leased or a stack made. With the flag, exactly the commit
   `--build-ref` names is looked up, requested and installed, so an older app
   runs on a newer server, or the reverse. The flag needs a commit: with no
-  `--build-ref`, or a branch, it is blocked. The bench, icon fixture and
+  `--build-ref`, or a branch, it is blocked. `result.json` has the app's commit
+  and the server's in `runner.app` (`commit`, `serverCommit`) for every run that
+  installs an app, so a pass of another commit's app says so. The bench, icon fixture and
   per-stack variants and a second install's fresh run are built at that commit
   too. A baseline kind (`teamstation-baseline-<p>`) is built at the commit
   `e2e/baselines.json` pins, with the flag or without it. A run or sweep that
