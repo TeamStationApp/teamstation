@@ -1,13 +1,12 @@
 import { expect } from 'chai'
 
-import { FRAME_SCRIPT_GAP, pageFor } from '../../../core/masonGap'
-import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   inMapFrame,
-  pointInMapFrame,
+  tapInMapFrame,
   waitInMapFrame
-} from '../../../rigs/eventWeb'
+} from '../../../rigs/mapFrame'
+import { answerFrames, REFUSING_SCRIPT } from '../../../rigs/mapStandIns'
 import {
   must,
   openStageWeb,
@@ -20,20 +19,10 @@ import {
  * When Google refuses the map's key, a field's map gives way to a panel:
  * "The map couldn’t load", the field's coordinates and Retry, which draws
  * the map again (legacy F8's failure, `src/app/autoSchedulerFixes.e2e.ts`).
- * The legacy module loaded its Google stand-in again with `authFailure=1`
- * inside the map's frame; a stack serves the real Google, which only
- * refuses a bad key.
+ * A stack serves the real Google, which only refuses a bad key, so the
+ * refusal is given to the map's frame in place of Google's script
+ * (`rigs/mapStandIns.ts`); Retry then draws Google's own map.
  */
-
-/**
- * The stack has no Google Maps stand-in a scenario can make refuse the key
- * (call `gm_authFailure`) and then accept it again.
- */
-function needsRefusingMaps(): void {
-  throw new BlockedError(
-    'waiting on lane 0: a Google Maps script stand-in on the stack that a scenario can make refuse the key and then accept it (PUT /__e2e/google-maps { refuse: true } | null)'
-  )
-}
 
 /** The failure panel inside the map's frame. */
 const PANEL = `(() => {
@@ -49,24 +38,21 @@ const PANEL = `(() => {
 })()`
 
 async function failedThenRetry(ctx: HarnessContext): Promise<void> {
-  needsRefusingMaps()
   const { web, ids, visit } = await openStageWeb(ctx, 'fields')
   const fieldId = must(ids.field, 'Field 1')
-  const control = ctx.stack.control!
   const point = (await storedPin(ctx, fieldId))!
   const path = stagePaths(ids).field
-  await control.call('PUT', 'google-maps', { refuse: true })
+  await answerFrames(web, { google: { script: REFUSING_SCRIPT } })
   await visit(path)
   await pageHolds(web, 'Step 1: Where it is')
-  const page = pageFor(web, FRAME_SCRIPT_GAP)
-  await waitInMapFrame(page, `${PANEL}.shown`)
+  await waitInMapFrame(web, `${PANEL}.shown`)
   await ctx.checkpoint('map-failed-panel', {
     readBack: async () => {
       const panel = await inMapFrame<{
         text: string
         retry: string
         mapHidden: boolean
-      }>(page, PANEL)
+      }>(web, PANEL)
       expect(panel.text).includes('The map couldn’t load')
       expect(panel.text).includes(
         `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`
@@ -77,14 +63,13 @@ async function failedThenRetry(ctx: HarnessContext): Promise<void> {
   })
   await web.m.takeScreenshot(ctx.artifact('field-map-failed.png'))
   // Retry loads the map again, and it draws.
-  await control.call('PUT', 'google-maps', null)
-  const retry = await pointInMapFrame(page, '#retry')
-  await web.m.tapOn({ point: `${Math.round(retry.x)},${Math.round(retry.y)}` })
-  await waitInMapFrame(page, 'window.pinMarker != null')
+  await answerFrames(web, {})
+  await tapInMapFrame(web, '#retry')
+  await waitInMapFrame(web, 'window.pinMarker != null')
   await ctx.checkpoint('map-drawn-again', {
     readBack: async () => {
       const lat = await inMapFrame<number>(
-        page,
+        web,
         `(() => { const p = window.pinMarker.position; return typeof p.lat === 'function' ? p.lat() : p.lat })()`
       )
       expect(lat).equals(point.latitude)

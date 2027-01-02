@@ -1,16 +1,20 @@
 import { expect } from 'chai'
 
-import { FRAME_SCRIPT_GAP, pageFor } from '../../../core/masonGap'
 import { defineHarness } from '../../../core/spec'
 import {
   EVENT_MAP,
   openMaps,
   pin,
   PIN_MAP,
-  scrollToMiddle,
-  tapInMapFrame
+  scrollToMiddle
 } from '../../../rigs/app-shell/mapFrames'
 import { mapPaths } from '../../../rigs/app-shell/mapFramesLogic'
+import {
+  inMapFrame,
+  tapInMapFrame,
+  waitInMapFrame
+} from '../../../rigs/mapFrame'
+import { frameMayLoad } from '../../../rigs/mapStandIns'
 
 /** An event's location card: its address, and its map when there is one. */
 const LOCATION_CARD = '[data-testid="event-location"]'
@@ -20,8 +24,8 @@ const LOCATION_CARD = '[data-testid="event-location"]'
  * the stack's own build under its real Content-Security-Policy: the event
  * map is Google's, and when Google refuses the key the event shows its
  * address with no map; the field's pin map shows its panel for a refused key,
- * and Retry draws it again. Google's script is answered per scenario by maestro-d's mocks,
- * with its stand-in or a refusal, so the key never reaches Google.
+ * and Retry draws it again. Google's script is answered per scenario inside the
+ * frame (`rigs/mapStandIns.ts`), with its stand-in or a refusal, so the key never reaches Google.
  */
 
 export default defineHarness({
@@ -62,19 +66,20 @@ export default defineHarness({
       const run = await openMaps(ctx)
       try {
         const { game } = mapPaths(run.world.ids)
-        const { inMapFrame, waitInMapFrame } =
-          await import('../../../../src/test/mapFrameProbe')
         await run.visit(game)
-        const page = pageFor(run.session, FRAME_SCRIPT_GAP)
         await waitInMapFrame(
-          page,
+          run.session,
           `document.querySelector('[data-google-maps-stub]')!=null`
         )
         expect(
           await inMapFrame(
-            page,
+            run.session,
             `document.querySelector('.leaflet-container')==null`
           )
+        ).equals(true)
+        expect(
+          await frameMayLoad(run.session),
+          'the frame’s policy lets Google’s script and the tiles in'
         ).equals(true)
         await scrollToMiddle(run, EVENT_MAP)
         await ctx.checkpoint('event-map', {
@@ -118,18 +123,15 @@ export default defineHarness({
       // A refused key shows the pin map's panel, and Retry starts it again.
       const run = await openMaps(ctx)
       try {
-        const { inMapFrame, waitInMapFrame } =
-          await import('../../../../src/test/mapFrameProbe')
         run.answers.google = 'refuses'
         await run.answer()
         await run.visit(mapPaths(run.world.ids).field)
-        const page = pageFor(run.session, FRAME_SCRIPT_GAP)
         await waitInMapFrame(
-          page,
+          run.session,
           `document.querySelector('#failed:not([hidden])')!=null`
         )
         const panel = await inMapFrame<string>(
-          page,
+          run.session,
           `document.querySelector('#failed').textContent`
         )
         expect(panel).includes('The map couldn’t load')
@@ -138,7 +140,7 @@ export default defineHarness({
         await ctx.checkpoint('map-refused', { expect: [{ id: 'pin-map' }] })
         run.answers.google = 'draws'
         await run.answer()
-        await tapInMapFrame(run, '#retry')
+        await tapInMapFrame(run.session, '#retry')
         await pin(run)
       } finally {
         await run.session.close()

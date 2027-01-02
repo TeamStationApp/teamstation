@@ -1,18 +1,18 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { FRAME_SCRIPT_GAP } from '../../core/masonGap'
 import { isWaitTimeout } from '../../core/masonPage'
-import { BlockedError } from '../../core/result'
 import type { WebSession } from '../../core/spec'
+import { framed } from '../mapFrame.test'
+import { drawingScript, REFUSING_SCRIPT } from '../mapStandIns'
 import { type FakeWeb, fakeWeb, here, meshSession } from '../umpires/web.test'
 import {
   APP_PANEL,
+  inFrame,
   type MapRun,
   pin,
   PIN_MAP,
   scrollToMiddle,
-  tapInMapFrame,
   waitForAppPanel,
   waitText
 } from './mapFrames'
@@ -24,19 +24,6 @@ const runOf = (session: WebSession): MapRun =>
 /** A run on a mesh browser over `web`. */
 const meshRun = (web: FakeWeb): MapRun => runOf(meshSession(web))
 
-/** A session whose puppeteer page shows one map frame, which answers `answers` in turn. */
-const framedSession = (m: unknown, answers: unknown[]): WebSession => {
-  const frame = {
-    url: () => 'http://stack.test/mapFrame.html',
-    frameElement: async () => ({
-      evaluate: async () => true,
-      boundingBox: async () => ({ x: 10, y: 200, width: 390, height: 300 })
-    }),
-    evaluate: async () => answers.shift()
-  }
-  return { page: { frames: () => [frame] }, m } as unknown as WebSession
-}
-
 const caught = async (work: Promise<unknown>): Promise<unknown> => {
   try {
     await work
@@ -47,40 +34,27 @@ const caught = async (work: Promise<unknown>): Promise<unknown> => {
 }
 
 describe('mapFrames', function () {
-  it('taps an element inside the map frame at its point on the screen', async function () {
-    const taps: unknown[] = []
-    const m = {
-      tapOnPoint: async (args: unknown) => {
-        taps.push(args)
-      }
-    }
-    await tapInMapFrame(
-      runOf(framedSession(m, [{ x: 40.4, y: 60.6 }])),
-      '[data-google-maps-stub] [data-lat]'
-    )
-    expect(taps).deep.equals([{ point: '50,261' }])
+  it('has the map’s frame answered with Google’s stand-in, or its refusal', function () {
+    expect(inFrame({ google: 'draws', tiles: 'serve' })).deep.equals({
+      google: { script: drawingScript() },
+      tiles: 'serve'
+    })
+    expect(inFrame({ google: 'refuses', tiles: 'fail' })).deep.equals({
+      google: { script: REFUSING_SCRIPT },
+      tiles: 'fail'
+    })
   })
 
   it('reads the stub’s pin inside the map frame, once it is drawn', async function () {
-    const drawn = { lat: 40, lng: -75, draggable: true }
-    expect(
-      await pin(runOf(framedSession({}, ['true', JSON.stringify(drawn)])))
-    ).deep.equals(drawn)
-  })
-
-  it('is Blocked on mason#118 for what is in the frame on a mesh browser', async function () {
-    const web = fakeWeb('<iframe src="/mapFrame.html"></iframe>')
-    for (const read of [
-      async () => await pin(meshRun(web)),
-      async () => {
-        await tapInMapFrame(meshRun(web), '#retry')
-      }
-    ]) {
-      const error = await caught(read())
-      expect(error).instanceOf(BlockedError)
-      expect((error as Error).message).equals(FRAME_SCRIPT_GAP)
-    }
-    expect(web.calls).deep.equals([])
+    const { web } = framed(
+      '<iframe src="/mapFrame.html"></iframe>',
+      '<div data-google-maps-stub="true"><i data-lat="40" data-lng="-75" data-draggable="true"></i></div>'
+    )
+    expect(await pin(meshRun(web))).deep.equals({
+      lat: 40,
+      lng: -75,
+      draggable: true
+    })
   })
 
   it('waits for text, an element and the app’s panel through web', async function () {

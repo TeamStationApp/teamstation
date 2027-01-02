@@ -1,20 +1,17 @@
 import { expect } from 'chai'
 
 import { retryWhileBusy } from '../../../core/busyRetry'
-import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import type { E2eContext, StackControl, WebSession } from '../../../core/spec'
+import { inMapFrame, waitInMapFrame } from '../../../rigs/mapFrame'
 import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
 
 /**
  * What the map-provider specs share: a team's event at Harbor Field, the
  * event page's map read from inside its frame, a pan of it, and its
- * directions link. The old `src/app/googleProviderConsistency.e2e.ts` read
- * the frame through `src/test/mapFrameProbe.ts`; this reads it the same way.
- * The page itself is read through the session's `web` (Mason's
- * `evalBrowserScript`); the map's frame is read through its puppeteer page,
- * which a mesh browser has none of (`FRAME_GAP`). Every tap and drag is
- * Mason's.
+ * directions link. The page itself is read through the session's `web`
+ * (Mason's `evalBrowserScript`), and the map's frame through Mason's
+ * `switchFrame` (`rigs/mapFrame.ts`). Every tap and drag is Mason's.
  */
 
 export const PHONE = { width: 402, height: 874 }
@@ -40,16 +37,6 @@ export const WATCH_DIRECTIONS = `
   window.__directions = ''
   window.open = url => { window.__directions = String(url); return null }
 `
-
-/**
- * The Blocked reason for a read inside the map's frame on a browser with no
- * puppeteer page: its sandbox gives it an opaque origin, which Mason's
- * `evalBrowserScript`, run in the top frame, cannot enter.
- */
-export const FRAME_GAP = masonGap(
-  'browser-frame-script',
-  "mason#118: no Mason step runs a script inside a cross-origin frame (the map's sandboxed mapFrame.html)"
-)
 
 /** The map's longitude, from inside its frame, on Google's map or Leaflet's. */
 export const MAP_LONGITUDE = `(()=>{const center=window.eventMap.getCenter();return typeof center.lng==='function'?center.lng():center.lng})()`
@@ -224,70 +211,6 @@ export async function expression<T>(
     )
   }
   return JSON.parse(String(result.data)) as T
-}
-
-/** The page's frames; a browser with no puppeteer page is Blocked on `FRAME_GAP`. */
-function framesOf(web: WebSession): ReturnType<WebSession['page']['frames']> {
-  try {
-    return web.page.frames()
-  } catch (error) {
-    if (error instanceof BlockedError) throw new BlockedError(FRAME_GAP)
-    throw error
-  }
-}
-
-/** The map frame on show: a covered screen keeps its frame, hidden. */
-async function mapFrame(web: WebSession, timeout: number): Promise<any> {
-  const until = Date.now() + timeout
-  for (;;) {
-    for (const frame of framesOf(web)) {
-      if (!frame.url().endsWith('/mapFrame.html')) continue
-      const element = await frame.frameElement().catch(() => null)
-      const shown =
-        element != null &&
-        (await element
-          .evaluate(node => getComputedStyle(node).visibility === 'visible')
-          .catch(() => false))
-      if (shown) return frame
-    }
-    if (Date.now() > until) throw new Error('The map frame never appeared')
-    await new Promise(resolve => setTimeout(resolve, 100))
-  }
-}
-
-/** An expression's value inside the map frame, by way of JSON. */
-export async function inMapFrame<T>(
-  web: WebSession,
-  expression: string
-): Promise<T> {
-  const frame = await mapFrame(web, 25000)
-  const json = await frame.evaluate(`JSON.stringify((${expression})??null)`)
-  return JSON.parse(json as string) as T
-}
-
-/** Waits up to `timeout` for `expression` to hold inside the map frame. */
-export async function waitInMapFrame(
-  web: WebSession,
-  expression: string,
-  timeout = 30000
-): Promise<void> {
-  const until = Date.now() + timeout
-  let last: Error | undefined
-  for (;;) {
-    try {
-      if (await inMapFrame<boolean>(web, expression)) return
-      last = undefined
-    } catch (error) {
-      // No later poll can read a frame the browser cannot enter.
-      if (error instanceof BlockedError) throw error
-      last = error as Error
-    }
-    if (Date.now() > until)
-      throw new Error(
-        `Never held in the map frame: ${expression}${last == null ? '' : ` (${last.message})`}`
-      )
-    await new Promise(resolve => setTimeout(resolve, 100))
-  }
 }
 
 /** Which map the frame draws: Google's (`.gm-style` or the test SDK's mark) or Leaflet's. */

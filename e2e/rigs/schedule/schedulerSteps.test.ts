@@ -9,6 +9,7 @@ import * as world from '../../../src/server/dev/fixtures/autoSchedulerDivision'
 import { isWaitTimeout } from '../../core/masonPage'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
+import { framed } from '../mapFrame.test'
 import { scriptLiteral } from '../pageScript'
 import {
   fakeWeb,
@@ -59,6 +60,7 @@ import {
   pageText,
   pickTime,
   pillChosen,
+  pinMapSettled,
   prepareAndBuild,
   readAnswer,
   readerOf,
@@ -1424,5 +1426,34 @@ describe('scheduler steps: the stack', function () {
     ]
     const sql: Sql = async () => ({ rows, rowCount: rows.length })
     expect(await overlapsOn(sql, 'fld_1')).deep.equals(['b and c'])
+  })
+
+  it('settles the pin map once it has its tiles, is idle and has nothing running', async function () {
+    const { web, frame } = framed('<iframe src="/mapFrame.html"></iframe>', '')
+    const waits: unknown[] = []
+    const network = {
+      settled: async (options: unknown) => {
+        waits.push(options)
+      }
+    }
+    const session = { ...web, network } as unknown as Parameters<
+      typeof pinMapSettled
+    >[0]
+    const late = async (): Promise<string> => {
+      try {
+        await pinMapSettled(session, 1)
+      } catch (error) {
+        return (error as Error).message
+      }
+      return ''
+    }
+    expect(await late()).contains('no PIN_MAP_WATCH in the map frame')
+    const win = frame.dom.window as any
+    win.e2ePinMapWatch = { tiles: true, idle: false }
+    expect(await late()).contains('seen: {"tiles":true,"idle":false}')
+    expect(waits).deep.equals([])
+    win.e2ePinMapWatch.idle = true
+    await pinMapSettled(session, 1)
+    expect(waits).deep.equals([{ idleMs: 500, timeout: 5000 }])
   })
 })

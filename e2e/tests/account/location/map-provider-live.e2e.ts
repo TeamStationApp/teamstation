@@ -7,6 +7,7 @@ import {
   PLACES_PROBE,
   STAND_IN_PROBE_ID
 } from '../../../fixtures/livePlaces'
+import { answerFrames } from '../../../rigs/mapStandIns'
 import {
   coachToken,
   controlOf,
@@ -31,15 +32,12 @@ import {
  * the Maps script fails (authentication, network, initialisation, or a map
  * that never settles), the location card shows its address with no map, no
  * spinner and no error, directions still open, and the next load draws
- * Google's again. Each failure is the old module's controlled script,
- * answered for the Maps script's address by maestro-d's `mockNetwork`
- * (`blockNetwork` for the network failure).
+ * Google's again. Each failure is the old module's controlled script, given
+ * to the map's frame in place of Google's (`rigs/mapStandIns.ts`), or a
+ * script that never loads for the network failure.
  */
 
 type MapMode = 'authentication' | 'network' | 'initialization' | 'timeout'
-
-/** The Maps script's address, built from parts (the `no-infra` lint). */
-const MAPS_SCRIPT = `https://${['maps', 'googleapis', 'com'].join('.')}/maps/api/js*`
 
 /** A controlled Maps script that fails as `mode` says (the old module's). */
 function sdk(mode: MapMode): string {
@@ -90,17 +88,9 @@ async function eventPage(ctx: HarnessContext): Promise<{
 /** The card shows no map when the Maps script fails as `mode` says. */
 async function noMap(ctx: HarnessContext, mode: MapMode): Promise<void> {
   const { web, origin, event } = await eventPage(ctx)
-  if (mode === 'network') await web.m.blockNetwork({ patterns: [MAPS_SCRIPT] })
-  else
-    await web.m.mockNetwork({
-      url: MAPS_SCRIPT,
-      method: 'GET',
-      response: {
-        status: 200,
-        headers: { 'content-type': 'application/javascript' },
-        body: sdk(mode)
-      }
-    })
+  await answerFrames(web, {
+    google: mode === 'network' ? 'fails' : { script: sdk(mode) }
+  })
   // Not openMap, which waits to see a frame that may leave within a second.
   await web.m.openLink({ link: `${origin}/games/${encodeURIComponent(event)}` })
   await web.m.assertVisible({ id: 'event-location', timeout: 20000 })
@@ -127,7 +117,8 @@ async function noMap(ctx: HarnessContext, mode: MapMode): Promise<void> {
   if (mode === 'authentication')
     await web.m.takeScreenshot(ctx.artifact('sdk-failure-after.png'))
   await directions(web)
-  await web.m.clearNetworkMocks()
+  // Google's own again.
+  await answerFrames(web, {})
   await openMap(web, origin, event)
   await mapProvider(web, 'google')
 }

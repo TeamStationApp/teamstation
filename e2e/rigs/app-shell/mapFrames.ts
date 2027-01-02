@@ -1,37 +1,28 @@
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-
 import type { FixtureManifest } from '../../core/fixtures'
-import { ROOT } from '../../core/manifest'
-import { FRAME_SCRIPT_GAP, pageFor } from '../../core/masonGap'
 import { readJson } from '../../core/readback'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import { waitForCss } from '../../core/webReads'
+import { inMapFrame, waitInMapFrame } from '../mapFrame'
+import {
+  answerFrames,
+  drawingScript,
+  type FrameAnswers,
+  REFUSING_SCRIPT
+} from '../mapStandIns'
 import { scriptLiteral } from '../pageScript'
-import { tapPoint } from '../tapPoint'
 import { jsonAnswer, keyedVenue, type VenueRead } from './mapFramesLogic'
 
 /**
  * The web maps on a stack's own build, under the page's real
  * Content-Security-Policy: the map-venue world, its owner signed in on a
- * phone-sized page, and what lies outside the stack (Google's script, the
- * map tiles, a frame that will not start) answered by maestro-d's network
- * mocks. The page itself is read through the session's `web`. A map draws
- * in a sandboxed frame of an opaque origin, which no script of the page can
- * enter, so what is in it is read through `src/test/mapFrameProbe.ts` over
- * the puppeteer page, and is Blocked on mason#118 on a mesh browser.
+ * phone-sized page, and what lies outside the stack answered for it: Google's
+ * script and the map tiles inside the map's frame (`../mapStandIns.ts`), and
+ * the frame's own page by Mason's network mocks. The page is read through the
+ * session's `web`, and what is in the sandboxed frame through Mason's
+ * `switchFrame` (`../mapFrame.ts`).
  */
 
-/** Google's Maps JavaScript API, wherever the page asks for it. */
-const GOOGLE_SCRIPT = '*/maps/api/js?*'
-/** The event map's Leaflet tiles, from OpenStreetMap's tile server. */
-const TILES = '*tile.openstreetmap*'
 const MAP_FRAME = '*/mapFrame.html'
-/** What Google's script does for a key it refuses. */
-const REFUSED = 'window.gm_authFailure && window.gm_authFailure()'
-/** An empty tile for every tile, so no map's tiles leave the browser. */
-const TILE =
-  '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"></svg>'
 /** A key the stub accepts, for a stack with no Google key of its own. */
 export const STUB_KEY = 'test-key'
 
@@ -58,9 +49,23 @@ export interface MapRun {
   /** The owner's API token, for reading back what the page saved. */
   headers: Record<string, string>
   answers: MapAnswers
-  /** Puts `answers` in force, replacing every mock before them. */
+  /**
+   * Puts `answers` in force, replacing every mock before them: Google's and
+   * the tiles' for each map frame drawn from then on.
+   */
   answer: () => Promise<void>
   visit: (path: string) => Promise<void>
+}
+
+/** What `answers` has the map's own frame answered with. */
+export function inFrame({
+  google,
+  tiles
+}: Pick<MapAnswers, 'google' | 'tiles'>): FrameAnswers {
+  return {
+    google: { script: google === 'draws' ? drawingScript() : REFUSING_SCRIPT },
+    tiles
+  }
 }
 
 /** The map-venue world, its owner signed in, and Google answered by the stub. */
@@ -69,11 +74,6 @@ export async function openMaps(ctx: HarnessContext): Promise<MapRun> {
   const session = await ctx.browser({ width: 390, height: 844 })
   const { m } = session
   const origin = ctx.stack.origin
-  // From the checkout, wherever the runner's working directory is.
-  const stub = readFileSync(
-    join(ROOT, 'src', 'test', 'googleMapsStub.js'),
-    'utf8'
-  )
   const answers: MapAnswers = {
     google: 'draws',
     frame: 'serves',
@@ -97,30 +97,7 @@ export async function openMaps(ctx: HarnessContext): Promise<MapRun> {
       })
     for (const [url, body] of Object.entries(answers.reads))
       await m.mockNetwork({ url, method: 'GET', response: jsonAnswer(body) })
-    await m.mockNetwork({
-      url: GOOGLE_SCRIPT,
-      method: 'GET',
-      response: {
-        status: 200,
-        headers: { 'content-type': 'application/javascript' },
-        body: answers.google === 'draws' ? stub : REFUSED
-      }
-    })
-    await m.mockNetwork({
-      url: TILES,
-      method: 'GET',
-      response:
-        answers.tiles === 'serve'
-          ? {
-              status: 200,
-              headers: {
-                'content-type': 'image/svg+xml',
-                'cache-control': 'no-store'
-              },
-              body: TILE
-            }
-          : { status: 503, headers: { 'cache-control': 'no-store' }, body: '' }
-    })
+    await answerFrames(session, inFrame(answers))
   }
   await answer()
   await m.openLink({ link: origin + '/' })
@@ -196,27 +173,11 @@ export async function scrollToMiddle(
 export async function pin(
   run: MapRun
 ): Promise<{ lat: number; lng: number; draggable: boolean }> {
-  const { inMapFrame, waitInMapFrame } =
-    await import('../../../src/test/mapFrameProbe')
-  const page = pageFor(run.session, FRAME_SCRIPT_GAP)
-  await waitInMapFrame(page, STUB_PIN)
+  await waitInMapFrame(run.session, STUB_PIN)
   return await inMapFrame(
-    page,
+    run.session,
     `(()=>{const pin=document.querySelector('[data-google-maps-stub] [data-lat]');return{lat:Number(pin.dataset.lat),lng:Number(pin.dataset.lng),draggable:pin.dataset.draggable==='true'}})()`
   )
-}
-
-/** Taps an element inside the map frame on show, where it is on the screen. */
-export async function tapInMapFrame(
-  run: MapRun,
-  selector: string
-): Promise<void> {
-  const { pointInMapFrame } = await import('../../../src/test/mapFrameProbe')
-  const point = await pointInMapFrame(
-    pageFor(run.session, FRAME_SCRIPT_GAP),
-    selector
-  )
-  await run.m.tapOnPoint(tapPoint(point))
 }
 
 /** Waits for the app's own panel over a map frame that never started. */
