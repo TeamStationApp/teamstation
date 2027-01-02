@@ -765,6 +765,66 @@ describe('the app variants', () => {
     )
   })
 
+  it("is a harness fault when the run it followed or remembered is at another commit than the request's", async () => {
+    const request = variantRequest('teamstation-bench-ios', {
+      commit: COMMIT,
+      branches: ['paul/x']
+    })
+    const built = { app: DEVELOP_APP, platform: 'ios', variant: '' }
+    for (const [madeAt, at] of [
+      [BASELINE, '036a132'],
+      [COMMIT.slice(0, 10), 'c0ffee0']
+    ]) {
+      const followed = mason({
+        made: { commit_sha: madeAt, publishes: [{ ...built, id: 22 }] }
+      })
+      const reused = mason({
+        runs: {
+          'run-1': { id: 'run-1', status: 'succeeded', commit_sha: madeAt }
+        },
+        builds: [{ ...built, id: 23, run: 'run-1' }]
+      })
+      // The second finds the first's run-1 remembered.
+      for (const fake of [followed, reused])
+        await assert.rejects(variantRun(request, options(fake)), error => {
+          assert.equal(error.name, 'HarnessFault')
+          assert.ok(
+            error.message.endsWith(
+              `was made for teamstation-bench-ios at ${at}, and the run needs c0ffee0`
+            ),
+            error.message
+          )
+          return true
+        })
+      assert.ok(reused.calls.every(call => call.method === 'GET'))
+    }
+  })
+
+  it('takes the second platform a shared run whose build is out by its first look, reading the commit the answer to the request lacks', async () => {
+    const fake = mason({
+      made: {
+        publishes: ['ios', 'android'].map((platform, n) => ({
+          id: 24 + n,
+          app: DEVELOP_APP,
+          platform,
+          variant: ''
+        }))
+      }
+    })
+    const shared = options(fake, { requested: new Map(), fresh: true })
+    for (const platform of ['ios', 'android']) {
+      const run = await variantRun(
+        variantRequest(`teamstation-bench-${platform}`, {
+          commit: COMMIT,
+          branches: ['paul/x']
+        }),
+        shared
+      )
+      assert.equal(run.commit_sha, COMMIT, platform)
+    }
+    assert.equal(fake.calls.filter(call => call.method === 'POST').length, 1)
+  })
+
   it("takes an iOS run's build once Mason lists it, without waiting for the run's Android stage", async () => {
     const request = variantRequest('teamstation-bench-ios', {
       commit: COMMIT,
@@ -808,7 +868,8 @@ describe('the app variants', () => {
     const requested = new Map()
     const run = await variantRun(request, options(fake, { requested }))
     assert.deepEqual([run.id, run.status], ['run-1', 'running'])
-    assert.equal(fake.runs['run-1'].reads ?? 0, 0)
+    // Read once, for the commit Mason's answer to the request lacks, and never followed.
+    assert.equal(fake.runs['run-1'].reads, 1)
     assert.ok(
       said.includes(
         `Mason run #501 (run-1) of teamstation on paul/x at c0ffee0 is still running, and has published its ios build of ${DEVELOP_APP}: taken without waiting for its other stages`

@@ -568,7 +568,7 @@ export async function runSweep(options, deps = {}) {
   }
   try {
     say(
-      `$ npm run e2e -- sweep${options.category == null ? '' : ` --category ${options.category}`}${(options.only ?? []).length === 0 ? '' : ` --only ${options.only.join(' ')}`}${options.stacks == null ? '' : ` --stacks ${options.stacks}`}${(options.names ?? []).length === 0 ? '' : ` --names ${options.names.join(' ')}`} --browser-droplets ${options.browserDroplets}${(options.excludeDevices ?? []).length === 0 ? '' : ` --exclude-devices ${options.excludeDevices.join(',')}`}${options.fault == null ? '' : ` --fault ${options.fault}`}${(options.acceptGoldens ?? []).length === 0 ? '' : ` --accept-goldens ${options.acceptGoldens.join(' ')}`}`
+      `$ npm run e2e -- sweep${options.category == null ? '' : ` --category ${options.category}`}${(options.only ?? []).length === 0 ? '' : ` --only ${options.only.join(' ')}`}${options.stacks == null ? '' : ` --stacks ${options.stacks}`}${(options.names ?? []).length === 0 ? '' : ` --names ${options.names.join(' ')}`} --browser-droplets ${options.browserDroplets}${(options.excludeDevices ?? []).length === 0 ? '' : ` --exclude-devices ${options.excludeDevices.join(',')}`}${options.buildRef == null ? '' : ` --build-ref ${options.buildRef}`}${options.appAtBuildRef === true ? ' --app-at-build-ref' : ''}${options.fault == null ? '' : ` --fault ${options.fault}`}${(options.acceptGoldens ?? []).length === 0 ? '' : ` --accept-goldens ${options.acceptGoldens.join(' ')}`}`
     )
     // The devices no run of this sweep leases: the settings' excludeDevices with --exclude-devices added.
     const excludeDevices = [
@@ -640,6 +640,9 @@ export async function runSweep(options, deps = {}) {
     const appBuild = roleInstalls(toMac).some(({ kinds }) => kinds.length > 0)
       ? await resolveAppBuild({
           buildRef: options.buildRef,
+          atBuildRef: options.appAtBuildRef,
+          acceptGoldens,
+          fault: options.fault,
           branch,
           checkoutCommit: commit,
           serverCommit: commit,
@@ -806,6 +809,7 @@ export async function runSweep(options, deps = {}) {
         apps,
         ref: commit,
         buildRef,
+        appAtBuildRef: options.appAtBuildRef,
         stage,
         // As the Mac's runs take them; a droplet's detect rows go to this machine's ledger, its accepted pins into the sweep's checkout.
         fault: options.fault,
@@ -1171,6 +1175,7 @@ export async function runSweep(options, deps = {}) {
             fault: options.fault,
             acceptGoldens,
             buildRef,
+            appAtBuildRef: options.appAtBuildRef,
             config,
             deps: {
               runOne: deps.runOne,
@@ -1531,7 +1536,7 @@ export function sweepBuilds(
  * made at the app's commit (`appBuild`: bench, baseline, icon fixture); with a stack's handle, the
  * per-stack kinds of the items that have no home yet and that stack may take
  * (its keyed services cover theirs, as StackSlots.tryTake chooses), at the
- * stack's commit with its host as the seat: the stack becomes each one's home
+ * app's commit too, with the stack's host as the seat: the stack becomes each one's home
  * in `homes` (keyOf → pool name), which StackSlots runs it on, so one run per
  * kind is started, on the first stack up, never one on every stack. Without a Mason target or the build key none is started: each
  * run blocks on its own. A kind whose request is Blocked (no pinned baseline,
@@ -1583,7 +1588,7 @@ export function sweepVariants({
     let request
     try {
       request = variantRequest(kind, {
-        commit: stack?.commit ?? appBuild.commit,
+        commit: appBuild.commit,
         branches: appBuild.branches,
         noBranch: appBuild.noBranch,
         stackHost,

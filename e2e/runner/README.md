@@ -20,7 +20,8 @@ never imports the runner (`no-runner-import`, `npm run -s e2e -- validate
 ```
 npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--scenario s] [--surface s] [--stack <id | <pool name>>] [--fault <fault>] \
-  [--stage <stage>] [--accept-goldens <checkpoint>…] [--label <label>] [--build-ref <ref>] \
+  [--stage <stage>] [--accept-goldens <checkpoint>…] [--label <label>] \
+  [--build-ref <branch or commit> [--app-at-build-ref]] \
   [--run-dir <dir>] [--artifacts <dir>] [--keep-screens] \
   [--stack-handle <file>] [--run-id <id>] [--exclude-devices <id>@<node>,…] \
   [--allow-cloud] [--dev-space <bucket>/<region>] \
@@ -67,9 +68,9 @@ npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
    the device its caller already holds (see "A lease the caller holds");
    the Mason build of the
    caller's app id made at exactly the commit the stack runs (with no stack,
-   the checkout's), looked up on `--build-ref`, else the checkout's branch,
-   else that commit (see "What `--build-ref` names"), with the build key (see
-   "The build key"). When Mason has no build of that commit (refs with no
+   the checkout's; with `--app-at-build-ref`, the one `--build-ref` names),
+   looked up on `--build-ref`, else the checkout's branch, else that commit
+   (see "What `--build-ref` names"), with the build key (see "The build key"). When Mason has no build of that commit (refs with no
    build, or whose builds are all at other commits), the runner requests one (see
    "Requested builds"), follows the run until Mason lists its build of the
    app for the platform (never waiting for its other stages) and installs
@@ -432,11 +433,12 @@ MASON_BUILD_API_KEY …` without one, before anything is asked. It is
   when it starts with them, else the checkout's commit they name; any other
   such value is blocked, never sent to Mason as a branch. Without
   `--build-ref` it is the checkout's branch, or, on a detached checkout, the
-  server's commit. The app is built at the server's commit in every case. An
-  app named by a branch is looked up and requested there. One named by a
-  commit is looked up by that commit, over every branch's builds but
-  `master`'s, which are production's (the TV app has one id on every branch),
-  then on the branch it is requested on, then on develop when that holds it; and it is
+  server's commit. The app is built at the server's commit, unless
+  `--app-at-build-ref` is given (below). An app named by a branch is looked up
+  and requested there. One named by a commit is looked up by that commit, over
+  every branch's builds but `master`'s, which are production's (the TV app has
+  one id on every branch), then on the branch it is requested on, then on
+  develop when that holds it; and it is
   requested under a branch that holds the commit on origin, so that Mason's
   run list shows a branch's name: the checkout's own, else develop when the
   commit is its tip, else another branch whose tip it is, else develop when
@@ -446,6 +448,21 @@ MASON_BUILD_API_KEY …` without one, before anything is asked. It is
   origin, or moved there since the last fetch, does not count (develop does:
   it only moves on); when origin's branches cannot be listed, those last
   fetched serve, and the run says so.
+- **An app of another commit than the server's** (`--app-at-build-ref`): a
+  `--build-ref` that names another commit than the server's is blocked, naming
+  both commits and this flag, before a build is looked up or requested, a
+  device leased or a stack made. With the flag, exactly the commit
+  `--build-ref` names is looked up, requested and installed, so an older app
+  runs on a newer server, or the reverse. The flag needs a commit: with no
+  `--build-ref`, or a branch, it is blocked; so is `--accept-goldens` or
+  `--fault` beside it when the commits differ, since this checkout's pins, or its
+  rows in the fault ledger, would be another commit's. `result.json` has the app's commit
+  and the server's in `runner.app` (`commit`, `serverCommit`) for every run that
+  installs an app, so a pass of another commit's app says so. The bench, icon fixture and
+  per-stack variants and a second install's fresh run are built at that commit
+  too. A baseline kind (`teamstation-baseline-<p>`) is built at the commit
+  `e2e/baselines.json` pins, with the flag or without it. A run or sweep that
+  installs no app reads neither.
 - **Requested builds** (`buildRuns.mjs`): with no build of the commit a
   role needs, the runner follows a run of the platform's workflow of
   project `teamstation` (`tvos` for a tvOS build: the Masonfile's
@@ -474,7 +491,8 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   never requested without a branch, which TeamStation's Masonfile would
   read as master and build the production app. A commit no branch on origin but
   `master` holds, on a checkout that is detached or on `master`, has none: the run ends saying so and
-  naming `--build-ref <branch>`, as a harness error when the builds of every
+  naming `--build-ref <branch>` (with `--app-at-build-ref`, which needs a
+  commit there, push the commit to a branch or check one out), as a harness error when the builds of every
   branch fill Mason's answer (the usual case: the build may be older than the
   500 it lists), else blocked.
   A commit the checkout has not fetched is on the branches whose tip it is;
@@ -1109,7 +1127,7 @@ npm run e2e -- sweep [--category c] \
   [--only <spec>#<scenario>[@<surface>]…] [--stacks K] [--names <pool name>…] [--browser-droplets N] \
   [--size s] [--browser-size s] [--stage s] [--fault f] [--accept-goldens <checkpoint>…] \
   [--max-devices <class>=<n>,…] [--exclude-devices <id>@<node>,…] [--allow-cloud] \
-  [--build-ref <branch>] [--app <kind>=<id>…] [--dev-space <bucket>/<region>] [--secrets -]
+  [--build-ref <branch or commit> [--app-at-build-ref]] [--app <kind>=<id>…] [--dev-space <bucket>/<region>] [--secrets -]
 ```
 
 Every scenario of this checkout's `e2e/manifest.json` on each surface it
@@ -1141,8 +1159,10 @@ its `--build-ref`: `--build-ref`, else the checkout's branch, else (a
 detached checkout) its commit, a commit in full. What it names is settled
 once, before anything is made, when a Mac item installs an app (see "What
 `--build-ref` names"), and every Mac run is handed the answer; each installs
-the Mason build made at the stacks' commit. A build Mason lacks is requested on a
-branch only: with no branch on origin that holds HEAD's commit, a detached
+the Mason build made at the stacks' commit, or with `--app-at-build-ref`,
+which goes to every run beside it, at the commit `--build-ref` names. A build
+Mason lacks is requested on a branch only: with no branch on origin that holds
+HEAD's commit, a detached
 checkout's sweep ends its device runs naming `--build-ref <branch>` (see
 "Requested builds").
 `--fault` and `--accept-goldens` go to every run, the Mac's and the browser
