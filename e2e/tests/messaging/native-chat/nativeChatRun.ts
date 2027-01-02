@@ -5195,7 +5195,7 @@ async function runMode(
             : undefined
       )
       await restrictedMenu()
-      await m.tapOn({ text: 'Copy' })
+      await menuAction('Copy')
       await list()
       const defaultPaste = await current()
       if (defaultPaste.canPost && !defaultPaste.closed && !defaultPaste.locked)
