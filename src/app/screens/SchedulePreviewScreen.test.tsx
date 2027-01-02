@@ -2929,6 +2929,8 @@ describe('a schedule preview', () => {
         })
       }
       let scrolled = 0
+      /** The page that stands at its top, however far the last was scrolled. */
+      let turnedTo = ''
       const calendar = (): HTMLElement =>
         standing('[data-testid="preview-calendar"]')[0]
       const weeks = (): HTMLElement[] =>
@@ -2962,11 +2964,15 @@ describe('a schedule preview', () => {
 
       beforeEach(() => {
         scrolled = 0
+        turnedTo = ''
         Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', {
           configurable: true,
           value(this: HTMLElement) {
-            const top = this.dataset.testid === 'preview-calendar'
-            return new window.DOMRect(0, top ? -scrolled : 0, 300, 40)
+            const scrolls =
+              this.dataset.testid === 'preview-calendar' &&
+              (turnedTo === '' ||
+                this.closest(`[data-page="${turnedTo}"]`) == null)
+            return new window.DOMRect(0, scrolls ? -scrolled : 0, 300, 40)
           }
         })
       })
@@ -3001,6 +3007,57 @@ describe('a schedule preview', () => {
         } finally {
           counted.restore()
         }
+      })
+
+      it('starts where the page stands for another option or pill, and at the top for a tab, with no row drawn in vain', async () => {
+        const preview = long()
+        await show(
+          fakeClient({
+            ...preview,
+            options: [preview.options[0], preview.options[0]]
+          }).client
+        )
+        // A page turned to starts at its top.
+        turnedTo = 'games'
+        const above = (): string[] =>
+          standing('[data-testid="preview-rows-above"]').map(
+            node => node.style.height
+          )
+        const rowsIn = (node: Node): Node[] =>
+          node instanceof window.HTMLElement
+            ? [
+                ...(node.dataset.testid === 'preview-week-row' ? [node] : []),
+                ...node.querySelectorAll('[data-testid="preview-week-row"]')
+              ]
+            : []
+        /** How many rows this drew only to take them away again. */
+        const inVain = async (pressed: string): Promise<number> => {
+          const before = new Set<Node>(rows())
+          const taken = new Set<Node>()
+          const take = (records: MutationRecord[]): void => {
+            for (const { removedNodes } of records)
+              for (const node of removedNodes)
+                for (const row of rowsIn(node))
+                  if (!before.has(row)) taken.add(row)
+          }
+          const watch = new window.MutationObserver(take)
+          watch.observe(document.body, { childList: true, subtree: true })
+          await tapText(pressed)
+          await settle(500)
+          take(watch.takeRecords())
+          watch.disconnect()
+          expect(rows().length, pressed).within(10, 80)
+          return taken.size
+        }
+        await scrollTo(40_000)
+        const stood = above()
+        expect(stood).not.deep.equals([])
+        for (const pressed of ['Option 2', 'Demo Hawks']) {
+          expect(await inVain(pressed), pressed).equals(0)
+          expect(above(), pressed).deep.equals(stood)
+        }
+        expect(await inVain('Games')).equals(0)
+        expect(above()).deep.equals([])
       })
 
       it('eases nothing as a scroll draws rows, or as one is laid out at another height than its blank had', async () => {

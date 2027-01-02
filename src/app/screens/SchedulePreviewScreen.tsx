@@ -768,10 +768,10 @@ const SETTLED_MS = 500
  * with its last.
  *
  * Every week's head is there, and the rows near the screen (`CalendarRows`).
- * On a phone, drawing those holds up what moves: the turn to their page
- * (`turning`), or the pills and the heights as another option or filter takes
- * its place (`before`). It draws one screen of them, and the rest once that
- * has settled.
+ * One that takes another's place (`before`) has those from its first draw, and
+ * one just turned to (`turning`) those at its top. On a phone, drawing them
+ * holds up what moves then: the page, or the pills and the heights. It draws
+ * one screen of them, and the rest once that has settled.
  */
 const PreviewCalendar = memo(function PreviewCalendar({
   weeks,
@@ -822,7 +822,8 @@ const PreviewCalendar = memo(function PreviewCalendar({
           place
         },
         brief,
-        brief === 'sight' ? before.current : undefined
+        // A page turned to has a place of its own, and starts with its rows.
+        turning.current ? undefined : before.current
       )
   )
   drawn.show(weeks, height)
