@@ -10,7 +10,9 @@ import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type { VenueDetail } from '../../../../src/common/venues'
 import { wallInstant } from '../../../../src/common/weeklyHours'
+import { MOTION_FRAMES_GAP, pageFor } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
+import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
@@ -30,7 +32,6 @@ import {
   expectGoesOn,
   FINISHING,
   LIMIT_REACHED,
-  logBox,
   WATCH_PAGE,
   watchLastLine
 } from '../../../rigs/schedule/autoScheduler'
@@ -993,6 +994,39 @@ headers: response.headers
 }
 `
 
+/**
+ * Keeps each wording the build window's practice line has, without its clock,
+ * and the window's heading at the time. The page writes it as the line
+ * changes: a week can pass in less time than a browser elsewhere is asked what
+ * it shows.
+ */
+const WATCH_WEEK_LINE = `
+window.__weekLines = []
+new MutationObserver(() => {
+const box = document.querySelector('[data-testid="schedule-build-log"]')
+if (box == null) return
+// A line's old words fading out over its new ones are hidden from readers.
+const said = Array.from(box.querySelectorAll('[dir="auto"]'))
+.filter(row => row.closest('[aria-hidden="true"]') == null)
+.map(row => row.innerText.replace(/^\\d+:\\d\\d\\s+/, ''))
+.filter(line => line.includes('Placing practices'))
+.join(' | ')
+const last = window.__weekLines[window.__weekLines.length - 1]
+if (said === '' || (last != null && last.said === said)) return
+const heading = document.querySelector('[data-testid="schedule-build-modal"] [role="heading"]')
+window.__weekLines.push({ said, heading: heading == null ? null : heading.innerText })
+}).observe(document, { subtree: true, childList: true, characterData: true })
+`
+
+interface WeekLine {
+  /** The line's words; of two such lines at once, both. */
+  said: string
+  heading: string | null
+}
+
+/** A week's wording of the practice line. */
+const WEEK_LINE = /^Placing practices, week (\d+) of 12…$/
+
 interface PilotWorld extends Session {
   ids: Record<string, string>
   /** The league's Auto-Scheduler, loaded. */
@@ -1006,7 +1040,7 @@ async function openPilot(
 ): Promise<PilotWorld> {
   const { ids } = await ctx.fixture('pilot-practices')
   const web = await ctx.browser(PROOF_SIZE, {
-    beforeLoad: WATCH_PAGE + watchWeeks(limitMs)
+    beforeLoad: WATCH_PAGE + watchWeeks(limitMs) + WATCH_WEEK_LINE
   })
   await web.m.openLink({ link: ctx.stack.origin })
   await ctx.signIn('admin')
@@ -1021,63 +1055,34 @@ async function openPilot(
   return { ctx, web, reports: [], ids, open }
 }
 
-/** The week the build's practice line is at, once it is past `after`. */
-async function weekPast(web: WebSession, after: number): Promise<number> {
-  let week = 0
-  await eventually(async () => {
-    const box = await logBox(web)
-    const lines = (box?.lines ?? []).filter(line =>
-      line.includes('Placing practices')
-    )
-    // One line, whose week counts up where it is.
-    expect(lines.length).at.most(1)
-    week = Number(/week (\d+) of 12…/.exec(lines[0] ?? '')?.[1] ?? 0)
-    if (week <= after) throw new Error(`Still at week ${week}`)
-  }, 120_000)
-  return week
+/** Every wording the practice line has had since the page loaded. */
+async function weekLines(web: WebSession): Promise<WeekLine[]> {
+  return await web.web.evaluate(
+    () => (window as unknown as { __weekLines: WeekLine[] }).__weekLines
+  )
 }
 
-/**
- * A picture of the build at a week past `after`, its line whole in the log: one
- * taken as the line crosses to the next week is taken again.
- */
-async function weekShot(
-  web: WebSession,
-  path: string,
-  after: number
-): Promise<number> {
-  const standing = async (): Promise<number> =>
-    await web.web.evaluate(() => {
-      const box = document.querySelector('[data-testid="schedule-build-log"]')
-      const line = Array.from(
-        box == null ? [] : box.querySelectorAll<HTMLElement>('[dir="auto"]')
-      ).filter(each => each.innerText.includes('Placing practices'))
-      if (box == null || line.length !== 1) return 0
-      // Scrolled to, not under the box's foot.
-      const foot = box.getBoundingClientRect().bottom
-      if (line[0].getBoundingClientRect().bottom > foot + 1) return 0
-      for (
-        let at: HTMLElement | null = line[0];
-        at != null;
-        at = at.parentElement
-      )
-        if (getComputedStyle(at).opacity !== '1') return 0
-      const week = /week (\d+) of 12…/.exec(line[0].innerText)
-      return week == null ? 0 : Number(week[1])
-    })
-  let week = 0
-  await eventually(
-    async () => {
-      const before = await standing()
-      if (before <= after) throw new Error(`Week ${before} stands`)
-      await web.m.takeScreenshot(path)
-      week = await standing()
-      expect(week, 'the week after its picture').equals(before)
-    },
-    30_000,
-    20
+/** Waits until the practice line has named more than `count` weeks. */
+async function weeksNamed(web: WebSession, count: number): Promise<void> {
+  await web.web.waitFor(
+    (least: number) =>
+      (window as unknown as { __weekLines: WeekLine[] }).__weekLines.filter(
+        ({ said }) => said.includes(', week ')
+      ).length > least,
+    { timeout: 120_000 },
+    count
   )
-  return week
+}
+
+/** Whether the browser gives the frames a motion check reads. */
+function framesRead(web: WebSession): boolean {
+  try {
+    pageFor(web, MOTION_FRAMES_GAP)
+    return true
+  } catch (error) {
+    if (error instanceof BlockedError) return false
+    throw error
+  }
 }
 
 const previewOpen = async (web: WebSession): Promise<PracticeRun> =>
@@ -1102,22 +1107,22 @@ async function weekProgress(ctx: HarnessContext): Promise<void> {
   const { web } = world
   sessions.push(world)
   await tapText(web, 'Build Schedule')
-  const first = await weekShot(
-    web,
-    ctx.artifact('practice-week-progress-1.png'),
-    0
-  )
-  let second = 0
-  const counted = await motion(
-    world,
-    'the week counts up',
-    async () => {
-      second = await weekPast(web, first)
-    },
-    [],
-    // The log is never still, and the whole build takes some ten seconds.
-    { settleMs: 500 }
-  )
+  await weeksNamed(web, 0)
+  let counted: Awaited<ReturnType<typeof motion>>
+  if (framesRead(web))
+    counted = await motion(
+      world,
+      'the week counts up',
+      async () => {
+        await weeksNamed(web, 1)
+      },
+      [],
+      // The log is never still, and the whole build takes some ten seconds.
+      { settleMs: 500 }
+    )
+  else ctx.degrade(MOTION_FRAMES_GAP)
+  // For a person to look at: what it shows depends on how fast the build is.
+  await web.m.takeScreenshot(ctx.artifact('practice-week-progress.png'))
   // The line's clock ticks in place; its words are what must not snap.
   if (counted != null)
     counted.flags = counted.flags.filter(
@@ -1126,13 +1131,28 @@ async function weekProgress(ctx: HarnessContext): Promise<void> {
         new Set(flag.elements.map(line => line.replace(/^\d+:\d\d\s+/, '')))
           .size > 1
     )
-  await weekShot(web, ctx.artifact('practice-week-progress-2.png'), first)
-  expect(second).greaterThan(first)
   const preview = await previewOpen(web)
   await ctx.checkpoint('built', {
     readBack: async () => {
       expect(preview.practices).length(960)
       expect(preview.shortfalls).deep.equals([])
+      // One line, whose week counted up where it was while the window was up.
+      const lines = await weekLines(web)
+      writeFileSync(
+        ctx.artifact('week-lines.json'),
+        JSON.stringify(lines, null, 1)
+      )
+      for (const { said, heading } of lines) {
+        expect(said).match(/^Placing practices(, week \d+ of 12)?…$/)
+        expect(heading, said).equals(BUILDING)
+      }
+      const named = lines.flatMap(({ said }) =>
+        (WEEK_LINE.exec(said)?.slice(1) ?? []).map(Number)
+      )
+      expect(named.length, 'the weeks the line named').at.least(2)
+      expect(named, 'in order, none skipped').deep.equals(
+        named.map((_, i) => named[0] + i)
+      )
       const log = await buildLog(web)
       expect(
         log.flatMap(line => /week (\d+) of 12…/.exec(line)?.[1] ?? [])
