@@ -858,7 +858,7 @@ describe('the runner', () => {
       assert.equal(code, 2, said.join('\n'))
       assert.match(
         result.reason,
-        /a build run is requested only on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; name one with --build-ref <branch>, /
+        /a build run is requested only on a branch: no branch on origin it may be requested on holds the commit, and the checkout is on none; push the commit to a branch or check one out \(never master\), or, without --app-at-build-ref, name one with --build-ref <branch>$/
       )
       assert.equal(mason.calls.filter(call => call.method === 'POST').length, 0)
       assert.ok(
@@ -1124,6 +1124,42 @@ describe('the runner', () => {
           'builds: the server at beef000, the app at d00d000, the checkout at c0ffee0, looked up on d00d000, then develop'
         ])
           assert.ok(log.includes(line), `${line}\n${log}`)
+      })
+
+      it('blocks a commit no branch but master holds, on a detached checkout, naming what the flag allows, and requests it once a branch is checked out', async () => {
+        for (const [name, detached, kind] of [
+          ['none', true, 'teamstation-ios'],
+          ['none-bench', true, 'teamstation-bench-ios'],
+          ['own', false, 'teamstation-ios']
+        ]) {
+          const mason = fakeMason([], { runs: { publishes: PUBLISHES } })
+          const deps = withGit(
+            depsOf({
+              needs: needsOf({ stack: 'isolated', apps: [kind] }),
+              mason
+            }),
+            { heads: { master: AT }, detached }
+          )
+          const { code, result } = await runOne(
+            options({
+              stackHandle: handleAt(STACK_COMMIT),
+              buildRef: AT,
+              appAtBuildRef: true,
+              runDir: join(dir, name)
+            }),
+            deps
+          )
+          const branches = mason.calls
+            .filter(call => call.method === 'POST')
+            .map(call => call.body.branch)
+          assert.equal(code, detached ? 2 : 0, said.join('\n'))
+          assert.deepEqual(branches, detached ? [] : ['paul/newFeature'])
+          if (detached)
+            assert.match(
+              result.reason,
+              /push the commit to a branch or check one out \(never master\), or, without --app-at-build-ref, name one/
+            )
+        }
       })
 
       it('requests the commit named when Mason has no build of it, takes the one a sweep obtained there, and is a harness fault for a build published elsewhere', async () => {
