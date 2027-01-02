@@ -14,6 +14,7 @@ import type {
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { UserTopic, UserTopicListener } from '../../common/gameSocket'
+import { SecureRandomUnavailable } from '../../common/secureRandom'
 import { userIdOfGumbo } from '../../common/userId'
 import { preferMotion } from '../../test/gameFormDom'
 import { TextField } from '../components/TextField'
@@ -261,7 +262,8 @@ async function mount(
   hasVideo = true,
   links: FakeLinks = fakeLinks(),
   appState?: AppStateLike,
-  launchLimitMs?: number
+  launchLimitMs?: number,
+  deviceId: () => Promise<string> = async () => DEVICE_ID
 ): Promise<void> {
   const host = document.createElement('div')
   document.body.appendChild(host)
@@ -275,7 +277,7 @@ async function mount(
             client={fake.client}
             gameId="gam_1"
             phone={makePhoneStream(native)}
-            deviceId={async () => DEVICE_ID}
+            deviceId={deviceId}
             Screen={FakeScreen as never}
             copy={text => copied.push(text)}
             links={links}
@@ -1516,6 +1518,40 @@ describe('what somebody may do changing while the panel is up', function () {
   ): Promise<void> {
     await mount(fake, CAN_RECORD, native, [], false, fakeLinks(), appState)
   }
+
+  for (const again of ['the next read', 'opening a camera'] as const)
+    it(`knows this phone’s own camera after ${again}, when no id could be made at first`, async function () {
+      const fake = fakeClient()
+      fake.mine = [stream({ id: 'liv_1', label: 'Home Plate' })]
+      let refusing = true
+      await mount(
+        fake,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        async () => {
+          if (refusing) throw new SecureRandomUnavailable(undefined)
+          return DEVICE_ID
+        }
+      )
+      refusing = false
+      if (again === 'the next read') await poll.poll()
+      else {
+        await press(button('Record Video'))
+        await type('Home Plate')
+        await press(button('Record with this phone'))
+        await settle()
+        await press(byTestId('fake-screen')!)
+      }
+      await press(byTestId('angle-more-liv_1')!)
+      await press(byTestId('stream-action-end')!)
+      await settle()
+      expect(fake.acted).deep.equals(['end liv_1'])
+    })
 
   it('reads a failed first answer again until one comes, and brings the camera area back', async function () {
     const fake = fakeClient()

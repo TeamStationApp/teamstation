@@ -38,6 +38,7 @@ import {
   teamOnTurn
 } from '../../common/leagueDrafts'
 import type { SeasonRef } from '../../common/seasons'
+import { secureUuid } from '../../common/secureRandom'
 import { PlayerMatchReview } from '../assessments/PlayerMatchReview'
 import type { NewLeaguePlayer } from '../assessments/PlayerRegistrationDialog'
 import { PoolSearch } from '../assessments/PoolSearch'
@@ -84,7 +85,6 @@ import { inWindow } from '../scoring/UndoTicker'
 import { useRunPage } from '../screens/runPages'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
 import { SeasonPoolPicker } from '../screens/SeasonPoolPicker'
-import { randomUuid } from '../stream/randomUuid'
 import { StoredFirst } from '../sync/storedFirst'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
@@ -634,12 +634,16 @@ export function LeagueDraftScreen({
                     label="Create draft"
                     onPress={() => {
                       setError('')
-                      setCreate({
-                        id: randomUuid(),
-                        name: '',
-                        pickOrder: 'snake',
-                        season: list.season!
-                      })
+                      try {
+                        setCreate({
+                          id: secureUuid(),
+                          name: '',
+                          pickOrder: 'snake',
+                          season: list.season!
+                        })
+                      } catch (e: unknown) {
+                        fail(e)
+                      }
                     }}
                   />
                 )}
@@ -1420,14 +1424,19 @@ export function LeagueDraftScreen({
               onSelect={
                 turn?.mayPick === true && currentTeam != null
                   ? p => {
-                      setPick({
-                        pickId: randomUuid(),
-                        version: board.version,
-                        teamId: currentTeam.teamId,
-                        playerId: p.userId,
-                        name: p.name,
-                        proxy: turn.proxy
-                      })
+                      setError('')
+                      try {
+                        setPick({
+                          pickId: secureUuid(),
+                          version: board.version,
+                          teamId: currentTeam.teamId,
+                          playerId: p.userId,
+                          name: p.name,
+                          proxy: turn.proxy
+                        })
+                      } catch (e: unknown) {
+                        fail(e)
+                      }
                     }
                   : undefined
               }
