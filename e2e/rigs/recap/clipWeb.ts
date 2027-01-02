@@ -33,7 +33,7 @@ export interface ClipView {
 // Sucrase would compile `?.` and `??` to helpers the page does not have, so
 // nothing read in the page uses them.
 export async function clipView(app: PlaysApp): Promise<ClipView> {
-  return await app.web.page.evaluate(() => {
+  return await app.web.web.evaluate(() => {
     const one = (id: string): Element | null =>
       document.querySelector('[data-testid="' + id + '"]')
     const article = one('recap-article')
@@ -103,7 +103,7 @@ export async function clipView(app: PlaysApp): Promise<ClipView> {
 
 /** Notes, on every frame from here, how opaque each copy of a sentence is. */
 export async function watchCopies(app: PlaysApp, text: string): Promise<void> {
-  await app.web.page.evaluate((wanted: string) => {
+  await app.web.web.evaluate((wanted: string) => {
     const frames: number[][] = []
     ;(window as unknown as { copies: number[][] }).copies = frames
     const read = (): void => {
@@ -133,7 +133,7 @@ export async function watchCopies(app: PlaysApp, text: string): Promise<void> {
 
 /** What `watchCopies` noted: the copies' opacities, frame by frame. */
 export async function copiesSeen(app: PlaysApp): Promise<number[][]> {
-  return await app.web.page.evaluate(
+  return await app.web.web.evaluate(
     () => (window as unknown as { copies: number[][] }).copies
   )
 }
@@ -155,7 +155,7 @@ export async function turnPage(
 
 /** Taps a linked sentence where it is drawn, which must be in view. */
 export async function tapSentence(app: PlaysApp, text: string): Promise<void> {
-  const point = await app.web.page.evaluate((wanted: string) => {
+  const point = await app.web.web.evaluate((wanted: string) => {
     const link = Array.from(
       document.querySelectorAll('[data-testid="recap-article"] [role="link"]')
     ).find(node => node.textContent === wanted)
@@ -179,7 +179,7 @@ export async function linksInView(
   links: LinkedSentence[]
 ): Promise<LinkedSentence[]> {
   const view = await clipView(app)
-  const height = await app.web.page.evaluate(() => window.innerHeight)
+  const height = await app.web.web.evaluate(() => window.innerHeight)
   const from = Math.max(view.pillsBottom + 40, view.bandBottom + 8)
   return links
     .filter(({ text }) => {
@@ -230,7 +230,7 @@ export async function inPicture(
 export async function controls(
   app: PlaysApp
 ): Promise<'shown' | 'hidden' | 'fading'> {
-  const drawn = await app.web.page.evaluate(() => {
+  const drawn = await app.web.web.evaluate(() => {
     const icon = document.querySelector(
       '[data-testid="recap-player"] [data-testid^="zoneIcon-"]'
     )
@@ -268,7 +268,7 @@ const DIGITS = [
  * picture whose digits do not read.
  */
 export async function burnedSecond(app: PlaysApp): Promise<number | undefined> {
-  const frames = await app.web.page.evaluate((digits: string[]) => {
+  const frames = await app.web.web.evaluate((digits: string[]) => {
     const film = document.querySelector<HTMLVideoElement>(
       '[data-testid="recap-player"] video'
     )

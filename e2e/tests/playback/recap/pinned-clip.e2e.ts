@@ -577,7 +577,7 @@ async function sideways(ctx: HarnessContext): Promise<void> {
 
 /** Where a sentence starts, from the window's left. */
 async function leftOf(app: PlaysApp, text: string): Promise<number> {
-  return await app.web.page.evaluate((wanted: string) => {
+  return await app.web.web.evaluate((wanted: string) => {
     const link = Array.from(
       document.querySelectorAll('[data-testid="recap-article"] [role="link"]')
     ).find(node => node.textContent === wanted)
@@ -622,13 +622,13 @@ async function switchClip(ctx: HarnessContext): Promise<void> {
 
   /** Notes, in the page, the last film to leave and whether it was playing. */
   const watchFilm = async (): Promise<void> => {
-    await app.web.page.evaluate(() => {
+    await app.web.web.evaluate(() => {
       const film = document.querySelector('[data-testid="recap-player"] video')
       ;(window as unknown as { film: Element | null }).film = film
     })
   }
   const filmStopped = async (): Promise<boolean> =>
-    await app.web.page.evaluate(() => {
+    await app.web.web.evaluate(() => {
       const { film } = window as unknown as { film: HTMLVideoElement | null }
       return film == null ? false : film.paused
     })
@@ -823,7 +823,7 @@ async function videoTurnsReady(ctx: HarnessContext): Promise<void> {
     const view = await clipView(page)
     expect(view.links, 'plain sentences').deep.equals([])
     before.set(page, view)
-    await page.web.page.evaluate(() => {
+    await page.web.web.evaluate(() => {
       ;(window as unknown as { kept: boolean }).kept = true
     })
   }
@@ -873,7 +873,7 @@ async function videoTurnsReady(ctx: HarnessContext): Promise<void> {
     ])
     for (const page of [app, short])
       expect(
-        await page.web.page.evaluate(
+        await page.web.web.evaluate(
           () => (window as unknown as { kept?: boolean }).kept === true
         ),
         'never reloaded'
