@@ -8370,6 +8370,7 @@ export class Scenarios {
           'Actual failed draft must remain current before Send again'
         )
         const cutoff = Number((await this.snapshot(this.group)).lastEvent)
+        const newer = ui.native ? `${body} newer` : 'A newer synthetic draft'
         const proof: Json = { inFlightNewerDraft: true, cutoff }
         this.observations.push(proof)
         try {
@@ -8400,8 +8401,11 @@ export class Scenarios {
               event.actorId === this.viewerId &&
               event.conversationId === this.group
           )
-          await ui.replaceDraft('A newer synthetic draft')
-          assert.equal(await ui.draft(), 'A newer synthetic draft')
+          // The app gives a send ten seconds, and a phone takes longer than that
+          // to clear a draft and type another: there a word is added to it.
+          if (ui.native) await ui.appendComposer(' newer')
+          else await ui.replaceDraft(newer)
+          assert.equal(await ui.draft(), newer)
           const held = await this.snapshot(this.group, cutoff)
           proof.beforeRelease = held
           assert(
@@ -8420,7 +8424,7 @@ export class Scenarios {
           [],
           'Editing inside a selected token removes stale identity'
         )
-        assert.equal(await ui.draft(), 'A newer synthetic draft')
+        assert.equal(await ui.draft(), newer)
         // In one surface session E9 opens this conversation next: leave no
         // retained draft behind for it.
         await ui.replaceDraft('')
