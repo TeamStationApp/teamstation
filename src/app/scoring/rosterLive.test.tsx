@@ -191,6 +191,9 @@ describe('a roster screen following the lineups', function () {
     } = {}
   ): Promise<{
     changes: FakeChanges
+    /** The lineups each reload the hook asked for was told of. */
+    reloadedOver: string[]
+    setUndrawn: (lineups: RosterLineups | undefined) => Promise<void>
     reloads: () => number
     closes: () => number
     live: () => RosterLive
@@ -199,7 +202,11 @@ describe('a roster screen following the lineups', function () {
     let reloads = 0
     let closes = 0
     let live: RosterLive | undefined
+    const reloadedOver: string[] = []
+    let undraw = (_lineups: RosterLineups | undefined): void => undefined
     function Screen(): React.ReactElement {
+      const [undrawn, setUndrawn] = useState<RosterLineups>()
+      undraw = setUndrawn
       const [changed, setChanged] = useState(false)
       const [read, setRead] = useState(0)
       const following = useRosterLive({
@@ -209,7 +216,9 @@ describe('a roster screen following the lineups', function () {
         read: async () => lineups((await options.read?.()) ?? 'd1'),
         concerns: options.concerns,
         readIn: options.readIn,
-        onReload: () => {
+        undrawn,
+        onReload: ({ digest }) => {
+          reloadedOver.push(digest)
           reloads++
           setRead(value => value + 1)
         }
@@ -255,6 +264,13 @@ describe('a roster screen following the lineups', function () {
     await settle()
     return {
       changes,
+      reloadedOver,
+      setUndrawn: async lineups => {
+        await act(async () => {
+          undraw(lineups)
+        })
+        await settle()
+      },
       reloads: () => reloads,
       closes: () => closes,
       live: () => live!
@@ -362,6 +378,47 @@ describe('a roster screen following the lineups', function () {
     })
     await settle()
     expect(asked).deep.equals([lineups('d2'), lineups('d3')])
+    expect(banner()).equals(null)
+  })
+
+  it('judges lineups not drawn as soon as the draft is dirty, and reads them in once it is clean', async function () {
+    const asked: string[] = []
+    const { changes, reloadedOver, setUndrawn } = await mount('coach', {
+      concerns: ({ digest }) => {
+        asked.push(digest)
+        return digest !== 'quiet'
+      }
+    })
+    await setUndrawn(lineups('quiet'))
+    expect(asked).deep.equals([])
+    await dirty()
+    expect(asked).deep.equals(['quiet'])
+    expect(banner()).equals(null)
+    await setUndrawn(lineups('loud'))
+    expect(asked).deep.equals(['quiet', 'loud'])
+    expect(banner()).equals(BANNER)
+    await setUndrawn(undefined)
+    expect(banner()).equals(BANNER)
+    await undone()
+    expect(banner()).equals(null)
+    expect(reloadedOver).deep.equals(['loud'])
+    await changes.lineups('d2')
+    expect(reloadedOver).deep.equals(['loud', 'd2'])
+  })
+
+  it('keeps the warning under a save that replaces no lineup', async function () {
+    const { changes, live } = await mount('coach')
+    await dirty()
+    await changes.lineups('d2')
+    await act(async () => {
+      live().saving(Promise.resolve('d3'), false)
+    })
+    await settle()
+    expect(banner()).equals(BANNER)
+    await act(async () => {
+      live().saving(Promise.resolve('d4'))
+    })
+    await settle()
     expect(banner()).equals(null)
   })
 

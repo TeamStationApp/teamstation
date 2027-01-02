@@ -104,19 +104,26 @@ export interface RosterLiveOptions {
   read: () => Promise<RosterLineups>
   /**
    * Whether another device's lineups, heard over unsaved changes, are to be
-   * warned about. Asked once for each it hears; without it, all are.
+   * warned about. Asked for each it hears, and for those `undrawn`; without
+   * it, all are.
    */
   concerns?: (lineups: RosterLineups) => boolean
+  /**
+   * Lineups the screen knows of and has not drawn its editor from: put off
+   * while the editor holds a sheet or a change, or not read in. Over unsaved
+   * changes, or as soon as there are any, they are judged as lineups heard.
+   */
+  undrawn?: RosterLineups
   /**
    * Whether the screen has read the game in since these were heard. With it,
    * `RosterLive.heard` keeps what was heard.
    */
   readIn?: (lineups: RosterLineups) => boolean
   /**
-   * Another device changed the lineups under a clean draft: read the game
-   * again and start the draft over from it.
+   * Another device changed the lineups under a clean draft, to these: read
+   * the game again and start the draft over from it.
    */
-  onReload: () => void
+  onReload: (lineups: RosterLineups) => void
 }
 
 export interface RosterLive {
@@ -139,8 +146,10 @@ export interface RosterLive {
    * The screen's own save is out, answering with the digest it stored. What
    * is heard meanwhile waits for it: a success was written over it, and
    * clears the warning, as the last save wins; a failure hears it then.
+   * `replaces` is false for a save that leaves the lineups others changed as
+   * they are (who may play): the warning of those stays.
    */
-  saving: (answer: Promise<string>) => void
+  saving: (answer: Promise<string>, replaces?: boolean) => void
   /** Drops the warning: the screen has gone back to the server's copy. */
   clear: () => void
 }
@@ -153,13 +162,17 @@ export interface RosterLive {
  * The scorekeeper's roster sheet and the coach's screen each follow this way.
  */
 export function useRosterLive(options: RosterLiveOptions): RosterLive {
-  const { socket, gameId, dirty } = options
+  const { socket, gameId, dirty, undrawn } = options
   const [conflict, setConflict] = useState(false)
   const latest = useRef(options)
   latest.current = options
   const digests = useRef<LineupDigests | undefined>(undefined)
-  // A change that did not concern the unsaved changes was heard over them.
-  const passed = useRef(false)
+  // The last change judged over the unsaved changes, warned of or not.
+  const over = useRef<RosterLineups | undefined>(undefined)
+  const judge = useCallback((lineups: RosterLineups): void => {
+    over.current = lineups
+    if (latest.current.concerns?.(lineups) ?? true) setConflict(true)
+  }, [])
   const [heard, setHeard] = useState<HeardLineups>()
   const lastHeard = useRef<HeardLineups | undefined>(undefined)
   const keepHeard = useCallback((next: HeardLineups | undefined): void => {
@@ -196,19 +209,18 @@ export function useRosterLive(options: RosterLiveOptions): RosterLive {
     let opened: RosterLineups | undefined
     const following = new LineupDigests(lineups => {
       if (digests.current !== following) return
-      const { dirty, concerns, onReload, readIn } = latest.current
+      const { dirty, onReload, readIn } = latest.current
       if (readIn != null) {
         const last = lastHeard.current
         const was =
           last == null ? opened : readIn(last.now) ? last.now : last.was
         keepHeard({ was, now: lineups })
       }
-      if (!dirty) onReload()
-      else if (concerns?.(lineups) ?? true) setConflict(true)
-      else passed.current = true
+      if (dirty) judge(lineups)
+      else onReload(lineups)
     })
     digests.current = following
-    passed.current = false
+    over.current = undefined
     setConflict(false)
     keepHeard(undefined)
     following.hold()
@@ -221,21 +233,24 @@ export function useRosterLive(options: RosterLiveOptions): RosterLive {
         following.answered(undefined)
       }
     )
-  }, [keepHeard])
+  }, [judge, keepHeard])
   const stop = useCallback(() => {
     digests.current = undefined
-    passed.current = false
+    over.current = undefined
     setConflict(false)
     keepHeard(undefined)
   }, [keepHeard])
-  const saving = useCallback((answer: Promise<string>) => {
+  const saving = useCallback((answer: Promise<string>, replaces = true) => {
     const following = digests.current
-    if (following == null) return
+    if (following == null) {
+      answer.catch(() => undefined)
+      return
+    }
     following.hold()
     answer.then(
       digest => {
-        if (digests.current === following) {
-          passed.current = false
+        if (replaces && digests.current === following) {
+          over.current = undefined
           setConflict(false)
         }
         following.answered(digest, true)
@@ -246,15 +261,19 @@ export function useRosterLive(options: RosterLiveOptions): RosterLive {
     )
   }, [])
   const clear = useCallback(() => {
-    passed.current = false
+    over.current = undefined
     setConflict(false)
   }, [])
+  useEffect(() => {
+    if (dirty && undrawn != null) judge(undrawn)
+  }, [dirty, undrawn, judge])
   // Changes undone by hand leave nothing to protect: take theirs.
   useEffect(() => {
-    if (dirty || !(conflict || passed.current)) return
-    passed.current = false
+    const theirs = over.current
+    if (dirty || theirs == null) return
+    over.current = undefined
     setConflict(false)
-    latest.current.onReload()
+    latest.current.onReload(theirs)
   }, [conflict, dirty])
   return { conflict: conflict && dirty, heard, start, stop, saving, clear }
 }

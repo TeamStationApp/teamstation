@@ -4010,8 +4010,12 @@ describe('another device’s lineups under a coach’s staged change', function 
       answer()
     })
     await eased()
+    // It changed his team, and he does not see it yet.
+    expect(warned()).equals(true)
     holds(frame('his', { home: { order: his } }))
     await putBack()
+    expect(warned()).equals(false)
+    expect(shownLineup()).deep.equals(reorderedBy(his))
     await click('Remove Hawk 9')
     await tell(
       frame('theirs', { home: { order: his }, away: { order: moved(OWLS) } })
@@ -4089,6 +4093,269 @@ describe('another device’s lineups under a coach’s staged change', function 
     expect(node('First Name')).equals(null)
     await click('Lineup', 'tab')
     expect(lineup()).deep.equals(opened)
+  })
+
+  /** The names in his Lineup tab, top to bottom. */
+  const shownLineup = (): string[] =>
+    [...document.querySelectorAll('[aria-label^="Reorder "]')].map(
+      row => row.getAttribute('aria-label') ?? ''
+    )
+  const reorderedBy = (order: number[]): string[] =>
+    order.map(id => `Reorder Hawk ${id % 100}`)
+  /** Create Player filled in and sent: he is on the draft as it closes. */
+  const addPlayer = async (): Promise<void> => {
+    for (const [label, value] of [
+      ['First Name', 'Mookie'],
+      ['Last Name', 'Betts']
+    ])
+      await act(async () => {
+        const input = node(label) as HTMLInputElement
+        Object.getOwnPropertyDescriptor(
+          window.HTMLInputElement.prototype,
+          'value'
+        )!.set!.call(input, value)
+        input.dispatchEvent(new window.Event('input', { bubbles: true }))
+      })
+    const buttons = document.querySelectorAll<HTMLElement>(
+      '[aria-label="Add Player"], [aria-label="Create Player"]'
+    )
+    await act(async () => {
+      buttons[buttons.length - 1].click()
+    })
+    await eased(SHEET_MS)
+    expect(node('First Name')).equals(null)
+    expect(saveDisabled()).equals(false)
+  }
+  const creates = (held: Server): void => {
+    held.client.createRosterPlayer = async () => ({
+      ...roster('home')[0],
+      userId: userIdOfGumbo(300),
+      gumboId: 300,
+      shortName: 'Mookie B'
+    })
+  }
+
+  for (const own of [true, false])
+    it(`${own ? 'warns of his own team’s change' : 'says nothing of the opponent’s change'}, read under an open Create Player, once the player is added`, async function () {
+      const game = await shared()
+      const { held, tell } = await open(frame('first'), creates, {
+        source: game.source
+      })
+      await click('Roster', 'tab')
+      await click('Create Player')
+      const order = moved(own ? HAWKS : OWLS)
+      const side = own ? 'home' : 'away'
+      const reads = game.reads()
+      await game.scorekeeperSaves(side, order)
+      await tell(frame('read', { [side]: { order } }))
+      expect(game.reads()).greaterThan(reads)
+      expect(warned()).equals(false)
+      await addPlayer()
+      expect(warned()).equals(own)
+      // Nothing drawn over what he staged.
+      await click('Lineup', 'tab')
+      expect(shownLineup()).deep.equals(reorderedBy(HAWKS))
+      if (own) {
+        // Cancel takes theirs, put off until now.
+        await click('Cancel')
+        await waitFor(
+          () => shownLineup()[0] === 'Reorder Hawk 2',
+          'the order put off'
+        )
+        expect(warned()).equals(false)
+        expect(shownLineup()).deep.equals(reorderedBy(order))
+        return
+      }
+      await click('Save Rosters')
+      expect(held.saved.map(({ base }) => base)).deep.equals(['read'])
+    })
+
+  it('warns again when the save he made over such a change is refused, on the base he saw', async function () {
+    const game = await shared()
+    const { held, tell } = await open(frame('first'), creates, {
+      source: game.source
+    })
+    await click('Roster', 'tab')
+    await click('Create Player')
+    const order = moved(HAWKS)
+    await game.scorekeeperSaves('home', order)
+    await tell(frame('his', { home: { order } }))
+    await addPlayer()
+    expect(warned()).equals(true)
+    // No read lands behind the refusal.
+    held.client.gameLineups = async () =>
+      await new Promise<GameLineupsResponse>(() => undefined)
+    held.answer = async () => {
+      throw new HttpError('conflict', 'Finish the current play first')
+    }
+    await click('Save Rosters')
+    await eased()
+    expect(held.saved.map(({ base }) => base)).deep.equals(['first'])
+    expect(saveDisabled()).equals(false)
+    expect(warned()).equals(true)
+  })
+
+  it('says nothing of lineups his editor is drawn from already, heard late', async function () {
+    const game = await shared()
+    const { held, tell, holds, socket } = await open(
+      frame('first'),
+      undefined,
+      { source: game.source }
+    )
+    const his = { order: HAWKS.slice(0, 8) }
+    await stageLast()
+    held.answer = async () => {
+      await game.scorekeeperSaves('home', his.order)
+      // The opponent's save lands once his is answered, and its notice is lost.
+      await game.scorekeeperSaves('away', moved(OWLS))
+      holds(frame('both', { home: his, away: { order: moved(OWLS) } }))
+      return frame('mine', { home: his })
+    }
+    const reads = held.reads.lineups
+    await click('Save Rosters')
+    await waitFor(() => held.reads.lineups > reads, 'the read behind his save')
+    await eased()
+    await click('Remove Hawk 8')
+    await socket.emit({ type: 'resync', gameId: 'g1' })
+    await eased()
+    expect(warned()).equals(false)
+    await tell(frame('both', { home: his, away: { order: moved(OWLS) } }))
+    expect(warned()).equals(false)
+    // His own team's is still told.
+    await tell(
+      frame('other', {
+        home: { order: moved(his.order) },
+        away: { order: moved(OWLS) }
+      })
+    )
+    expect(warned()).equals(true)
+    await click('Save Rosters')
+    expect(held.saved.map(({ base }) => base)).deep.equals(['first', 'both'])
+  })
+
+  for (const own of [true, false])
+    it(`${own ? 'warns of his own team’s change' : 'says nothing of the opponent’s change'} whose read failed, once he stages one`, async function () {
+      const { held, tell } = await open(frame('first'))
+      held.client.gameLineups = async () => {
+        throw new HttpError('offline', 'Cannot reach TeamStation.')
+      }
+      await tell(
+        frame('unread', {
+          [own ? 'home' : 'away']: { order: moved(own ? HAWKS : OWLS) }
+        })
+      )
+      expect(warned()).equals(false)
+      await stageLast()
+      expect(warned()).equals(own)
+      expect(await savedOn(held)).equals(own ? 'first' : 'unread')
+    })
+
+  /** Switches Hawk 1 off for the game, as the server then has it. */
+  const switchOff = async (): Promise<void> => {
+    await click('Roster', 'tab')
+    await act(async () => {
+      document
+        .querySelector<HTMLInputElement>(
+          `[data-testid="Rostered ${userIdOfGumbo(201)}"] input`
+        )!
+        .click()
+    })
+    await eased()
+  }
+
+  it('keeps the warning, and the base of his save, when he switches a player off', async function () {
+    const { held, tell, holds } = await open(frame('first'), held => {
+      held.client.setRostered = async () => ({ away: [], home: [201] })
+    })
+    await stageLast()
+    await tell(frame('his', { home: { order: [...HAWKS].reverse() } }))
+    expect(warned()).equals(true)
+    holds(frame('off', { home: { order: [...HAWKS].reverse().slice(0, 8) } }))
+    await switchOff()
+    expect(warned()).equals(true)
+    await click('Save Rosters')
+    expect(held.saved.map(({ base }) => base)).deep.equals(['first'])
+  })
+
+  it('takes his own switch for no change of somebody else’s', async function () {
+    const { held, tell, holds } = await open(frame('first'), held => {
+      held.client.setRostered = async () => ({ away: [], home: [201] })
+    })
+    await stageLast()
+    const off = frame('off', { home: { order: HAWKS.slice(1), unshown: 'u' } })
+    holds(off)
+    await switchOff()
+    expect(warned()).equals(false)
+    await tell(off)
+    expect(warned()).equals(false)
+    await click('Save Rosters')
+    expect(held.saved.map(({ base }) => base)).deep.equals(['off'])
+  })
+
+  it('draws somebody else’s change that the read behind his switch finds', async function () {
+    const game = await shared()
+    const { holds } = await open(
+      frame('first'),
+      held => {
+        held.client.setRostered = async () => ({ away: [], home: [201] })
+      },
+      { source: game.source }
+    )
+    const order = [...HAWKS.slice(1)].reverse()
+    await game.scorekeeperSaves('home', order)
+    holds(frame('his', { home: { order } }))
+    await switchOff()
+    await click('Lineup', 'tab')
+    await waitFor(
+      () => shownLineup()[0] === 'Reorder Hawk 9',
+      'their order drawn'
+    )
+    expect(shownLineup()).deep.equals(reorderedBy(order))
+  })
+
+  it('hears what came while a switch was out once it is refused', async function () {
+    let refuse = (): void => undefined
+    const { tell } = await open(frame('first'), held => {
+      held.client.setRostered = async () =>
+        await new Promise((_resolve, reject) => {
+          refuse = () => {
+            reject(new HttpError('conflict', 'Finish the current play first'))
+          }
+        })
+    })
+    await stageLast()
+    await switchOff()
+    await tell(frame('his', { home: { order: moved(HAWKS) } }))
+    expect(warned()).equals(false)
+    await act(async () => {
+      refuse()
+    })
+    await eased()
+    expect(warned()).equals(true)
+  })
+
+  it('draws no read put off for the editor before once the game is opened again', async function () {
+    const game = await shared()
+    const { held, tell, socket } = await open(frame('first'), undefined, {
+      source: game.source
+    })
+    await click('Roster', 'tab')
+    await click('Create Player')
+    await game.scorekeeperSaves('home', moved(HAWKS))
+    await tell(frame('moved', { home: { order: moved(HAWKS) } }))
+    // The game is reset under the sheet: read again, in its first order.
+    await game.scorekeeperSaves('home', HAWKS)
+    held.game = { ...held.game, generation: GENERATION + 1 }
+    const now = { ...frame('reset'), generation: GENERATION + 1 }
+    held.client.gameLineups = async () => now
+    const reads = game.reads()
+    await socket.emit({ type: 'resync', gameId: 'g1' })
+    await waitFor(() => game.reads() > reads, 'the game opened again')
+    await eased(SHEET_MS)
+    await waitFor(() => node('Save Rosters') != null, 'the editor again')
+    await click('Lineup', 'tab')
+    await eased()
+    expect(shownLineup()).deep.equals(reorderedBy(HAWKS))
   })
 })
 
