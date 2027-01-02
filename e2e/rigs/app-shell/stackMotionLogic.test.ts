@@ -141,11 +141,35 @@ describe('stackMotionLogic', function () {
     expect(stripDifference(strip(10), strip(30))).equals(20)
     expect(stripDifference({ data: new Uint8Array() }, strip(1))).equals(0)
     // A cut: one change. A move: three running.
-    expect(longestMotion([strip(0), strip(0), strip(90), strip(90)])).equals(1)
     expect(
-      longestMotion([strip(0), strip(30), strip(60), strip(90), strip(90)])
+      longestMotion(
+        [strip(0), strip(0), strip(90), strip(90)],
+        [0, 0.017, 0.033, 0.05]
+      )
+    ).equals(1)
+    expect(
+      longestMotion(
+        [strip(0), strip(30), strip(60), strip(90), strip(90)],
+        [0, 0.017, 0.033, 0.05, 0.067]
+      )
     ).equals(3)
-    expect(longestMotion([])).equals(0)
+    expect(longestMotion([], [])).equals(0)
+    expect(() => longestMotion([strip(0)], [])).throws(
+      '1 frames read at 0 times'
+    )
+  })
+
+  it('tells a move from changes the screen stood still between', function () {
+    const film = [0, 30, 60, 90].map(value => ({
+      data: new Uint8Array(4).fill(value)
+    }))
+    // A page cut in, then its data, then its pictures: no frame is filmed
+    // while nothing changes.
+    expect(longestMotion(film, [1, 3.2, 4.3, 6])).equals(1)
+    // An Android phone's slide, after the page stood still for two seconds.
+    expect(longestMotion(film, [1, 3.2, 3.267, 3.334])).equals(3)
+    // A cut, and a move that begins well after it.
+    expect(longestMotion(film, [1, 1.017, 2.5, 2.517])).equals(2)
   })
 
   it('finds a dark pixel by its share of the picture', function () {
