@@ -35,7 +35,10 @@ describe('cloud placement by needs', () => {
       'microphone',
       'push',
       'keyboard-hardware',
-      'bench-webcam'
+      'bench-webcam',
+      'webcam',
+      'stopwatch',
+      'apple-music'
     ]) {
       assert.match(
         cloudRefusal(['android-phone', feature], []),

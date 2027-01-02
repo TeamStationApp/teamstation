@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
@@ -5,6 +8,7 @@ import {
   browserNeedProblems,
   capabilityProblems,
   deviceNeedProblems,
+  FEATURES,
   FLAT_FILES,
   gpuProblems,
   isCapability,
@@ -12,6 +16,28 @@ import {
   REAL_ONLY,
   simulatorFor
 } from './capabilities'
+
+/** The rows of the one feature table under a README's `## <heading>`, by column title. */
+function featureRows(
+  readme: string,
+  heading: string
+): Array<Record<string, string>> {
+  const source = readFileSync(join(__dirname, '..', readme), 'utf8')
+  const section = source.split(`\n## ${heading}\n`)[1].split('\n## ')[0]
+  const cells = (line: string): string[] =>
+    line
+      .split('|')
+      .slice(1, -1)
+      .map(cell => cell.trim())
+  const lines = section.split('\n')
+  const start = lines.findIndex(line => line.startsWith('| Feature '))
+  const table = lines.slice(start)
+  const end = table.findIndex(line => !line.startsWith('|'))
+  const [titles, , ...rows] = table.slice(0, end).map(cells)
+  return rows.map(row =>
+    Object.fromEntries(titles.map((title, i) => [title, row[i]]))
+  )
+}
 
 describe('capabilities', function () {
   it('names an unknown capability on a role in the new vocabulary', function () {
@@ -143,6 +169,48 @@ describe('capabilities', function () {
     expect(isCapability('safari')).equals(false)
     expect(isCapability('ndi-output')).equals(false)
   })
+
+  it('knows stopwatch, webcam and apple-music as features only a real device has', function () {
+    for (const feature of ['stopwatch', 'webcam', 'apple-music']) {
+      expect(isCapability(feature), feature).equals(true)
+      expect(REAL_ONLY).to.include(feature)
+      const need = {
+        role: 'viewer',
+        needs: ['ios-phone', feature],
+        simulator: 'allowed' as const
+      }
+      expect(simulatorFor(need)).equals('never')
+      expect(deviceNeedProblems(need)).deep.equals([
+        `role "viewer": simulator: 'allowed' with ${feature}, which only a real device has`
+      ])
+      expect(
+        deviceNeedProblems({ ...need, simulator: 'never' as const })
+      ).deep.equals([])
+    }
+  })
+
+  for (const [readme, heading] of [
+    ['README.md', 'Writing a spec'],
+    ['runner/README.md', 'Device capabilities']
+  ]) {
+    it(`has one row for every feature in the table of e2e/${readme}, saying whether a simulator may have it`, function () {
+      const rows = featureRows(readme, heading)
+      expect(rows.map(row => row.Feature)).to.have.members(
+        FEATURES.map(feature => `\`${feature}\``)
+      )
+      for (const row of rows) {
+        const feature = row.Feature.replaceAll('`', '')
+        expect(row.Simulator, feature).equals(
+          (REAL_ONLY as readonly string[]).includes(feature)
+            ? '`never`'
+            : 'may be allowed'
+        )
+        for (const [title, cell] of Object.entries(row)) {
+          expect(cell, `${feature}: ${title}`).not.equals('')
+        }
+      }
+    })
+  }
 
   it('places a browser with video or gpu on the Mac, and one with neither on a droplet', function () {
     expect(placement({ role: 'b', needs: ['video'], codecs: ['hevc'] })).equals(
