@@ -166,19 +166,10 @@ async function arrivals(ctx: HarnessContext): Promise<void> {
       1000
     )
     const opened = await rest('opened')
-    // A page that opens short of its end follows nothing, and Android's tree
-    // leaves out what is out of sight: taken to its end, as a viewer would.
-    if (!(await latestShown())) return opened
-    note('opened short of its end: Latest play tapped')
-    await m.tapOn({ id: 'plays-latest' })
-    await eventually(
-      async () => {
-        if (await latestShown()) throw new Error('the page is not at its end')
-      },
-      REST_MS,
-      500
-    )
-    return await rest('at its end')
+    // A page that opens short of its newest play follows none that comes.
+    if (await latestShown())
+      faults.push('the page opened short of its newest play')
+    return opened
   }
 
   let batter = atBatOf(await openStoredSession(client, gameId))

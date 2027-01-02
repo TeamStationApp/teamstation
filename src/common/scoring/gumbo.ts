@@ -8,7 +8,12 @@ import {
 
 import { asLiteral } from '../asLiteral'
 import { eventTypeName } from '../gumboEventTypes'
-import { type CurrentPlay, type GumboPlay, isRealPlay } from '../gumboPlay'
+import {
+  type CurrentPlay,
+  type GumboPlay,
+  isCarriedScore,
+  isRealPlay
+} from '../gumboPlay'
 import {
   cleanAction,
   HOME_RUN_KINDS,
@@ -622,7 +627,8 @@ function fromDocuments(start: GameState, plays: GumboPlay[]): GameState {
         description: '',
         awayScore: doc?.result.awayScore ?? line.teams.away.runs,
         homeScore: doc?.result.homeScore ?? line.teams.home.runs,
-        rbi: doc?.result.rbi ?? 0
+        rbi: doc?.result.rbi ?? 0,
+        ...(doc != null && isCarriedScore(doc) ? { carried: true } : {})
       },
       count: { balls: 0, strikes: 0, outs },
       matchup: {

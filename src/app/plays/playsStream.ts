@@ -3,6 +3,7 @@ import { eventTypeName, normalizeEventType } from '../../common/gumboEventTypes'
 import {
   type CurrentPlay,
   type GumboPlay,
+  isCarriedScore,
   isRealPlay
 } from '../../common/gumboPlay'
 import { isTurnAtBat } from '../../common/scoring/importedRecord'
@@ -1243,7 +1244,7 @@ function summarize(halves: HalfInning[], input: PlaysStreamInput): void {
   // The plays of the halves that ended, which come before the one being
   // played: their line score is the scoreboard's up to there.
   const keys = new Set(ended.map(half => half.key))
-  const innings = lineScoreOfPlays(
+  const { innings } = lineScoreOfPlays(
     input.plays.filter(
       play =>
         play.about.inning != null &&
@@ -1251,12 +1252,22 @@ function summarize(halves: HalfInning[], input: PlaysStreamInput): void {
           play.about.halfInning === 'bottom') &&
         keys.has(halfKey(play.about.inning, play.about.halfInning))
     )
-  ).innings
+  )
+  // The runs of a game reopened with its score come from all its plays: the
+  // score stands in halves that hold nothing else, and its inning can be
+  // corrected to one before or after them.
+  const scored = input.plays.some(isCarriedScore)
+    ? lineScoreOfPlays(input.plays).innings
+    : innings
   for (const half of ended) {
     const inning = innings.find(one => one.num === half.inning)
+    const inningScored = scored.find(one => one.num === half.inning)
     const batting = half.half === 'top' ? inning?.away : inning?.home
     const fielding = half.half === 'top' ? inning?.home : inning?.away
+    const scoring =
+      half.half === 'top' ? inningScored?.away : inningScored?.home
     const summary = figures(batting)
+    if (isNumber(scoring?.runs)) summary.runs = scoring.runs
     // Errors are charged to the side in the field.
     if (isNumber(fielding?.errors)) summary.errors = fielding.errors
     half.summary = summary

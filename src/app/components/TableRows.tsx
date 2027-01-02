@@ -16,7 +16,9 @@ export function TableRows(props: {
   const motion = useRowMotion(props.order)
   return (
     <LayoutAnimationConfig skipEntering skipExiting>
-      <View>{props.children(motion)}</View>
+      {/* Kept as a view of its own on the phones, where one with nothing to
+          draw is left out: the rows' exits are skipped by its tag. */}
+      <View collapsable={false}>{props.children(motion)}</View>
     </LayoutAnimationConfig>
   )
 }

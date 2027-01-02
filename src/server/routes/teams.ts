@@ -70,7 +70,7 @@ import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
 import { officialResultOf } from '../games/officialResult'
 import { gameAvailability } from '../games/rosterAvailability'
-import { hasRecapPlaysSql, hasScoringEventsSql } from '../games/scoringActivity'
+import { hasRecapPlaysSql, showsScoringSql } from '../games/scoringActivity'
 import { isWithdrawnKey, publicUserId } from '../games/withdrawn'
 import { publicNames } from '../groups/playerNamePrivacy'
 import {
@@ -639,7 +639,7 @@ export function teamRoutes(
         .selectFrom('games')
         .selectAll()
         .select(resolvedFenceDistance.as('resolved_fence_distance_ft'))
-        .select(hasScoringEventsSql.as('hasScoringEvents'))
+        .select(showsScoringSql.as('hasScoringEvents'))
         .select(hasRecapPlaysSql.as('hasRecapPlays'))
         .where('id', '=', gameId)
         .executeTakeFirst()
@@ -1301,6 +1301,10 @@ export function teamRoutes(
         return
       }
 
+      // Before the lines: a build that lands between the two then marks its
+      // own lines pending, which costs a reader one more read. The other way
+      // round it would mark the lines it replaced as built.
+      const stats = await gameStatsStatus(db, gameId)
       const [gameRows, rules, teamLines] = await boxScoreStatReads(db, gameId)
       const rows = withGameRules(gameRows, rules.byGame)
       const names = await publicNames(
@@ -1392,7 +1396,7 @@ export function teamRoutes(
           standsFor: standsFor.get(line.userId) ?? null
         })),
         pitching,
-        stats: await gameStatsStatus(db, gameId),
+        stats,
         statFlags: rules.statFlags,
         teamLines
       })

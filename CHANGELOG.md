@@ -328,6 +328,9 @@
 - added: Password managers recognize the email on the sign-in screen as the username, so a saved password is offered for the right account
 - added: The Account password form shows the account email, so a password manager saves or updates the password for that account
 - added: The iOS and Android apps share saved passwords with the TeamStation website
+- added: The API can reopen a finished game for a scorekeeper of either team: a game scored in TeamStation goes back to where End Game left it, and any other keeps its score, its imported plays archived and deleted
+- added: Game Settings has Reopen game for a finished game's scorekeepers and administrators: it says what reopening takes away, and opens the full scoring screen on the game once confirmed; the form's confirmations and errors ease in and out
+- changed: A finished game's hero shows only Replay: Score, Record, Coach and DJ go when the game ends and come back when it is reopened, and what a game's page and the home screen's game card show eases to the new status in place
 - changed: Scoring field: a runner who is put back or sent back travels to his base, players and name plates fade as they come and go, and Safe and Out fade from one base to the next as a runner is dragged, instead of jumping. A new touch still answers at once
 - changed: Node administrators can upload the sponsor sample video at most 20 times in 15 minutes on each server process; past that the upload answers Too many sample video uploads
 - changed: A league's Divisions tab lists its seasons and the divisions with none together, the latest start first
@@ -394,6 +397,8 @@
 - changed: Test infrastructure: on the Android app, the two-, three- and four-angle recorded rows and the two-angle live row film each grid scrub to date its start, judge the grid's freezes from when every camera played, and read where it landed and how it plays on from screenshots right after the film
 - changed: Scoring: the play menus and the Safe, Out and Back buttons grow from what they belong to and shrink back when they close; with Reduce Motion on they only fade
 - changed: Scoring: after a double play, or an Undo of one, the fielders and runners run back to their places
+- fixed: In Game Settings, the confirmation of a withdrawal or a reopening opens in view above the tab bar, the page moving with it, and a failure while it is open is brought into view and stays until the next attempt is answered
+- fixed: On a phone, opening a game being scored at its Plays tab always starts at the newest play, with the pills at the top of the page, instead of sometimes stopping near the top of the page with the pills out of sight
 - fixed: On an Android phone, switching a game's camera or opening its angle grid starts each camera at the moment being watched instead of showing its first frame before jumping there
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - fixed: Merging two people into one, by an operator's script as well, moves the leagues and seasons the closed one follows, where only its teams moved
@@ -563,6 +568,7 @@
 - fixed: On an iPhone, the scoring sounds come back on the next tap after another player or a call switched the app's sound off
 - fixed: On an iPhone, the scoring sounds come back on the next tap after iOS restarts its audio or the sound output changes, without closing the app
 - fixed: In the iPhone and Android apps, a scoring sound that fails to load is tried again on the next tap
+- fixed: Tests: the scoring screen's test of End Game counts only what the scoring menu still offers, instead of failing when the menu is caught fading out
 
 ## 1.6.2 (2026-12-18)
 

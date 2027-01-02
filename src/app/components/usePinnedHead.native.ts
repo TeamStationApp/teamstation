@@ -57,6 +57,9 @@ const UNPLACED = 0
 const AT_PAGE_END = 1
 const MOVED_UP = 2
 
+/** For how many frames, at the most, a page is sent to its end again. */
+const ARRIVING = 30
+
 /** What the anchor needs to know, each from its own `onLayout`. */
 interface Measured {
   viewport?: number
@@ -110,6 +113,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    * in this window is sent back. -1 when no jump is being kept.
    */
   const jumpTo = useSharedValue(-1)
+  /** Where the page last said it is, wherever the head has it. */
+  const offset = useSharedValue(0)
+  /** The release whose page is still on its way to the end; 0, none. */
+  const arriving = useSharedValue(0)
+  const releases = useRef(0)
   /** A finger is on the page. */
   const dragging = useSharedValue(false)
   // A finger has been on the page since its last jump, though it may have
@@ -204,7 +212,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const clearTimers = useCallback((): void => {
     for (const timer of timers.current) clearTimeout(timer)
     timers.current = []
-  }, [])
+    arriving.value = 0
+  }, [arriving])
   useEffect(() => clearTimers, [clearTimers])
 
   /**
@@ -243,10 +252,17 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   useEffect(() => {
     reporting.value = options.onPosition != null
   })
-  // No longer following its end (a line opened to read): a release still
-  // settling no longer excuses a shrink, which is put back as any other,
-  // and where the page is is told again at the next scroll, so a page left
-  // at its end follows again when it is next scrolled there.
+  /**
+   * The content eases under a page that follows its end: each scroll,
+   * the content's own clamp included, is the page keeping up with it, not
+   * a shrink to put back.
+   */
+  const followEase = useSharedValue(false)
+  // No longer following its end (a line opened to read): neither a release
+  // still settling nor content still easing excuses a shrink any more, which
+  // is put back as any other, and where the page is is told again at the next
+  // scroll, so a page left at its end follows again when it is next scrolled
+  // there.
   const followEnd = options.followEnd === true
   // Whether the page follows its end now: the caller's live read where it
   // gives one (a scroll up a moment ago, before it renders again), else the
@@ -256,8 +272,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   useEffect(() => {
     if (followEnd) return
     releasing.value = false
+    followEase.value = false
     placed.value = UNPLACED
-  }, [followEnd, placed, releasing])
+  }, [followEase, followEnd, placed, releasing])
 
   /** When the last ease told by the content ends, and the timer for it. */
   const easingUntil = useRef(0)
@@ -275,12 +292,6 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     (): boolean => easeTimer.current != null && pending.current == null,
     []
   )
-  /**
-   * The content eases under a page that follows its end: each scroll,
-   * the content's own clamp included, is the page keeping up with it, not
-   * a shrink to put back.
-   */
-  const followEase = useSharedValue(false)
   /** A release was held back for a finger on the page. */
   const releaseHeld = useRef(false)
 
@@ -307,6 +318,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       // the content eases, that is done once the ease is over.
       if (followingEnd()) {
         if (!easingNow()) releaseRef.current(false)
+        return
+      }
+      if (latest.current.letsGo?.() === true) {
+        releaseRef.current(false)
         return
       }
       const room = spaceNow.current + lost
@@ -382,6 +397,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     },
     onScroll: event => {
       const next = event.contentOffset.y
+      offset.value = next
       if (jumpTo.value >= 0 && Math.abs(next - jumpTo.value) > 1) {
         // A clamped native command can synchronously emit another scroll.
         // Retrying here recurses before Fabric can mount the landing room.
@@ -619,7 +635,16 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       contentBottom,
       viewport
     }
-    contentEnd.value = Math.max(anchor.offset + pin, contentBottom - viewport)
+    // Kept here too: the shared value reads as it was until the UI thread has
+    // the new one.
+    const end = Math.max(anchor.offset + pin, contentBottom - viewport)
+    contentEnd.value = end
+    // Nothing left to read where the page is: it comes back with the end. A
+    // page at the end is told of there, with no scroll to say so.
+    if (latest.current.letsGo?.() === true && y.value >= end - AT_END) {
+      releaseRef.current(false)
+      return
+    }
     // And room for where the page is, so shrinking content cannot pull it;
     // the keyboard's room holds its own part of that.
     setSpace(
@@ -802,6 +827,12 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    * content: none kept for where the page was. The end is recorded as the
    * head's, and a page pulled back to it as the room goes is not taken for a
    * shrink to undo.
+   *
+   * The content's layout is told before it is on the screen, and a scroll to
+   * its end is then cut off where the page used to end: the page is sent again
+   * in every frame until it stands there. A release that comes meanwhile does
+   * the same for the end as it is by then, though asked to glide: a glide is
+   * cut off too, and is never sent again.
    */
   const release = useCallback(
     (animated: boolean): void => {
@@ -832,9 +863,17 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       holdRow.value = false
       growing.current = undefined
       clearTimers()
+      const mine = ++releases.current
       // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
-      runOnUI((to: number, smooth: boolean) => {
+      runOnUI((to: number, asked: boolean) => {
         'worklet'
+        const smooth =
+          asked &&
+          !(
+            releasing.value &&
+            jumpTo.value >= 0 &&
+            Math.abs(offset.value - jumpTo.value) > 1
+          )
         releasing.value = true
         roomAfterDrag.value = false
         placed.value = AT_PAGE_END
@@ -850,26 +889,60 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         }
         // A finger on the page keeps it: content growing under a drag up
         // does not pull it back to the end.
-        if (!dragging.value) scrollTo(scrollRef, 0, to, smooth)
+        if (dragging.value) return
+        scrollTo(scrollRef, 0, to, smooth)
+        if (smooth) return
+        arriving.value = mine
+        const arrive = (frames: number): void => {
+          // Another release's, let go of, or in a finger's hands meanwhile.
+          if (arriving.value !== mine || jumpTo.value < 0) return
+          if (frames === 0 || Math.abs(offset.value - jumpTo.value) <= 1) return
+          scrollTo(scrollRef, 0, jumpTo.value, false)
+          requestAnimationFrame(() => {
+            arrive(frames - 1)
+          })
+        }
+        requestAnimationFrame(() => {
+          arrive(ARRIVING)
+        })
       })(end, animated)
       setSpace(spacerFor(reach, contentBottom, viewport))
-      // Sent again while the room settles, in case the first was clamped.
-      for (const delay of [50, 150, 300, 600]) {
+      // Sent again while the room settles, in case the first was clamped. At
+      // last a page that stands there goes a pixel up and back: its head was
+      // drawn there before it came, and a commit that brought the content in
+      // meanwhile can have put that drawing back, with no scroll since to
+      // draw it again. Past the pins, where the two change nothing else.
+      const again = (last: boolean): void => {
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+        runOnUI(() => {
+          'worklet'
+          const at = jumpTo.value
+          if (at < 0) return
+          if (
+            last &&
+            at >= 1 &&
+            Math.abs(offset.value - at) <= 1 &&
+            collapse.value > pinAt.value
+          )
+            scrollTo(scrollRef, 0, at - 1, false)
+          scrollTo(scrollRef, 0, at, false)
+        })()
+      }
+      for (const delay of [50, 150, 300, 600])
         timers.current.push(
           setTimeout(() => {
-            // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
-            runOnUI(() => {
-              'worklet'
-              if (jumpTo.value >= 0) scrollTo(scrollRef, 0, jumpTo.value, false)
-            })()
+            again(delay === 600)
           }, delay)
         )
-      }
       timers.current.push(
         setTimeout(() => {
+          again(true)
           // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
           runOnUI(() => {
             'worklet'
+            // It never got there: the head goes back to where the page is.
+            if (jumpTo.value >= 0 && Math.abs(offset.value - jumpTo.value) > 1)
+              y.value = offset.value
             jumpTo.value = -1
             releasing.value = false
           })()
@@ -879,6 +952,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       report(end, end)
     },
     [
+      arriving,
       clearTimers,
       collapse,
       contentEnd,
@@ -886,6 +960,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       holdRow,
       jumpTo,
       notify,
+      offset,
+      pinAt,
       placed,
       placedEnd,
       releasing,
@@ -1061,6 +1137,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     releaseRef.current(animated)
   }, [])
 
+  const tellPosition = useCallback((): void => {
+    if (contentEnd.value >= 0) report(y.value, contentEnd.value)
+  }, [contentEnd, report, y])
+
   // A tab selected again, already laid out, needs no new layout to anchor;
   // the first load waits here for its data.
   useLayoutEffect(() => {
@@ -1205,7 +1285,8 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         }
       },
       select,
-      scrollToEnd
+      scrollToEnd,
+      tellPosition
     }),
     [
       cardRef,
@@ -1231,6 +1312,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       setTop,
       show,
       space,
+      tellPosition,
       tryAnchor,
       underDrawn
     ]

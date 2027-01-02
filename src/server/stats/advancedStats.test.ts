@@ -15,6 +15,7 @@ import type { GumboPlay } from '../../common/gumboPlay'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { foldPlay } from '../../common/scoring/gumbo'
 import { freshGame } from '../../common/scoring/lineup'
+import { carriedScore } from '../../common/scoring/reopenEffect'
 import { setupOf } from '../../common/scoring/state'
 import {
   type EventType,
@@ -957,6 +958,53 @@ describe('with a runner in scoring position', function () {
     expect(pitching(plays)).deep.include({ leadoffOut: 0 })
     // The next half begins from its first batter.
     expect(pitching(plays, 1).leadoffOut).equals(1)
+  })
+
+  it('leaves out the half a game was reopened in, unless nothing had been scored', function () {
+    const inning = [strikeout, strikeout, strikeout]
+    const after = (
+      score: Parameters<typeof carriedScore>[0],
+      halves: Pa[][]
+    ): AdvancedPitching => {
+      const carried = carriedScore(score)
+      const { inning: opened } = carried[carried.length - 1].about
+      const { awayScore, homeScore } = carried[carried.length - 1].result
+      const plays = game(halves, carried.length).map(play => ({
+        ...play,
+        about: {
+          ...play.about,
+          inning: (play.about.inning ?? 1) + (opened ?? 1) - 1
+        },
+        result: { ...play.result, awayScore, homeScore }
+      }))
+      return pitching([...carried, ...plays])
+    }
+    const whole = {
+      leadoffOut: 1,
+      firstTwoOut: 1,
+      cleanInnings: 1,
+      shortInnings: 1,
+      noWalkInnings: 1
+    }
+    const none = Object.fromEntries(Object.keys(whole).map(key => [key, 0]))
+    const inThird = {
+      linescore: {
+        innings: [
+          { num: 1, away: { runs: 0 }, home: { runs: 0 } },
+          { num: 2, away: { runs: 0 }, home: { runs: 0 } },
+          { num: 3, away: { runs: 1 }, home: {} }
+        ]
+      },
+      awayScore: 1,
+      homeScore: 0
+    }
+    expect(after(inThird, [inning])).deep.include(none)
+    // The next time he pitches, the half is known from its first batter.
+    expect(after(inThird, [inning, inning, inning])).deep.include(whole)
+    // Two totals tell of innings that nobody saw; no runs tell of none.
+    const totals = { linescore: null, awayScore: 0, homeScore: 3 }
+    expect(after(totals, [inning])).deep.include(none)
+    expect(after({ ...totals, homeScore: 0 }, [inning])).deep.include(whole)
   })
 
   it('does not know the pitches of a half whose runners it does not, nor a strikeout looking there', function () {
