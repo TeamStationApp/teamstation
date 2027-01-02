@@ -1,12 +1,19 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
+import { Text } from 'react-native'
 
-import { installFrameClock, runFrames } from '../../test/frameClock'
+import { propsOf } from '../../test/fiberProps'
+import { FRAME_MS, installFrameClock, runFrames } from '../../test/frameClock'
 import { mount, settle, unmount } from '../../test/gameFormDom'
 import { Button } from './Button'
 import { DangerText } from './DangerText'
-import { EasedHolds } from './EasedHolds'
+import {
+  AnimatedPressable,
+  EasedHolds,
+  HeldPressable,
+  HeldTogether
+} from './EasedHolds'
 
 let hold: (held: boolean) => void = () => undefined
 let pressed: string[] = []
@@ -32,6 +39,35 @@ function Pair({ held = false }: { held?: boolean }): React.ReactElement {
         }}
       />
     </>
+  )
+}
+
+let add: () => void = () => undefined
+
+/** Twenty buttons held together, and one more with each `add`. */
+function Many(): React.ReactElement {
+  const [held, setHeld] = React.useState(false)
+  const [count, setCount] = React.useState(20)
+  hold = setHeld
+  add = () => {
+    setCount(before => before + 1)
+  }
+  return (
+    <HeldTogether held={held} faint={0.4}>
+      {Array.from({ length: count }).map((_, index) => (
+        <HeldPressable
+          key={index}
+          label={`Reject ${index}`}
+          pressedTo={0.6}
+          style={{ width: 44 }}
+          onPress={() => {
+            pressed.push(String(index))
+          }}
+        >
+          <Text>x</Text>
+        </HeldPressable>
+      ))}
+    </HeldTogether>
   )
 }
 
@@ -176,5 +212,92 @@ describe('buttons held by a write', () => {
       await unmount()
       clock.restore()
     }
+  })
+
+  it('ease by one style in HeldTogether, held at once, and one that comes meanwhile is as faint', async () => {
+    await mount(<Many />)
+    const styles = (): unknown[] =>
+      propsOf<{ style: unknown[] }>(AnimatedPressable).flatMap(({ style }) =>
+        style.filter(
+          each =>
+            typeof each === 'object' &&
+            each != null &&
+            'viewDescriptors' in each
+        )
+      )
+    expect(styles()).length(20)
+    expect(new Set(styles()).size).equals(1)
+    await clickAll()
+    expect(pressed).length(20)
+    const clock = installFrameClock(performance.now())
+    /** How faint they are in each frame of the next 320 ms. */
+    const frames = async (): Promise<number[][]> => {
+      const seen: number[][] = []
+      for (let frame = 0; frame < 20; frame++) {
+        await runFrames(clock, FRAME_MS)
+        seen.push(opacities())
+      }
+      return seen
+    }
+    const check = (seen: number[][], end: number): void => {
+      for (const [first, ...rest] of seen)
+        for (const each of rest) expect(each).equals(first)
+      expect(
+        seen.filter(([first]) => first > 0.41 && first < 0.99)
+      ).lengthOf.least(3)
+      expect(seen.at(-1)![0]).closeTo(end, 0.001)
+    }
+    try {
+      await setHeld(true)
+      expect(heldNow().every(held => held)).equals(true)
+      check(await frames(), 0.4)
+      await clickAll()
+      expect(pressed).length(20)
+      await act(async () => {
+        add()
+      })
+      expect(opacities()).length(21)
+      expect(opacities()[20]).closeTo(0.4, 0.001)
+      await setHeld(false)
+      check(await frames(), 1)
+    } finally {
+      clock.restore()
+    }
+    expect(new Set(styles()).size).equals(1)
+  })
+
+  it('ease what one of a HeldTogether draws as it is pressed, and nothing of the others', async () => {
+    await mount(<Many />)
+    const drawn = (index: number): number =>
+      opacityOf(buttons()[index].firstElementChild!)
+    const [first] = buttons()
+    const glyph = first.firstElementChild
+    const clock = installFrameClock(performance.now())
+    try {
+      for (const press of [1, 2]) {
+        for (const [type, end] of [
+          ['mousedown', 0.6],
+          ['mouseup', 1]
+        ] as const) {
+          await mouse(first, type)
+          const seen: number[] = []
+          for (let frame = 0; frame < 20; frame++) {
+            await runFrames(clock, FRAME_MS)
+            seen.push(drawn(0))
+          }
+          expect(
+            seen.filter(each => each > 0.61 && each < 0.99),
+            `${type} ${press}`
+          ).lengthOf.least(3)
+          expect(seen.at(-1), `${type} ${press}`).closeTo(end, 0.001)
+          expect(drawn(1)).equals(1)
+        }
+      }
+    } finally {
+      clock.restore()
+    }
+    // The view under the pointer is the same one all along.
+    expect(first.firstElementChild).equals(glyph)
+    expect(opacities().every(opacity => opacity === 1)).equals(true)
   })
 })

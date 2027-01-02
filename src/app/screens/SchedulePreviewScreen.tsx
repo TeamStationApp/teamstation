@@ -1,8 +1,6 @@
 import React, {
-  createContext,
   memo,
   useCallback,
-  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -78,7 +76,11 @@ import { CardSwap } from '../components/CardSwap'
 import { CheckRow } from '../components/CheckRow'
 import { ChoicePage, type ChoicePageProps } from '../components/ChoiceScene'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { EasedHolds, useHoldPressable } from '../components/EasedHolds'
+import {
+  EasedHolds,
+  HeldPressable,
+  HeldTogether
+} from '../components/EasedHolds'
 import { CalendarPicker, TimePicker } from '../components/EventScheduleFields'
 import { InPlaceFade } from '../components/InPlaceFade'
 import { MotionListCard } from '../components/MotionListCard'
@@ -362,12 +364,9 @@ function Line({
   )
 }
 
-/** Whether the page waits for an answer, which each game's ✕ alone reads. */
-const Busy = createContext(false)
-
 /**
  * A game's ✕. Not while a publish, recalculation or added game is on its way,
- * whose answer would land after this one.
+ * whose answer would land after this one (`HeldTogether`).
  */
 function RejectButton({
   label,
@@ -377,24 +376,17 @@ function RejectButton({
   onPress: () => void
 }): React.ReactElement {
   const styles = getStyles(useTheme())
-  const busy = useContext(Busy)
-  const HoldPressable = useHoldPressable()
   return (
-    <HoldPressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={busy}
-      style={({ pressed }) => [
-        styles.reject,
-        pressed && styles.rejectPressed,
-        busy && styles.rejectBusy
-      ]}
+    <HeldPressable
+      label={label}
+      pressedTo={0.6}
+      style={styles.reject}
       onPress={onPress}
     >
       <ButtonIcon name="close">
         <Text style={styles.rejectGlyph}>✕</Text>
       </ButtonIcon>
-    </HoldPressable>
+    </HeldPressable>
   )
 }
 
@@ -1751,20 +1743,18 @@ export function SchedulePreviewScreen({
                                         : `No ${HOLDS[tab]} in this schedule.`}
                                     </Text>
                                   ) : (
-                                    <Busy.Provider value={busy}>
-                                      <EasedHolds>
-                                        <PreviewCalendar
-                                          weeks={weeks}
-                                          width={calendarWidth}
-                                          scrollX={scrollX}
-                                          turning={turning}
-                                          before={calendarBefore}
-                                          page={page}
-                                          headPin={weekHeadPin}
-                                          onReject={handleReject}
-                                        />
-                                      </EasedHolds>
-                                    </Busy.Provider>
+                                    <HeldTogether held={busy} faint={0.4}>
+                                      <PreviewCalendar
+                                        weeks={weeks}
+                                        width={calendarWidth}
+                                        scrollX={scrollX}
+                                        turning={turning}
+                                        before={calendarBefore}
+                                        page={page}
+                                        headPin={weekHeadPin}
+                                        onReject={handleReject}
+                                      />
+                                    </HeldTogether>
                                   )}
                                 </InPlaceFade>
                               </Reveal>
@@ -2427,8 +2417,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     alignItems: 'center' as const,
     justifyContent: 'center' as const
   },
-  rejectPressed: { opacity: 0.6 },
-  rejectBusy: { opacity: 0.4 },
   rejectGlyph: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1.25),
