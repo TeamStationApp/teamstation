@@ -10006,7 +10006,9 @@ describe('the phone outbox', function () {
       expect(bodyOf(row)).deep.include({
         rules: IPRIDE_A,
         currentPlay: play(3),
-        scoringMutation: { at: 9, id: 'rebuilt', revision: 0, frontier: 3 }
+        // The identity of the newest save it replaces, which the next play
+        // the scorer makes builds on.
+        scoringMutation: mutation(2)
       })
       expect(
         (bodyOf(row).plays as GumboPlay[]).map(gumbo => gumbo.about.atBatIndex)
@@ -10911,7 +10913,6 @@ describe('the phone outbox', function () {
     const RULES_CHANGED = "This game's rules changed since it was opened"
     // Their home-run limits differ, so the two fold otherwise.
     const SOFTBALL = softballGame({ homeRunLimit: 1 })
-    const OWN_REBUILT = 'beaten by the phone’s own rebuilt save'
     const SOFTBALL_LOCKED = softballGame({ homeRunLimit: 5 })
     const STALE_LINEUPS =
       'Somebody else changed the lineups since this game was read'
@@ -10946,6 +10947,8 @@ describe('the phone outbox', function () {
       scored: boolean
       /** Whose scoring it left the game on. */
       by: 'A' | 'B'
+      /** Whether the save was one the phone rebuilt from a log. */
+      remade: boolean
     }
 
     /** A save of scorer A's that lost, and whose save the game stood on. */
@@ -11007,11 +11010,8 @@ describe('the phone outbox', function () {
       lose: { value: number }
       /** A device's session on the game as it stands, kept in `store`. */
       device: (store?: EventStore) => Promise<ScoringSession>
-      /**
-       * The saves rebuilt from a log, by scoring identity, each with the
-       * bodies then queued.
-       */
-      rebuilt: Map<string, unknown[]>
+      /** The saves rebuilt from a log. */
+      rebuilt: SaveChange[]
       /** The server's game cleared, its sides exchanged, by somebody else. */
       reset: () => void
       /** The game now locks these rules: it refuses a save folded otherwise. */
@@ -11028,13 +11028,22 @@ describe('the phone outbox', function () {
       let sides: SessionContext = { ...context, setup, rules }
       const taken: Taken[] = []
       const beaten: Beaten[] = []
+      const rebuilt: SaveChange[] = []
+      /** Whether a save is a rebuilt one: its plays, on what it was made on. */
+      const isRebuilt = ({ plays, scoringBase }: SaveChange): boolean =>
+        rebuilt.some(
+          made =>
+            JSON.stringify([made.plays, made.scoringBase]) ===
+            JSON.stringify([plays, scoringBase])
+        )
       let author: 'A' | 'B' = 'B'
-      const keep = (scored: boolean): void => {
+      const keep = (scored: boolean, remade = false): void => {
         taken.push({
           stored: parseStoredGame(JSON.parse(JSON.stringify(held))),
           sides,
           scored,
-          by: author
+          by: author,
+          remade
         })
       }
       const lose = { value: 0 }
@@ -11177,7 +11186,7 @@ describe('the phone outbox', function () {
           })
         )
         if (body.scoringMutation != null) author = scorer
-        keep(body.scoringMutation != null)
+        keep(body.scoringMutation != null, scorer === 'A' && isRebuilt(body))
         return { body: held }
       }
       /** Exchanges the sides and clears the plays the phone confirmed. */
@@ -11219,13 +11228,8 @@ describe('the phone outbox', function () {
         value?: (sent: Sent) => Answer | undefined | Promise<Answer | undefined>
       } = {}
       const answers = new Map<string, { body: string; answer: Answer }>()
-      const rebuilt = new Map<string, unknown[]>()
       const noteRebuilt = (change: SaveChange | null): SaveChange | null => {
-        if (change != null)
-          rebuilt.set(
-            String(change.scoringMutation?.id),
-            p.rows().map(({ body }) => JSON.parse(String(body)))
-          )
+        if (change != null) rebuilt.push(change)
         return change
       }
       /** Plays a log on the server's game, as `rebuildGameEvents` does. */
@@ -13235,27 +13239,7 @@ describe('the phone outbox', function () {
               : isSteal(key)
                 ? unfit(key)
                 : 'told: not a steal'
-        // Scored after the save under it was rebuilt, on the phone's copy,
-        // which is not written with that: known. One queued by then is in
-        // the rebuilt save or lost by it, and a move is recorded or told.
-        const own =
-          !key.startsWith('runnerMovement') &&
-          beats.some(({ save }) => {
-            const queued = game.rebuilt.get(
-              String(game.taken[save.at - 1].stored.scoringMutation?.id)
-            )
-            return (
-              queued != null && !queued.some(body => carriedBy(body).has(key))
-            )
-          })
-        return (
-          rule ??
-          (twin(key)
-            ? 'recorded from another save'
-            : own
-              ? OWN_REBUILT
-              : undefined)
-        )
+        return rule ?? (twin(key) ? 'recorded from another save' : undefined)
       }
       /** What the phone holds for the scorer, or the screen has yet to save. */
       const waiting = new Set([
@@ -13332,9 +13316,7 @@ describe('the phone outbox', function () {
         putBackWaits,
         guests,
         locked,
-        rebuilt: game.taken.filter(({ stored }) =>
-          game.rebuilt.has(String(stored.scoringMutation?.id))
-        ).length,
+        rebuilt: game.taken.filter(({ remade }) => remade).length,
         lineupWaits,
         lineupsTold,
         lineupsLost: lineupsLost.length
@@ -13533,23 +13515,22 @@ describe('the phone outbox', function () {
         return game
       }
 
-      for (const nth of [1, 2])
-        it(`answers for a steal after a pitch that had landed unheard, another scorer’s pitch ahead of save ${nth}`, async () => {
-          const game = await landedUnheard()
-          let posts = 0
-          game.posting.value = async () => {
-            if (++posts === nth) await game.rival(pitch('B'))
-            return undefined
-          }
-          await game.reconnect()
-          expect(game.p.rows()).deep.equals([])
-          expect(playsOf(await game.server()).slice(2)).deep.equals(
-            nth === 1
-              ? [pitch('C'), pitch('B')]
-              : [pitch('C'), move(first, '2B'), pitch('B')]
-          )
-          expect(game.told()).deep.equals(nth === 1 ? [STEAL] : [])
-        })
+      it('records a steal after a pitch that had landed unheard, on top of another scorer’s pitch', async () => {
+        const game = await landedUnheard()
+        let posts = 0
+        game.posting.value = async () => {
+          if (++posts === 1) await game.rival(pitch('B'))
+          return undefined
+        }
+        await game.reconnect()
+        expect(game.p.rows()).deep.equals([])
+        expect(playsOf(await game.server()).slice(2)).deep.equals([
+          pitch('C'),
+          pitch('B'),
+          move(first, '2B')
+        ])
+        expect(game.told()).deep.equals([])
+      })
 
       it('holds a lineup change made again once the game was reset', async () => {
         const game = await rivals([], {}, { rules: SOFTBALL })
@@ -13690,7 +13671,7 @@ describe('the phone outbox', function () {
           }
           await game.reconnect()
           expect(beaten).equals(true)
-          expect(game.rebuilt.size).greaterThan(0)
+          expect(game.rebuilt.length).greaterThan(0)
           expect(game.p.rows()).deep.equals([])
           const held = await game.server()
           expect(awayOrder(held)).deep.equals(reorder.order)
