@@ -457,9 +457,10 @@ MASON_BUILD_API_KEY …` without one, before anything is asked. It is
   not missed; of several, a running one, then one on the branch a request
   would go on first; one only queued on a branch no request would go on is
   followed just when a request would wait too, each of its own branches having
-  a run under way; one whose iOS, Android or TV stage has failed already is
-  passed over on any branch, whichever platform is needed, since it may go on
-  for hours with its other platform), else requests one. A run being cancelled counts as none
+  a run under way; one whose stage of the platform needed has failed already is
+  passed over on any branch, since it may go on for hours with its other
+  platform, which still takes its build from it, so the two may end on
+  different runs), else requests one, at most one for both. A run being cancelled counts as none
   under way: it is neither followed nor waited behind. When someone cancels the
   run being followed before it has the build, as a lane does once it has the
   platform it wanted, the runner looks again for a run at the commit, which
@@ -512,8 +513,8 @@ commit, params: { seat: 'production' } }` (the seat a string: a branch other tha
   minutes after the last device was leased, when one is a shared phone, lets
   them go and blocks),
   and a sweep obtains every build its Mac items install once, beside its
-  stacks, before its Mac pass, and hands them to its runs. One run per
-  commit and workflow serves every build of a run, or of a sweep: the
+  stacks, before its Mac pass, and hands them to its runs. At most one run is
+  requested per commit and workflow for every build of a run, or of a sweep: the
   iOS and Android builds share a `build` run, the TV's is a `tvos` run. It
   asks Mason for the run's ready build of the app for the platform, default
   variant (`GET /api/v2/builds?run=…`), and the run (`GET

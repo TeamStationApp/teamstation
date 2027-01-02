@@ -14,10 +14,10 @@
 //              branch for one named by that (buildRefs.mjs); of several, a
 //              running one, then one on the branch preferred, and a queued one
 //              of a branch the app is not requested on only when none of its
-//              own is idle (toFollow). One a platform's stage of has failed
-//              already is passed over on any branch, whichever platform is
-//              needed, since both share the run: it goes on for as long as
-//              its other platform does. A run being cancelled is no run under
+//              own is idle (toFollow). One whose stage of the platform
+//              needed has failed already is passed over on any branch: it
+//              may go on for hours with its other platform, which still
+//              takes its build from it. A run being cancelled is no run under
 //              way: neither followed nor waited behind. One cancelled while
 //              it is followed, without the build, as another lane cancels its
 //              run once it has its own platform's build, sends the runner
@@ -63,10 +63,12 @@
 // Each (commit, app, platform) build is obtained once (`builds`, by
 // buildSlot), before any device is leased: a sweep obtains every build its
 // Mac items install before its Mac pass and hands them to its runs (sweep.mjs
-// sweepBuilds); a lone run obtains its own before its first lease. One run is
-// requested per commit and workflow (`requested`, by runSlot, a sweep's
-// shared by all its runs): an iOS and an Android build follow the same
-// `build` run, a tvOS build its own `tvos` run. A read that fails on the network
+// sweepBuilds); a lone run obtains its own before its first lease. At most one
+// run is requested per commit and workflow (`requested`, by runSlot, a sweep's
+// shared by all its runs): an iOS and an Android build share the same `build`
+// run, a tvOS build has its own `tvos` run. Each looks for a run to follow by
+// itself, so the two phone platforms end on different runs when the one under
+// way can serve only one of them. A read that fails on the network
 // or meets a gateway's 502, 503 or 504 is asked again (netRetry.mjs); the
 // request itself never is, so a blip cannot request two runs.
 import { appKindFor, findBuild, isOrdinaryRun } from './apps.mjs'
@@ -107,8 +109,6 @@ export const BUILD_WAIT_MS = 2 * 60 * 60_000
 const UNDER_WAY_LIMIT = 100
 /** A run's statuses before it ends. */
 export const UNDER_WAY = new Set(['queued', 'running'])
-/** The platforms whose builds the runs followed here publish. */
-const PLATFORMS = ['ios', 'android', 'tvos']
 /** The ends whose builds are published. */
 export const PUBLISHED = new Set(['succeeded', 'unstable'])
 const short = value => String(value ?? '').slice(0, 7)
@@ -354,16 +354,15 @@ export async function branchFor(base, { branches, runs, ...asked }) {
 }
 
 /**
- * The run to follow among `runs`, every one under way, or undefined: an
+ * The run to follow for `platform` among `runs`, every one under way, or undefined: an
  * ordinary one of `workflow` at `commit`, a running one before a queued one,
  * which may wait long behind another of its branch, then the one whose branch
  * comes first in `branches`, any other's last. A queued one of another branch
  * is followed only when a request would wait too: none of `branches` is idle.
- * One with a platform's stage failed already is none to follow on any branch:
- * it may go on for hours with its other platform, and both platforms' builds
- * are taken from one run.
+ * One with a stage of `platform` failed already is none to follow on any
+ * branch; another platform's failure leaves it one.
  */
-function toFollow(runs, { branches, commit, workflow }) {
+function toFollow(runs, { branches, commit, workflow, platform }) {
   const idle = branches.some(branch => holding(runs, branch) == null)
   const waits = run => (run.status === 'running' ? 0 : 1)
   const place = run => {
@@ -375,7 +374,7 @@ function toFollow(runs, { branches, commit, workflow }) {
       run =>
         atCommit(commitOf(run), commit) &&
         ordinaryListed(run, workflow) &&
-        failedStage(run, PLATFORMS) == null &&
+        failedStage(run, [platform]) == null &&
         !(idle && waits(run) && place(run) === branches.length)
     )
     .sort((a, b) => waits(a) - waits(b) || place(a) - place(b))[0]
@@ -441,9 +440,8 @@ async function requestRun(
  * on, preferred first, and `lookup.refs` the refs beside them (buildRefs.mjs
  * resolveAppBuild): with no branch, a run that has to be requested is Blocked
  * saying why, `noBranch` (by default naming `--build-ref <branch>`); `keySource` names the key's variable;
- * `requested` (a Map) holds the run followed or requested for each commit and
- * workflow (runSlot), and the one that took the place of each followed one
- * that was cancelled: both platforms' builds share them.
+ * `requested` (a Map) holds the one run requested for each commit and
+ * workflow (runSlot), which both platforms' builds share.
  */
 export async function obtainBuild(
   lookup,
@@ -512,16 +510,22 @@ export async function obtainBuild(
     say(`${runName(run)}: ${run.status}`)
     return run
   }
-  // A run under way to follow, else one requested.
+  const slot = runSlot(commit, workflow)
+  // A run under way to follow, else the one requested.
   const followOrRequest = async () => {
     const runs = (await runsUnderWay()).filter(
       run => !anywhere || (run.branch ?? RELEASE_BRANCH) !== RELEASE_BRANCH
     )
-    const run = toFollow(runs, { branches, commit, workflow })
-    if (run == null) return { run: await requestOne(runs), followed: false }
+    const run = toFollow(runs, { branches, commit, workflow, platform })
+    if (run == null)
+      return await obtainOnce(
+        requested,
+        slot,
+        async () => await requestOne(runs)
+      )
     say(`following ${runName(run)}, under way already`)
     say(`${runName(run)}: ${run.status}`)
-    return { run, followed: true }
+    return run
   }
   // Taken as soon as Mason lists it: the run's other platform's stages are never waited for (the live Mason may never start an Android builder).
   const publishedBy = async run =>
@@ -538,17 +542,16 @@ export async function obtainBuild(
           Object.assign(new Blocked(reason), { stopped })
       }
     )
-  let slot = runSlot(commit, workflow)
   let ended
   while (ended == null) {
-    const { run, followed } = await obtainOnce(requested, slot, followOrRequest)
+    const run = await followOrRequest()
     try {
       ended = await publishedBy(run)
     } catch (error) {
-      // Another lane's run, cancelled: Mason is looked over again, since another runner that followed it may have requested one already.
-      if (!followed || error?.stopped !== true) throw error
+      // Another lane's run, cancelled: Mason is looked over again, since another runner that followed it may have requested one already. Never for the run requested here, which the other platform may have found under way.
+      const own = await requested.get(slot)?.catch(() => undefined)
+      if (error?.stopped !== true || run.id === own?.id) throw error
       say(`${error.message}: another run is looked for, else requested`)
-      slot = `${slot}|${run.id}`
     }
   }
   const { run, build } = ended

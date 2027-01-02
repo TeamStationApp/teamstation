@@ -943,79 +943,118 @@ describe('the build of an app named by its commit', () => {
     }
   })
 
-  it("passes over a run with a phone platform's stage failed already, on any branch and whichever platform is needed, for a good one or a request", async () => {
-    const failed = (id, branch, name, status = 'failed') =>
-      runOf(id, branch, {
-        commit_sha: AT,
-        stages: [
-          { name: '@setup', status: 'succeeded' },
-          { name, status }
-        ]
-      })
-    for (const [underWay, followed, requestedOn] of [
-      ...['failed', 'cancelled', 'timed_out', 'interrupted'].map(status => [
-        [failed('run-9', 'paul/other', 'build/ios/archive', status)],
-        undefined,
-        ['paul/x']
-      ]),
-      [
-        [failed('run-9', 'paul/other', 'build/android/compile')],
-        undefined,
-        ['paul/x']
-      ],
-      // On its own branch it still holds the branch: the request goes on the idle one.
-      [
-        [failed('run-9', 'paul/x', 'build/ios/archive')],
-        undefined,
-        ['develop']
-      ],
-      // A good one queued at the commit is followed in its place.
-      [
-        [
-          failed('run-9', 'paul/other', 'build/ios/archive'),
-          runOf('run-8', 'paul/x', { status: 'queued', commit_sha: AT })
-        ],
-        'run-8',
-        []
-      ],
-      // A stage that builds no platform, or has not failed, leaves the run one to follow.
-      [[failed('run-9', 'paul/other', 'report')], 'run-9', []],
-      [
-        [failed('run-9', 'paul/other', 'build/ios/release', 'skipped')],
-        'run-9',
-        []
+  const IOS = 'build/ios/archive'
+  const ANDROID = 'build/android/compile'
+  /** A run at the commit whose stages `names` have ended `status`. */
+  const failed = (id, branch, names, status = 'failed') =>
+    runOf(id, branch, {
+      commit_sha: AT,
+      stages: [
+        { name: '@setup', status: 'succeeded' },
+        ...[names].flat().map(name => ({ name, status }))
       ]
+    })
+  /** What `run` publishes: both platforms' builds, less those whose stage of it failed. */
+  const publishes = run =>
+    [PUBLISHED[0], { ...PUBLISHED[0], id: 51, platform: 'android' }].filter(
+      ({ platform }) =>
+        !(run.stages ?? []).some(
+          stage =>
+            stage.status === 'failed' && stage.name.includes(`/${platform}/`)
+        )
+    )
+  const followedIn = said =>
+    said.flatMap(line => /^following .*\((run-\d+)\)/.exec(line)?.[1] ?? [])
+  const branchesOf = mason => posts(mason).map(post => post.body.branch)
+
+  it('passes over a run whose stage of the platform needed has failed already, on any branch, and follows one whose other platform failed', async () => {
+    for (const [platform, mine, others] of [
+      ['ios', IOS, ANDROID],
+      ['android', ANDROID, IOS]
+    ])
+      for (const [underWay, followed, requestedOn] of [
+        ...['failed', 'cancelled', 'timed_out', 'interrupted'].map(status => [
+          [failed('run-9', 'paul/other', mine, status)],
+          [],
+          ['paul/x']
+        ]),
+        // On its own branch it still holds the branch: the request goes on the idle one.
+        [[failed('run-9', 'paul/x', mine)], [], ['develop']],
+        // A good one queued at the commit is followed in its place.
+        [
+          [
+            failed('run-9', 'paul/other', mine),
+            runOf('run-8', 'paul/x', { status: 'queued', commit_sha: AT })
+          ],
+          ['run-8'],
+          []
+        ],
+        // Another platform's stage, one that builds none, or one that has not failed leaves the run one to follow.
+        [[failed('run-9', 'paul/other', others)], ['run-9'], []],
+        [[failed('run-9', 'paul/x', others)], ['run-9'], []],
+        [[failed('run-9', 'paul/other', 'report')], ['run-9'], []],
+        [[failed('run-9', 'paul/other', mine, 'skipped')], ['run-9'], []]
+      ]) {
+        const mason = fakeMason([], {
+          runs: { underWay, publishes: run => publishes(run) }
+        })
+        const said = []
+        const build = await obtainBuild(named(mason, said, { platform }), ON)
+        assert.equal(build.platform, platform)
+        assert.deepEqual(branchesOf(mason), requestedOn)
+        assert.deepEqual(followedIn(said), followed)
+      }
+    // An app named by its branch goes by the same rule: it follows the run there, or waits behind it.
+    for (const [stage, requests] of [
+      [ANDROID, 0],
+      [IOS, 1]
     ]) {
-      const mason = fakeMason([], { runs: { underWay, publishes: PUBLISHED } })
+      const mason = fakeMason([], {
+        runs: { underWay: [failed('run-9', 'paul/x', stage)], publishes }
+      })
       const said = []
-      assert.equal((await obtainBuild(named(mason, said), ON)).id, 50)
-      assert.deepEqual(
-        posts(mason).map(post => post.body.branch),
-        requestedOn
-      )
-      assert.deepEqual(
-        said.flatMap(
-          line => /^following .*\((run-\d+)\)/.exec(line)?.[1] ?? []
+      assert.equal((await obtainBuild(lookupOf(mason, said), follow)).id, 50)
+      assert.equal(posts(mason).length, requests)
+      assert.equal(
+        said.includes(
+          'a run requested on paul/x waits behind Mason run #9 (run-9) of teamstation on paul/x at beef000, running'
         ),
-        followed == null ? [] : [followed]
+        requests === 1,
+        said.join('\n')
       )
     }
-    // An app named by its branch passes it over too, and waits behind it.
-    const mason = fakeMason([], {
-      runs: {
-        underWay: [failed('run-9', 'paul/x', 'build/ios/archive')],
-        publishes: PUBLISHED
+  })
+
+  it('ends two platforms on different runs when the one under way can serve only one: the other requests its own, once', async () => {
+    for (const [branch, stages, requestedOn] of [
+      ['paul/other', [IOS], ['paul/x']],
+      ['paul/other', [ANDROID], ['paul/x']],
+      ['paul/x', [ANDROID], ['develop']],
+      ['paul/other', [IOS, ANDROID], ['paul/x']]
+    ])
+      // Whichever asks first.
+      for (const order of [
+        ['ios', 'android'],
+        ['android', 'ios']
+      ]) {
+        const mason = fakeMason([], {
+          runs: { underWay: [failed('run-9', branch, stages)], publishes }
+        })
+        const options = { ...ON, requested: new Map() }
+        const builds = await Promise.all(
+          order.map(platform =>
+            obtainBuild(named(mason, [], { platform }), options)
+          )
+        )
+        assert.deepEqual(
+          builds.map(({ platform, run }) => [platform, run]),
+          order.map(platform => [
+            platform,
+            stages.some(name => name.includes(platform)) ? 'run-1' : 'run-9'
+          ])
+        )
+        assert.deepEqual(branchesOf(mason), requestedOn)
       }
-    })
-    const said = []
-    assert.equal((await obtainBuild(lookupOf(mason, said), follow)).id, 50)
-    assert.equal(posts(mason).length, 1)
-    assert.ok(
-      said.includes(
-        'a run requested on paul/x waits behind Mason run #9 (run-9) of teamstation on paul/x at beef000, running'
-      ),
-      said.join('\n')
-    )
   })
 
   /** Mason with run-9 of another branch under way at the commit, answered as `later` once it is followed, and a request's run that publishes both platforms. */
@@ -1074,6 +1113,79 @@ describe('the build of an app named by its commit', () => {
       assert.equal((await obtainBuild(named(mason), options)).id, 50)
       assert.equal(posts(mason).length, 1)
     }
+  })
+
+  it("takes the run its other platform requested when the one it follows is cancelled, and that request's refusal", async () => {
+    for (const request of [202, 403]) {
+      const run = failed('run-9', 'paul/other', ANDROID)
+      const mason = fakeMason([], {
+        runs: { underWay: [run], publishes, request }
+      })
+      const fetchFn = async (url, init) => {
+        if (/\/runs\/run-9$/.test(new URL(url).pathname))
+          Object.assign(run, { status: 'cancelled', cancel: 1, polls: 9 })
+        return await mason.fetchFn(url, init)
+      }
+      const options = { ...ON, requested: new Map() }
+      const both = await Promise.allSettled(
+        ['ios', 'android'].map(platform =>
+          obtainBuild(named({ fetchFn }, [], { platform }), options)
+        )
+      )
+      assert.equal(posts(mason).length, 1)
+      assert.deepEqual(
+        both.map(({ value, reason }) => value?.run ?? reason.name),
+        request === 202 ? ['run-1', 'run-1'] : ['Blocked', 'Blocked']
+      )
+    }
+  })
+
+  it('requests nothing more when its own request is cancelled, also for the platform that found that run under way', async () => {
+    const mason = fakeMason([], { runs: { ends: 'cancelled' } })
+    const options = { ...ON, requested: new Map() }
+    const said = []
+    let android
+    const ios = obtainBuild(
+      named(mason, [], {
+        sleep: async () => {
+          android ??= obtainBuild(
+            named(mason, said, { platform: 'android' }),
+            options
+          )
+          android.catch(() => undefined)
+          while (followedIn(said).length === 0)
+            await new Promise(resolve => setImmediate(resolve))
+        }
+      }),
+      options
+    )
+    await assert.rejects(ios, { name: 'Blocked', message: /ended cancelled/ })
+    await assert.rejects(android, {
+      name: 'Blocked',
+      message: /ended cancelled/
+    })
+    assert.deepEqual(followedIn(said), ['run-1'])
+    assert.equal(posts(mason).length, 1)
+  })
+
+  it("blocks the platform whose stage fails while its run is followed, and takes the other's build from that run", async () => {
+    const mason = fakeMason([], {
+      runs: {
+        underWay: [runOf('run-9', 'paul/other', { commit_sha: AT })],
+        stages: [{ name: ANDROID, status: 'failed' }],
+        ends: 'unstable',
+        publishes
+      }
+    })
+    const options = { ...ON, requested: new Map() }
+    const [ios, android] = await Promise.allSettled(
+      ['ios', 'android'].map(platform =>
+        obtainBuild(named(mason, [], { platform }), options)
+      )
+    )
+    assert.equal(ios.value?.run, 'run-9')
+    assert.equal(android.reason?.name, 'Blocked')
+    assert.deepEqual(posts(mason), [])
   })
 
   it("sends one request when two runners follow the run that is cancelled: the second follows the first one's", async () => {
