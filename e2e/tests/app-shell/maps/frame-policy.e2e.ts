@@ -1,6 +1,5 @@
 import { expect } from 'chai'
 
-import { FRAME_SCRIPT_GAP, pageFor } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
 import { defineHarness } from '../../../core/spec'
 import { exists } from '../../../core/webReads'
@@ -13,7 +12,6 @@ import {
   PIN_MAP,
   readVenue,
   scrollToMiddle,
-  tapInMapFrame,
   waitForAppPanel,
   waitText
 } from '../../../rigs/app-shell/mapFrames'
@@ -25,6 +23,12 @@ import {
   policyOrigins,
   scriptSources
 } from '../../../rigs/app-shell/mapFramesLogic'
+import {
+  inMapFrame,
+  tapInMapFrame,
+  waitInMapFrame
+} from '../../../rigs/mapFrame'
+import { answerShownFrame, frameMayLoad } from '../../../rigs/mapStandIns'
 
 /**
  * The web maps in the stack's own build, under the page's real
@@ -33,7 +37,8 @@ import {
  * the event map's Leaflet and its tiles, the app's panel over a frame that
  * never starts, and what the frame cannot reach. A map in a `srcdoc` frame
  * takes the page's policy and draws nothing, so these run on the build as it
- * ships. Google's script and the tiles are answered by maestro-d's mocks.
+ * ships. Google's script and the tiles are answered inside the frame
+ * (`rigs/mapStandIns.ts`).
  */
 
 const DRAGGED = { latitude: 40.0213, longitude: -75.2214 }
@@ -78,8 +83,6 @@ export default defineHarness({
       const run = await openMaps(ctx)
       try {
         const paths = mapPaths(run.world.ids)
-        const { inMapFrame, mapFrameOf } =
-          await import('../../../../src/test/mapFrameProbe')
         await keyVenue(run)
         await run.visit(paths.field)
         await waitText(run, 'Step 1: Where it is')
@@ -91,15 +94,18 @@ export default defineHarness({
           await exists(run.session, 'iframe[src$="/mapFrame.html"]'),
           'the map frame'
         ).equals(true)
-        const page = pageFor(run.session, FRAME_SCRIPT_GAP)
-        expect(await inMapFrame(page, 'self.origin')).equals('null')
+        expect(await inMapFrame(run.session, 'self.origin')).equals('null')
+        expect(
+          await frameMayLoad(run.session),
+          'the frame’s policy lets Google’s script and the tiles in'
+        ).equals(true)
         await scrollToMiddle(run, PIN_MAP)
         await ctx.checkpoint('field-map', { expect: [{ id: 'pin-map' }] })
         // The stub stands in for Google's marker in the sandboxed frame,
-        // where maestro-d cannot reach: its drag hook lets go of the pin
+        // where no Mason drag reaches: its drag hook lets go of the pin
         // where a person's drag would.
-        const frame = await mapFrameOf(page)
-        await frame.evaluate(
+        await inMapFrame(
+          run.session,
           `window.__dragPin(${DRAGGED.latitude},${DRAGGED.longitude})`
         )
         await waitText(run, 'Pin saved.')
@@ -148,14 +154,11 @@ export default defineHarness({
       try {
         const { m } = run
         const paths = mapPaths(run.world.ids)
-        const { inMapFrame, waitInMapFrame } =
-          await import('../../../../src/test/mapFrameProbe')
         await run.visit(paths.game)
-        const page = pageFor(run.session, FRAME_SCRIPT_GAP)
-        await waitInMapFrame(page, 'window.eventMap!=null')
+        await waitInMapFrame(run.session, 'window.eventMap!=null')
         await scrollToMiddle(run, EVENT_MAP)
         const before = await inMapFrame<{ lng: number }>(
-          page,
+          run.session,
           'window.eventMap.getCenter()'
         )
         const box = await run.session.web.evaluate((css: string) => {
@@ -170,42 +173,44 @@ export default defineHarness({
           duration: 500
         })
         await waitInMapFrame(
-          page,
+          run.session,
           `window.eventMap.getCenter().lng!==${before.lng}`,
           5000
         )
+        expect(
+          await frameMayLoad(run.session),
+          'the frame’s policy lets Google’s script and the tiles in'
+        ).equals(true)
         await ctx.checkpoint('event-map-leaflet', {
           expect: [{ id: 'event-location-map' }]
         })
         // An attribution link opens a tab of its own and leaves the map
         // drawn. That tab is outside the app, so it is closed as found.
-        const opened = page
-          .browser()
-          .waitForTarget(target => target.url().includes('openstreetmap'), {
-            timeout: 15000
-          })
         await tapInMapFrame(
-          run,
+          run.session,
           '.leaflet-control-attribution a[href*="openstreetmap"]'
         )
-        const tab = await (await opened).page()
-        await tab?.close()
-        expect(await inMapFrame(page, 'window.eventMap!=null')).equals(true)
+        await eventually(async () => {
+          await m.switchTab({ url: '*openstreetmap*' })
+        }, 15000)
+        await m.closeTab()
+        expect(await inMapFrame(run.session, 'window.eventMap!=null')).equals(
+          true
+        )
         // Tiles that stop answering show the map's own banner, and its Retry
         // works from inside the sandbox.
         run.answers.tiles = 'fail'
         await run.answer()
         await run.visit(paths.game)
         await waitInMapFrame(
-          page,
+          run.session,
           `document.querySelector('#error').style.display==='block'`
         )
-        run.answers.tiles = 'serve'
-        await run.answer()
+        await answerShownFrame(run.session, { tiles: 'serve' })
         await scrollToMiddle(run, EVENT_MAP)
-        await tapInMapFrame(run, '#retry-map-tiles')
+        await tapInMapFrame(run.session, '#retry-map-tiles')
         await waitInMapFrame(
-          page,
+          run.session,
           `document.querySelector('#error').style.display==='none'`
         )
       } finally {
@@ -218,8 +223,6 @@ export default defineHarness({
       const run = await openMaps(ctx)
       try {
         const paths = mapPaths(run.world.ids)
-        const { waitInMapFrame } =
-          await import('../../../../src/test/mapFrameProbe')
         await keyVenue(run)
         // A frame the proxy refuses to let the page frame.
         run.answers.frame = 'refusesFraming'
@@ -240,13 +243,13 @@ export default defineHarness({
         await run.answer()
         await run.visit(paths.field)
         await waitInMapFrame(
-          pageFor(run.session, FRAME_SCRIPT_GAP),
+          run.session,
           `document.querySelector('#failed:not([hidden])')!=null`
         )
         run.answers.frame = 'fails'
         await run.answer()
         await scrollToMiddle(run, PIN_MAP)
-        await tapInMapFrame(run, '#retry')
+        await tapInMapFrame(run.session, '#retry')
         await waitForAppPanel(run)
       } finally {
         await run.session.close()
@@ -257,8 +260,6 @@ export default defineHarness({
       const run = await openMaps(ctx)
       try {
         const { m, session } = run
-        const { inMapFrame } =
-          await import('../../../../src/test/mapFrameProbe')
         const { cspFor, finishAppBannerScript, integrityOf } =
           await import('../../../../src/buildCsp.mjs')
         await keyVenue(run)
@@ -287,11 +288,10 @@ export default defineHarness({
         // Google's fonts are the page's own; nothing else of Google's may be
         // named, wildcards included.
         expect(googleSourcesBeyondFonts(policy!)).deep.equals([])
-        const page = pageFor(session, FRAME_SCRIPT_GAP)
         for (const read of ['parent.document.title', 'localStorage.length'])
           expect(
             await inMapFrame(
-              page,
+              run.session,
               `(()=>{try{${read};return 'reached'}catch(error){return error.name}})()`
             ),
             read
@@ -300,7 +300,7 @@ export default defineHarness({
         // frame the sandbox refuses answers with the map frame's window.
         expect(
           await inMapFrame(
-            page,
+            run.session,
             `(()=>{const child=document.createElement('iframe');document.body.appendChild(child);const same=child.contentWindow===window;child.remove();return same})()`
           )
         ).equals(true)
