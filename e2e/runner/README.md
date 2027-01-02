@@ -559,7 +559,9 @@ mason-gap:build-trigger-key`: the build key may not request runs, and no
 kind)`, which installs the second over it with no uninstall and opens the
   stack link without `clearState`. The second build must be numbered above
   the first, or Android refuses it: one that is not is replaced by a fresh
-  run's of the same kind, and one still not newer fails the run before
+  run's of the same kind, requested on the branch the first was built on when
+  that is one it may be requested on (the develop app is numbered branch by
+  branch), and one still not newer fails the run before
   anything is installed. A downgrade during the second install fails naming
   both builds; nothing is uninstalled. A role given one kind (`[<first>]`)
   installs that kind's build and keeps no second install.

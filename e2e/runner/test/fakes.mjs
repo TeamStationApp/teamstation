@@ -459,7 +459,7 @@ export const meshBrowser = (
  * 202, with run `run-1` queued at the body's commit; any other status with
  * `{ error }`); `GET /api/v2/runs/:id` answers it running, then ended as
  * `ends` (default succeeded, with `reason`, `stages`), when it publishes
- * `publishes` (with the run's id and commit) among the builds;
+ * `publishes` (with the run's id, branch and commit) among the builds;
  * `GET /api/v2/runs` answers those of `underWay` at the status and on the
  * branch asked (or `listStatus`). Without `runs`
  * every runs route answers 403. Each call is recorded with its method and body.
@@ -534,6 +534,7 @@ export function fakeMason(builds = [], { secrets, runs } = {}) {
           : runs.publishes) ?? [])
           listed.push({
             ...build,
+            branch: run.branch,
             commit: build.commit ?? run.commit_sha,
             run: run.id
           })

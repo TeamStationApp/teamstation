@@ -1700,8 +1700,9 @@ async function runScoped(options, deps, containment) {
           )
         : await obtainFor(apps[kind], masonPlatform)
     // The fresh run's request: a variant's own, else the build workflow's default at the app's commit (variantRun refuses master and no branch).
-    const freshRequestOf = (kind, masonPlatform) => ({
-      ...(isVariantKind(kind)
+    // Of its branches, the one `first` (the first install's build) was made on: Mason counts the develop app's numbers for each branch, so a run there is numbered above it, and one on another may not be.
+    const freshRequestOf = (kind, masonPlatform, first) => {
+      const request = isVariantKind(kind)
         ? requestOf(kind)
         : {
             kind,
@@ -1709,10 +1710,16 @@ async function runScoped(options, deps, containment) {
             params: { seat: BUILD_SEAT },
             commit: appBuild.commit,
             branches: appBuild.branches
-          }),
-      appId: apps[kind],
-      platform: masonPlatform
-    })
+          }
+      return {
+        ...request,
+        branches: request.branches.includes(first.branch)
+          ? [first.branch]
+          : request.branches,
+        appId: apps[kind],
+        platform: masonPlatform
+      }
+    }
     // Whether the second kind's build is a fresh run's: the one found is not newer than the first's (Android refuses an older one over it, INSTALL_FAILED_VERSION_DOWNGRADE).
     const secondPrepared = new Map()
     const prepareSecond = (kind, firstKind, masonPlatform) => {
@@ -1726,7 +1733,7 @@ async function runScoped(options, deps, containment) {
           say(
             `${kind}: build ${found.id} (${found.buildNumber}) is not newer than the first install's ${first.id} (${first.buildNumber}); requesting a fresh run`
           )
-          await variantRun(freshRequestOf(kind, masonPlatform), {
+          await variantRun(freshRequestOf(kind, masonPlatform, first), {
             ...variantOptions(),
             fresh: true
           })
@@ -1769,7 +1776,7 @@ async function runScoped(options, deps, containment) {
     }) => {
       const { fresh } = await prepareSecond(kind, firstKind, masonPlatform)
       const build = fresh
-        ? await variantBuild(freshRequestOf(kind, masonPlatform), {
+        ? await variantBuild(freshRequestOf(kind, masonPlatform, first), {
             ...variantOptions(),
             fresh: true,
             variant

@@ -460,6 +460,34 @@ describe('the runner', () => {
     }
   })
 
+  /** `deps` with git answering `heads` (origin's, name to tip), the tracking branches `holding` the commit asked for, and, when `detached`, no branch. */
+  const withGit = (deps, { heads, holding = heads, detached = false }) => {
+    const exec = deps.exec
+    const answer = lines => ({
+      code: 0,
+      stdout: lines.map(line => `${line}\n`).join(''),
+      stderr: ''
+    })
+    deps.exec = async (file, args) => {
+      const ran = await exec(file, args)
+      if (detached && args.includes('--abbrev-ref')) return answer(['HEAD'])
+      if (args.includes('ls-remote'))
+        return answer(
+          Object.entries(heads).map(
+            ([name, tip]) => `${tip}\trefs/heads/${name}`
+          )
+        )
+      if (args.includes('for-each-ref'))
+        return answer(
+          Object.entries(holding).map(
+            ([name, tip]) => `refs/remotes/origin/${name}\t${tip}\t`
+          )
+        )
+      return ran
+    }
+    return deps
+  }
+
   describe("the build at the stack's commit", () => {
     const STACK_COMMIT = 'beef000123456789beef000123456789beef0001'
     const OTHER_COMMIT = 'd00d000123456789d00d000123456789d00d0001'
@@ -703,33 +731,6 @@ describe('the runner', () => {
       )
     })
 
-    /** `deps` with git answering `heads` (origin's, name to tip), the tracking branches `holding` the commit asked for, and, when `detached`, no branch. */
-    const withGit = (deps, { heads, holding = heads, detached = false }) => {
-      const exec = deps.exec
-      const answer = lines => ({
-        code: 0,
-        stdout: lines.map(line => `${line}\n`).join(''),
-        stderr: ''
-      })
-      deps.exec = async (file, args) => {
-        const ran = await exec(file, args)
-        if (detached && args.includes('--abbrev-ref')) return answer(['HEAD'])
-        if (args.includes('ls-remote'))
-          return answer(
-            Object.entries(heads).map(
-              ([name, tip]) => `${tip}\trefs/heads/${name}`
-            )
-          )
-        if (args.includes('for-each-ref'))
-          return answer(
-            Object.entries(holding).map(
-              ([name, tip]) => `refs/remotes/origin/${name}\t${tip}\t`
-            )
-          )
-        return ran
-      }
-      return deps
-    }
     const PUBLISHES = [
       {
         ...IOS_BUILD,
@@ -1259,6 +1260,51 @@ describe('the runner', () => {
       )
       assert.equal(posts(newer).length, 1)
       assert.equal(typeof runs[0].live.installer, 'function')
+    })
+
+    it("requests the fresh second run on the branch of the first install's build, though that branch is busy and develop is free", async () => {
+      const underWay = []
+      let number = 26120810
+      const mason = fakeMason([IOS_BUILD], {
+        runs: {
+          underWay,
+          publishes: run => {
+            underWay.push({
+              id: 'run-busy',
+              number: 9,
+              workflow: 'build',
+              branch: 'paul/newFeature',
+              status: 'running',
+              commit_sha: BASELINE,
+              params: {}
+            })
+            return [
+              {
+                ...IOS_BUILD,
+                id: 91,
+                commit: undefined,
+                buildNumber: String(number++)
+              }
+            ]
+          }
+        }
+      })
+      const deps = withGit(
+        withInstalls(
+          { frames: { app: ['teamstation-bench', 'teamstation'] } },
+          { mason }
+        ),
+        { heads: { 'paul/newFeature': COMMIT, develop: COMMIT } }
+      )
+      const { code } = await runOne(options({ buildRef: COMMIT }), deps)
+      assert.equal(code, 0, said.join('\n'))
+      assert.deepEqual(
+        posts(mason).map(body => [body.branch, body.params]),
+        [
+          ['paul/newFeature', { chatBench: 'true' }],
+          ['paul/newFeature', { seat: 'production' }]
+        ]
+      )
     })
 
     it('fails before any install when even a fresh second build is not newer, and refuses an installer call for another role or kind', async () => {
