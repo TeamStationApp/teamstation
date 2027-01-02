@@ -583,6 +583,13 @@ export default defineHarness({
         )
         expect(sideOf(nodes, s.names.Hawks), 'the home team').equals('Home')
       }, 15000)
+      // At the end of the form, further than `nativeTap` looks.
+      await m.scrollUntilVisible({
+        element: { text: `Withdraw ${s.names.Hawks}` },
+        centerElement: true,
+        maxScrolls: 20,
+        timeout: 60000
+      })
       await nativeTap(m, `Withdraw ${s.names.Hawks}`)
       await nativeTap(m, 'Confirm withdrawal')
       await ctx.checkpoint(
