@@ -83,7 +83,8 @@ export const GPU_SCREENS = [
 /**
  * Files kept with the scoring screens that draw nothing in 3D: the drag
  * engine and the moving line of words, both shared with flat lists (a
- * draft's Team order, a search's results), and the roster's list. A spec that
+ * draft's Team order, a search's results), the roster's list, and the
+ * sliding pill of two or more choices, which DJ Game has too. A spec that
  * names these files, and nothing else of the 3D screens, needs no GPU.
  */
 export const FLAT_FILES: readonly string[] = [
@@ -92,6 +93,7 @@ export const FLAT_FILES: readonly string[] = [
   'src/app/scoring/rosterGesture.ts',
   'src/app/scoring/edgeScroll.ts',
   'src/app/scoring/EditRosterList.tsx',
+  'src/app/scoring/RosterSelector.tsx',
   'src/app/scoring/UndoTicker.tsx'
 ]
 

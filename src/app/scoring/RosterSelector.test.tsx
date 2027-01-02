@@ -37,6 +37,19 @@ afterEach(async () => {
   })
   root = undefined
 })
+/** The colours of the labels drawn, in order. */
+const labelColors = (): string[] =>
+  [...host.querySelectorAll('[role="tab"]')].map(
+    tab => getComputedStyle(tab.firstElementChild!).color
+  )
+/** A label's colour as it is read back: under the thumb, or off it. */
+const labelColor = (under: boolean): string => {
+  const probe = document.createElement('div')
+  probe.style.color = under
+    ? tsBallpark.scoringMenuActiveText
+    : tsBallpark.primaryTextColor
+  return probe.style.color
+}
 /** One finger on a phone, down at `from` and at `x` by `time`. */
 function finger(from: number, x: number, time: number): GestureResponderEvent {
   const at = {
@@ -62,6 +75,123 @@ function finger(from: number, x: number, time: number): GestureResponderEvent {
     }
   } as unknown as GestureResponderEvent
 }
+interface PhonePill {
+  chosen: number[]
+  /** The thumb's place, in px. */
+  left: () => number
+  responder: () => ViewProps
+  /** Its labels' colours. */
+  colors: () => string[]
+  /** Puts the pill, 300 wide, at a window x, laying nothing out. */
+  standsAt: (x: number) => void
+  /** A finger comes down and, unless `wait` is 0, the pill is measured. */
+  press: (x: number, wait?: number) => Promise<void>
+  /** Whether the pill takes the finger from its tabs. */
+  takes: (from: number, x: number) => boolean
+  drag: (from: number, x: number, wait?: number) => Promise<void>
+  lift: (from: number, x: number) => Promise<void>
+  /** The phone takes the finger away. */
+  taken: (from: number, x: number) => Promise<void>
+}
+/** A selector that fits its labels, on its first tab, as a phone slides it. */
+async function phonePill(labels: string[]): Promise<PhonePill> {
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  const chosen: number[] = []
+  const Phone = (): React.ReactElement => {
+    const [value, setValue] = useState(0)
+    return (
+      <ThemeProvider>
+        <RosterSelector
+          fitContent
+          labels={labels}
+          value={value}
+          onChange={index => {
+            chosen.push(index)
+            setValue(index)
+          }}
+        />
+      </ThemeProvider>
+    )
+  }
+  await act(async () => {
+    root!.render(<Phone />)
+  })
+  const thumb = host.querySelector<HTMLElement>(
+    '[data-testid="Roster selector thumb"]'
+  )!
+  const pill = thumb.parentElement!
+  interface Fiber {
+    memoizedProps: ViewProps
+    return: Fiber | null
+  }
+  const responder = (): ViewProps => {
+    const key = Object.keys(pill).find(each =>
+      each.startsWith('__reactFiber$')
+    )!
+    let fiber = Reflect.get(pill, key) as Fiber | null
+    while (fiber != null && fiber.memoizedProps.onResponderMove == null)
+      fiber = fiber.return
+    return fiber!.memoizedProps
+  }
+  let time = 1
+  return {
+    chosen,
+    left: () => parseFloat(thumb.style.left),
+    responder,
+    colors: labelColors,
+    standsAt: x => {
+      pill.getBoundingClientRect = () => ({
+        x,
+        y: 0,
+        left: x,
+        top: 0,
+        width: 300,
+        height: 36,
+        right: x + 300,
+        bottom: 36,
+        toJSON: () => ({})
+      })
+    },
+    press: async (x, wait = 20) => {
+      await act(async () => {
+        responder().onStartShouldSetResponderCapture!(finger(x, x, ++time))
+      })
+      if (wait > 0) await settle(wait)
+    },
+    takes: (from, x) =>
+      responder().onMoveShouldSetResponderCapture!(finger(from, x, ++time)),
+    drag: async (from, x, wait = 50) => {
+      await act(async () => {
+        responder().onResponderMove!(finger(from, x, ++time))
+      })
+      if (wait > 0) await settle(wait)
+    },
+    lift: async (from, x) => {
+      await act(async () => {
+        responder().onResponderRelease!(finger(from, x, time))
+      })
+    },
+    taken: async (from, x) => {
+      await act(async () => {
+        responder().onResponderTerminate!(finger(from, x, time))
+      })
+    }
+  }
+}
+/** Runs a test's body as on an iPhone, with motion, on the steady clock. */
+const onAPhone = (body: () => Promise<void>): Mocha.AsyncFunc =>
+  steadily(async () => {
+    const web = onPlatform('ios')
+    const restore = preferMotion(false)
+    try {
+      await body()
+    } finally {
+      restore()
+      web()
+    }
+  })
 describe('roster selector', function () {
   it('sizes the thumb as a share of its pill, or from the measured pill where a phone misreads one', function () {
     // Lineup / Defense on a Pixel: the pill measures 214 dp while the
@@ -493,124 +623,397 @@ describe('roster selector', function () {
 
   it(
     'slides its thumb under a finger on a phone, chooses where it lifts, and goes back when the swipe is taken',
+    onAPhone(async () => {
+      const pill = await phonePill(['Roster', 'Lineup', 'Defense'])
+      const { chosen, left, takes, press, drag, lift, taken } = pill
+
+      // Before the pill is measured there is nowhere to slide to.
+      await drag(20, 200)
+      expect(left()).equals(0)
+
+      // The pill is 300 wide, 10 from the edge of the screen.
+      pill.standsAt(10)
+      await layOutAll(36, 300)
+      await settle()
+
+      // A tap's few points stay the tab's; a swipe is the pill's to keep.
+      await press(60)
+      expect(takes(60, 65)).equals(false)
+      expect(takes(60, 80)).equals(true)
+      expect(
+        pill.responder().onResponderTerminationRequest!(finger(60, 80, 1))
+      ).equals(false)
+
+      // Its middle comes under the finger, and it stays in the pill.
+      await drag(60, 135, 200)
+      expect(left()).closeTo(75, 0.01)
+      await drag(60, 160)
+      expect(left()).closeTo(100, 0.01)
+      await drag(60, 500)
+      expect(left()).closeTo(200, 0.01)
+      await drag(60, -40)
+      expect(left()).closeTo(0, 0.01)
+      expect(chosen).deep.equals([])
+
+      // Let go over the last tab, it chooses it and stands on it.
+      await drag(60, 240)
+      await lift(60, 240)
+      await settle()
+      expect(chosen).deep.equals([2])
+      expect(left()).closeTo(200, 0.01)
+
+      // A swipe the phone takes away chooses nothing.
+      await press(240)
+      expect(takes(240, 200)).equals(true)
+      await drag(240, 100, 200)
+      expect(left()).closeTo(40, 0.01)
+      await taken(240, 100)
+      await settle()
+      expect(chosen).deep.equals([2])
+      expect(left()).closeTo(200, 0.01)
+    })
+  )
+
+  it(
+    'slides by where the pill stands as it is touched, not where it was laid out',
+    onAPhone(async () => {
+      const pill = await phonePill(['Away', 'Home'])
+      // Laid out while its screen waits beside the window, and not again as
+      // the screen comes back.
+      pill.standsAt(814)
+      await layOutAll(36, 300)
+      await settle()
+      pill.standsAt(10)
+      await pill.press(60)
+      expect(pill.takes(60, 80)).equals(true)
+      await pill.drag(60, 235, 200)
+      expect(pill.left()).closeTo(150, 0.01)
+      await pill.lift(60, 235)
+      await settle()
+      expect(pill.chosen).deep.equals([1])
+      expect(pill.left()).closeTo(150, 0.01)
+    })
+  )
+
+  it(
+    'follows a pill that moves under the finger, easing the thumb and choosing by the new place',
+    onAPhone(async () => {
+      const pill = await phonePill(['Away', 'Home'])
+      const { chosen, left, colors, press, drag, lift } = pill
+      const on = labelColor(true)
+      const off = labelColor(false)
+      pill.standsAt(10)
+      await layOutAll(36, 300)
+      await settle()
+
+      // It moves between the touch and the first move.
+      await press(200)
+      pill.standsAt(40)
+      await layOutAll(36, 300)
+      await settle(20)
+      await drag(200, 215, 200)
+      expect(left(), 'taken up where the pill is now').closeTo(100, 0.01)
+      expect(colors()).deep.equals([off, on])
+
+      // It eases on, a little a frame, under a finger that holds still: the
+      // thumb never jumps in it, and stays close to the finger throughout.
+      let last = left()
+      for (let x = 45; x <= 90; x += 5) {
+        pill.standsAt(x)
+        await layOutAll(36, 300)
+        await settle(16)
+        expect(last - left(), `a frame's way at ${x}`).within(0, 6)
+        last = left()
+        expect(last - (215 - x - 75), `off the finger at ${x}`).within(0, 25)
+      }
+      await settle(200)
+      expect(left(), 'under the finger').closeTo(50, 0.01)
+      expect(colors(), 'by the thumb').deep.equals([on, off])
+      expect(chosen).deep.equals([])
+
+      // It moves far at once, and the finger with it: still no jump.
+      pill.standsAt(10)
+      await layOutAll(36, 300)
+      await settle(20)
+      await drag(200, 216, 0)
+      expect(left(), 'on its way').within(50, 105)
+      await settle(200)
+      expect(left(), 'under the finger again').closeTo(131, 0.01)
+      pill.standsAt(90)
+      await layOutAll(36, 300)
+      await settle(20)
+      await lift(200, 216)
+      await settle()
+      // Over Away where the pill stands now, and over Home where it stood.
+      expect(chosen).deep.equals([0])
+      expect(left()).closeTo(0, 0.01)
+      expect(colors()).deep.equals([on, off])
+    })
+  )
+
+  it(
+    'keeps the thumb under a still finger as the pill widens',
+    onAPhone(async () => {
+      const pill = await phonePill(['Away', 'Home'])
+      pill.standsAt(10)
+      await layOutAll(36, 200)
+      await settle()
+      await pill.press(60)
+      await pill.drag(60, 150, 200)
+      expect(pill.left()).closeTo(90, 0.01)
+      await layOutAll(36, 300)
+      await settle(200)
+      expect(pill.left()).closeTo(65, 0.01)
+      // Past the middle of the narrow pill, and not of the wide one.
+      await pill.lift(60, 150)
+      await settle()
+      expect(pill.chosen).deep.equals([0])
+    })
+  )
+
+  it(
+    'goes by no place read for another finger, or before its own is known',
+    onAPhone(async () => {
+      const pill = await phonePill(['Away', 'Home'])
+      const { chosen, left, press, drag, lift } = pill
+      pill.standsAt(10)
+      await layOutAll(36, 300)
+      await settle()
+
+      // The finger slides before the pill has answered: it waits, and the
+      // thumb comes to the finger with the answer, without another move.
+      await press(60, 0)
+      await drag(60, 210, 0)
+      expect(left(), 'not known yet').equals(0)
+      await settle(40)
+      expect(left(), 'on its way to the finger').within(1, 124)
+      await settle(200)
+      expect(left(), 'under the finger').closeTo(125, 0.01)
+
+      // Let go with a read still to answer: it chooses by the last answer,
+      // and the late one moves nothing.
+      pill.standsAt(814)
+      await layOutAll(36, 300)
+      await lift(60, 210)
+      await settle()
+      expect(chosen).deep.equals([1])
+      expect(left()).closeTo(150, 0.01)
+
+      // Laid out beside the window with no finger down, it is not asked where
+      // it stands, and the next finger does not go by the last one's place.
+      await layOutAll(36, 300)
+      await settle(20)
+      await press(250, 0)
+      await drag(250, 60, 0)
+      expect(left(), 'not known yet').closeTo(150, 0.01)
+      // Gone before the answer, it chooses nothing.
+      await lift(250, 60)
+      await settle()
+      expect(chosen).deep.equals([1])
+      expect(left()).closeTo(150, 0.01)
+
+      // A read of one finger's answers after the next is down.
+      await press(250, 0)
+      pill.standsAt(10)
+      await press(250, 0)
+      await drag(250, 60, 0)
+      await settle(200)
+      expect(left()).closeTo(0, 0.01)
+      await lift(250, 60)
+      await settle()
+      expect(chosen).deep.equals([1, 0])
+    })
+  )
+
+  it(
+    'eases its thumb to the finger that takes it up, and to its tab as it is let go',
+    onAPhone(async () => {
+      const pill = await phonePill(['Away', 'Home'])
+      const { chosen, left, press, drag, lift, taken } = pill
+      pill.standsAt(10)
+      await layOutAll(36, 300)
+      await settle()
+
+      // Begun on the tab that is not chosen: the thumb comes across to it.
+      await press(250)
+      await drag(250, 240)
+      expect(left(), 'on its way to the finger').within(1, 149)
+      // The finger goes on meanwhile, and the thumb still comes to it.
+      await drag(250, 200)
+      expect(left(), 'not at the finger yet').within(1, 114)
+      await settle(150)
+      expect(left(), 'under the finger').closeTo(115, 0.01)
+      await drag(250, 190)
+      expect(left(), 'with the finger').closeTo(105, 0.01)
+      await lift(250, 190)
+      await settle(50)
+      expect(left(), 'on its way to its tab').within(106, 149)
+      await settle()
+      expect(chosen).deep.equals([1])
+      expect(left()).closeTo(150, 0.01)
+
+      // Begun on the chosen tab near its inner edge, off the thumb's middle.
+      await press(165)
+      await drag(165, 155)
+      expect(left(), 'on its way to the finger').within(71, 149)
+      await settle(150)
+      expect(left(), 'under the finger').closeTo(70, 0.01)
+      await taken(165, 155)
+      await settle(50)
+      expect(left(), 'on its way back').within(71, 149)
+      await settle()
+      expect(chosen).deep.equals([1])
+      expect(left()).closeTo(150, 0.01)
+    })
+  )
+
+  it(
+    'colours its labels by where the thumb is under a finger, not by the choice',
+    onAPhone(async () => {
+      const pill = await phonePill(['Away', 'Home'])
+      const { chosen, left, colors, press, drag, lift, taken } = pill
+      const on = labelColor(true)
+      const off = labelColor(false)
+      pill.standsAt(10)
+      await layOutAll(36, 300)
+      await settle()
+      expect(colors(), 'at rest').deep.equals([on, off])
+
+      // Held over the other tab, which is not chosen yet.
+      await press(60)
+      await drag(60, 235, 200)
+      expect(left()).closeTo(150, 0.01)
+      expect(chosen).deep.equals([])
+      expect(colors(), 'held over Home').deep.equals([off, on])
+      // Held most of the way to either, both are in their full colours.
+      await drag(60, 190)
+      expect(left()).closeTo(105, 0.01)
+      expect(colors(), 'held 0.7 of the way').deep.equals([off, on])
+      await drag(60, 130)
+      expect(left()).closeTo(45, 0.01)
+      expect(colors(), 'held 0.3 of the way').deep.equals([on, off])
+      // Half way, the thumb's edges cross both, and each is as far changed.
+      await drag(60, 160)
+      expect(left()).closeTo(75, 0.01)
+      const [away, home] = colors()
+      expect(away, 'half way').equals(home)
+      expect([on, off]).not.includes(away)
+
+      await taken(60, 160)
+      await settle()
+      expect(chosen).deep.equals([])
+      expect(colors(), 'taken away').deep.equals([on, off])
+
+      await press(60)
+      await drag(60, 235, 200)
+      await lift(60, 235)
+      await settle()
+      expect(chosen).deep.equals([1])
+      expect(colors(), 'let go over Home').deep.equals([off, on])
+    })
+  )
+
+  it(
+    'colours its labels by the thumb for a tap, a choice from none, other tabs and a mouse',
     steadily(async () => {
-      const web = onPlatform('ios')
       const restore = preferMotion(false)
       try {
         host = document.createElement('div')
         document.body.appendChild(host)
         root = createRoot(host)
         const chosen: number[] = []
-        const Phone = (): React.ReactElement => {
-          const [value, setValue] = useState(0)
-          return (
-            <ThemeProvider>
-              <RosterSelector
-                fitContent
-                labels={['Roster', 'Lineup', 'Defense']}
-                value={value}
-                onChange={index => {
-                  chosen.push(index)
-                  setValue(index)
-                }}
-              />
-            </ThemeProvider>
-          )
+        const draw = async (labels: string[], value: number): Promise<void> => {
+          await act(async () => {
+            root!.render(
+              <ThemeProvider>
+                <RosterSelector
+                  labels={labels}
+                  value={value}
+                  onChange={index => {
+                    chosen.push(index)
+                  }}
+                />
+              </ThemeProvider>
+            )
+          })
         }
-        await act(async () => {
-          root!.render(<Phone />)
-        })
+        const on = labelColor(true)
+        const off = labelColor(false)
+        const two = ['Roster', 'Lineup']
+        const four = ['Box Score', 'Roster', 'Lineup', 'Defense']
+        await draw(two, -1)
+        expect(labelColors(), 'none chosen').deep.equals([off, off])
+        await layOutAll(48, 300)
+        await draw(two, 1)
+        await settle()
+        expect(labelColors(), 'chosen from none').deep.equals([off, on])
+        // As a tap's slide goes by, they change only as its edge crosses them.
+        await draw(two, 0)
         const thumb = host.querySelector<HTMLElement>(
           '[data-testid="Roster selector thumb"]'
         )!
-        const pill = thumb.parentElement!
-        interface Fiber {
-          memoizedProps: ViewProps
-          return: Fiber | null
+        let partWay = 0
+        for (let at = 0; at < 20; at++) {
+          await settle(8)
+          const place = parseFloat(thumb.style.left) / 50
+          if (place > 0 && place < 1) partWay++
+          if (place >= 0.65 || place <= 0.35)
+            expect(labelColors(), `at ${place}`).deep.equals(
+              place > 0.5 ? [off, on] : [on, off]
+            )
+          else
+            for (const color of labelColors())
+              expect([on, off], `at ${place}`).not.includes(color)
         }
-        const responder = (): ViewProps => {
-          const key = Object.keys(pill).find(each =>
-            each.startsWith('__reactFiber$')
-          )!
-          let fiber = Reflect.get(pill, key) as Fiber | null
-          while (fiber != null && fiber.memoizedProps.onResponderMove == null)
-            fiber = fiber.return
-          return fiber!.memoizedProps
-        }
-        let time = 1
-        const drag = async (from: number, x: number): Promise<void> => {
+        expect(partWay).greaterThan(2)
+        await settle()
+        expect(labelColors(), 'chosen by a tap').deep.equals([on, off])
+
+        // Two tabs come, one of them before the one chosen.
+        await draw(four, 1)
+        await settle()
+        expect(labelColors(), 'other tabs').deep.equals([off, on, off, off])
+
+        const wrapper = host.firstElementChild as HTMLElement
+        wrapper.getBoundingClientRect = () => ({
+          x: 0,
+          y: 0,
+          left: 0,
+          top: 0,
+          width: 300,
+          height: 48,
+          right: 300,
+          bottom: 48,
+          toJSON: () => ({})
+        })
+        const mouse = async (type: string, x: number): Promise<void> => {
           await act(async () => {
-            responder().onResponderMove!(finger(from, x, ++time))
+            const event = new window.MouseEvent(type, {
+              bubbles: true,
+              button: 0,
+              clientX: x,
+              clientY: 10
+            })
+            Object.defineProperty(event, 'pointerId', { value: 1 })
+            wrapper.dispatchEvent(event)
           })
           await settle(50)
         }
-        const takes = (from: number, x: number): boolean => {
-          responder().onStartShouldSetResponderCapture!(finger(from, from, 1))
-          return responder().onMoveShouldSetResponderCapture!(
-            finger(from, x, ++time)
-          )
-        }
-        const left = (): number => parseFloat(thumb.style.left)
-
-        // Before the pill is measured there is nowhere to slide to.
-        await drag(20, 200)
-        expect(left()).equals(0)
-
-        // The pill is 300 wide, 10 from the edge of the screen.
-        pill.getBoundingClientRect = () => ({
-          x: 10,
-          y: 0,
-          left: 10,
-          top: 0,
-          width: 300,
-          height: 36,
-          right: 310,
-          bottom: 36,
-          toJSON: () => ({})
-        })
-        await layOutAll(36, 300)
-        await settle()
-
-        // A tap's few points stay the tab's; a swipe is the pill's to keep.
-        expect(takes(60, 65)).equals(false)
-        expect(takes(60, 80)).equals(true)
-        expect(
-          responder().onResponderTerminationRequest!(finger(60, 80, time))
-        ).equals(false)
-
-        // Its middle is under the finger, and it stays in the pill.
-        await drag(60, 135)
-        expect(left()).closeTo(75, 0.01)
-        await drag(60, 160)
-        expect(left()).closeTo(100, 0.01)
-        await drag(60, 500)
-        expect(left()).closeTo(200, 0.01)
-        await drag(60, -40)
-        expect(left()).closeTo(0, 0.01)
+        await mouse('pointerdown', 110)
+        await mouse('pointermove', 262.5)
         expect(chosen).deep.equals([])
-
-        // Let go over the last tab, it chooses it and stands on it.
-        await drag(60, 240)
-        await act(async () => {
-          responder().onResponderRelease!(finger(60, 240, time))
-        })
+        expect(labelColors(), 'held by a mouse').deep.equals([
+          off,
+          off,
+          off,
+          on
+        ])
+        await mouse('pointercancel', 262.5)
         await settle()
-        expect(chosen).deep.equals([2])
-        expect(left()).closeTo(200, 0.01)
-
-        // A swipe the phone takes away chooses nothing.
-        expect(takes(240, 200)).equals(true)
-        await drag(240, 100)
-        expect(left()).closeTo(40, 0.01)
-        await act(async () => {
-          responder().onResponderTerminate!(finger(240, 100, time))
-        })
-        await settle()
-        expect(chosen).deep.equals([2])
-        expect(left()).closeTo(200, 0.01)
+        expect(chosen).deep.equals([])
+        expect(labelColors(), 'put back').deep.equals([off, on, off, off])
       } finally {
         restore()
-        web()
       }
     })
   )
