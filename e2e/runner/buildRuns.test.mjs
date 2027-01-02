@@ -312,7 +312,7 @@ describe('obtainBuild', () => {
     )
   })
 
-  it("never follows a variant's run under way at the commit (chatBench, a stack's seat) or one listed with no params: it requests an ordinary run", async () => {
+  it("never follows a variant's run under way at the commit (chatBench, holdInputStrip, a stack's seat) or one listed with no params: it requests an ordinary run", async () => {
     const underWay = [
       {
         id: 'run-7',
@@ -339,6 +339,15 @@ describe('obtainBuild', () => {
         branch: 'paul/x',
         status: 'running',
         commit_sha: AT
+      },
+      {
+        id: 'run-4',
+        number: 4,
+        workflow: 'build',
+        branch: 'paul/x',
+        status: 'running',
+        commit_sha: AT,
+        params: { seat: 'production', holdInputStrip: true }
       }
     ]
     const mason = fakeMason([], { runs: { underWay, publishes: PUBLISHED } })

@@ -1722,7 +1722,7 @@ describe('the app builds', () => {
     for (const params of [
       {},
       { seat: '' },
-      { seat: 'production', chatBench: 'false' }
+      { seat: 'production', chatBench: 'false', holdInputStrip: false }
     ])
       assert.equal(
         isOrdinaryRun({ id: 'r', params }),

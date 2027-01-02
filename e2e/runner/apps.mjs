@@ -380,8 +380,9 @@ async function readRun(
  * platform (`workflow`, buildRuns.mjs workflowFor: `tvos` for a tvOS build,
  * else `build`) with its default params: each missing
  * key read as DEFAULT_BUILD_PARAMS has it (Mason records a run's params as
- * requested, a branch-polled run's as `{}`). A run made with chatBench 'true'
- * or a seat other than production made a variant. A run record with no
+ * requested, a branch-polled run's as `{}`). A run made with chatBench 'true',
+ * holdInputStrip (its builds are published under that variant alone) or a seat
+ * other than production made a variant. A run record with no
  * params object is Blocked RUN_PARAMS_GAP, rather than risk the wrong build.
  */
 export function isOrdinaryRun(
@@ -404,7 +405,11 @@ export function isOrdinaryRun(
     params.chatBench == null
       ? DEFAULT_BUILD_PARAMS.chatBench
       : String(params.chatBench)
-  return seat === DEFAULT_BUILD_PARAMS.seat && chatBench !== 'true'
+  return (
+    seat === DEFAULT_BUILD_PARAMS.seat &&
+    chatBench !== 'true' &&
+    String(params.holdInputStrip) !== 'true'
+  )
 }
 
 /** Android's refusal of a build older than the one the device holds. */
