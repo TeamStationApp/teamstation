@@ -1319,6 +1319,49 @@ describe('publishing practices with a schedule', () => {
   })
 })
 
+describe('what holds the fields of an open preview of several leagues', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  it('is their own bookings whenever it was asked for with practices, as its build had it', async () => {
+    mock.method(facts, 'fieldFacts', async () => new Map())
+    mock.method(leagueWindows, 'leagueFieldWindowsOf', async () => new Map())
+    mock.method(ownership, 'venueRoles', async () => new Map())
+    mock.method(calendar, 'occupancy', async () => [])
+    mock.method(calendar, 'teamEventHolds', async () => ({
+      fieldHolds: [],
+      teamHolds: [],
+      practiceDays: []
+    }))
+    const leagues = ['lea_west', 'lea_east']
+    const heldIn = async (changes: Partial<Snapshot>): Promise<unknown> => {
+      const snap = snapshotOf({
+        engine: engineInput({ divisions: [games], leagues }),
+        avoidHeadCoachConflicts: false,
+        ...changes
+      })
+      // No division has practice dates.
+      for (const division of snap.divisions) division.practices = false
+      let run: unknown
+      await withQueryReplies([], async db => {
+        const { role } = await previews.currentHoldings(
+          db,
+          'lea_west',
+          snap,
+          clock,
+          []
+        )
+        run = role.run
+      })
+      return run
+    }
+    expect(await heldIn({})).deep.equals(new Set(leagues))
+    expect(await heldIn({ practices: undefined })).equals(undefined)
+    const alone = engineInput({ divisions: [games] })
+    expect(await heldIn({ engine: alone })).equals(undefined)
+  })
+})
+
 describe('the practice inputs of a run', () => {
   afterEach(() => {
     mock.restoreAll()

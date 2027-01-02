@@ -6807,10 +6807,10 @@
   "src/server/autoScheduler/previews.unit.test.ts:608",
   "src/server/autoScheduler/previews.unit.test.ts:630",
   "src/server/autoScheduler/previews.unit.test.ts:815",
-  "src/server/autoScheduler/snapshot.ts:529",
-  "src/server/autoScheduler/snapshot.ts:532",
-  "src/server/autoScheduler/snapshot.ts:533",
-  "src/server/autoScheduler/snapshot.ts:535",
+  "src/server/autoScheduler/snapshot.ts:534",
+  "src/server/autoScheduler/snapshot.ts:537",
+  "src/server/autoScheduler/snapshot.ts:538",
+  "src/server/autoScheduler/snapshot.ts:540",
   "src/server/autoScheduler/snapshot.unit.test.ts:416",
   "src/server/autoScheduler/snapshot.unit.test.ts:417",
   "src/server/autoScheduler/snapshot.unit.test.ts:485",
@@ -6847,5 +6847,5 @@
   "src/server/autoScheduler/schedulePractices.integration.test.ts:2151",
   "src/server/autoScheduler/schedulePractices.integration.test.ts:2190",
   "src/server/autoScheduler/schedulePractices.unit.test.ts:223",
-  "src/server/autoScheduler/schedulePractices.unit.test.ts:1329"
+  "src/server/autoScheduler/schedulePractices.unit.test.ts:1372"
 ]

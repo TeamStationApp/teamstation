@@ -59,7 +59,12 @@ import {
   withClosedDays
 } from './placementChecks'
 import { type DivisionDays, ruleProblem } from './rules'
-import { runHold, type RunRole, teamEventBookings } from './teamEventBookings'
+import {
+  runHold,
+  runHolds,
+  type RunRole,
+  teamEventBookings
+} from './teamEventBookings'
 
 export { ruleContext } from './placementChecks'
 
@@ -639,9 +644,9 @@ export async function snapshot(
           field.id,
           [...usersOf.get(field.id)!].map(league => leagueIds[league])
         ])
-      ),
-      ...(request.kinds != null && { run: new Set(leagueIds) })
-    })
+      )
+    }),
+    ...runHolds(leagueIds, request.kinds != null)
   }
   const divisionIds = divisions.map(division => division.id)
   const inRun = new Set(divisionIds)

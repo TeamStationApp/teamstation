@@ -113,7 +113,7 @@ import {
   snapshot,
   upcoming
 } from './snapshot'
-import { type RunRole, teamEventBookings } from './teamEventBookings'
+import { runHolds, type RunRole, teamEventBookings } from './teamEventBookings'
 
 export { holdingOf, requireKeepsRules }
 
@@ -1519,9 +1519,9 @@ export async function currentHoldings(
     leagueId,
     owners: await refreshPlacementFields(db, leagueIds, snap, clock),
     ...(leagueIds.length > 1 && {
-      users: new Map([...users].map(([fieldId, ids]) => [fieldId, [...ids]])),
-      ...(buildsPractices(snap) && { run: new Set(leagueIds) })
-    })
+      users: new Map([...users].map(([fieldId, ids]) => [fieldId, [...ids]]))
+    }),
+    ...runHolds(leagueIds, snap.practices === true)
   }
   snap.engine.bookings = [
     ...snap.engine.bookings.filter(
