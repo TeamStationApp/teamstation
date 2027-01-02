@@ -2,9 +2,9 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { HELD_REQUESTS, holdRequests } from '../../../rigs/heldRequests'
 import {
   boxOf,
-  holdRequests,
   type MotionRoster,
   motionRoster,
   offsetsOf,
@@ -13,7 +13,7 @@ import {
 } from '../../../rigs/league/assessmentMotion'
 import { eased, logged, type MotionRun } from '../../../rigs/league/draftMotion'
 import { NARROW, signedIn } from '../../../rigs/umpires/session'
-import { contains, element, until } from '../../../rigs/umpires/web'
+import { contains, element, focus, until } from '../../../rigs/umpires/web'
 
 const SPEC = 'e2e/tests/league/assessments/results-motion.e2e.ts'
 const DATA = 'assessment-column-data'
@@ -45,6 +45,7 @@ async function resultsOf(
   const roster = await motionRoster(ctx, world, name, 24)
   const web = await signedIn(ctx, world, 'ada', NARROW, {
     clock: false,
+    beforeLoad: HELD_REQUESTS,
     path: roster.path + '/results'
   })
   await contains(web, name)
@@ -342,7 +343,8 @@ async function sortAndView(ctx: HarnessContext): Promise<void> {
       run,
       'results search typed',
       async () => {
-        await web.page.type(field, 'a')
+        await focus(web, field)
+        await web.m.inputText({ text: 'a' })
       },
       { ignore: [...SEARCH_FIELD, ...TABLE_SCROLLER] }
     )
@@ -350,8 +352,8 @@ async function sortAndView(ctx: HarnessContext): Promise<void> {
       run,
       'results search cleared',
       async () => {
-        await web.page.focus(field)
-        await web.page.keyboard.press('Backspace')
+        await focus(web, field)
+        await web.m.pressKey({ key: 'Backspace' })
       },
       { ignore: [...SEARCH_FIELD, ...TABLE_SCROLLER] }
     )
@@ -363,7 +365,8 @@ async function sortAndView(ctx: HarnessContext): Promise<void> {
       run,
       'results search finds no one',
       async () => {
-        await web.page.type(field, 'q')
+        await focus(web, field)
+        await web.m.inputText({ text: 'q' })
         await element(web, none)
       },
       { ignore: [...SEARCH_FIELD, ...TABLE_SCROLLER] }
@@ -372,15 +375,17 @@ async function sortAndView(ctx: HarnessContext): Promise<void> {
       run,
       'results come back for no one',
       async () => {
-        await web.page.focus(field)
-        await web.page.keyboard.press('Backspace')
+        await focus(web, field)
+        await web.m.pressKey({ key: 'Backspace' })
         await element(web, none, true)
       },
       { ignore: [...SEARCH_FIELD, ...TABLE_SCROLLER] }
     )
 
     // A failed export grows its error line; the next one collapses it.
-    const exports = await holdRequests(web, '*/results?format=csv-json*')
+    const exports = await holdRequests(web, {
+      url: '*/results?format=csv-json*'
+    })
     const failing = {
       // The table's rows stay where they are on the page while the
       // error line and the rewrapped actions push its top down (or let
@@ -448,7 +453,10 @@ async function inclusionFailure(ctx: HarnessContext): Promise<void> {
       })
       await element(web, included)
       await new Promise(resolve => setTimeout(resolve, 600))
-      const writes = await holdRequests(web, '*/inclusions/*', 'PUT')
+      const writes = await holdRequests(web, {
+        url: '*/inclusions/*',
+        method: 'PUT'
+      })
       try {
         await web.m.tapOn({ css: included })
         await writes.caught()

@@ -7,6 +7,7 @@ import type { Web } from '../core/webReads'
 import {
   changeAnswers,
   HELD_REQUESTS,
+  holdAnswer,
   holdRequests,
   watchRequests
 } from './heldRequests'
@@ -249,6 +250,69 @@ describe('held requests', function () {
     made.answer = { status: 200, body: { version: 2 } }
     await change.stop()
     expect(await (await read()).json()).deep.equals({ version: 2 })
+  })
+
+  it('makes the fields it merges of the answer itself, given a function', async function () {
+    const made = page([HELD_REQUESTS])
+    const change = await changeAnswers(made.web, { url: '*/drafts/1*' })
+    await change.set(answered =>
+      Number(answered.version) > 1 ? { name: 'Cardinals' } : {}
+    )
+    const read = async (): Promise<unknown> =>
+      await (await made.win.fetch('/api/v1/drafts/1')).json()
+    expect(await read()).deep.equals({ version: 1, name: 'Blue Jays' })
+    made.answer = { status: 200, body: { version: 2, name: 'Blue Jays' } }
+    expect(await read()).deep.equals({ version: 2, name: 'Cardinals' })
+    await change.set({ name: 'Orioles' })
+    expect(await read()).deep.equals({ version: 2, name: 'Orioles' })
+  })
+
+  it('keeps back the next answer that brings another version, and no other', async function () {
+    const made = page([HELD_REQUESTS])
+    const { web, win } = made
+    const hold = await holdAnswer(web, { url: '*/drafts/1*', method: 'GET' })
+    const read = (): any => win.fetch('/api/v1/drafts/1')
+    // Nothing waits until it is asked to.
+    expect((await read()).status).equals(200)
+    await hold.catch()
+    // The version the page has goes by, as do a refusal.
+    expect((await read()).status).equals(200)
+    made.answer = { status: 403, body: { code: 'forbidden' } }
+    expect((await read()).status).equals(403)
+    made.answer = { status: 200, body: { version: 2 } }
+    const newer = read()
+    await hold.caught()
+    expect(await outcome(newer)).equals(undefined)
+    // Only the one.
+    expect((await read()).status).equals(200)
+    await hold.release()
+    expect(await (await newer).json()).deep.equals({ version: 2 })
+    await hold.catch()
+    made.answer = { status: 200, body: { version: 3 } }
+    const last = read()
+    await hold.caught()
+    await hold.stop()
+    expect(await (await last).json()).deep.equals({ version: 3 })
+  })
+
+  it('lets a kept answer go as the page hears a key, or from a script', async function () {
+    const made = page([HELD_REQUESTS])
+    const { web, win } = made
+    const hold = await holdAnswer(web, { url: '*/drafts/1*' })
+    await hold.catch()
+    const first = win.fetch('/api/v1/drafts/1')
+    await hold.caught()
+    await hold.releaseOn('keydown')
+    win.document.dispatchEvent(new win.Event('pointerdown'))
+    expect(await outcome(first)).equals(undefined)
+    win.document.dispatchEvent(new win.Event('keydown'))
+    expect((await first).status).equals(200)
+    await hold.catch()
+    made.answer = { status: 200, body: { version: 2 } }
+    const second = win.fetch('/api/v1/drafts/1')
+    await hold.caught()
+    win.eval(hold.releasing)
+    expect((await second).status).equals(200)
   })
 
   it('leaves the requests of a frame alone', function () {

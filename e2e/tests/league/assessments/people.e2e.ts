@@ -7,10 +7,8 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import {
-  holdRequests,
-  motionRoster
-} from '../../../rigs/league/assessmentMotion'
+import { HELD_REQUESTS, holdRequests } from '../../../rigs/heldRequests'
+import { motionRoster } from '../../../rigs/league/assessmentMotion'
 import {
   add,
   addedIs,
@@ -796,6 +794,7 @@ async function listMotion(ctx: HarnessContext): Promise<void> {
     )
     const web = await signedIn(ctx, world, 'ada', NARROW, {
       clock: false,
+      beforeLoad: HELD_REQUESTS,
       path: roster.path
     })
     const run: MotionRun = { ctx, web, log, file, sweep: null }
@@ -814,7 +813,7 @@ async function listMotion(ctx: HarnessContext): Promise<void> {
     }
 
     // The pictures and lines, held back until the names are drawn.
-    const people = await holdRequests(web, '*/people?*')
+    const people = await holdRequests(web, { url: '*/people?*' })
     try {
       await web.m.tapOn({ text: '^Players · 6$', timeout: 20000 })
       await contains(web, 'Number unnumbered players')
@@ -886,7 +885,10 @@ async function listMotion(ctx: HarnessContext): Promise<void> {
     await openPath(ctx, web, roster.path + '/players')
     await contains(web, 'Number unnumbered players')
     await settle()
-    const writes = await holdRequests(web, '*' + roster.id + '*', 'POST')
+    const writes = await holdRequests(web, {
+      url: '*' + roster.id + '*',
+      method: 'POST'
+    })
     try {
       await web.m.tapOn({ text: '^Number unnumbered players.*' })
       await writes.caught()
@@ -923,6 +925,7 @@ async function dialogErrors(ctx: HarnessContext): Promise<void> {
       const roster = await motionRoster(ctx, world, 'Moving dialogs', 6)
       const web = await signedIn(ctx, world, 'ada', NARROW, {
         clock: false,
+        beforeLoad: HELD_REQUESTS,
         path: roster.path + '/players/add'
       })
       const run: MotionRun = { ctx, web, log, file, sweep: null }
@@ -940,7 +943,7 @@ async function dialogErrors(ctx: HarnessContext): Promise<void> {
         // A pressed button swaps its label for its spinner in one frame:
         // older than this branch, tracked in #686.
         const ignore = [...BUSY, label, ...page]
-        const held = await holdRequests(web, writes)
+        const held = await holdRequests(web, { url: writes })
         try {
           await web.m.tapOn({ text: `^${label}$`, timeout: 15000 })
           await held.caught()

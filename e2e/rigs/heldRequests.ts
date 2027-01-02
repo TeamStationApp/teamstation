@@ -30,6 +30,10 @@ interface Rule extends RequestMatch {
   id: string
   /** Set on a rule that changes answers in place of holding requests. */
   fields?: Record<string, unknown>
+  /** Makes those fields of the body answered, in place of `fields`. */
+  make?: (answered: Record<string, unknown>) => Record<string, unknown>
+  /** Set on a rule that keeps an answer back in place of a request. */
+  answers?: true
   /** Query parameters taken off the request of a rule that changes answers. */
   drop?: string[]
   /** How many requests it takes; every one when left out. */
@@ -77,11 +81,26 @@ const SCRIPT = `(function (rules) {
     return real(request).then(function (response) {
       if (response.status !== 200) return response
       return response.json().then(function (body) {
-        return new Response(JSON.stringify(Object.assign({}, body, rule.fields)), {
+        return new Response(JSON.stringify(Object.assign({}, body, rule.make ? rule.make(body) : rule.fields)), {
           status: 200,
           headers: { 'content-type': 'application/json' }
         })
       })
+    }).finally(function () { state.ended += 1 })
+  }
+  // The first answer that brings a newer version waits, once asked to.
+  var kept = function (state, asked) {
+    return asked.then(function (response) {
+      if (response.status !== 200) return response
+      return response.clone().json().then(function (body) {
+        if (!(body.version > (state.version || 0))) return response
+        state.version = body.version
+        if (!state.catching) return response
+        state.catching = false
+        return new Promise(function (resolve) {
+          state.held.push(function () { resolve(response) })
+        })
+      }, function () { return response })
     }).finally(function () { state.ended += 1 })
   }
   window.e2eRequests = {
@@ -96,6 +115,11 @@ const SCRIPT = `(function (rules) {
     state: function (id) {
       var state = stateOf(id)
       return { held: state.held.length, taken: state.taken, ended: state.ended }
+    },
+    catchNext: function (id) { stateOf(id).catching = true },
+    settleOn: function (id, event) {
+      var requests = this
+      document.addEventListener(event, function () { requests.settle(id) }, { capture: true, once: true })
     },
     settle: function (id, refusal) {
       stateOf(id).held.splice(0).forEach(function (go) { go(refusal) })
@@ -113,6 +137,7 @@ const SCRIPT = `(function (rules) {
     if (!rule) return real(input, init)
     var state = stateOf(rule.id)
     state.taken += 1
+    if (rule.answers) return kept(state, real(input, init))
     if (rule.fields) return changed(rule, state, input, init, address)
     var signal = (init && init.signal) || (request && request.signal)
     return new Promise(function (resolve, reject) {
@@ -274,18 +299,88 @@ export async function holdRequests(
   }
 }
 
+/** The next answer with a newer version, which a scenario holds. */
+export interface AnswerHold {
+  /** Has the next answer that brings another version wait. */
+  catch: () => Promise<void>
+  /** Waits until one does. */
+  caught: () => Promise<void>
+  release: () => Promise<void>
+  /**
+   * Has the page itself let it go as it hears `event`, for a change that has to
+   * meet an input: two steps of Mason's are never a set time apart.
+   */
+  releaseOn: (event: 'keydown' | 'pointerdown') => Promise<void>
+  /** What a script run in the page says to let it go. */
+  releasing: string
+  stop: () => Promise<void>
+}
+
+/**
+ * Keeps an answer from the page's reads that `match` fits, so that a change
+ * made in the meantime reaches the page when a check is ready for it. The
+ * read has been sent and answered: only the page is not told.
+ */
+export async function holdAnswer(
+  web: Web,
+  match: RequestMatch
+): Promise<AnswerHold> {
+  holds += 1
+  const rule: Rule = { ...match, id: `answer-${holds}`, answers: true }
+  await add(web, rule)
+  return {
+    catch: async () => {
+      await web.web.evaluate((id: string) => {
+        ;(window as any).e2eRequests.catchNext(id)
+      }, rule.id)
+    },
+    caught: async () => {
+      await web.web.waitFor(
+        (id: string) => (window as any).e2eRequests.state(id).held > 0,
+        { timeout: 20000 },
+        rule.id
+      )
+    },
+    release: async () => {
+      await settle(web, rule.id)
+    },
+    releaseOn: async event => {
+      await web.web.evaluate(
+        (id: string, heard: string) => {
+          ;(window as any).e2eRequests.settleOn(id, heard)
+        },
+        rule.id,
+        event
+      )
+    },
+    releasing: `window.e2eRequests.settle(${scriptLiteral(rule.id)})`,
+    stop: async () => {
+      await web.web.evaluate((id: string) => {
+        ;(window as any).e2eRequests.remove(id)
+      }, rule.id)
+      await settle(web, rule.id)
+    }
+  }
+}
+
+/** Fields to answer with, or what makes them of the body answered: it runs in the page, so it reads nothing around it. */
+export type ChangedFields =
+  | Record<string, unknown>
+  | ((answered: Record<string, unknown>) => Record<string, unknown>)
+
 /**
  * Merges fields into the JSON the page's reads that `match` fits are
- * answered with: `set` gives them, from the next read on. `drop` names query
- * parameters taken off each read, such as the one that asks only for what
- * has changed.
+ * answered with: `set` gives them, from the next read on, or a function that
+ * makes them, so one can come in the very answer that brings another change.
+ * `drop` names query parameters taken off each read, such as the one that asks
+ * only for what has changed.
  */
 export async function changeAnswers(
   web: Web,
   match: RequestMatch,
   drop: string[] = []
 ): Promise<{
-  set: (fields: Record<string, unknown>) => Promise<void>
+  set: (fields: ChangedFields) => Promise<void>
   stop: () => Promise<void>
 }> {
   holds += 1
@@ -293,7 +388,14 @@ export async function changeAnswers(
   await add(web, rule)
   return {
     set: async fields => {
-      await add(web, { ...rule, fields })
+      if (typeof fields !== 'function') {
+        await add(web, { ...rule, fields })
+        return
+      }
+      // As source: the page's own policy lets no script make a function of text.
+      await web.m.evalBrowserScript({
+        script: `window.e2eRequests.add(Object.assign(${scriptLiteral(rule)}, { make: ${fields.toString()} }))`
+      })
     },
     stop: async () => {
       await web.web.evaluate((id: string) => {

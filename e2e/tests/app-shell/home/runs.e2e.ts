@@ -3,12 +3,12 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
-import { pageFor, REQUEST_HOLD_GAP } from '../../../core/masonGap'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { holdRequests } from '../../../rigs/heldRequests'
 import { assessmentDay } from '../../../rigs/league/assessmentDay'
 import { eased, logged, type MotionRun } from '../../../rigs/league/draftMotion'
 import { seedRoom } from '../../../rigs/league/draftRoom'
@@ -140,21 +140,18 @@ async function rowsAndOpen(ctx: HarnessContext): Promise<void> {
     'assessment-row',
     {
       readBack: async () => {
-        const row = await uma.web.page.$(
-          `[aria-label="Run Assessment, ${tryouts}"]`
-        )
-        expect(row, 'Run Assessment row').not.eq(null)
         // The league's emblem: its picture, or its initials, in the row.
-        // Runs in the page, so plain expressions only: the spec's own
-        // transpiled helpers are not there.
-        const emblem = await row!.evaluate(
-          node =>
-            node.querySelector('img') !== null ||
-            String(node.textContent)
+        const emblem = await uma.web.web.evaluate((css: string) => {
+          const row = document.querySelector(css)
+          if (row === null) throw new Error('No Run Assessment row')
+          return (
+            row.querySelector('img') !== null ||
+            String(row.textContent)
               .replace('Run Assessment', '')
               .replace(/Home tryouts · .*/, '')
               .trim() !== ''
-        )
+          )
+        }, `[aria-label="Run Assessment, ${tryouts}"]`)
         expect(emblem, 'the league emblem').eq(true)
       }
     },
@@ -187,59 +184,13 @@ async function rowsAndOpen(ctx: HarnessContext): Promise<void> {
 
 const RUNS = '[data-testid="home-runs"]'
 
-/**
- * Holds Home's two list requests for each league at the network: `hold`
- * starts, `caught` waits for the first two, and `release` lets them and any
- * that follow go.
- */
-async function holdLists(web: WebSession): Promise<{
-  hold: () => void
-  caught: () => Promise<void>
-  release: () => Promise<void>
-  stop: () => Promise<void>
-}> {
-  const cdp = await pageFor(web, REQUEST_HOLD_GAP).createCDPSession()
-  const held: string[] = []
-  let holding = true
-  const go = async (requestId: string): Promise<void> => {
-    await cdp.send('Fetch.continueRequest', { requestId })
-  }
-  cdp.on('Fetch.requestPaused', event => {
-    if (holding) held.push(event.requestId)
-    // A page that closes takes its requests with it.
-    else go(event.requestId).catch(() => undefined)
-  })
-  await cdp.send('Fetch.enable', {
-    patterns: [
-      { urlPattern: '*/leagues/*/assessments?*', requestStage: 'Request' },
-      { urlPattern: '*/leagues/*/drafts?*', requestStage: 'Request' }
-    ]
-  })
-  return {
-    hold: () => {
-      holding = true
-    },
-    caught: async () => {
-      for (let wait = 0; held.length < 2; wait++) {
-        expect(wait, 'Home asks for its league lists').lt(100)
-        await settle(200)
-      }
-    },
-    release: async () => {
-      holding = false
-      for (const requestId of held.splice(0)) await go(requestId)
-    },
-    stop: async () => {
-      await cdp.send('Fetch.disable').catch(() => undefined)
-    }
-  }
-}
+/** Home's two list requests for each league. */
+const LISTS = ['*/leagues/*/assessments?*', '*/leagues/*/drafts?*']
 
 /**
  * Home's Assessments and Drafts section grows open once its rows arrive and
  * collapses once none is left, and the sections below it slide rather than
- * jump. Home's list requests for its leagues are held at the network until Home
- * has drawn everything else, then let go. Home asks for them again when its
+ * jump. Home's list requests for its leagues are held until Home has drawn everything else, then let go. Home asks for them again when its
  * leagues change, so the collapse follows the draft's finish and a league that
  * Lou joins.
  */
@@ -269,13 +220,13 @@ async function sectionMotion(ctx: HarnessContext): Promise<void> {
       const run: MotionRun = { ctx, web, log, file, sweep: null }
       await web.m.openLink({ link: `${ctx.stack.origin}/sign-in` })
       await ctx.signIn('lou', web.m)
-      const lists = await holdLists(web)
+      const opening = await holdRequests(web, { url: LISTS }, 'nextPage')
       await web.m.openLink({ link: `${ctx.stack.origin}/` })
       // Home asks for them once its own lists have drawn.
-      await lists.caught()
+      await opening.caught(2)
       expect(await present(web, RUNS), 'shut').eq(false)
       await eased(run, 'Home runs section grows', async () => {
-        await lists.release()
+        await opening.stop()
         await element(
           web,
           `[aria-label="Run Draft, ${name} · ${PROGRAM_SEASON}"]`
@@ -291,7 +242,7 @@ async function sectionMotion(ctx: HarnessContext): Promise<void> {
         [league, 'Moving League', world.ids.league]
       )
       await join(league)
-      lists.hold()
+      const again = await holdRequests(web, { url: LISTS })
       // A follow, or its end, tells Home to read its lists again.
       const told = await api(
         web,
@@ -299,13 +250,12 @@ async function sectionMotion(ctx: HarnessContext): Promise<void> {
         `/teams/${world.ids.visitorsTeam}/follow`
       )
       expect(told.status, 'follow').eq(200)
-      await lists.caught()
+      await again.caught(2)
       expect(await present(web, RUNS), 'still open').eq(true)
       await eased(run, 'Home runs section collapses', async () => {
-        await lists.release()
+        await again.stop()
         await element(web, RUNS, true)
       })
-      await lists.stop()
       await web.close()
     }
   )

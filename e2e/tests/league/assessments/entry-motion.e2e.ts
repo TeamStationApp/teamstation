@@ -15,9 +15,9 @@ import {
   openInApp,
   pointAtStack
 } from '../../../rigs/app/pointAtStack'
+import { HELD_REQUESTS, holdRequests } from '../../../rigs/heldRequests'
 import {
   boxOf,
-  holdRequests,
   type MotionRoster,
   motionRoster,
   offsetsOf,
@@ -48,7 +48,7 @@ import {
 } from '../../../rigs/people/pinnedHeadLogic'
 import { insert, stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, signedIn, WIDE } from '../../../rigs/umpires/session'
-import { contains, element, until } from '../../../rigs/umpires/web'
+import { contains, element, focus, until } from '../../../rigs/umpires/web'
 
 /**
  * The wheel's on-screen step between numbers (half its logical 40-point
@@ -528,6 +528,7 @@ async function entryOf(
   const roster = await motionRoster(ctx, world, name, 30, rated)
   const web = await signedIn(ctx, world, 'uma', NARROW, {
     clock: false,
+    beforeLoad: HELD_REQUESTS,
     path: roster.path + '/entry'
   })
   await web.m.assertVisible({ text: 'Rating station, Hitting', timeout: 20000 })
@@ -617,7 +618,8 @@ async function entrySort(ctx: HarnessContext): Promise<void> {
       run,
       'entry search typed',
       async () => {
-        await web.page.type(SEARCH, 'a')
+        await focus(web, SEARCH)
+        await web.m.inputText({ text: 'a' })
       },
       { ignore: SEARCH_FIELD }
     )
@@ -626,8 +628,8 @@ async function entrySort(ctx: HarnessContext): Promise<void> {
       run,
       'entry search cleared',
       async () => {
-        await web.page.focus(SEARCH)
-        await web.page.keyboard.press('Backspace')
+        await focus(web, SEARCH)
+        await web.m.pressKey({ key: 'Backspace' })
       },
       { ignore: SEARCH_FIELD }
     )
@@ -672,6 +674,7 @@ async function entrySaveFailure(ctx: HarnessContext): Promise<void> {
       })
       const web = await signedIn(ctx, world, 'uma', NARROW, {
         clock: false,
+        beforeLoad: HELD_REQUESTS,
         path: roster.path + '/entry'
       })
       const run: MotionRun = { ctx, web, log, file, sweep: null }
@@ -686,7 +689,7 @@ async function entrySaveFailure(ctx: HarnessContext): Promise<void> {
         "update assessment_entries set reading=9, version=2 where assessment_id=$1 and player_id=$2 and rating_id='hit'",
         [roster.id, first.id]
       )
-      const saves = await holdRequests(web, '*/entries/*')
+      const saves = await holdRequests(web, { url: '*/entries/*' })
       try {
         const wheel = await wheelNow(web, 'Hitting', first.name)
         await web.m.dragPath({
@@ -765,7 +768,7 @@ async function entrySaveMark(ctx: HarnessContext): Promise<void> {
     const web = run.web
     const { name } = roster.players[0]
     await atRest(web, 'Hitting', name)
-    const saves = await holdRequests(web, '*/entries/*')
+    const saves = await holdRequests(web, { url: '*/entries/*' })
     const mark = (label: string): string =>
       `[data-testid="assessment-save-status"] [aria-label="${label}"]`
     try {
@@ -840,9 +843,9 @@ async function entryStation(ctx: HarnessContext): Promise<void> {
       },
       web.m
     )
-    await web.page.focus(CARD)
+    await focus(web, CARD)
     await eased(run, 'entry station by arrow key', async () => {
-      await web.page.keyboard.press('ArrowDown')
+      await web.m.pressKey({ key: 'ArrowDown' })
       await web.m.assertVisible({
         text: 'Rating station, Running',
         timeout: 15000

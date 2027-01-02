@@ -8,7 +8,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { holdRequests } from '../../../rigs/league/assessmentMotion'
+import { HELD_REQUESTS, holdRequests } from '../../../rigs/heldRequests'
 import {
   adminRoom,
   animatedBodies,
@@ -45,6 +45,7 @@ import {
   api,
   contains,
   element,
+  focus,
   present,
   until
 } from '../../../rigs/umpires/web'
@@ -810,7 +811,7 @@ async function endingCommands(ctx: HarnessContext): Promise<void> {
       await startByApi(run.web, board)
       await turnIs(run.web, 1, 'Demo Hawks')
       for (const size of [NARROW, SMALLEST, WIDE]) {
-        await run.web.page.setViewport(size)
+        await run.web.resize(size)
         const tag = `ending-${size.width}`
         const [last] = await pickDownTo(run, board, 1, tag)
         await toTop(run)
@@ -904,7 +905,7 @@ const topEdge =
     await logged(ctx, SPEC, name, name, async (log, file) => {
       const { run, room, board } = await adminRoom(ctx, world, log, file)
       const nameOf = new Map(room.players.map(p => [p.id, first(p.name)]))
-      await run.web.page.setViewport(size)
+      await run.web.resize(size)
       await startByApi(run.web, board)
       await turnIs(run.web, 1, 'Demo Hawks')
       const BLOCKS = [
@@ -1071,7 +1072,7 @@ const placeKept =
     const name = `place-kept-${size.width}`
     await logged(ctx, SPEC, name, name, async (log, file) => {
       const { run, board } = await adminRoom(ctx, world, log, file)
-      await run.web.page.setViewport(size)
+      await run.web.resize(size)
       await startByApi(run.web, board)
       await turnIs(run.web, 1, 'Demo Hawks')
       const all = await poolOrder(run)
@@ -1155,7 +1156,7 @@ async function pageEndTakes(ctx: HarnessContext): Promise<void> {
     'page-end-1440',
     async (log, file) => {
       const { run, board } = await adminRoom(ctx, world, log, file)
-      await run.web.page.setViewport(WIDE)
+      await run.web.resize(WIDE)
       await startByApi(run.web, board)
       await turnIs(run.web, 1, 'Demo Hawks')
       const all = await poolOrder(run)
@@ -1220,7 +1221,7 @@ const historyKept =
     await logged(ctx, SPEC, name, name, async (log, file) => {
       const { run, room, board } = await adminRoom(ctx, world, log, file)
       const nameOf = new Map(room.players.map(p => [p.id, first(p.name)]))
-      await run.web.page.setViewport(size)
+      await run.web.resize(size)
       await startByApi(run.web, board)
       await turnIs(run.web, 1, 'Demo Hawks')
       const all = await poolOrder(run)
@@ -1320,7 +1321,7 @@ const rowsKept =
     const name = `rows-kept-${size.width}`
     await logged(ctx, SPEC, name, name, async (log, file) => {
       const { run, board } = await adminRoom(ctx, world, log, file)
-      await run.web.page.setViewport(size)
+      await run.web.resize(size)
       await startByApi(run.web, board)
       await turnIs(run.web, 1, 'Demo Hawks')
       const order = await pickDownTo(run, board, 4, name)
@@ -1379,7 +1380,7 @@ const cardStrip =
     const name = `card-strip-${size.width}`
     await logged(ctx, SPEC, name, name, async (log, file) => {
       const { run, board } = await adminRoom(ctx, world, log, file)
-      await run.web.page.setViewport(size)
+      await run.web.resize(size)
       await startByApi(run.web, board)
       await turnIs(run.web, 1, 'Demo Hawks')
       const order = await pickDownTo(run, board, 4, name)
@@ -1459,7 +1460,7 @@ const pickedUndone =
     const name = `picked-undone-${size.width}`
     await logged(ctx, SPEC, name, name, async (log, file) => {
       const { run, board } = await adminRoom(ctx, world, log, file)
-      await run.web.page.setViewport(size)
+      await run.web.resize(size)
       await startByApi(run.web, board)
       await turnIs(run.web, 1, 'Demo Hawks')
       const all = await poolOrder(run)
@@ -1504,7 +1505,7 @@ async function pressKept(ctx: HarnessContext): Promise<void> {
     const order = await pickDownTo(run, board, 4, 'press')
     const rows = order.slice(1, 3).map(id => `draft-pool-row-${id}`)
     const held = await heldBoard(run.web, board)
-    const { keyboard, mouse } = run.web.page
+    const { m } = run.web
     for (const how of ['a row pressed', 'Home typed in the search']) {
       const typed = how !== 'a row pressed'
       const pickId = `press-${typed ? 'typed' : 'pressed'}`
@@ -1522,8 +1523,8 @@ async function pressKept(ctx: HarnessContext): Promise<void> {
         const box = document.querySelector(css)!.getBoundingClientRect()
         return [box.left + 60, box.top + box.height / 2]
       }, poolRow(order[1]))
-      await mouse.move(x, y)
-      held.catch()
+      if (!typed) await m.pointerMove({ x: Math.round(x), y: Math.round(y) })
+      await held.catch()
       await pickByApi(run.web, board, order[3], pickId)
       await held.caught()
       const label = `${how} as a pick eases`
@@ -1531,11 +1532,14 @@ async function pressKept(ctx: HarnessContext): Promise<void> {
         run,
         label,
         async () => {
-          const arrives = changing(run)
-          await held.release()
-          await arrives
-          if (typed) await keyboard.press('Home')
-          else await mouse.down()
+          // One request, so nothing but Mason's own hand-over from one step
+          // to the next comes between the change and the press.
+          await m.run([
+            { evalBrowserScript: { script: arriving(held.releasing) } },
+            typed
+              ? { pressKey: { key: 'Home' } }
+              : { pointerDown: { x: Math.round(x), y: Math.round(y) } }
+          ])
           await element(run.web, CARD, true)
         },
         { ignore: SEARCH_FIELD }
@@ -1547,8 +1551,8 @@ async function pressKept(ctx: HarnessContext): Promise<void> {
       kept(run, report, label, rows)
       if (!typed) {
         // Let go of outside the row, which opens nothing.
-        await mouse.move(x, 4)
-        await mouse.up()
+        await m.pointerMove({ x: Math.round(x), y: 4 })
+        await m.pointerUp({ x: Math.round(x), y: 4 })
       }
       await undoByApi(run.web, board, pickId)
       await poolRows(run.web, 'available', order)
@@ -1559,42 +1563,24 @@ async function pressKept(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * Waits on the page for the frame after the one a board's change shows in.
- * The page then notes how long after that the next press or key came (`metAt`).
+ * A script that lets a board's change go (`releasing`) and ends in the frame
+ * after the one it shows in. The page then notes how long after that the next
+ * press or key came (`metAt`).
  */
-async function changing(run: MotionRun): Promise<void> {
-  await run.web.page.evaluate(async () => {
-    await new Promise<void>(resolve => {
-      const w = window as unknown as { __met: number }
-      w.__met = -1
-      const counts = (): string =>
-        String(
-          document.querySelector('[data-testid="draft-counts"]')!.textContent
-        )
-      const before = counts()
-      const met = (from: number): void => {
-        for (const type of ['pointerdown', 'keydown'])
-          document.addEventListener(
-            type,
-            () => {
-              w.__met = performance.now() - from
-            },
-            { capture: true, once: true }
-          )
-      }
-      const frame = (now: number): void => {
-        if (counts() === before) requestAnimationFrame(frame)
-        else {
-          met(now)
-          requestAnimationFrame(() => {
-            resolve()
-          })
-        }
-      }
-      requestAnimationFrame(frame)
-    })
-  })
-}
+const arriving = (releasing: string): string => `
+  await new Promise(resolve => {
+    window.__met = -1
+    const counts = () => document.querySelector('[data-testid="draft-counts"]').textContent
+    const before = counts()
+    const frame = now => {
+      if (counts() === before) return requestAnimationFrame(frame)
+      for (const type of ['pointerdown', 'keydown'])
+        document.addEventListener(type, () => { window.__met = performance.now() - now }, { capture: true, once: true })
+      requestAnimationFrame(resolve)
+    }
+    requestAnimationFrame(frame)
+    ${releasing}
+  })`
 
 /** How long after the change a press or a key came, in ms. */
 async function metAt(run: MotionRun): Promise<number> {
@@ -1615,15 +1601,15 @@ async function noticePast(ctx: HarnessContext): Promise<void> {
     await turnIs(run.web, 1, 'Demo Hawks')
     const order = await pickDownTo(run, board, 3, 'notice')
     const answers = await changeBoard(run.web, board)
-    const standing = (answered: Record<string, unknown>): number =>
-      (answered.picks as Array<{ undoneAt: string | null }>).filter(
-        pick => pick.undoneAt === null
-      ).length
     const picked = order[order.length - 1]
     const WARNING = '[data-testid="draft-mapping-warning"]'
     try {
-      answers.set(answered =>
-        standing(answered) > 3 ? { mappingWarnings: ['Arm and Throw'] } : {}
+      await answers.set(answered =>
+        (answered.picks as Array<{ undoneAt: string | null }>).filter(
+          pick => pick.undoneAt === null
+        ).length > 3
+          ? { mappingWarnings: ['Arm and Throw'] }
+          : {}
       )
       await atRest(run)
       await bottomAt(run, '[data-testid="draft-commands"]', 30)
@@ -1661,7 +1647,7 @@ async function firstPick(ctx: HarnessContext): Promise<void> {
   const name = 'first-pick-320'
   await logged(ctx, SPEC, name, name, async (log, file) => {
     const { run, board } = await adminRoom(ctx, world, log, file)
-    await run.web.page.setViewport(SMALLEST)
+    await run.web.resize(SMALLEST)
     await startByApi(run.web, board)
     await turnIs(run.web, 1, 'Demo Hawks')
     const order = await poolOrder(run)
@@ -1775,17 +1761,18 @@ async function scrollKept(ctx: HarnessContext): Promise<void> {
         await pastPool(run, key === 'PageUp' ? 150 : 20)
         await atRest(run)
         if (change === 'pick') {
-          held.catch()
+          await held.catch()
           await pickByApi(run.web, board, picked, pickId)
           await held.caught()
         }
         if (change === 'undo') {
-          held.catch()
+          await held.catch()
           await undoByApi(run.web, board, pickId)
           await held.caught()
         }
         const offsets = await pageOffsets(run)
-        await Promise.all([run.web.page.keyboard.press(key), held.release()])
+        await held.releaseOn('keydown')
+        await run.web.m.pressKey({ key })
         await new Promise(resolve => setTimeout(resolve, 1500))
         const path = changedOffsets(await offsets()).map(Math.round)
         const arrived = await run.web.web.evaluate(
@@ -1872,7 +1859,7 @@ async function poolGrows(ctx: HarnessContext): Promise<void> {
     await turnIs(run.web, 1, 'Demo Hawks')
     await element(run.web, '[data-testid="draft-setup-block"]', true)
     const answers = await changeBoard(run.web, board)
-    answers.set({ unavailablePlayerIds: all })
+    await answers.set({ unavailablePlayerIds: all })
     await contains(run.web, 'No matching players.')
     await poolRows(run.web, 'available', [])
     const back = [p[0].id, p[1].id]
@@ -1884,7 +1871,7 @@ async function poolGrows(ctx: HarnessContext): Promise<void> {
       run,
       'a player comes back into an empty pool',
       async () => {
-        answers.set({ unavailablePlayerIds: out(back.slice(0, 1)) })
+        await answers.set({ unavailablePlayerIds: out(back.slice(0, 1)) })
         await poolRows(run.web, 'available', back.slice(0, 1))
         await element(run.web, NONE, true)
       }
@@ -1901,7 +1888,7 @@ async function poolGrows(ctx: HarnessContext): Promise<void> {
       run,
       'a second player comes back beside the first',
       async () => {
-        answers.set({ unavailablePlayerIds: out(back) })
+        await answers.set({ unavailablePlayerIds: out(back) })
         await poolRows(run.web, 'available', back)
       }
     )
@@ -1911,7 +1898,7 @@ async function poolGrows(ctx: HarnessContext): Promise<void> {
       'Draft settings moves down only'
     ).lte(0.5)
 
-    answers.set({})
+    await answers.set({})
     await poolRows(run.web, 'available', all)
     await answers.stop()
     await pickByApi(run.web, board, p[0].id, 'grows-1')
@@ -2282,7 +2269,7 @@ async function poolRemove(ctx: HarnessContext): Promise<void> {
     await poolRows(run.web, 'available', [last.id])
     // The whole page in view: scrolled to its end, the browser would also
     // move it as it loses the row, the advisory and the preview at once.
-    await run.web.page.setViewport({ ...NARROW, height: 1800 })
+    await run.web.resize({ ...NARROW, height: 1800 })
     await atRest(run)
     await contains(run.web, 'Age draft readings')
     await tapCss(run, `[data-testid="draft-pool-row-${last.id}"]`)
@@ -2330,7 +2317,7 @@ async function subPages(ctx: HarnessContext): Promise<void> {
     const choose = '[data-testid="draft-import-choose"]'
     const review = '[data-testid="draft-import-review"]'
     await tapCss(run, '[aria-label="Use Age draft readings"]')
-    const previews = await holdRequests(run.web, '*/import-preview')
+    const previews = await holdRequests(run.web, { url: '*/import-preview' })
     try {
       await tap(run, '^Preview players$')
       await previews.caught()
@@ -2382,7 +2369,10 @@ async function subPages(ctx: HarnessContext): Promise<void> {
     await element(run.web, '[data-testid="draft-body-metrics"]')
     await element(run.web, '[data-testid="draft-body-board"]', true)
     const unsaved = '[data-testid="draft-metrics-error"]'
-    const saves = await holdRequests(run.web, '*' + room.draft + '*', 'PATCH')
+    const saves = await holdRequests(run.web, {
+      url: '*' + room.draft + '*',
+      method: 'PATCH'
+    })
     try {
       await tap(run, '^Save mapping$')
       await saves.caught()
@@ -2446,7 +2436,7 @@ async function notices(ctx: HarnessContext): Promise<void> {
     await turnIs(run.web, 1, 'Demo Hawks')
     // The board's next poll fails: the page's error line grows in, with no
     // dialog open over it.
-    const polls = await holdRequests(run.web, '*' + room.draft + '*')
+    const polls = await holdRequests(run.web, { url: '*' + room.draft + '*' })
     try {
       await polls.caught()
       await eased(run, 'the error line grows in', async () => {
@@ -2529,7 +2519,7 @@ async function warnings(ctx: HarnessContext): Promise<void> {
             run,
             line.name + (enters ? ' grows in' : ' collapses'),
             async () => {
-              answers.set(enters ? line.with : line.without)
+              await answers.set(enters ? line.with : line.without)
               if (enters) await contains(run.web, line.text)
               else await lacks(run, line.text)
             }
@@ -2561,12 +2551,12 @@ async function cutoffStep(ctx: HarnessContext): Promise<void> {
     const answers = await changeBoard(run.web, board)
     try {
       await eased(run, 'the cutoff step collapses', async () => {
-        answers.set({ seasonYear: null })
+        await answers.set({ seasonYear: null })
         await contains(run.web, 'Step 1: Choose players')
         await element(run.web, step, true)
       })
       await eased(run, 'the cutoff step grows in', async () => {
-        answers.set({})
+        await answers.set({})
         await contains(run.web, title)
         await contains(run.web, 'Step 2: Choose players')
       })
@@ -2592,6 +2582,7 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
     async (log, file) => {
       const web = await signedIn(ctx, world, 'ada', NARROW, {
         clock: false,
+        beforeLoad: HELD_REQUESTS,
         path: `/groups/league/${world.ids.league}/drafts?season=${season}`
       })
       const run: MotionRun = { ctx, web, log, file, sweep: null }
@@ -2608,12 +2599,13 @@ async function createDialog(ctx: HarnessContext): Promise<void> {
       ).contains(PROGRAM_SEASON)
       // A failed create's error grows the dialog, and the next collapses it.
       const error = '[data-testid="draft-dialog-error"]'
-      await web.page.type(
-        '[data-testid="draft-create-form"] input',
-        'Moving draft'
-      )
+      await focus(web, '[data-testid="draft-create-form"] input')
+      await web.m.inputText({ text: 'Moving draft' })
       await new Promise(resolve => setTimeout(resolve, 600))
-      const creates = await holdRequests(web, '*/drafts', 'POST')
+      const creates = await holdRequests(web, {
+        url: '*/drafts',
+        method: 'POST'
+      })
       try {
         await tap(run, '^Create$')
         await creates.caught()
@@ -2712,7 +2704,7 @@ async function dialogErrors(ctx: HarnessContext): Promise<void> {
         error = '[data-testid="draft-dialog-error"]',
         cancel = false
       ): Promise<void> => {
-        const held = await holdRequests(run.web, writes, method)
+        const held = await holdRequests(run.web, { url: writes, method })
         try {
           await tap(run, `^${confirm}$`)
           await held.caught()
@@ -2857,7 +2849,7 @@ async function publication(ctx: HarnessContext): Promise<void> {
     const error = '[data-testid="draft-publication-error"]'
     const loading = '[data-testid="draft-publication-loading"]'
     const review = '[data-testid="draft-publication-review"]'
-    const reads = await holdRequests(run.web, '*/publication/preview')
+    const reads = await holdRequests(run.web, { url: '*/publication/preview' })
     try {
       await tapCss(run, '[data-testid="draft-review-publication"]')
       await reads.caught()
@@ -2946,7 +2938,7 @@ async function narrowSort(ctx: HarnessContext): Promise<void> {
     const { run, room, board } = await adminRoom(ctx, world, log, file)
     await startByApi(run.web, board)
     await turnIs(run.web, 1, 'Demo Hawks')
-    await run.web.page.setViewport(SMALLEST)
+    await run.web.resize(SMALLEST)
     await reveal(run, { css: '[data-testid="draft-sort-options"]' })
     await atRest(run)
     const beside = first(room.players[1].name)
@@ -2993,7 +2985,7 @@ async function narrowSort(ctx: HarnessContext): Promise<void> {
       })
     }
     for (const width of [320, 360, 390]) {
-      await run.web.page.setViewport({ ...NARROW, width })
+      await run.web.resize({ ...NARROW, width })
       await fits(run.web, width)
     }
     const wide = await signedIn(ctx, world, 'ada', WIDE, {

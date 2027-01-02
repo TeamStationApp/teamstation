@@ -2,7 +2,6 @@ import { expect } from 'chai'
 
 import { mintUserId } from '../../../src/server/users/mintUserId'
 import type { FixtureManifest } from '../../core/fixtures'
-import { pageFor, REQUEST_HOLD_GAP } from '../../core/masonGap'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import { insert, newId, stackSql } from '../umpires/seed'
 import { until } from '../umpires/web'
@@ -227,70 +226,4 @@ export async function boxOf(
       height: box.height
     }
   }, css)
-}
-
-/**
- * Holds every request whose URL `pattern` matches (a CDP Fetch pattern)
- * until `release` lets them go on, or `fail` answers them with a 500. With
- * `method`, only requests of it: a write shares its URL with the page's poll.
- */
-export async function holdRequests(
-  web: WebSession,
-  pattern: string,
-  method?: string
-): Promise<{
-  /** Waits until at least one request is held. */
-  caught: () => Promise<void>
-  release: () => Promise<void>
-  fail: (message: string) => Promise<void>
-  stop: () => Promise<void>
-}> {
-  const cdp = await pageFor(web, REQUEST_HOLD_GAP).createCDPSession()
-  const held: string[] = []
-  cdp.on('Fetch.requestPaused', event => {
-    if (method === undefined || event.request.method === method) {
-      held.push(event.requestId)
-      return
-    }
-    // A page that closes takes its requests with it.
-    cdp
-      .send('Fetch.continueRequest', { requestId: event.requestId })
-      .catch(() => undefined)
-  })
-  await cdp.send('Fetch.enable', {
-    patterns: [{ urlPattern: pattern, requestStage: 'Request' }]
-  })
-  return {
-    caught: async () => {
-      for (let wait = 0; held.length === 0; wait++) {
-        expect(wait, 'a request for ' + pattern).lt(100)
-        await new Promise(resolve => setTimeout(resolve, 100))
-      }
-    },
-    release: async () => {
-      for (const requestId of held.splice(0))
-        await cdp.send('Fetch.continueRequest', { requestId })
-    },
-    fail: async (message: string) => {
-      const body = Buffer.from(
-        JSON.stringify({ error: { code: 'internal', message } })
-      ).toString('base64')
-      for (const requestId of held.splice(0))
-        await cdp.send('Fetch.fulfillRequest', {
-          requestId,
-          responseCode: 500,
-          responseHeaders: [
-            { name: 'content-type', value: 'application/json' }
-          ],
-          body
-        })
-    },
-    stop: async () => {
-      for (const requestId of held.splice(0))
-        await cdp
-          .send('Fetch.continueRequest', { requestId })
-          .catch(() => undefined)
-      await cdp.send('Fetch.disable').catch(() => undefined)
-    }
-  }
 }

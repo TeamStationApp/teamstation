@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../core/fixtures'
-import { pageFor, REQUEST_HOLD_GAP } from '../../core/masonGap'
 import {
   checkMotion,
   type MotionFlag,
@@ -13,6 +12,13 @@ import {
   seriesOf
 } from '../../core/motion'
 import type { HarnessContext, WebSession } from '../../core/spec'
+import { motionPage } from '../app/motionPage'
+import {
+  type AnswerHold,
+  changeAnswers,
+  HELD_REQUESTS,
+  holdAnswer
+} from '../heldRequests'
 import { NARROW, signedIn } from '../umpires/session'
 import { api, element, until } from '../umpires/web'
 import { seedAgeRoom } from './leagueAgeDraft'
@@ -167,7 +173,7 @@ export async function eased(
   const bar = async (): Promise<number> =>
     scrollbarOf === undefined ? 0 : await scrollbarHeight(run, scrollbarOf)
   const barBefore = await bar()
-  const report = await checkMotion(run.web.page, label, act, {
+  const report = await checkMotion(motionPage(run.web.m), label, act, {
     dir: join(run.ctx.runDir, 'motion'),
     ignore: options.ignore
   })
@@ -337,7 +343,11 @@ export async function animatedBodies(web: WebSession): Promise<number> {
  * it hidden, and `sweepRuns` looks at it on its own.
  */
 export async function holdSweep(run: MotionRun): Promise<void> {
-  await run.web.page.addStyleTag({ content: HIDE_SWEEP })
+  await run.web.web.evaluate((css: string) => {
+    const style = document.createElement('style')
+    style.textContent = css
+    document.head.append(style)
+  }, HIDE_SWEEP)
   run.sweep = true
 }
 
@@ -381,6 +391,7 @@ export async function adminRoom(
   const room = await seedAgeRoom(ctx, world)
   const web = await signedIn(ctx, world, 'ada', NARROW, {
     clock: false,
+    beforeLoad: HELD_REQUESTS,
     path: room.path
   })
   await web.m.assertVisible({ text: '^Age draft$', timeout: 20000 })
@@ -478,80 +489,19 @@ export async function poolRows(
 
 /**
  * Keeps an answer from the page's reads of `board`, so that a change made in
- * the meantime reaches the page when a check is ready for it. After `catch`,
- * the first answer that brings another version waits for `release`; `caught`
- * waits until one does.
+ * the meantime reaches the page when a check is ready for it: the first that
+ * brings another version, after `catch`. Only the page's polls ask with
+ * `since`: a read by `boardOf`, sent from the same page, is never kept.
  */
 export async function heldBoard(
   web: WebSession,
   board: string
-): Promise<{
-  catch: () => void
-  caught: () => Promise<void>
-  release: () => Promise<void>
-  stop: () => Promise<void>
-}> {
-  const cdp = await pageFor(web, REQUEST_HOLD_GAP).createCDPSession()
-  let catching = false
-  let shown = 0
-  const held: string[] = []
-  const answer = async (event: {
-    requestId: string
-    responseStatusCode?: number
-  }): Promise<void> => {
-    const { requestId } = event
-    if (event.responseStatusCode === 200) {
-      const read = await cdp.send('Fetch.getResponseBody', { requestId })
-      const text = read.base64Encoded
-        ? Buffer.from(read.body, 'base64').toString('utf8')
-        : read.body
-      const { version } = JSON.parse(text) as { version?: number }
-      if (version !== undefined && version > shown) {
-        shown = version
-        if (catching) {
-          catching = false
-          held.push(requestId)
-          return
-        }
-      }
-    }
-    await cdp.send('Fetch.continueRequest', { requestId })
-  }
-  cdp.on('Fetch.requestPaused', event => {
-    // A page that closes takes its requests with it.
-    answer(event).catch(() => undefined)
+): Promise<AnswerHold> {
+  return await holdAnswer(web, {
+    url: `*${board}?since=*`,
+    method: 'GET'
   })
-  await cdp.send('Fetch.enable', {
-    patterns: [
-      { urlPattern: '*' + board + '?since=*', requestStage: 'Response' }
-    ]
-  })
-  const release = async (): Promise<void> => {
-    for (const requestId of held.splice(0))
-      await cdp.send('Fetch.continueRequest', { requestId })
-  }
-  return {
-    catch: () => {
-      catching = true
-    },
-    caught: async () => {
-      for (let wait = 0; held.length === 0; wait++) {
-        expect(wait, 'an answer with the change').lt(200)
-        await new Promise(resolve => setTimeout(resolve, 100))
-      }
-    },
-    release,
-    stop: async () => {
-      await release()
-      await cdp.send('Fetch.disable').catch(() => undefined)
-    }
-  }
 }
-
-/** Fields of a board to answer with, or what makes them of the one answered. */
-type ChangedFields =
-  | Record<string, unknown>
-  | ((answered: Record<string, unknown>) => Record<string, unknown>)
 
 /**
  * Changes what the page's reads of `board` answer: `set` merges its fields
@@ -565,72 +515,10 @@ type ChangedFields =
 export async function changeBoard(
   web: WebSession,
   board: string
-): Promise<{
-  set: (fields: ChangedFields) => void
-  stop: () => Promise<void>
-}> {
-  const cdp = await pageFor(web, REQUEST_HOLD_GAP).createCDPSession()
-  let fields: ChangedFields = {}
-  const answer = async (event: {
-    requestId: string
-    request: { url: string; method: string }
-    responseStatusCode?: number
-    responseErrorReason?: string
-  }): Promise<void> => {
-    const { requestId } = event
-    const asked = new URL(event.request.url)
-    const { pathname } = asked
-    if (
-      event.responseStatusCode === undefined &&
-      event.responseErrorReason === undefined
-    ) {
-      // On its way out, before any answer.
-      asked.searchParams.delete('since')
-      await cdp.send('Fetch.continueRequest', { requestId, url: asked.href })
-      return
-    }
-    if (
-      event.request.method !== 'GET' ||
-      event.responseStatusCode !== 200 ||
-      !pathname.endsWith(board)
-    ) {
-      await cdp.send('Fetch.continueRequest', { requestId })
-      return
-    }
-    const read = await cdp.send('Fetch.getResponseBody', { requestId })
-    const text = read.base64Encoded
-      ? Buffer.from(read.body, 'base64').toString('utf8')
-      : read.body
-    const answered = JSON.parse(text) as Record<string, unknown>
-    const merged = typeof fields === 'function' ? fields(answered) : fields
-    await cdp.send('Fetch.fulfillRequest', {
-      requestId,
-      responseCode: 200,
-      responseHeaders: [{ name: 'content-type', value: 'application/json' }],
-      body: Buffer.from(JSON.stringify({ ...answered, ...merged })).toString(
-        'base64'
-      )
-    })
-  }
-  cdp.on('Fetch.requestPaused', event => {
-    // A page that closes takes its requests with it.
-    answer(event).catch(() => undefined)
-  })
-  await cdp.send('Network.enable')
-  // Whole answers only: a 304 has no body to change.
-  await cdp.send('Network.setCacheDisabled', { cacheDisabled: true })
-  await cdp.send('Fetch.enable', {
-    patterns: [
-      { urlPattern: '*' + board + '?since=*', requestStage: 'Request' },
-      { urlPattern: '*' + board + '*', requestStage: 'Response' }
-    ]
-  })
-  return {
-    set: next => {
-      fields = next
-    },
-    stop: async () => {
-      await cdp.send('Fetch.disable').catch(() => undefined)
-    }
-  }
+): ReturnType<typeof changeAnswers> {
+  return await changeAnswers(
+    web,
+    { url: [`*${board}`, `*${board}?*`], method: 'GET' },
+    ['since']
+  )
 }
